@@ -23,7 +23,13 @@ struct Setup {
     terminal: Option<libc::pid_t>,
 }
 pub const DEFAULT_IDLE: u64 = 30;
-const POLL: Duration = Duration::from_millis(20);
+fn poll_delay(elapsed: Duration) -> Duration {
+    Duration::from_millis(if elapsed < Duration::from_millis(150) {
+        3
+    } else {
+        20
+    })
+}
 type Reply = std::result::Result<query::Report, String>;
 
 fn address(setup: &Setup) -> Result<PathBuf> {
@@ -141,7 +147,8 @@ fn submit(setup: &Setup, args: &Args) -> Result<Reply> {
     let request = job.path().join("request");
     let reply = job.path().join("reply");
     fs::rename(job.path().join("pending"), &request)?;
-    let deadline = Instant::now() + Duration::from_secs(args.timeout + 1);
+    let submitted = Instant::now();
+    let deadline = submitted + Duration::from_secs(args.timeout + 1);
     let mut started = false;
     loop {
         if reply.try_exists()? {
@@ -161,7 +168,7 @@ fn submit(setup: &Setup, args: &Args) -> Result<Reply> {
         if Instant::now() >= deadline {
             return Ok(Err("session timeout".into()));
         }
-        thread::sleep(POLL);
+        thread::sleep(poll_delay(submitted.elapsed()));
     }
 }
 // The controlling terminal survives redirected stdio. Its session leader
@@ -354,7 +361,7 @@ pub fn serve() -> Result<()> {
             break;
         }
         let Some(job) = next_job(&dir)? else {
-            thread::sleep(POLL);
+            thread::sleep(poll_delay(since.elapsed()));
             continue;
         };
         let client = File::open(job.join("client.lock"))?;

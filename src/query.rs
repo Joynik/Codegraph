@@ -186,6 +186,33 @@ fn key(item: &Value) -> String {
     format!("{}:{}", item["uri"], item["selectionRange"]["start"])
 }
 impl Project {
+    // The worker replaces Project whenever the workspace stamp changes.
+    // Cache positive edges only. Keep storage bounded even on long-lived sessions.
+    fn edge_request(&mut self, method: &str, params: Value, cache: bool) -> Result<Value> {
+        if !cache || self.server.indexing() {
+            return self.server.call(method, params);
+        }
+        self.server.check()?;
+        let key = format!("{method}:{params}");
+        if let Some(data) = self.edges.get(&key) {
+            return Ok(serde_json::from_slice(data)?);
+        }
+        let result = self.server.call(method, params)?;
+        if !self.server.indexing() && result.as_array().is_some_and(|a| !a.is_empty()) {
+            let data = serde_json::to_vec(&result)?;
+            let size = key.len() + data.len();
+            if size <= 256 * 1024 {
+                if self.cache_bytes + size > 4 * 1024 * 1024 || self.edges.len() >= 1024 {
+                    self.edges.clear();
+                    self.cache_bytes = 0;
+                }
+                self.cache_bytes += size;
+                self.edges.insert(key, data);
+            }
+        }
+        Ok(result)
+    }
+
     pub(crate) fn source(&mut self, uri: &str) -> Result<&str> {
         if !self.files.contains_key(uri) {
             let p = Url::parse(uri)?
@@ -365,6 +392,21 @@ impl Project {
         index: Option<&Index>,
     ) -> Result<()> {
         self.server.check()?;
+        if let (Some(i), Some(base)) = (index, args.root.as_deref())
+            && matches!(self.lang.as_str(), "rust" | "typescript")
+            && let Some(hybrid) = graph::indexed(
+                i,
+                base,
+                &(self.root.clone(), self.lang.clone()),
+                target,
+                args,
+                Some(self),
+            )
+        {
+            ensure!(!self.server.indexing(), "indexing incomplete");
+            *out = hybrid;
+            return Ok(());
+        }
         let loc = self.resolve(target, args, index)?;
         let before = out.rows.len();
         match args.mode {
@@ -457,7 +499,7 @@ impl Project {
             } else {
                 "callHierarchy/incomingCalls"
             };
-            let calls = self.server.call(method, json!({"item":item}))?;
+            let calls = self.edge_request(method, json!({"item":item}), index.is_some())?;
             ensure!(
                 calls.is_array() || calls.is_null(),
                 "invalid hierarchy response"

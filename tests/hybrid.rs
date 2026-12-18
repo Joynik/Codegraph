@@ -268,3 +268,65 @@ fn named_hook_and_field_arrows_keep_their_owners() {
         .collect();
     assert_eq!(names, ["Panel.click", "View.submit", "View"]);
 }
+
+#[test]
+fn selective_resolution_keeps_graph_edges_and_invalidates_after_an_edit() {
+    let f = Fixture::new();
+    f.write("config.toml", "typescript=['python3','peer.py']");
+    f.write(
+        "peer.py",
+        r#"import json,sys
+from pathlib import Path
+stream=sys.stdin.buffer
+while line:=stream.readline():
+    length=int(line.split(b':')[1])
+    assert stream.readline()==b'\r\n'
+    r=json.loads(stream.read(length))
+    if 'id' not in r: continue
+    if r['method']=='initialize':
+        result={'capabilities':{'definitionProvider':True}}
+    elif r['method']=='textDocument/definition':
+        p=r['params']
+        assert p['position']=={'line':2,'character':32},p
+        with open('probes','a') as log: print('resolve',file=log)
+        pos={'line':0,'character':10}
+        result=[{'uri':p['textDocument']['uri'],'range':{'start':pos,'end':pos}}]
+    else:
+        result=None
+    body=json.dumps({'jsonrpc':'2.0','id':r['id'],'result':result}).encode()
+    sys.stdout.buffer.write(f'Content-Length: {len(body)}\r\n\r\n'.encode()+body)
+    sys.stdout.buffer.flush()
+"#,
+    );
+    let source = "class A { save(){} }\nfunction persist(){new A().save()}\nfunction run(a:A){ persist(); a.save() }";
+    f.write("app.ts", source);
+    f.build();
+    let query = [
+        "callees",
+        "run",
+        "--depth",
+        "1",
+        "--idle",
+        "2",
+        "--context",
+        "1",
+    ];
+    for _ in 0..2 {
+        let r = f.rows(&query);
+        assert_eq!(r["rows"][0]["kind"], "1→graph");
+        assert_eq!(r["rows"][1]["kind"], "1→lspgraph");
+        assert_eq!(r["rows"][1]["symbol"], "A.save");
+        assert!(
+            r["context"]["app.ts"]["3"]
+                .as_str()
+                .unwrap()
+                .contains("a.save")
+        );
+    }
+    let calls = f.0.path().join("probes");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "resolve\n");
+    f.write("app.ts", &format!("{source}\n// new revision"));
+    f.build();
+    f.rows(&query);
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "resolve\nresolve\n");
+}

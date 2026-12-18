@@ -130,6 +130,8 @@ struct Project {
     lang: String,
     server: lsp::Server,
     opened: HashSet<String>,
+    edges: HashMap<String, Vec<u8>>,
+    cache_bytes: usize,
     files: HashMap<String, String>,
 }
 impl Project {
@@ -146,6 +148,8 @@ impl Project {
             lang: lang.into(),
             server,
             opened: HashSet::new(),
+            edges: HashMap::new(),
+            cache_bytes: 0,
             files: HashMap::new(),
         })
     }
@@ -239,7 +243,7 @@ fn run(args: &Args) -> Result<bool> {
             Ok(ws) => {
                 if let Some(local) = index
                     .as_ref()
-                    .and_then(|i| query::indexed(i, &base, &ws, target, args))
+                    .and_then(|i| query::indexed(i, &base, &ws, target, args, None))
                 {
                     report.merge(local, Path::new(""));
                 } else {

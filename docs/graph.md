@@ -46,9 +46,21 @@ dispatch, macros, wildcard exports and conditional builds may be incomplete.
 
 Use `callers NAME --include-possible` with the `codegraph` command to see possible function
 arguments and JSX handlers in local graph results. A `callback?graph` row records a passed function.
-Traversal stops there. A bare arrow represents a language server result. A `graph` suffix identifies
-static analysis. An index cannot prove runtime execution. Use a larger depth to follow callers
-beyond a bridge. Frontend continuation uses known static edges only and skips unparsed modules.
+Traversal stops there. A bare arrow represents a language server result. The `graph` label
+identifies static analysis. The `lspgraph` label marks a call site resolved by the language server.
+An index cannot prove runtime execution. Use a larger depth to follow callers beyond a bridge.
+Frontend continuation uses known static edges only and skips unparsed modules.
+
+## Selective server checks
+
+For Rust and TypeScript, Codegraph can ask the server for the definition at up to 12 unresolved call
+sites per target. A unique location must match a function in the current graph. If a check fails,
+the target falls back to a full language server query. Indirect references can also require a full
+impact query. A confirmed definition does not guarantee runtime dispatch.
+
+The session caches nonempty definition arrays and call hierarchy edges in memory, up to 1,024
+entries and 4 MiB of serialized keys and values. A workspace stamp change replaces the session's
+server and cache. For changes outside the workspace use `--idle 0 --no-index`.
 
 ## Tauri command graph
 

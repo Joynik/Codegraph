@@ -4,6 +4,8 @@
 
 ### Added
 
+- Resolve uncertain Rust and TypeScript calls individually and reuse confirmed locations and call
+  hierarchy edges within a session.
 - Follow grouped Rust imports, explicit re-exports, TypeScript namespaces, class inheritance and
   React useCallback. Inspect candidate callback sites with `--include-possible`.
 - License Codegraph under the Apache License 2.0. See [LICENSE](LICENSE).

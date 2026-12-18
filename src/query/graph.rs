@@ -1,7 +1,7 @@
-//! Resolve a whole target locally only when the traversed edges are unambiguous.
+//! Resolve static edges first, then probe individual call sites in the LSP worker.
 //! Partial routes are discarded before handing the original target to LSP.
 use super::*;
-use codegraph::graph::{Graph, Id};
+use codegraph::graph::{Call, Graph, Id};
 
 pub fn indexed(
     index: &Index,
@@ -9,6 +9,7 @@ pub fn indexed(
     workspace: &workspace::Workspace,
     target: &str,
     args: &Args,
+    mut project: Option<&mut Project>,
 ) -> Option<Report> {
     if !matches!(args.mode, Mode::Callers | Mode::Callees | Mode::Impact)
         || position(target).is_some()
@@ -30,7 +31,14 @@ pub fn indexed(
     let mut report = Report::default();
     let module = &graph.files[id.0];
     if args.mode == Mode::Impact {
-        let source = fs::read_to_string(base.join(&module.path)).ok()?;
+        let path = base.join(&module.path);
+        let relative = if let Some(p) = project.as_deref_mut() {
+            p.open(&path).ok()?;
+            path.strip_prefix(&p.root).ok()?
+        } else {
+            &module.path
+        };
+        let source = fs::read_to_string(&path).ok()?;
         let snippet = source
             .lines()
             .nth(f.line - 1)?
@@ -43,7 +51,7 @@ pub fn indexed(
             target,
             "def",
             &f.name,
-            format!("{}:{}:{}", module.path.display(), f.line, f.col),
+            format!("{}:{}:{}", relative.display(), f.line, f.col),
             snippet,
         );
     }
@@ -54,7 +62,7 @@ pub fn indexed(
         args,
         target,
     }
-    .walk(&mut report, vec![(id, 0)], true)?;
+    .walk(&mut report, vec![(id, 0)], true, project)?;
     if args.include_possible && args.mode != Mode::Callees {
         for (caller, func) in graph.definitions() {
             for call in func.calls.iter().filter(|c| c.callback && c.to == Some(id)) {
@@ -97,7 +105,7 @@ pub(super) fn follow(report: &mut Report, index: &Index, args: &Args, target: &s
             args,
             target,
         }
-        .walk(report, seeds, false);
+        .walk(report, seeds, false, None);
     }
 }
 
@@ -108,26 +116,24 @@ struct Traversal<'a> {
     target: &'a str,
 }
 impl Traversal<'_> {
-    fn uncertain(&self, id: Id) -> bool {
+    fn walk(
+        &self,
+        out: &mut Report,
+        mut seeds: Vec<(Id, u64)>,
+        strict: bool,
+        mut project: Option<&mut Project>,
+    ) -> Option<()> {
         let g = self.graph;
-        let f = g.function(id);
-        let lang = language(&g.files[id.0].path);
-        g.files.iter().any(|m| {
-            if language(&m.path) != lang {
-                return false;
+        let mut remaining = 12usize;
+        let mut resolve = |from: Id, call: &Call| {
+            if let Some(to) = call.to {
+                return Some(to);
             }
-            let other_use = m.indirect.binary_search(&f.name).is_ok();
-            (other_use && (m.incomplete || self.args.mode == Mode::Impact))
-                || m.functions.iter().any(|other| {
-                    other
-                        .calls
-                        .iter()
-                        .any(|c| !c.callback && c.name == f.name && c.to.is_none())
-                })
-        })
-    }
-    fn walk(&self, out: &mut Report, mut seeds: Vec<(Id, u64)>, strict: bool) -> Option<()> {
-        let g = self.graph;
+            remaining = remaining.checked_sub(1)?;
+            project
+                .as_deref_mut()?
+                .probe(g, self.args.root.as_deref()?, from, call)
+        };
         let outgoing = self.args.mode == Mode::Callees;
         seeds.sort_by_key(|(_, depth)| *depth);
         let mut seen = HashSet::new();
@@ -148,7 +154,7 @@ impl Traversal<'_> {
             if module.incomplete && !strict {
                 continue;
             }
-            if module.incomplete || (strict && !outgoing && self.uncertain(id)) {
+            if module.incomplete {
                 return None;
             }
             if !outgoing && strict {
@@ -158,15 +164,34 @@ impl Traversal<'_> {
                     }
                 }
             }
-            let edges: Vec<_> = if outgoing {
-                node.calls
-                    .iter()
-                    .filter(|call| !call.callback)
-                    .map(|call| call.to.map(|to| (to, call)))
-                    .collect::<Option<Vec<_>>>()?
+            let mut edges = Vec::new();
+            if outgoing {
+                for call in node.calls.iter().filter(|c| !c.callback) {
+                    edges.push((resolve(id, call)?, call));
+                }
             } else {
-                g.incoming(id).collect()
-            };
+                let lang = language(&module.path);
+                if strict
+                    && g.files.iter().any(|m| {
+                        language(&m.path) == lang
+                            && (m.incomplete || self.args.mode == Mode::Impact)
+                            && m.indirect.binary_search(&node.name).is_ok()
+                    })
+                {
+                    return None;
+                }
+                for (from, f) in g.definitions() {
+                    for call in f.calls.iter().filter(|c| !c.callback) {
+                        let candidate = strict
+                            && call.to.is_none()
+                            && call.name == node.name
+                            && language(&g.files[from.0].path) == lang;
+                        if call.to == Some(id) || (candidate && resolve(from, call)? == id) {
+                            edges.push((from, call));
+                        }
+                    }
+                }
+            }
             for (next, call) in edges {
                 let child = g.function(next);
                 let source = if outgoing { id } else { next };
@@ -204,7 +229,12 @@ impl Traversal<'_> {
                 } else {
                     format!("{relation} {}{mark}", node.label())
                 };
-                let kind = format!("{}{}graph", d + 1, if outgoing { "→" } else { "←" });
+                let provenance = if call.to.is_some() {
+                    "graph"
+                } else {
+                    "lspgraph"
+                };
+                let kind = format!("{}{}{provenance}", d + 1, if outgoing { "→" } else { "←" });
                 if !out
                     .rows
                     .iter()
@@ -222,5 +252,60 @@ impl Traversal<'_> {
             }
         }
         Some(())
+    }
+}
+
+impl Project {
+    // Match a unique definition by file and exact Unicode position. Never infer
+    // dispatch from a shared method name or from an enclosing source range.
+    fn probe(&mut self, g: &Graph, base: &Path, from: Id, call: &Call) -> Option<Id> {
+        let caps = &self.server.caps["definitionProvider"];
+        if !(caps == true || caps.is_object()) {
+            return None;
+        }
+        let src = &g.files[from.0];
+        if src.incomplete {
+            return None;
+        }
+        let uri = self.open(&base.join(&src.path)).ok()?;
+        let line = self
+            .source(&uri)
+            .ok()?
+            .lines()
+            .nth(call.line.checked_sub(1)?)?;
+        let pos = json!({"line":call.line-1,"character":utf16(line,call.col).ok()?});
+        let reply = self
+            .edge_request("textDocument/definition", location(&uri, &pos), true)
+            .ok()?;
+        let def = match reply.as_array().map(Vec::as_slice) {
+            Some([one]) => one,
+            Some(_) => return None,
+            None => &reply,
+        };
+        let (uri, pos) = if def["targetUri"].is_string() {
+            (
+                def["targetUri"].as_str()?,
+                &def["targetSelectionRange"]["start"],
+            )
+        } else {
+            (def["uri"].as_str()?, &def["range"]["start"])
+        };
+        let file = Url::parse(uri).ok()?.to_file_path().ok()?;
+        if !file.starts_with(&self.root) || language(&file) != Some(&self.lang) {
+            return None;
+        }
+        let path = file.strip_prefix(base).ok()?;
+        let line = usize::try_from(pos["line"].as_u64()?).ok()?;
+        let ch = usize::try_from(pos["character"].as_u64()?).ok()?;
+        let mut hits = g.definitions().filter(|(id, f)| {
+            let m = &g.files[id.0];
+            m.path == path && !m.incomplete && f.line.checked_sub(1) == Some(line)
+        });
+        let (id, f) = hits.find(|(_, f)| f.name == call.name)?;
+        if hits.any(|(_, other)| other.name == f.name) {
+            return None;
+        }
+        let source = self.source(uri).ok()?.lines().nth(line)?;
+        (utf16(source, f.col).ok()? == ch).then_some(id)
     }
 }
