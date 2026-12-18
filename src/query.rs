@@ -1,0 +1,490 @@
+use super::*;
+use serde::Serialize;
+use std::collections::VecDeque;
+
+#[derive(Default, Serialize)]
+pub struct Report {
+    rows: Vec<Row>,
+    pub errors: Vec<String>,
+    pub omitted: usize,
+    tests: std::collections::BTreeMap<String, usize>,
+}
+#[derive(Serialize)]
+struct Row {
+    target: String,
+    kind: String,
+    symbol: String,
+    site: String,
+    detail: String,
+}
+impl Report {
+    fn add(
+        &mut self,
+        args: &Args,
+        target: &str,
+        kind: &str,
+        symbol: &str,
+        site: String,
+        detail: String,
+    ) {
+        if !args.tests
+            && matches!(args.mode, Mode::Impact | Mode::Callers)
+            && site.starts_with("[test] ")
+            && kind != "def"
+        {
+            *self.tests.entry(target.into()).or_default() += 1;
+            return;
+        }
+        if self.rows.len() >= args.max_results as usize {
+            self.omitted += 1;
+            return;
+        }
+        self.rows.push(Row {
+            target: target.into(),
+            kind: kind.into(),
+            symbol: symbol.into(),
+            site,
+            detail,
+        })
+    }
+    pub fn print(&self, json: bool) {
+        if json {
+            println!("{}", json!(self));
+            return;
+        }
+        let mut rows = self.rows.iter().peekable();
+        let mut last = "";
+        while let Some(r) = rows.next() {
+            if last != r.target {
+                println!("{}", r.target);
+                last = &r.target;
+            }
+            let mut sites = r.site.clone();
+            if (r.kind.contains('←') || r.kind.contains('→'))
+                && let Some((path, _)) = r
+                    .site
+                    .rsplit_once(':')
+                    .and_then(|(s, _)| s.rsplit_once(':'))
+            {
+                while let Some(next) = rows.peek() {
+                    if next.target != r.target
+                        || next.kind != r.kind
+                        || next.symbol != r.symbol
+                        || next.detail != r.detail
+                    {
+                        break;
+                    }
+                    let Some(tail) = next
+                        .site
+                        .strip_prefix(path)
+                        .and_then(|s| s.strip_prefix(':'))
+                    else {
+                        break;
+                    };
+                    sites.push(',');
+                    sites.push_str(tail);
+                    rows.next();
+                }
+            }
+            println!(
+                "{}",
+                format!("{} {} {} {}", r.kind, r.symbol, sites, r.detail).trim_end()
+            )
+        }
+        for (name, count) in &self.tests {
+            println!("{name}: {count} test sites (--tests)")
+        }
+        if self.omitted > 0 {
+            println!("+{} rows omitted; traversal incomplete", self.omitted)
+        }
+        for e in &self.errors {
+            eprintln!("{e}")
+        }
+    }
+}
+fn scan(
+    server: &lsp::Server,
+    dir: &Path,
+    lang: &str,
+    name: &str,
+    out: &mut Vec<PathBuf>,
+) -> Result<()> {
+    for e in fs::read_dir(dir)? {
+        server.check()?;
+        let e = e?;
+        let p = e.path();
+        let t = e.file_type()?;
+        let n = e.file_name();
+        let n = n.to_string_lossy();
+        if n.starts_with('.')
+            || matches!(
+                &*n,
+                "node_modules" | "target" | "build" | "dist" | "vendor" | "__pycache__"
+            )
+        {
+            continue;
+        }
+        if t.is_dir() {
+            scan(server, &p, lang, name, out)?
+        } else if t.is_file()
+            && language(&p) == Some(lang)
+            && fs::read_to_string(&p)?.contains(name)
+        {
+            out.push(p)
+        }
+    }
+    Ok(())
+}
+fn symbols(items: &Value, parent: &str, owner: &str, name: &str, uri: &str, out: &mut Vec<Value>) {
+    for item in items.as_array().into_iter().flatten() {
+        let label = item["name"]
+            .as_str()
+            .unwrap_or("")
+            .split('(')
+            .next()
+            .unwrap_or("");
+        let container = item["containerName"].as_str().unwrap_or(parent);
+        if label == name
+            && (owner.is_empty()
+                || container
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|s| s == owner))
+        {
+            let pos = if item["selectionRange"].is_object() {
+                &item["selectionRange"]["start"]
+            } else {
+                &item["location"]["range"]["start"]
+            };
+            out.push(json!({"textDocument":{"uri":uri},"position":pos}));
+        }
+        symbols(&item["children"], label, owner, name, uri, out);
+    }
+}
+fn location(uri: &str, pos: &Value) -> Value {
+    json!({"textDocument":{"uri":uri},"position":pos})
+}
+fn uri_of(p: &Path) -> Result<String> {
+    Ok(Url::from_file_path(p)
+        .map_err(|_| anyhow::anyhow!("invalid file path"))?
+        .to_string())
+}
+fn utf16(line: &str, col: usize) -> Result<usize> {
+    ensure!(
+        col >= 1 && col <= line.chars().count() + 1,
+        "invalid column"
+    );
+    Ok(line.chars().take(col - 1).map(char::len_utf16).sum())
+}
+fn key(item: &Value) -> String {
+    format!("{}:{}", item["uri"], item["selectionRange"]["start"])
+}
+impl Project {
+    fn source(&mut self, uri: &str) -> Result<&str> {
+        if !self.files.contains_key(uri) {
+            let p = Url::parse(uri)?
+                .to_file_path()
+                .map_err(|_| anyhow::anyhow!("invalid URI"))?;
+            self.files.insert(uri.into(), fs::read_to_string(p)?);
+        }
+        Ok(&self.files[uri])
+    }
+    fn open(&mut self, file: &Path) -> Result<String> {
+        ensure!(
+            file.starts_with(&self.root) && language(file) == Some(self.lang.as_str()),
+            "target outside workspace or wrong language"
+        );
+        let uri = uri_of(file)?;
+        if self.opened.insert(uri.clone()) {
+            let id = if file.extension().is_some_and(|x| x == "tsx") {
+                "typescriptreact"
+            } else {
+                &self.lang
+            };
+            let text = fs::read_to_string(file)?;
+            self.server.notify(
+                "textDocument/didOpen",
+                json!({"textDocument":{"uri":uri,"version":1,"languageId":id,"text":text}}),
+            )?;
+            self.files.insert(uri.clone(), text);
+        }
+        Ok(uri)
+    }
+    fn site(&mut self, uri: &str, pos: &Value) -> Result<(String, String)> {
+        let file = Url::parse(uri)?
+            .to_file_path()
+            .map_err(|_| anyhow::anyhow!("invalid location"))?;
+        let path = file
+            .strip_prefix(&self.root)
+            .unwrap_or(&file)
+            .display()
+            .to_string();
+        let row = pos["line"].as_u64().context("missing line")? as usize;
+        let ch = pos["character"].as_u64().context("missing column")? as usize;
+        let source = self.source(uri)?;
+        let line = source.lines().nth(row).context("line outside file")?;
+        let col = String::from_utf16(&line.encode_utf16().take(ch).collect::<Vec<_>>())?
+            .chars()
+            .count()
+            + 1;
+        let test = path.split('/').any(|s| {
+            matches!(s, "test" | "tests" | "Tests" | "__tests__" | "tests.rs")
+                || s.starts_with("test_")
+                || s.contains(".test.")
+                || s.contains(".spec.")
+                || s.ends_with("Tests.swift")
+        }) || source
+            .lines()
+            .take(row)
+            .filter(|s| s.starts_with("mod ") || s.starts_with("pub mod "))
+            .last()
+            .is_some_and(|s| s.starts_with("mod tests "));
+        Ok((
+            format!(
+                "{}{}:{}:{}",
+                if test { "[test] " } else { "" },
+                path,
+                row + 1,
+                col
+            ),
+            line.trim().chars().take(140).collect(),
+        ))
+    }
+    fn resolve(&mut self, target: &str, args: &Args) -> Result<Value> {
+        if let Some((file, row, col)) = position(target) {
+            let uri = self.open(
+                &args
+                    .root
+                    .as_deref()
+                    .unwrap_or(Path::new("."))
+                    .join(file)
+                    .canonicalize()?,
+            )?;
+            let line = self
+                .source(&uri)?
+                .lines()
+                .nth(row.checked_sub(1).context("invalid row")?)
+                .context("invalid row")?;
+            return Ok(location(
+                &uri,
+                &json!({"line":row-1,"character":utf16(line,col)?}),
+            ));
+        }
+        let (owner, name) = target.rsplit_once('.').unwrap_or(("", target));
+        let mut files = vec![];
+        scan(&self.server, &self.root, &self.lang, name, &mut files)?;
+        files.sort();
+        let mut matches = vec![];
+        for p in files {
+            let uri = self.open(&p)?;
+            let items = self.server.call(
+                "textDocument/documentSymbol",
+                json!({"textDocument":{"uri":uri}}),
+            )?;
+            symbols(&items, "", owner, name, &uri, &mut matches);
+        }
+        ensure!(
+            !matches.is_empty(),
+            "no matching document symbol; try FILE:LINE:COLUMN"
+        );
+        // Imports can be document symbols too. Collapse only proven aliases.
+        if matches.len() > 1 && self.lang == "typescript" {
+            let mut definitions = Vec::new();
+            for m in &matches {
+                let result = self.server.call("textDocument/definition", m.clone())?;
+                let Some([def]) = result.as_array().map(Vec::as_slice) else {
+                    break;
+                };
+                let Some(uri) = def["uri"].as_str() else {
+                    break;
+                };
+                definitions.push(location(uri, &def["range"]["start"]));
+            }
+            if definitions.len() == matches.len()
+                && definitions.iter().all(|v| v == &definitions[0])
+            {
+                return Ok(definitions.remove(0));
+            }
+        }
+        if matches.len() > 1 {
+            let mut sites = vec![];
+            for m in matches.iter().take(6) {
+                sites.push(
+                    self.site(
+                        m["textDocument"]["uri"].as_str().context("uri")?,
+                        &m["position"],
+                    )?
+                    .0,
+                )
+            }
+            bail!("ambiguous ({}): {}", matches.len(), sites.join(", "))
+        }
+        Ok(matches.remove(0))
+    }
+    fn references(&mut self, mut loc: Value) -> Result<Vec<(String, String)>> {
+        loc["context"] = json!({"includeDeclaration":false});
+        let refs = self.server.call("textDocument/references", loc)?;
+        refs.as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| {
+                self.site(
+                    r["uri"].as_str().context("reference URI")?,
+                    &r["range"]["start"],
+                )
+            })
+            .collect()
+    }
+    pub fn query(&mut self, target: &str, args: &Args, out: &mut Report) -> Result<()> {
+        self.server.check()?;
+        let loc = self.resolve(target, args)?;
+        let before = out.rows.len();
+        match args.mode {
+            Mode::Def => {
+                let res = self.server.call("textDocument/definition", loc)?;
+                for d in res
+                    .as_array()
+                    .map_or(std::slice::from_ref(&res), Vec::as_slice)
+                    .iter()
+                    .filter(|v| !v.is_null())
+                {
+                    let (site, text) = self.site(
+                        d["uri"].as_str().context("definition URI")?,
+                        &d["range"]["start"],
+                    )?;
+                    out.add(args, target, "def", "", site, text);
+                }
+            }
+            Mode::Refs => {
+                for (site, text) in self.references(loc)? {
+                    out.add(args, target, "ref", "", site, text)
+                }
+            }
+            _ => self.walk(target, args, out, loc)?,
+        }
+        ensure!(!self.server.indexing(), "indexing incomplete");
+        ensure!(
+            self.lang != "swift" || args.mode == Mode::Def,
+            "Swift index coverage unverified; results may be incomplete"
+        );
+        if out.rows.len() == before && out.omitted == 0 && !out.tests.contains_key(target) {
+            out.add(args, target, "none", "", String::new(), String::new())
+        }
+        Ok(())
+    }
+    fn walk(&mut self, target: &str, args: &Args, out: &mut Report, loc: Value) -> Result<()> {
+        let impact = args.mode == Mode::Impact;
+        let outgoing = args.mode == Mode::Callees;
+        let cap = &self.server.caps["callHierarchyProvider"];
+        ensure!(
+            cap == true || cap.is_object(),
+            "unsupported call hierarchy; use refs"
+        );
+        let prepared = self.server.call("textDocument/prepareCallHierarchy", loc)?;
+        let items = prepared.as_array().context("no call hierarchy item")?;
+        ensure!(
+            items.len() == 1,
+            "{} hierarchy items; specify a unique function",
+            items.len()
+        );
+        let root = &items[0];
+        let mut seen = HashSet::from([key(root)]);
+        let mut queue = VecDeque::from([(root.clone(), 0)]);
+        let mut leaves = vec![];
+        while let Some((item, depth)) = queue.pop_front() {
+            let uri = item["uri"].as_str().context("item URI")?;
+            let name = item["name"].as_str().context("item name")?;
+            let pos = &item["selectionRange"]["start"];
+            if depth == 0 && impact {
+                let (site, line) = self.site(uri, pos)?;
+                out.add(args, target, "def", name, site, line)
+            }
+            let method = if outgoing {
+                "callHierarchy/outgoingCalls"
+            } else {
+                "callHierarchy/incomingCalls"
+            };
+            let calls = self.server.call(method, json!({"item":item}))?;
+            ensure!(
+                calls.is_array() || calls.is_null(),
+                "invalid hierarchy response"
+            );
+            let mut sites = HashSet::new();
+            for c in calls.as_array().into_iter().flatten() {
+                let next = &c[if outgoing { "to" } else { "from" }];
+                let id = key(next);
+                let repeat = !seen.insert(id.clone());
+                let child = next["name"].as_str().context("caller name")?;
+                let child = Path::new(child)
+                    .strip_prefix(&self.root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .unwrap_or(child);
+                let source = if outgoing {
+                    uri
+                } else {
+                    next["uri"].as_str().context("caller URI")?
+                };
+                let mark = if id == key(&item) {
+                    " recursive"
+                } else if repeat {
+                    " shared"
+                } else if depth + 1 == args.depth {
+                    " depth-limit"
+                } else {
+                    ""
+                };
+                let ranges = c["fromRanges"].as_array().context("missing call ranges")?;
+                ensure!(!ranges.is_empty(), "missing call site for {child}");
+                for r in ranges {
+                    let (site, _) = self.site(source, &r["start"])?;
+                    sites.insert(site.clone());
+                    out.add(
+                        args,
+                        target,
+                        &format!("{}{}", depth + 1, if outgoing { "→" } else { "←" }),
+                        child,
+                        site,
+                        format!("{} {name}{mark}", if outgoing { "from" } else { "calls" }),
+                    );
+                }
+                let test_only = !args.tests
+                    && !outgoing
+                    && next["uri"].as_str().is_some_and(|u| {
+                        self.site(u, &next["selectionRange"]["start"])
+                            .is_ok_and(|(p, _)| p.starts_with("[test] "))
+                    });
+                if !repeat && !test_only && depth + 1 < args.depth {
+                    queue.push_back((next.clone(), depth + 1))
+                }
+            }
+            if impact && (depth == 0 || calls.as_array().is_none_or(Vec::is_empty)) {
+                leaves.push((name.to_owned(), location(uri, pos), sites));
+            }
+            if out.omitted > 0 {
+                break;
+            }
+        }
+        for (name, loc, sites) in leaves {
+            if out.omitted > 0 {
+                break;
+            }
+            for (site, line) in self.references(loc)? {
+                if !sites.contains(&site) {
+                    out.add(args, target, "ref", &name, site, line)
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unicode_columns_are_one_based_and_bounded() {
+        assert_eq!(utf16("α😀x", 3).unwrap(), 3);
+        assert!(utf16("abc", 0).is_err());
+        assert!(utf16("abc", 5).is_err());
+    }
+}

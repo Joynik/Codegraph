@@ -1,0 +1,7 @@
+# Optional overrides: ~/.config/codegraph/servers.toml
+rust = ["rust-analyzer"]
+python = ["ty", "server"]
+typescript = ["typescript-language-server", "--stdio"]
+swift = ["sourcekit-lsp"]
+# Prefer the project's native TypeScript 7+ server when available.
+prefer_project_tsc = true

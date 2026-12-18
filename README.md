@@ -1,0 +1,56 @@
+# Codegraph
+
+Local Rust CLI for agents on Apple Silicon macOS. Build with `mise run build-release`. Use the
+resulting `codegraph` binary from the Cargo release directory.
+
+## Queries
+
+Run inside a trusted project or pass the subproject directory.
+
+```sh
+codegraph impact Workspace.save_projects pi_hooks_installed --root src-tauri
+codegraph callers ApplicationProfile._copy_file --depth 2
+codegraph refs src/pages/Hooks.tsx:109:14 --json
+codegraph def readHooks
+codegraph callees ApplicationProfile._copy_file --depth 1
+```
+
+Use one language and workspace per invocation. Select with `--lang` when needed. File arguments are
+relative to `--root` or the current directory. Reported paths are relative to the detected
+workspace. Lines and Unicode scalar columns start at one. The wire format uses zero-based UTF-16. A
+compact suffix such as `a.rs:10:4,14:8` records two sites. JSON preserves individual rows.
+
+Use `refs` for all references except declarations. Use `callers` for incoming calls and `callees`
+for outgoing calls when supported. The number before an arrow is the distance from the target. A
+shared node is expanded only once per target. `impact` adds a definition line and checks references
+at the root and at nodes with no incoming calls. A reference can be a callback registration. Verify
+its execution in source. Check IPC, dynamic dispatch and other languages separately.
+
+- `--depth 4` limits call traversal to four edges by default.
+- `--max-results 60` limits rows across all targets before text grouping. Omitted counts cover
+  discovered rows only. Deeper branches can remain unexplored.
+- `--tests` expands test sites in incoming trees. Otherwise heuristic test paths and Rust test
+  modules contribute counts and traversal stops at those tests.
+- `--timeout 45` bounds server waits in seconds for the entire batch.
+- Exit 0 indicates a completed query within requested depth. Exit 1 indicates startup failure. Exit
+  2 covers invalid arguments, query errors and partial output.
+
+## Servers
+
+Defaults are embedded from [servers.toml](servers.toml). Override individual keys in
+`~/.config/codegraph/servers.toml` or use `--config PATH`. Commands are argument arrays. Set
+`prefer_project_tsc = false` to force the configured TypeScript command. Use only trusted
+configurations and repositories. The CLI runs installed tools and can execute the local TypeScript
+binary. Servers can write caches or run build tools. Rust build scripts and procedural macros are
+disabled in initialization options, which can reduce coverage.
+
+Rust uses rust-analyzer, Python uses ty, TypeScript 7 uses the local native tsc when present. The
+fallback typescript-language-server needs compatible tsserver files. Swift is experimental.
+SourceKit-LSP definitions worked outside the sandbox, but references missed a call without an index.
+
+Name lookup scans matching source files and requests document symbols. It skips hidden paths,
+symlinks and common dependency or build directories. For ambiguous names, unsupported document
+symbols or large projects, use a file position. No persistent Codegraph index, background service or
+project setup is required.
+
+Run `mise run verify` with Python 3 for the test-only LSP peer.
