@@ -96,6 +96,9 @@ struct Args {
     /// Return machine-readable JSON.
     #[arg(long)]
     json: bool,
+    /// Compact call trees with syntax-selected evidence and a default 2000-token estimate.
+    #[arg(long, conflicts_with_all=["json","context","enrich"])]
+    agent: bool,
     /// Group relationships by file and shorten repeated paths (text only).
     #[arg(long, conflicts_with = "json")]
     compact: bool,
@@ -374,6 +377,10 @@ fn run(args: &Args) -> Result<bool> {
         !args.enrich || args.mode == Mode::Start,
         "--enrich requires start"
     );
+    ensure!(
+        !args.agent || matches!(args.mode, Mode::Impact | Mode::Callers | Mode::Callees),
+        "--agent requires impact, callers or callees"
+    );
     if args.safe {
         ensure!(
             matches!(
@@ -491,6 +498,9 @@ fn run(args: &Args) -> Result<bool> {
     }
     let clock = Instant::now();
     report.limit(args.max_results as usize);
+    if args.agent {
+        report.evidence(&base)?;
+    }
     report.capture_index(&base, args.context as usize)?;
     let status = report.print(args);
     args.elapsed("output", clock);
@@ -537,7 +547,11 @@ fn main() -> std::process::ExitCode {
         return 0.into();
     }
     let mut args = Args::parse();
-    if args.focus.is_some() && args.context == 0 {
+    if args.agent {
+        args.compact = true;
+        args.max_tokens.get_or_insert(2000);
+    }
+    if args.focus.is_some() && args.context == 0 && !args.agent {
         args.context = 1;
     }
     if !matches!(

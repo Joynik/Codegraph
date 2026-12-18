@@ -4,6 +4,8 @@
 
 ### Added
 
+- Request syntax-selected evidence and compact call trees together with `--agent`.
+
 - Warm impact trees in idle sessions with `start --enrich`.
 
 - Reuse saved call trees across unrelated language edits. Rust and JS/TS stay linked for Tauri.

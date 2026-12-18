@@ -51,7 +51,7 @@ pub fn visit_with_apps(
 }
 pub mod graph;
 mod syntax;
-pub use syntax::RustTestScopes;
+pub use syntax::{RustTestScopes, evidence};
 pub mod tauri;
 
 pub fn is_test_file(path: &Path) -> bool {

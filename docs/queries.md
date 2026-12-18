@@ -85,3 +85,12 @@ Increase `--max-results` if traversal stops early.
 `--focus SYMBOL` keeps the relationship list and restricts excerpts to matching result symbols. Use
 the exact label from the output. If no label matches, no excerpt appears. The default radius with
 focus is one line, including when `--context 0` is specified. Use `--context N` to increase it.
+
+## Evidence for agents
+
+`codegraph impact Example.method --agent` keeps the compact tree and adds short source excerpts from
+the current working tree. The number is the site line. A positive enclosing if condition can precede
+a call. Excerpts can span lines, omit function bodies and stop at an ellipsis. They are evidence for
+inspection, not a complete control-flow or reachability analysis. Use `--focus` to narrow excerpts
+and `--max-tokens` to change the 2,000 token estimate. The cap uses three UTF-8 bytes per estimated
+token. It cannot predict a model's billing.

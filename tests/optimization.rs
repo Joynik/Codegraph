@@ -168,3 +168,18 @@ fn enrichment_publishes_a_tree_for_a_later_session() {
     );
     assert!(ok(result).contains("parent"));
 }
+
+#[test]
+fn agent_snippets_show_guard_and_call_without_neighbor_statements() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::write(root.join("lib.rs"),"fn leaf(x:i32) { let private_value = x; }\nfn parent(ok:bool){\n let unrelated=5;\n if ok {\n leaf(\n  7\n );\n }\n}").unwrap();
+    let answer = ok(run(root, &["impact", "leaf", "--safe", "--agent"]));
+    for text in ["fn leaf", "if ok", "leaf(", "7", "parent"] {
+        assert!(answer.contains(text), "{answer}");
+    }
+    assert!(
+        !answer.contains("private_value") && !answer.contains("unrelated"),
+        "{answer}"
+    );
+}

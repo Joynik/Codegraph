@@ -164,3 +164,92 @@ pub(crate) fn js_binds(text: &str, n: Node, name: &str) -> bool {
         _ => false,
     }
 }
+
+/// Extract bounded evidence for one-based Unicode positions, parsing each source once.
+pub fn evidence(
+    path: &Path,
+    text: &str,
+    sites: &[(usize, usize, bool)],
+) -> Result<Vec<Option<String>>> {
+    let tree = parse(path, text)?;
+    let lines: Vec<_> = text.split('\n').collect();
+    Ok(sites
+        .iter()
+        .map(|&(row, col, definition)| {
+            let line = *lines.get(row.checked_sub(1)?)?;
+            let byte = line.char_indices().nth(col.checked_sub(1)?)?.0;
+            let p = tree_sitter::Point::new(row - 1, byte);
+            let leaf = tree
+                .as_ref()?
+                .root_node()
+                .named_descendant_for_point_range(p, p)?;
+            let chain = || std::iter::once(leaf).chain(ancestors(leaf));
+            let piece = if definition {
+                let node = chain().find(|n| {
+                    matches!(
+                        n.kind(),
+                        "function_item"
+                            | "function_definition"
+                            | "function_declaration"
+                            | "method_definition"
+                            | "arrow_function"
+                    )
+                })?;
+                text.get(node.start_byte()..node.child_by_field_name("body")?.start_byte())?
+            } else {
+                raw(
+                    text,
+                    chain().find(|n| {
+                        matches!(
+                            n.kind(),
+                            "call_expression"
+                                | "call"
+                                | "macro_invocation"
+                                | "jsx_opening_element"
+                                | "jsx_self_closing_element"
+                        )
+                    })?,
+                )
+            };
+            let guard = chain()
+                .take_while(|n| {
+                    !matches!(
+                        n.kind(),
+                        "function_item"
+                            | "function_definition"
+                            | "function_declaration"
+                            | "method_definition"
+                            | "arrow_function"
+                    )
+                })
+                .find_map(|n| {
+                    if !matches!(n.kind(), "if_expression" | "if_statement") {
+                        return None;
+                    }
+                    let branch = n.child_by_field_name("consequence")?;
+                    (branch.start_byte() <= leaf.start_byte()
+                        && leaf.end_byte() <= branch.end_byte())
+                    .then(|| field(text, n, "condition"))
+                    .flatten()
+                });
+            let clip = |s: &str, n: usize| {
+                let mut chars = s.trim().chars();
+                let mut out = chars
+                    .by_ref()
+                    .take(n)
+                    .collect::<String>()
+                    .replace(['\r', '\n'], " ");
+                if chars.next().is_some() {
+                    out.push('…');
+                }
+                out
+            };
+            let call = clip(piece, 180);
+            Some(if let Some(condition) = guard {
+                format!("if {} ⇒ {call}", clip(condition, 80))
+            } else {
+                call
+            })
+        })
+        .collect())
+}

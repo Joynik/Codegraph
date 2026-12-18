@@ -368,3 +368,47 @@ fn saved_ipc_rows_render_independently_of_initial_format() {
     let json: Value = serde_json::from_str(&saved.render(&args).unwrap()).unwrap();
     assert_eq!(json["rows"][0]["tauri"]["command"], "fetch");
 }
+
+impl Report {
+    pub(crate) fn evidence(&mut self, base: &Path) -> Result<()> {
+        let mut files = BTreeMap::<&str, Vec<_>>::new();
+        for row in &self.rows {
+            let Some((path, line)) = source_site(row) else {
+                continue;
+            };
+            let Ok(col) = row.site.rsplit(':').next().unwrap_or("").parse::<usize>() else {
+                continue;
+            };
+            files
+                .entry(path)
+                .or_default()
+                .push((line, col, row.kind == "def"));
+        }
+        for (file, sites) in files {
+            let path = base.join(file);
+            if !path.starts_with(base)
+                || path.canonicalize().ok().as_ref() != Some(&path)
+                || language(&path).is_none()
+            {
+                continue;
+            }
+            let text = fs::read_to_string(&path)?;
+            let evidence = codegraph::evidence(&path, &text, &sites)?;
+            for ((line, _, _), piece) in sites.into_iter().zip(evidence) {
+                if let Some(piece) = piece {
+                    let lines = self.context.entry(file.into()).or_default();
+                    lines
+                        .entry(line)
+                        .and_modify(|s| {
+                            if !s.contains(&piece) && s.len() + piece.len() < 512 {
+                                s.push_str(" | ");
+                                s.push_str(&piece);
+                            }
+                        })
+                        .or_insert(piece);
+                }
+            }
+        }
+        Ok(())
+    }
+}

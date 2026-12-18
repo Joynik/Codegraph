@@ -190,6 +190,7 @@ modules. Configuration records describe the whole project.
 | `--focus SYMBOL` | Restrict excerpts to one label. Enables one context line by default |
 | `--tests` | Expand test callers instead of reporting counts |
 | `--include-possible` | Show supported candidate callbacks and implementations |
+| `--agent` | Compact impact, callers or callees with signatures, calls and positive if guards. Default budget 2,000 |
 | `--compact` | Group repeated paths and calls in text |
 | `--json` | Return JSON. Incompatible with `--compact` |
 | `--max-tokens N` | Approximate output cap, 32–1,000,000, default unlimited. Allows 3 UTF-8 bytes per token |
