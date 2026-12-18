@@ -1080,6 +1080,7 @@ pub(crate) fn extract(
             module.functions[from].calls.push(Call {
                 via,
                 immediate: false,
+                context_manager: python.is_some() && !callback && python::context_manager(n),
                 operation: if rust && n.kind() == "call_expression" {
                     rust_operation(text, n, name)
                 } else if python.is_some()

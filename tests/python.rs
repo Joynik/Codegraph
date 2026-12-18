@@ -701,3 +701,15 @@ fn shared_python_helper_identifies_both_call_sites() {
         "{text}"
     );
 }
+
+#[test]
+fn python_guards_distinguish_context_managers_from_arguments_and_body_calls() {
+    let text = compact_effects(
+        "def publish():\n    with lock(key()) as lease:\n        flush()\ndef restore():\n    with lock(name):\n        revert()\ndef lock(item):\n    yield item\n",
+        &[],
+    );
+    let guards: Vec<_> = text.lines().filter(|l| l.starts_with("guard? ")).collect();
+    assert_eq!(guards.len(), 2, "{text}");
+    assert!(guards.iter().any(|l| l.contains(":2 publish with lock")));
+    assert!(guards.iter().any(|l| l.contains(":5 restore with lock")));
+}

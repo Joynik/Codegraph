@@ -406,7 +406,7 @@ fn edge_detail(r: &Row) -> (&str, &str) {
 fn flow_row(kind: &str) -> bool {
     matches!(
         kind,
-        "flow?effectgraph" | "peer-flow?effectgraph" | "shared?effectgraph"
+        "guard?effectgraph" | "flow?effectgraph" | "peer-flow?effectgraph" | "shared?effectgraph"
     )
 }
 

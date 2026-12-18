@@ -95,6 +95,23 @@ impl Report {
 
 // A second caller is related evidence, not another step along the execution path.
 impl Report {
+    fn python_guards(&mut self, g: &Graph, id: codegraph::graph::Id, target: &str, args: &Args) {
+        if !args.agent {
+            return;
+        }
+        let f = g.function(id);
+        for c in f.calls.iter().filter(|c| c.context_manager).take(3) {
+            self.add(
+                args,
+                target,
+                "guard?effectgraph",
+                &f.label(),
+                format!("{}:{}:{}", g.files[id.0].path.display(), c.line, c.col),
+                format!("with {}", c.name),
+            );
+        }
+    }
+
     fn python_flow(
         &mut self,
         g: &Graph,
@@ -115,6 +132,7 @@ impl Report {
         });
         let mut peers = HashSet::new();
         for (id, d) in flows.into_iter().take(8) {
+            self.python_guards(g, id, target, args);
             let f = g.function(id);
             let site = format!("{}:{}:{}", g.files[id.0].path.display(), f.line, f.col);
             self.add(
@@ -146,6 +164,7 @@ impl Report {
                     continue;
                 }
                 let other = g.function(from);
+                self.python_guards(g, from, target, args);
                 let mut detail = format!("also calls {}", f.label());
                 if args.agent
                     && let Some((caller, site)) = primary

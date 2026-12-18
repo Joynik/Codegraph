@@ -133,6 +133,8 @@ impl Function {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Call {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub context_manager: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

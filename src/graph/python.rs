@@ -322,6 +322,19 @@ pub(super) fn lambda_argument(n: Node) -> Option<Node> {
     (fun.kind() == "identifier").then_some(fun)
 }
 
+// Only the expression bound by "with" sets up the context, not its arguments.
+pub(super) fn context_manager(call: Node) -> bool {
+    let mut parent = call.parent();
+    while let Some(node) = parent {
+        match node.kind() {
+            "with_item" => return true,
+            "as_pattern" | "parenthesized_expression" => parent = node.parent(),
+            _ => break,
+        }
+    }
+    false
+}
+
 // Only exits directly in a guarded suite inherit its condition.
 pub(super) fn landmark(text: &str, n: Node) -> Option<super::Landmark> {
     let mut start = n;
