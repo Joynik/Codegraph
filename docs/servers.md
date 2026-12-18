@@ -10,6 +10,9 @@ only trusted configurations and repositories. The CLI runs installed tools and c
 TypeScript binary. Servers can write caches or run build tools. Rust build scripts and procedural
 macros are disabled in initialization options, which can reduce coverage.
 
+Set `hook_timeout_minutes` under `[session]` in either file. A local value overrides the global
+value. The default is 30 minutes. See [hook behavior](sessions.md#optional-hook).
+
 For example, to use a specific Python server, add this entry to `~/.config/codegraph/config.toml`.
 Replace the example path with the path to your executable.
 

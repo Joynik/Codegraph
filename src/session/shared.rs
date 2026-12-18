@@ -1,0 +1,443 @@
+//! A project owns one observer. Each terminal, editor or hook owns a separate lease.
+//! Only the launching CLI supplies the worker's configuration and executable environment.
+use super::*;
+use std::io::Read;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::SystemTime,
+};
+
+mod worker;
+pub use worker::serve;
+
+#[derive(serde::Serialize, Deserialize, Clone)]
+struct Lease {
+    kind: String,
+    pid: Option<i32>,
+    languages: Vec<String>,
+    seconds: Option<u64>,
+    token: u64,
+}
+#[derive(Default, serde::Serialize, Deserialize)]
+struct State {
+    pid: u32,
+    server_idle: u64,
+    clients: BTreeMap<String, Lease>,
+    servers: BTreeMap<String, String>,
+    errors: BTreeMap<String, String>,
+    revision: u64,
+    updated: usize,
+    partial: bool,
+    failed: bool,
+}
+
+fn scope() -> u64 {
+    let mut h = xxhash_rust::xxh3::Xxh3::new();
+    std::env::var_os("CODEGRAPH_SESSION")
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var_os("CODEX_THREAD_ID"))
+        .hash(&mut h);
+    h.finish()
+}
+fn path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("client-{id}"))
+}
+fn save(dir: &Path, file: &Path, value: &impl serde::Serialize) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut tmp, value)?;
+    tmp.persist(file)?;
+    Ok(())
+}
+fn read<T: serde::de::DeserializeOwned>(file: &Path) -> Result<T> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(file)?;
+    ensure!(file.metadata()?.is_file(), "invalid session state");
+    Ok(serde_json::from_reader(BufReader::new(file.take(1 << 20)))?)
+}
+fn gate(base: &Path) -> Result<File> {
+    let file = watch_file(base, "watch-start")?;
+    file.lock()?;
+    Ok(file)
+}
+fn hook_id() -> String {
+    format!("hook-{:016x}", scope())
+}
+fn local_id() -> String {
+    terminal_session().map_or_else(
+        || format!("idle-{:016x}", scope()),
+        |id| format!("terminal-{id}"),
+    )
+}
+pub fn touch(base: &Path) {
+    if let Ok(Some(dir)) = Index::existing_cache_dir(base) {
+        for id in [hook_id(), local_id()] {
+            if let Ok(file) = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(path(&dir, &id))
+                && file.metadata().is_ok_and(|m| m.is_file() && m.nlink() == 1)
+            {
+                let _ = file.set_modified(SystemTime::now());
+            }
+        }
+    }
+}
+
+fn service(root: &Path, lang: &str, cmd: &[String]) -> Setup {
+    Setup {
+        root: root.into(),
+        lang: lang.into(),
+        cmd: cmd.to_vec(),
+        terminal: None,
+        idle: 0,
+    }
+}
+pub fn query(
+    root: &Path,
+    lang: &str,
+    cmd: &[String],
+    args: &Args,
+) -> Option<Result<query::Report>> {
+    let target = service(root, lang, cmd);
+    if !running(&target) {
+        return None;
+    }
+    let (reply, _) = submit(&target, args).ok()?;
+    Some(
+        reply
+            .map(|batch| batch.finish(args, lang))
+            .map_err(anyhow::Error::msg),
+    )
+}
+
+fn clients(dir: &Path) -> Result<Vec<(String, Lease)>> {
+    let mut result = vec![];
+    for ent in fs::read_dir(dir)? {
+        let ent = ent?;
+        let name = ent.file_name();
+        if let Some(id) = name.to_str().and_then(|s| s.strip_prefix("client-"))
+            && ent.file_type()?.is_file()
+            && let Ok(lease) = read::<Lease>(&ent.path())
+        {
+            result.push((id.to_owned(), lease));
+        }
+    }
+    Ok(result)
+}
+fn launch(args: &Args) -> Result<()> {
+    let mut cmd = Command::new(std::env::current_exe()?);
+    // SAFETY: setsid is async-signal-safe. No client's terminal owns this process.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() < 0 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    }
+    let mut child = cmd
+        .arg("--project-worker")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    serde_json::to_writer(child.stdin.take().context("missing worker pipe")?, args)?;
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().context("missing handshake")?).read_line(&mut line)?;
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    ensure!(line.trim() == "ready", "project worker failed to start");
+    Ok(())
+}
+// Never attach a new client to a worker with different launch privileges or tools.
+fn signature(args: &Args) -> Result<u64> {
+    let mut hash = xxhash_rust::xxh3::Xxh3::new();
+    let exe = std::env::current_exe()?;
+    (exe.metadata()?.modified()?, exe).hash(&mut hash);
+    args.config
+        .as_ref()
+        .map(fs::canonicalize)
+        .transpose()?
+        .hash(&mut hash);
+    std::env::temp_dir().hash(&mut hash);
+    std::env::var_os("HOME").hash(&mut hash);
+    std::env::var_os("CODEX_SANDBOX_NETWORK_DISABLED").hash(&mut hash);
+    workspace::hash_environment(&mut hash);
+    Ok(hash.finish())
+}
+
+fn register(
+    base: &Path,
+    args: &Args,
+    roots: &[workspace::Workspace],
+    idle: u64,
+) -> Result<(String, File)> {
+    let _gate = gate(base)?;
+    let owner = watch_file(base, "watch-owner")?;
+    let dir = Index::cache_dir(base)?;
+    let running = locked(&owner)?;
+    let key = dir.join("session-key");
+    let identity = signature(args)?;
+    if running {
+        ensure!(
+            read::<u64>(&key)? == identity,
+            "different project environment or configuration, use stop --all before restarting"
+        );
+    } else {
+        save(&dir, &key, &identity)?;
+        for (id, _) in clients(&dir)? {
+            fs::remove_file(path(&dir, &id))?;
+        }
+        let _ = fs::remove_file(dir.join("session-state"));
+    }
+    let (id, kind, pid, seconds) = if args.foreground {
+        let pid = std::process::id() as i32;
+        (format!("editor-{pid}"), "editor", Some(pid), None)
+    } else if args.detach {
+        (hook_id(), "hook", None, Some(args.hook_minutes * 60))
+    } else if let Some(tty) = terminal_session() {
+        (local_id(), "terminal", Some(tty), None)
+    } else {
+        (local_id(), "idle", None, Some(idle))
+    };
+    let lease = Lease {
+        kind: kind.into(),
+        pid,
+        seconds,
+        languages: roots.iter().map(|(_, l)| l.clone()).collect(),
+        token: args.operation,
+    };
+    save(&dir, &path(&dir, &id), &lease)?;
+    if !running {
+        launch(args)?
+    }
+    Ok((id, owner))
+}
+
+fn signals() -> Result<Arc<AtomicBool>> {
+    let stop = Arc::new(AtomicBool::new(false));
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        signal_hook::flag::register(sig, Arc::clone(&stop))?;
+    }
+    Ok(stop)
+}
+pub fn start(base: &Path, args: &Args, roots: &[workspace::Workspace], idle: u64) -> Result<bool> {
+    // SAFETY: getppid has no preconditions.
+    let parent = unsafe { libc::getppid() };
+    let stop = if args.foreground {
+        Some(signals()?)
+    } else {
+        None
+    };
+    let (id, owner) = register(base, args, roots, idle)?;
+    let dir = Index::cache_dir(base)?;
+    let state_file = dir.join("session-state");
+    let lease = path(&dir, &id);
+    let deadline = Instant::now() + Duration::from_secs(args.timeout + 3);
+    let mut revision = None;
+    let result = (|| -> Result<bool> {
+        loop {
+            if let Some(flag)=&stop
+                // SAFETY: getppid has no preconditions.
+                && (flag.load(Ordering::Relaxed)||unsafe{libc::getppid()}!=parent)
+            {
+                break;
+            }
+            if !lease.try_exists()? || !locked(&owner)? {
+                ensure!(
+                    args.foreground && revision.is_some(),
+                    "project session stopped"
+                );
+                break;
+            }
+            let state = if args.detach {
+                State::default()
+            } else {
+                let state = read::<State>(&state_file).ok().filter(|s| {
+                    s.clients
+                        .get(&id)
+                        .is_some_and(|l| l.token == args.operation)
+                });
+                let Some(state) = state else {
+                    ensure!(Instant::now() < deadline, "project startup timeout");
+                    thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                state
+            };
+            if revision.is_none() {
+                let ok = report(args, roots, idle, &state)?;
+                if !args.foreground || !ok {
+                    return Ok(ok);
+                }
+            } else if revision != Some(state.revision) {
+                if state.failed {
+                    args.progress("index.failed", "Refresh failed", json!({}));
+                } else {
+                    args.indexed(true, Some(state.updated), state.partial);
+                }
+            }
+            revision = Some(state.revision);
+            thread::sleep(Duration::from_millis(75));
+        }
+        Ok(true)
+    })();
+    if args.foreground || result.is_err() {
+        let _gate = gate(base)?;
+        if read::<Lease>(&lease).is_ok_and(|l| l.token == args.operation) {
+            let _ = fs::remove_file(&lease);
+        }
+        if args.foreground {
+            args.progress("watch.stopped", "Watch mode stopped", json!({}));
+        }
+    }
+    result
+}
+
+fn report(args: &Args, roots: &[workspace::Workspace], idle: u64, state: &State) -> Result<bool> {
+    let idle = if args.detach {
+        idle.min(15)
+    } else {
+        state.server_idle
+    };
+    let watching = !args.detach && roots.iter().any(|(_, l)| !state.errors.contains_key(l));
+    if watching {
+        args.indexed(false, None, state.partial || !state.errors.is_empty());
+    }
+    let mut rows = vec![];
+    let mut ok = true;
+    for (root, lang) in roots {
+        let mut row = json!({"root":root,"lang":lang,"idle":idle});
+        if args.detach {
+            row["requested"] = json!(true);
+            row["hook_timeout_minutes"] = json!(args.hook_minutes);
+            if !args.json {
+                println!(
+                    "requested {lang} {} hook={}m",
+                    root.display(),
+                    args.hook_minutes
+                );
+            }
+        } else if let Some(e) = state.errors.get(lang) {
+            args.progress(
+                "server.failed",
+                &format!("Language server unavailable ({lang})"),
+                json!({"language":lang,"error":e}),
+            );
+            if roots.len() == 1 {
+                bail!("{e}")
+            }
+            row["error"] = json!(e);
+            if !args.json {
+                eprintln!("{lang}: {e}");
+            }
+            ok = false;
+        } else {
+            row["ready"] = json!(true);
+            if args.events {
+                args.progress("server.ready", "", json!({"language":lang,"idle":idle}));
+            } else if !args.json {
+                println!("ready {lang} {} idle={idle}s", root.display());
+            }
+        }
+        rows.push(row);
+    }
+    if watching {
+        args.watching();
+    }
+    if args.json {
+        if rows.len() == 1 {
+            println!("{}", rows[0]);
+        } else {
+            println!("{}", json!(rows));
+        }
+    }
+    Ok(ok)
+}
+
+pub fn control(base: &Path, args: &Args) -> Result<bool> {
+    let dir = Index::cache_dir(base)?;
+    let owner = watch_file(base, "watch-owner")?;
+    if args.mode == Mode::Stop {
+        let gate = gate(base)?;
+        let id = if args.detach { hook_id() } else { local_id() };
+        let mut removed = 0;
+        for (name, _) in clients(&dir)? {
+            if args.all || name == id {
+                fs::remove_file(path(&dir, &name))?;
+                removed += 1;
+            }
+        }
+        let last = clients(&dir)?.is_empty();
+        drop(gate);
+        let deadline = Instant::now() + Duration::from_secs(args.timeout);
+        while last && locked(&owner)? && clients(&dir)?.is_empty() {
+            ensure!(Instant::now() < deadline, "worker still shutting down");
+            thread::sleep(Duration::from_millis(30));
+        }
+        let running = locked(&owner)?;
+        if args.json {
+            println!("{}", json!({"released":removed,"running":running}));
+        } else if !running {
+            println!("Stopped · Watch OFF")
+        } else if removed > 0 {
+            println!("Disconnected · Watch ON")
+        } else {
+            println!("No matching client · Watch ON (stop --all to stop the project)")
+        }
+        return Ok(true);
+    }
+    let running = locked(&owner)?;
+    let state = if running {
+        read::<State>(&dir.join("session-state")).unwrap_or_default()
+    } else {
+        State::default()
+    };
+    if args.json {
+        let mut result = query::semantic::summary(base, args)?;
+        result["running"] = json!(running);
+        result["watch"] = json!(running && state.pid != 0);
+        result["pid"] = json!((state.pid != 0).then_some(state.pid));
+        result["clients"] = json!(state.clients.values().collect::<Vec<_>>());
+        result["servers"] = json!(state.servers);
+        result["server_idle_seconds"] = json!((state.pid != 0).then_some(state.server_idle));
+        result["errors"] = json!(state.errors);
+        result["partial"] = json!(state.partial || state.failed);
+        println!("{result}");
+    } else {
+        let active = if !running {
+            "Stopped · Watch OFF"
+        } else if state.pid == 0 {
+            "Starting · Watch pending"
+        } else {
+            "Running · Watch ON"
+        };
+        let index = match Index::current(base) {
+            Ok(i) if state.partial || state.failed || !i.skipped().is_empty() => "partial",
+            Ok(_) => "current",
+            Err(_) if Index::generation(base).is_ok() => "stale",
+            Err(_) => "missing",
+        };
+        let server = if !running {
+            ""
+        } else if state.pid == 0 {
+            " · LSP pending"
+        } else if !state.errors.is_empty() {
+            " · LSP error"
+        } else if state.servers.values().any(|s| s == "ready") {
+            " · LSP ready"
+        } else {
+            " · LSP idle"
+        };
+        println!("{active} · Index {index}{server}");
+    }
+    Ok(true)
+}

@@ -33,10 +33,14 @@ enum Mode {
     Doctor,
     /// Install or update the bundled project skill (skill install|update).
     Skill,
-    /// Build the graph once and exit. Use --watch to keep it updated.
+    /// Build the graph once and exit.
     Index,
     /// Reuse or build the graph, watch changes and warm language servers.
     Start,
+    /// Release this client. Use --all to stop the entire project session.
+    Stop,
+    /// Show project clients, language servers and index coverage.
+    Status,
     /// List registered Tauri calls, optionally filtered by command or frontend function.
     Ipc,
     /// Inspect configurations, imports, exports and type relationships.
@@ -84,17 +88,23 @@ struct Args {
     #[arg(long)]
     syntax_only: bool,
     /// Inspect freshness and coverage without building an index (index).
-    #[arg(long,conflicts_with_all=["syntax_only","watch"])]
+    #[arg(long,conflicts_with_all=["syntax_only","foreground"])]
     status: bool,
-    /// Keep refreshing on file changes (index).
-    #[arg(long)]
-    watch: bool,
+    /// Keep the editor client attached until signalled or its parent exits.
+    #[arg(long, conflicts_with_all=["detach","no_index"])]
+    #[serde(default)]
+    foreground: bool,
+    /// Release all clients for this project (stop).
+    #[arg(long, conflicts_with = "detach")]
+    #[serde(default)]
+    all: bool,
+    #[arg(skip)]
+    #[serde(default)]
+    hook_minutes: u64,
     /// Stream versioned JSON Lines events for index or foreground start.
-    #[arg(long, conflicts_with_all=["json","status","detach","follow_session"])]
+    #[arg(long, conflicts_with_all=["json","status","detach"])]
     #[serde(default)]
     events: bool,
-    #[arg(long, hide = true, requires = "watch")]
-    follow_session: bool,
     /// Project directory (default is the current directory).
     #[arg(long)]
     root: Option<PathBuf>,
@@ -151,7 +161,7 @@ struct Args {
     #[arg(long)]
     include_possible: bool,
     /// Static analysis in memory without Git, project settings, disk caches or servers.
-    #[arg(long, conflicts_with_all=["no_index","config","detach","watch"])]
+    #[arg(long, conflicts_with_all=["no_index","config","detach","foreground"])]
     safe: bool,
     /// Warm up to eight impact trees during idle time (start only).
     #[arg(long, conflicts_with_all=["no_index","safe","include_possible","context","focus"])]
@@ -159,7 +169,7 @@ struct Args {
     /// Skip the local source index and its background refresh.
     #[arg(long)]
     no_index: bool,
-    /// Start in the background independently of the terminal (start or init).
+    /// Start or release a hook connection (start, init or stop).
     #[arg(long)]
     detach: bool,
     /// Use an explicit trusted server configuration.
@@ -382,6 +392,9 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
     request.root = Some(base.to_owned());
     let idle = args.idle.unwrap_or(session::DEFAULT_IDLE);
     ensure!(idle > 0, "start requires a nonzero idle timeout");
+    if !args.no_index {
+        return session::shared::start(base, &request, &roots, idle);
+    }
     let results = parallel(&roots, |(root, lang)| {
         let start = Instant::now();
         let cmd = Config::load(base, args.config.as_deref())?.command(lang, root)?;
@@ -389,14 +402,6 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
         args.elapsed(&format!("{lang}_warm"), start);
         Ok(lease)
     });
-    let watching = !args.no_index && !args.detach && results.iter().any(Result::is_ok);
-    if watching {
-        args.indexed(
-            false,
-            None,
-            results.iter().any(|r| !matches!(r, Ok((_, false)))),
-        );
-    }
     let mut rows = Vec::new();
     let mut ok = true;
     for ((root, lang), result) in roots.iter().zip(&results) {
@@ -436,9 +441,6 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
             }
         }
         rows.push(row);
-    }
-    if watching {
-        args.watching();
     }
     if args.json {
         if let [row] = rows.as_slice() {
@@ -499,7 +501,11 @@ fn query_group(
                 session::active_idle(root, lang, &cmd)
             }
         });
-        let live = if idle == 0 {
+        let live = if args.idle != Some(0)
+            && let Some(answer) = session::shared::query(root, lang, &cmd, &request)
+        {
+            answer
+        } else if idle == 0 {
             session::once(root, lang, &cmd, &request)
         } else {
             session::request(root, lang, &cmd, &request, idle)
@@ -552,12 +558,27 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         .map_err(anyhow::Error::from)
         .inspect_err(|e| logging::error("workspace", e))?;
     args.operation = logging::new_operation();
-    let options = if args.safe {
+    let options = if args.safe || matches!(args.mode, Mode::Stop | Mode::Status) {
         settings::Options::default()
     } else {
         logging::configure(&base, args.config.as_deref(), args.operation);
         settings::options(&base, args.config.as_deref())?
     };
+    args.hook_minutes = options.hook_timeout_minutes.unwrap_or(30);
+    if !args.safe
+        && !matches!(
+            args.mode,
+            Mode::Start
+                | Mode::Stop
+                | Mode::Status
+                | Mode::Index
+                | Mode::Init
+                | Mode::Doctor
+                | Mode::Skill
+        )
+    {
+        session::shared::touch(&base);
+    }
     if options.agent
         && !args.no_agent
         && !args.json
@@ -581,6 +602,8 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         logging::error(
             match args.mode {
                 Mode::Start => "start",
+                Mode::Stop => "stop",
+                Mode::Status => "status",
                 Mode::Init => "init",
                 Mode::Doctor => "doctor",
                 Mode::Skill => "skill",
@@ -607,9 +630,17 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
         "--syntax-only requires index"
     );
     ensure!(
-        !args.watch || args.mode == Mode::Index,
-        "--watch requires index"
+        !args.foreground || args.mode == Mode::Start,
+        "--foreground requires start"
     );
+    ensure!(!args.all || args.mode == Mode::Stop, "--all requires stop");
+    if matches!(args.mode, Mode::Status | Mode::Stop) {
+        ensure!(
+            args.targets.is_empty() && (!args.detach || args.mode == Mode::Stop),
+            "invalid session options"
+        );
+        return session::shared::control(&base, args);
+    }
     ensure!(
         !args.index_only || args.mode == Mode::Init,
         "--index-only requires init"
@@ -657,7 +688,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
         if args.mode == Mode::Index {
             ensure!(
                 !args.detach && !args.json,
-                "index supports --root and --watch"
+                "use index --status --json or index --events"
             );
             indexer::run(&base, args)?;
             return Ok(true);
@@ -976,6 +1007,16 @@ fn main() -> std::process::ExitCode {
         .set(|| logging::error("source_skipped", &anyhow::anyhow!("incomplete coverage")));
     if std::env::args_os()
         .nth(1)
+        .is_some_and(|s| s == "--project-worker")
+    {
+        if let Err(e) = session::shared::serve() {
+            logging::error("project_worker", &e);
+            return 1.into();
+        }
+        return 0.into();
+    }
+    if std::env::args_os()
+        .nth(1)
         .is_some_and(|s| s == "--session-worker")
     {
         if let Err(e) = session::serve() {
@@ -1045,6 +1086,8 @@ fn main() -> std::process::ExitCode {
     if !matches!(
         args.mode,
         Mode::Start
+            | Mode::Stop
+            | Mode::Status
             | Mode::Init
             | Mode::Index
             | Mode::Skill

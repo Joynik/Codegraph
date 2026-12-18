@@ -6,7 +6,7 @@ use std::{
     hash::{Hash, Hasher},
     io::{BufRead, BufReader, Write},
     os::unix::{
-        fs::{DirBuilderExt, MetadataExt},
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
         process::CommandExt,
     },
     process::{Command, Stdio},
@@ -34,8 +34,6 @@ fn poll_delay(elapsed: Duration) -> Duration {
 struct Batch {
     report: query::Report,
     reused: bool,
-    #[serde(default)]
-    partial: bool,
     startup_ms: f64,
     query_ms: f64,
 }
@@ -47,7 +45,6 @@ impl Batch {
         Self {
             report,
             reused: started.is_none(),
-            partial: false,
             startup_ms,
             query_ms: start.elapsed().as_secs_f64() * 1000.0,
         }
@@ -73,11 +70,13 @@ fn address(setup: &Setup) -> Result<PathBuf> {
     let program = setup.cmd.first().context("empty server command")?;
     workspace::hash_search_path(&mut hash, program);
     // Explicit sharing is scoped to a trusted project and the same sandbox environment.
-    let named = std::env::var_os("CODEGRAPH_SESSION").filter(|v| !v.is_empty());
-    named.is_some().hash(&mut hash);
-    named
-        .or_else(|| std::env::var_os("CODEX_THREAD_ID"))
-        .hash(&mut hash);
+    if setup.idle != 0 {
+        let named = std::env::var_os("CODEGRAPH_SESSION").filter(|v| !v.is_empty());
+        named.is_some().hash(&mut hash);
+        named
+            .or_else(|| std::env::var_os("CODEX_THREAD_ID"))
+            .hash(&mut hash);
+    }
     workspace::hash_environment(&mut hash);
     // A saved graph carries no execution privileges. A live server inherits its launcher's.
     std::env::var_os("CODEX_SANDBOX_NETWORK_DISABLED").hash(&mut hash);
@@ -189,7 +188,7 @@ fn submit(setup: &Setup, args: &Args) -> Result<(Reply, File)> {
                 continue;
             }
             ensure!(
-                !started && request.try_exists()?,
+                setup.idle != 0 && !started && request.try_exists()?,
                 "worker exited during request"
             );
             start(setup, None)?;
@@ -253,18 +252,17 @@ pub fn prewarm(
     cmd: &[String],
     args: &Args,
     idle: u64,
-) -> Result<(Option<File>, bool)> {
+) -> Result<Option<File>> {
     let mut target = setup(root, lang, cmd, idle);
     if args.detach {
         target.terminal = None;
         start(&target, Some(args))?;
-        return Ok((None, false));
+        return Ok(None);
     }
     let (reply, lease) = submit(&target, args)?;
     let batch = reply.map_err(anyhow::Error::msg)?;
-    let partial = batch.partial;
     batch.finish(args, lang);
-    Ok((Some(lease), partial))
+    Ok(Some(lease))
 }
 pub fn once(root: &Path, lang: &str, cmd: &[String], args: &Args) -> Result<query::Report> {
     let start = Instant::now();
@@ -367,65 +365,18 @@ fn next_job(dir: &Path) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
-// Shared locks survive individual language exits and are released by the OS
-// even when a worker is killed. Serialize startup through the readiness message.
+// Keep project coordination locks in the private index directory.
 pub fn watch_file(base: &Path, name: &str) -> Result<File> {
     Ok(File::options()
         .create(true)
         .truncate(false)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .read(true)
         .write(true)
         .open(Index::cache_dir(base)?.join(name))?)
 }
-struct Watch {
-    base: PathBuf,
-    _lease: File,
-    owner: File,
-}
-impl Watch {
-    fn start(base: &Path, wait: bool) -> Result<Self> {
-        let gate = watch_file(base, "watch-start")?;
-        gate.lock()?;
-        let lease = watch_file(base, "watch-clients")?;
-        lease.lock_shared()?;
-        let owner = watch_file(base, "watch-owner")?;
-        if !locked(&owner)? {
-            let mut child = Command::new(std::env::current_exe()?)
-                .args(["index", "--watch", "--follow-session", "--root"])
-                .arg(base)
-                .process_group(0)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()?;
-            let mut output = BufReader::new(child.stdout.take().context("watcher stdout")?);
-            let ready = move || -> Result<()> {
-                let mut line = String::new();
-                let result = output.read_line(&mut line);
-                drop(gate);
-                thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                ensure!(result? > 0, "watcher failed before initialization");
-                Ok(())
-            };
-            if wait {
-                ready()?;
-            } else {
-                thread::spawn(ready);
-            }
-        } else if wait {
-            Index::require(base)?;
-        }
-        Ok(Self {
-            base: base.into(),
-            _lease: lease,
-            owner,
-        })
-    }
-}
-
 mod enrich;
+pub(crate) mod shared;
 // Poll only the cheap publication identity. The shared watcher already handles
 // event coalescing, ignored files and atomic publication of the syntax layer.
 struct Monitor {
@@ -540,118 +491,31 @@ pub fn serve() -> Result<()> {
     let idle = Duration::from_secs(setup.idle);
 
     let mut cached: Option<(workspace::Stamp, Project)> = None;
-    let mut watch: Option<Watch> = None;
-    let mut plan = initial
-        .as_ref()
-        .filter(|a| a.enrich)
-        .cloned()
-        .map(enrich::Plan::new);
-    let mut monitor = initial.as_ref().and_then(|a| Monitor::new(a, &setup));
     if let Some(args) = initial {
         logging::configure(
             args.root.as_deref().unwrap_or(&setup.root),
             args.config.as_deref(),
             args.operation,
         );
-        if !args.no_index
-            && let Some(base) = args.root.as_deref()
-        {
-            watch = Watch::start(base, false).ok();
-        }
         let stamp = workspace::stamp(&setup.root, &[], &setup.lang)?;
         let mut project = Project::start(&setup.root, &setup.lang, &setup.cmd, args.timeout, None)?;
         query::semantic::warm(&mut project, &stamp, &args);
         cached = Some((stamp, project));
     }
     let mut since = Instant::now();
-    let mut terminal_watch = false;
-    let mut expiry_failures = 0;
-    let mut retry_at = Instant::now();
     let mut warming: Vec<File> = Vec::new();
     while !setup.terminal.is_some_and(terminal_closed) {
         // Fast servers must not expire while sibling servers are still starting.
         warming.retain(|file| locked(file).unwrap_or(false));
         if !warming.is_empty() {
             since = Instant::now();
-        } else if terminal_watch || since.elapsed() < idle {
-            expiry_failures = 0;
-        } else if Instant::now() >= retry_at {
-            // A native event or the polling fallback can arrive after a short idle
-            // lease. Check the publication once before releasing the last watcher.
-            if let Some(m) = &mut monitor
-                && let Some(base) = m.args.root.clone()
-            {
-                let refreshed = (|| {
-                    if Index::current(&base).is_err() {
-                        Index::refresh_with_output(&base, false)?;
-                    }
-                    m.next = Instant::now();
-                    m.update(&setup, &mut cached)
-                })();
-                match refreshed {
-                    Ok(true) => {
-                        since = Instant::now();
-                        continue;
-                    }
-                    Ok(false) => {}
-                    Err(e) => {
-                        logging::error("semantic_refresh", &e);
-                        if expiry_failures >= 2 {
-                            return Err(e);
-                        }
-                        expiry_failures += 1;
-                        // Keep polling for jobs during a short grace period, even on long leases.
-                        retry_at = Instant::now() + Duration::from_millis(200 * expiry_failures);
-                        m.next = retry_at;
-                        continue;
-                    }
-                }
-            }
+        } else if since.elapsed() >= idle {
             break;
         }
         if cached.as_ref().is_some_and(|(_, p)| p.server.cancelled()) {
             break;
         }
         let Some(job) = next_job(&dir)? else {
-            if warming.is_empty()
-                && let Some(m) = &mut monitor
-            {
-                match m.update(&setup, &mut cached) {
-                    Ok(true) => since = Instant::now(),
-                    Err(e) => {
-                        logging::error("semantic_refresh", &e);
-                        m.next = Instant::now() + Duration::from_secs(1);
-                        if cached.as_ref().is_some_and(|(_, p)| !p.server.reusable) {
-                            cached.take();
-                        }
-                    }
-                    _ => {}
-                }
-                // Release heavy language processes earlier than long-lived watchers.
-                let release_after = if terminal_watch {
-                    idle.min(Duration::from_secs(15))
-                } else {
-                    Duration::from_secs(15)
-                };
-                if (plan.is_none() || terminal_watch && since.elapsed() >= idle)
-                    && since.elapsed() >= release_after
-                {
-                    plan = None;
-                    cached.take();
-                }
-            }
-            if warming.is_empty()
-                && since.elapsed() >= Duration::from_millis(150)
-                && let Some(work) = &mut plan
-                && let Some((stamp, project)) = &mut cached
-                && !work.step(&setup, stamp, project)
-            {
-                plan = None;
-            }
-            if cached.as_ref().is_some_and(|(_, p)| !p.server.reusable) {
-                plan = None;
-                cached.take();
-            }
             thread::sleep(if warming.is_empty() {
                 poll_delay(since.elapsed())
             } else {
@@ -659,107 +523,65 @@ pub fn serve() -> Result<()> {
             });
             continue;
         };
-        let claim = (|| -> Result<(File, Args)> {
-            let client = File::open(job.join("client.lock"))?;
-            let request = job.join("request");
-            let args = serde_json::from_slice(&fs::read(&request)?)?;
-            fs::rename(request, job.join("claimed"))?;
-            Ok((client, args))
-        })();
-        let (client, args) = match claim {
-            Ok(pair) => pair,
-            Err(e) => {
-                logging::error("session_claim", &e);
-                discard_job(&job);
-                continue;
+        if let Some((client, args)) = handle_job(&setup, &mut cached, &job)? {
+            if args.mode == Mode::Start {
+                warming.push(client);
             }
-        };
-        if !locked(&client)? {
-            discard_job(&job);
-            continue;
+            since = Instant::now();
         }
-        logging::configure(
-            args.root.as_deref().unwrap_or(&setup.root),
-            args.config.as_deref(),
-            args.operation,
-        );
-        let mut response = (|| -> Result<_> {
-            if !args.no_index
-                && (args.mode == Mode::Start || args.idle.is_some())
-                && setup.lang != "swift"
-                && let Some(base) = args.root.as_deref()
-                && watch
-                    .as_mut()
-                    .is_none_or(|w| w.base != base || !locked(&w.owner).unwrap_or(false))
-            {
-                if args.mode == Mode::Start {
-                    // Foreground start needs both readiness signals. LSP initialization
-                    // (especially rust-analyzer) can overlap the first index build.
-                    return thread::scope(|scope| {
-                        let watcher = scope.spawn(|| Watch::start(base, true));
-                        let response = execute(&setup, &mut cached, &client, &args);
-                        watch = Some(
-                            watcher
-                                .join()
-                                .map_err(|_| anyhow::anyhow!("watcher startup panicked"))?
-                                .context("cannot watch project, use --no-index for LSP only")?,
-                        );
-                        response
-                    });
-                }
-                watch = Watch::start(base, false).ok();
-            }
-            execute(&setup, &mut cached, &client, &args)
-        })()
-        .inspect_err(|e| logging::error("worker_request", e))
-        .map_err(|e| format!("{e:#}"));
-        if let Ok(batch) = &mut response
-            && args.mode == Mode::Start
-            && let Some((stamp, p)) = &mut cached
-        {
-            monitor = Monitor::new(&args, &setup);
-            // Only an explicit indexed foreground start owns a terminal-length lease.
-            terminal_watch = setup.terminal.is_some() && monitor.is_some() && watch.is_some();
-            p.server.client = Some(client.try_clone()?);
-            if let Err(e) = query::semantic::try_warm(p, stamp, &args) {
-                logging::error("semantic_index", &e);
-                batch.partial = true;
-            }
-            p.server.client = None;
-        }
-        if cached
-            .as_ref()
-            .is_some_and(|(_, project)| !project.server.reusable)
-        {
-            cached.take();
-        }
-        if !locked(&client)? {
-            discard_job(&job);
-            continue;
-        }
-        let pending = job.join("output");
-        let bytes = serde_json::to_vec(&response)?;
-        if let Err(error) =
-            fs::write(&pending, bytes).and_then(|_| fs::rename(pending, job.join("reply")))
-        {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                return Err(error.into());
-            }
-            discard_job(&job);
-            continue;
-        }
-        if response.is_err() {
-            continue;
-        }
-        if args.mode == Mode::Start {
-            if args.enrich {
-                plan = Some(enrich::Plan::new(args));
-            }
-            warming.push(client);
-        }
-        since = Instant::now();
     }
     Ok(())
+}
+fn handle_job(
+    setup: &Setup,
+    cached: &mut Option<(workspace::Stamp, Project)>,
+    job: &Path,
+) -> Result<Option<(File, Args)>> {
+    let claim = (|| -> Result<(File, Args)> {
+        let client = File::open(job.join("client.lock"))?;
+        let request = job.join("request");
+        let args = serde_json::from_slice(&fs::read(&request)?)?;
+        fs::rename(request, job.join("claimed"))?;
+        Ok((client, args))
+    })();
+    let (client, args) = match claim {
+        Ok(v) => v,
+        Err(e) => {
+            logging::error("session_claim", &e);
+            discard_job(job);
+            return Ok(None);
+        }
+    };
+    if !locked(&client)? {
+        discard_job(job);
+        return Ok(None);
+    }
+    logging::configure(
+        args.root.as_deref().unwrap_or(&setup.root),
+        args.config.as_deref(),
+        args.operation,
+    );
+    let response = execute(setup, cached, &client, &args)
+        .inspect_err(|e| logging::error("worker_request", e))
+        .map_err(|e| format!("{e:#}"));
+    if cached.as_ref().is_some_and(|(_, p)| !p.server.reusable) {
+        cached.take();
+    }
+    if !locked(&client)? {
+        discard_job(job);
+        return Ok(None);
+    }
+    let pending = job.join("output");
+    let bytes = serde_json::to_vec(&response)?;
+    if let Err(e) = fs::write(&pending, bytes).and_then(|_| fs::rename(pending, job.join("reply")))
+    {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(e.into());
+        }
+        discard_job(job);
+        return Ok(None);
+    }
+    Ok(response.ok().map(|_| (client, args)))
 }
 
 #[test]

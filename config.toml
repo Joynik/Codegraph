@@ -23,3 +23,7 @@ agent = true
 # include_responses = false
 # Positive number of UTC days, including today.
 # retention_days = 7
+
+# Detached hook inactivity in minutes. Queries renew this lease.
+[session]
+# hook_timeout_minutes = 30

@@ -199,7 +199,7 @@ pub struct Index {
     offset: usize,
     graph: std::sync::OnceLock<graph::Graph>,
 }
-fn directory(root: &Path) -> Result<PathBuf> {
+fn cache_path(root: &Path) -> Result<PathBuf> {
     let state = root.join(".codegraph");
     let path = if state.try_exists()? {
         private_dir(&state)?;
@@ -210,6 +210,10 @@ fn directory(root: &Path) -> Result<PathBuf> {
             xxhash_rust::xxh3::xxh3_64(root.as_os_str().as_encoded_bytes())
         ))
     };
+    Ok(path)
+}
+fn directory(root: &Path) -> Result<PathBuf> {
+    let path = cache_path(root)?;
     private_dir(&path)?;
     Ok(path)
 }
@@ -282,6 +286,14 @@ impl Index {
         self.snapshot.head.as_deref()
     }
 
+    pub fn existing_cache_dir(root: &Path) -> Result<Option<PathBuf>> {
+        let path = cache_path(root)?;
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        private_dir(&path)?;
+        Ok(Some(path))
+    }
     pub fn cache_dir(root: &Path) -> Result<PathBuf> {
         directory(root)
     }

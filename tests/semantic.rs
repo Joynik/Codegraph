@@ -245,7 +245,7 @@ fn status_reports_stale_and_corrupt_data_without_server_start() {
 }
 
 #[test]
-fn index_watch_honors_interrupt_after_server_shutdown() {
+fn foreground_honors_interrupt_after_server_shutdown() {
     use std::process::Stdio;
     let d = fixture();
     let p = d.path();
@@ -254,8 +254,10 @@ fn index_watch_honors_interrupt_after_server_shutdown() {
         .env("HOME", p)
         .env("TMPDIR", p)
         .args([
-            "index",
-            "--watch",
+            "start",
+            "--foreground",
+            "--idle",
+            "1",
             "--config",
             "server.toml",
             "--lang",
@@ -563,8 +565,8 @@ fn watch_syncs_changed_sources_and_restarts_for_configuration() {
         .env("HOME", p)
         .env("TMPDIR", p)
         .args([
-            "index",
-            "--watch",
+            "start",
+            "--foreground",
             "--config",
             "server.toml",
             "--lang",
@@ -722,15 +724,16 @@ fn lifecycle_editor_receives_progress_updates_and_stop() {
     let out=Command::new("python3").current_dir(p).env("HOME",p).env("TMPDIR",p).args(["-c",r#"
 import json,signal,sys,subprocess,select
 from pathlib import Path
-p=subprocess.Popen([sys.argv[1],'index','--watch','--config','server.toml','--lang','rust','--events'],stdout=subprocess.PIPE,bufsize=0)
+p=subprocess.Popen([sys.argv[1],'start','--foreground','--config','server.toml','--lang','rust','--events'],stdout=subprocess.PIPE,bufsize=0)
 def event():
     assert select.select([p.stdout],[],[],10)[0]
     e=json.loads(p.stdout.readline())
     assert e['version']==1
     return e['event']
 try:
-    assert event()=='index.started'
+    assert event()=='start.started'
     assert event()=='index.completed'
+    assert event()=='server.ready'
     assert event()=='watch.started'
     Path('lib.rs').write_text('fn changed() {}\n')
     assert event()=='index.updated'
@@ -809,4 +812,120 @@ fn lifecycle_failed_server_keeps_index_events_machine_readable() {
         .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap()["event"].clone())
         .collect::<Vec<_>>();
     assert_eq!(rows, ["start.started", "server.failed", "command.failed"]);
+}
+
+#[test]
+fn project_clients_share_a_worker_and_stop_independently() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["init", "--index-only", "--no-skill"]);
+    let out = Command::new("python3")
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args([
+            "-c",
+            r#"
+import json,subprocess,sys,select,signal,time
+from pathlib import Path
+cg=[sys.argv[1],'--config','server.toml','--lang','rust']
+def cli(*args):
+    return json.loads(subprocess.check_output(cg+list(args)+['--json'],timeout=10))
+def wait_for(predicate):
+    end=time.monotonic()+6
+    while True:
+        state=cli('status')
+        if predicate(state):return state
+        assert time.monotonic()<end,state
+        time.sleep(.05)
+assert not cli('status')['running']
+editor=subprocess.Popen(cg+['start','--foreground','--events'],stdout=subprocess.PIPE,bufsize=0)
+try:
+    while True:
+        assert select.select([editor.stdout],[],[],8)[0]
+        if json.loads(editor.stdout.readline())['event']=='watch.started':break
+    first=cli('status')
+    assert first['running'] and first['servers']['rust']=='ready',first
+    assert cli('start','--detach')['hook_timeout_minutes']==30
+    state=wait_for(lambda s:len(s['clients'])==2)
+    assert first['pid']==state['pid']
+    editor.terminate()
+    assert editor.wait(6)==0
+    state=wait_for(lambda s:len(s['clients'])==1)
+    assert state['running'] and state['clients'][0]['kind']=='hook'
+    assert Path('events').read_text().count('initialize True')==1
+    cli('stop','--detach')
+    wait_for(lambda s:not s['running'])
+    cli('start','--detach')
+    wait_for(lambda s:s['watch'])
+    import os
+    lease=next(Path('.codegraph/cache').glob('client-hook-*'))
+    def age(seconds):
+        stamp=time.time()-seconds
+        os.utime(lease,(stamp,stamp))
+    age(1500)
+    assert cli('status')['watch']
+    assert time.time()-lease.stat().st_mtime>1400
+    subprocess.check_call(cg+['callers','A.emit'],timeout=5)
+    assert time.time()-lease.stat().st_mtime<10
+    age(1801)
+    wait_for(lambda s:not s['running'])
+    assert not lease.exists()
+    assert 'Stopped · Watch OFF · Index current' in subprocess.check_output(cg+['status'],text=True)
+finally:
+    if editor.poll() is None:
+        editor.kill()
+        editor.wait()
+    cli('stop','--all')
+"#,
+            env!("CARGO_BIN_EXE_codegraph"),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn hook_minutes_inherit_and_override_without_changing_idle_seconds() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["init", "--index-only", "--no-skill"]);
+    let global = p.join(".config/codegraph/config.toml");
+    let local = p.join(".codegraph/config.toml");
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(p)
+            .env("HOME", p)
+            .env("TMPDIR", p)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for file in [&local, &global] {
+        assert!(
+            fs::read_to_string(file)
+                .unwrap()
+                .contains("# hook_timeout_minutes = 30")
+        )
+    }
+    fs::write(
+        global,
+        "rust=['python3','peer.py']\n[session]\nhook_timeout_minutes = 12",
+    )
+    .unwrap();
+    for (minutes, value) in [(12, "[session]"), (3, "[session]\nhook_timeout_minutes=3")] {
+        fs::write(&local, value).unwrap();
+        let out = cli(&["start", "--detach", "--lang", "rust", "--json"]);
+        assert!(out.status.success(), "{out:?}");
+        let row: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(row["hook_timeout_minutes"], minutes);
+        assert!(cli(&["stop", "--all"]).status.success());
+    }
+    fs::write(local, "[session]\nhook_timeout_minutes=0").unwrap();
+    assert!(!cli(&["start", "--detach"]).status.success());
+    assert!(!cli(&["index", "--watch"]).status.success());
 }

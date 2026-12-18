@@ -774,9 +774,9 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
         let contents = fs::read_to_string(file).unwrap();
         let table = contents.parse::<toml::Table>().unwrap();
         let sections = if file == &local {
-            vec!["logging", "journal", "index", "exclude"]
+            vec!["logging", "journal", "session", "index", "exclude"]
         } else {
-            vec!["logging", "journal"]
+            vec!["logging", "journal", "session"]
         };
         assert!(contents.contains("agent ="));
         if file == &global {

@@ -15,8 +15,8 @@ project with a compatible TypeScript installation and JS support enabled.
 
 Queries check source paths and metadata. Only the indexer checks Git HEAD. See
 [discovery rules](servers.md#project-exclusions) for ignored and excluded files. Use
-`codegraph index --watch` for standalone monitoring until Ctrl+C. Only changed or new files need
-fresh filters. The worker replaces the entire snapshot atomically under a writer lock. After
+`codegraph start --foreground` for continuous monitoring until Ctrl+C. Only changed or new files
+need fresh filters. The worker replaces the entire snapshot atomically under a writer lock. After
 initialization, `.codegraph/cache/` holds paths, metadata, call graphs, Tauri edges and binary
 filters. Treat these as sensitive project data. Without initialization, the OS can evict the
 temporary `codegraph-index-v*-*` cache.

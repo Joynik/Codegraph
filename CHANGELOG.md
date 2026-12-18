@@ -4,7 +4,9 @@
 
 ### Added
 
-- Stream versioned JSON Lines for editors with `index --watch --events` or `start --events`.
+- Share one watcher across terminals, editors and hooks. Add `status` and `stop`.
+- Replace `index --watch` with `start --foreground`. Configure hook inactivity in minutes.
+- Stream versioned JSON Lines for editors with `start --foreground --events` or `start --events`.
 - Report indexing progress and watch readiness in the terminal.
 - Show Python guards, shared helpers and recovery paths in `impact --effects`.
 - Surface indirect Python lambda paths when a local function or constructor invokes its first
@@ -37,7 +39,7 @@
 ### Fixed
 
 - Refresh affected references for isolated edits and recheck the full language on ambiguity.
-- Reuse compatible language servers between edits in standalone watch mode.
+- Reuse compatible language servers between edits in the project watcher.
 - Retry failed index updates before closing idle sessions and preserve pending changes.
 - Point incomplete coverage warnings to skipped file examples in `codegraph index --status`.
 - Keep reference coordinates and readable snippets when another source becomes unavailable.

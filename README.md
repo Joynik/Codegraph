@@ -61,8 +61,9 @@ and highlights possible changes to files, state or external systems.
 
 Run `codegraph start` in a terminal to keep the graph current until you close that terminal. Idle
 language servers can stop and restart on edits. Use `codegraph index` for a one-time refresh. Editor
-plugins can run [`codegraph index --watch --events`](docs/commands.md#editor-events). Check coverage
-with `codegraph index --status`. For static analysis without running project tools, use
+plugins can run [`codegraph start --foreground --events`](docs/commands.md#editor-events). Check the
+session with `codegraph status`. Use `codegraph stop` to disconnect or `codegraph stop --all` to
+stop the project. For static analysis without running project tools, use
 `codegraph impact exampleFunction --safe`.
 
 ## For agents

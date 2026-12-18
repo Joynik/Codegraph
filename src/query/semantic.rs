@@ -68,36 +68,8 @@ fn read(file: &Path) -> Result<Layer> {
     );
     Ok(serde_json::from_slice(data)?)
 }
-struct Cached {
-    stamp: workspace::Stamp,
-    project: Project,
-    settings: u64,
-    used: Instant,
-}
-
-// Only standalone index --watch owns these servers. Never lock during RPC.
-#[derive(Default)]
-pub(crate) struct WatchServers(std::sync::Mutex<HashMap<String, Cached>>);
-impl WatchServers {
-    pub fn expire(&mut self) -> std::time::Duration {
-        let servers = self.0.get_mut().unwrap_or_else(|e| e.into_inner());
-        let idle = std::time::Duration::from_secs(15);
-        servers.retain(|_, s| s.used.elapsed() < idle);
-        servers
-            .values()
-            .map(|s| idle.saturating_sub(s.used.elapsed()))
-            .min()
-            .unwrap_or(std::time::Duration::from_secs(60))
-    }
-    fn take(&self, lang: &str) -> Option<Cached> {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(lang)
-    }
-}
-pub fn refresh(base: &Path, args: &Args, watch: Option<&WatchServers>) -> bool {
-    if args.syntax_only || args.follow_session {
+pub fn refresh(base: &Path, args: &Args) -> bool {
+    if args.syntax_only {
         return true;
     }
     let Ok(roots) = workspace::for_start(base, args) else {
@@ -112,7 +84,7 @@ pub fn refresh(base: &Path, args: &Args, watch: Option<&WatchServers>) -> bool {
         {
             return Ok(());
         }
-        build(base, root, lang, args, None, watch)
+        build(base, root, lang, args, None)
     }) {
         if let Err(e) = result {
             logging::error("semantic_index", &e);
@@ -138,7 +110,6 @@ pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) ->
             &project.lang.clone(),
             args,
             Some((project, stamp)),
-            None,
         )?;
     }
     Ok(())
@@ -149,7 +120,6 @@ fn build(
     lang: &str,
     args: &Args,
     existing: Option<(&mut Project, &workspace::Stamp)>,
-    watch: Option<&WatchServers>,
 ) -> Result<()> {
     let index = Index::require(base)?;
     let key = index.semantic_key(lang);
@@ -172,10 +142,7 @@ fn build(
     if names.is_empty() {
         return Ok(());
     }
-    let mut owned = None;
-    let stamp = watch
-        .map(|_| workspace::stamp(root, &[], lang))
-        .transpose()?;
+    let mut owned;
     let mut config = config;
     let initial_lock = lang == "rust" && !root.join("Cargo.lock").try_exists()?;
     let p = if let Some((p, stamp)) = existing {
@@ -198,20 +165,7 @@ fn build(
         p
     } else {
         let cmd = Config::load(base, args.config.as_deref())?.command(lang, root)?;
-        if let Some(mut cached) = watch.and_then(|pool| pool.take(lang))
-            && cached.settings == config
-            && cached.project.root == root
-            && cached.project.server.reusable
-            && let Some(new) = &stamp
-        {
-            cached.project.server.reset_deadline(args.timeout);
-            if cached.project.synchronize(&cached.stamp, new).is_ok() {
-                owned = Some(cached.project);
-            }
-        }
-        if owned.is_none() {
-            owned = Some(Project::start(root, lang, &cmd, args.timeout, None)?);
-        }
+        owned = Project::start(root, lang, &cmd, args.timeout, None)?;
         // Cargo metadata can create the first lockfile before quiescence.
         if initial_lock && root.join("Cargo.lock").is_file() {
             ensure!(
@@ -220,7 +174,7 @@ fn build(
             );
             config = settings(base, root, lang, args, &index)?;
         }
-        owned.as_mut().context("missing index server")?
+        &mut owned
     };
     p.excluded = codegraph::Exclusions::load(base)?;
     let caps = &p.server.caps["definitionProvider"];
@@ -369,20 +323,6 @@ fn build(
     tmp.persist(file)?;
     if index.skipped().is_empty() {
         p.semantic_delta = Some(Delta::published(key, index.semantic_scope(lang)));
-    }
-    if let (Some(pool), Some(stamp), Some(project)) = (watch, stamp, owned)
-        && project.server.reusable
-        && project.supports_sync()
-    {
-        pool.0.lock().unwrap_or_else(|e| e.into_inner()).insert(
-            lang.into(),
-            Cached {
-                stamp,
-                project,
-                settings: config,
-                used: Instant::now(),
-            },
-        );
     }
     Ok(())
 }

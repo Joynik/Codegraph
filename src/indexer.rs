@@ -1,9 +1,8 @@
-//! Run once, watch explicitly, or follow the lifetime of a reusable LSP session.
+//! One-shot indexing and coalesced project notifications.
 
 use codegraph::Index;
 use notify::{RecursiveMode, Watcher};
-use serde_json::json;
-use std::{path::Path, sync::mpsc, thread, time::Duration};
+use std::{path::Path, sync::mpsc, time::Duration};
 
 fn relevant(root: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else {
@@ -41,7 +40,7 @@ fn poll(root: &Path, options: &super::Args, previous: &mut Option<u64>) -> bool 
     let Ok(index) = Index::current(root) else {
         return true;
     };
-    if options.syntax_only || options.follow_session {
+    if options.syntax_only {
         return false;
     }
     let current = super::query::semantic::poll_key(root, options, &index);
@@ -51,116 +50,67 @@ fn poll(root: &Path, options: &super::Args, previous: &mut Option<u64>) -> bool 
 }
 
 pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
-    if !options.watch {
-        let changed = Index::refresh_count(root, !options.events)?;
-        let complete = super::query::semantic::refresh(root, options, None);
-        options.indexed(false, Some(changed.unwrap_or_default()), !complete);
-        return Ok(());
-    }
-    let (tx, rx) = mpsc::sync_channel(1);
-    let (shutdown, hold) = mpsc::channel::<()>();
-    let _session = if options.follow_session {
-        let owner = super::session::watch_file(root, "watch-owner")?;
-        owner.try_lock()?;
-        let clients = super::session::watch_file(root, "watch-clients")?;
-        let stop = tx.clone();
-        // Hold the final exclusive lease until the owner lock is dropped.
-        thread::spawn(move || {
-            while let Err(std::fs::TryLockError::WouldBlock) = clients.try_lock() {
-                thread::sleep(Duration::from_millis(100));
-            }
-            let _ = stop.send(false);
-            let _ = hold.recv();
-        });
-        Some(owner)
-    } else {
-        // The LSP client installs process-wide cancellation handlers. Also wake
-        // the watcher while no RPC is outstanding, including after server exit.
-        let mut signals =
-            signal_hook::iterator::Signals::new([libc::SIGINT, libc::SIGTERM, libc::SIGHUP])?;
-        let stop = tx.clone();
-        thread::spawn(move || {
-            if signals.forever().next().is_some() {
-                let _ = stop.send(false);
-            }
-        });
-        None
-    };
-    let base = root.to_owned();
-    let events = tx.clone();
-    let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        if res.map_or(true, |e| {
-            e.need_rescan() || e.paths.is_empty() || e.paths.iter().any(|p| relevant(&base, p))
-        }) {
-            let _ = events.try_send(true);
-        }
-    })
-    .and_then(|mut watcher| {
-        watcher.watch(root, RecursiveMode::Recursive)?;
-        Ok(watcher)
-    });
-    if let Err(e) = &watcher {
-        crate::logging::error("watch_fallback", &anyhow::anyhow!("watcher unavailable"));
-        eprintln!("Native notifications unavailable ({e}), checking source metadata every 2s");
-    }
     let changed = Index::refresh_count(root, !options.events)?;
-    let mut last_poll = None;
-    if watcher.is_err() {
-        poll(root, options, &mut last_poll);
-    }
-    let mut servers = super::query::semantic::WatchServers::default();
-    let mut complete = super::query::semantic::refresh(root, options, Some(&servers));
+    let complete = super::query::semantic::refresh(root, options);
     options.indexed(false, Some(changed.unwrap_or_default()), !complete);
-    options.watching();
-    loop {
-        let wait = servers.expire();
-        if watcher.is_ok() {
-            match rx.recv_timeout(wait) {
-                Ok(true) => {}
-                Err(mpsc::RecvTimeoutError::Timeout) if wait < Duration::from_secs(60) => continue,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                _ => break,
-            }
-            thread::sleep(Duration::from_millis(100));
-            if let Ok(false) = rx.try_recv() {
-                break;
-            }
-        } else {
-            match rx.recv_timeout(Duration::from_secs(2)) {
-                Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) if !poll(root, options, &mut last_poll) => {
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        match Index::refresh_count(root, !options.follow_session && !options.events) {
-            Err(e) => {
-                complete = false;
-                crate::logging::error("index_refresh", &e);
-                options.progress(
-                    "index.failed",
-                    &format!("Refresh failed: {e:#}"),
-                    json!({"error":format!("{e:#}")}),
-                );
-            }
-            Ok(changed) => {
-                let previous = complete;
-                complete = super::query::semantic::refresh(root, options, Some(&servers));
-                if changed.is_some() || previous != complete {
-                    options.indexed(true, changed, !complete);
-                }
-            }
-        }
-    }
-    drop(servers);
-    drop(watcher);
-    options.progress("watch.stopped", "Watch mode stopped", json!({}));
-    drop(_session);
-    drop(shutdown);
     Ok(())
 }
 
+pub(crate) struct Changes {
+    watcher: Option<notify::RecommendedWatcher>,
+    events: mpsc::Receiver<()>,
+    last: Option<u64>,
+    poll_at: std::time::Instant,
+    due: Option<std::time::Instant>,
+}
+impl Changes {
+    pub fn new(root: &Path) -> Self {
+        let (tx, events) = mpsc::sync_channel(1);
+        let base = root.to_owned();
+        let cache = Index::cache_dir(root).ok();
+        let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if res.map_or(true, |e| {
+                e.need_rescan()
+                    || e.paths.is_empty()
+                    || e.paths.iter().any(|p| {
+                        cache.as_ref().is_none_or(|dir| !p.starts_with(dir)) && relevant(&base, p)
+                    })
+            }) {
+                let _ = tx.try_send(());
+            }
+        })
+        .and_then(|mut w| {
+            w.watch(root, RecursiveMode::Recursive)?;
+            Ok(w)
+        })
+        .map_err(|e| {
+            crate::logging::error("watch_fallback", &anyhow::anyhow!(e));
+        })
+        .ok();
+        Self {
+            watcher,
+            events,
+            last: None,
+            poll_at: std::time::Instant::now() + Duration::from_secs(2),
+            due: None,
+        }
+    }
+    pub fn ready(&mut self, root: &Path, args: &super::Args) -> bool {
+        let now = std::time::Instant::now();
+        if self.events.try_recv().is_ok() {
+            self.due.get_or_insert(now + Duration::from_millis(100));
+        }
+        if self.due.is_some_and(|t| t <= now) {
+            self.due = None;
+            return true;
+        }
+        if now >= self.poll_at {
+            self.poll_at = now + Duration::from_secs(if self.watcher.is_none() { 2 } else { 60 });
+            return poll(root, args, &mut self.last);
+        }
+        false
+    }
+}
 #[test]
 fn poll_and_events_detect_dependency_changes() {
     use clap::Parser;

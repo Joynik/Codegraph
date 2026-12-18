@@ -140,7 +140,7 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
             "enabled" => anyhow::bail!(
                 "Put enabled under [logging] or [journal]. Leave the section header active."
             ),
-            "logging" | "journal" | "index" | "exclude" => {
+            "session" | "logging" | "journal" | "index" | "exclude" => {
                 ensure!(
                     local || !matches!(key.as_str(), "index" | "exclude"),
                     "[{key}] belongs in .codegraph/config.toml"
@@ -155,6 +155,10 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
                         | ("index", "respect_gitignore") => {
                             ensure!(v.is_bool(), "{key}.{field} expects true or false")
                         }
+                        ("session", "hook_timeout_minutes") => ensure!(
+                            v.as_integer().is_some_and(|n| n > 0 && n <= i64::MAX / 60),
+                            "session.hook_timeout_minutes expects positive whole minutes"
+                        ),
                         ("journal", "retention_days") => ensure!(
                             v.as_integer().is_some_and(|n| n > 0),
                             "journal.retention_days expects a positive integer"
@@ -204,6 +208,9 @@ fn initialize_file(dir: &Path, local: bool) -> Result<()> {
             return Ok(());
         }
         let mut updated = old.clone();
+        if !entries.contains_key("session") {
+            updated.push_str("\n[session]\n# hook_timeout_minutes = 30\n");
+        }
         for section in ["logging", "journal", "index", "exclude"] {
             updated = updated.replace(&format!("\n# [{section}]\n"), &format!("\n[{section}]\n"));
         }
@@ -262,6 +269,7 @@ struct Journal {
 #[derive(Default)]
 pub struct Options {
     pub agent: bool,
+    pub hook_timeout_minutes: Option<u64>,
     pub logging: bool,
     pub journal: bool,
     pub retention_days: Option<std::num::NonZeroU64>,
@@ -276,6 +284,13 @@ fn load(base: &Path, explicit: Option<&Path>) -> Result<(toml::Table, Options)> 
             !local || !entries.contains_key("trusted_projects"),
             "trusted_projects requires global settings or explicit --config"
         );
+        if let Some(v) = entries.remove("session")
+            && let Some(n) = v
+                .get("hook_timeout_minutes")
+                .and_then(toml::Value::as_integer)
+        {
+            options.hook_timeout_minutes = Some(n as u64);
+        }
         if let Some(v) = entries.remove("agent") {
             options.agent = v.try_into()?;
         }

@@ -3,11 +3,7 @@ use super::*;
 
 impl Args {
     pub(crate) fn progress(&self, event: &'static str, message: &str, mut fields: Value) {
-        if self.follow_session
-            || self.json
-            || self.detach
-            || !matches!(self.mode, Mode::Start | Mode::Index)
-        {
+        if self.json || self.detach || !matches!(self.mode, Mode::Start | Mode::Index) {
             return;
         }
         if self.events {
@@ -43,8 +39,8 @@ impl Args {
     }
 
     pub(crate) fn watching(&self) {
-        let lifetime = if self.watch {
-            "process"
+        let lifetime = if self.foreground {
+            "foreground"
         } else if session::terminal_session().is_some() {
             "terminal"
         } else {

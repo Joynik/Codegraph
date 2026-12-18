@@ -1,0 +1,261 @@
+use super::*;
+
+struct Slot {
+    setup: Setup,
+    monitor: Monitor,
+    cache: Option<(workspace::Stamp, Project)>,
+    _owner: File,
+    queue: SessionDir,
+    used: Instant,
+    plan: Option<enrich::Plan>,
+    partial: bool,
+}
+
+impl Slot {
+    fn open(base: &Path, args: &Args, lang: &str) -> Result<Self> {
+        let mut selected = args.clone();
+        selected.lang = Some(lang.into());
+        let (root, _) = workspace::for_start(base, &selected)?
+            .pop()
+            .context("missing workspace")?;
+        let cmd = Config::load(base, args.config.as_deref())?.command(lang, &root)?;
+        let setup = service(&root, lang, &cmd);
+        let dir = endpoint(&setup)?;
+        let lock = File::open(&dir)?;
+        lock.try_lock()?;
+        let monitor = Monitor::new(&selected, &setup).context("unsupported server")?;
+        let stamp = workspace::stamp(&root, &[], lang)?;
+        let mut p = Project::start(&root, lang, &cmd, args.timeout, None)?;
+        let partial = query::semantic::try_warm(&mut p, &stamp, &selected)
+            .inspect_err(|e| logging::error("semantic_index", e))
+            .is_err();
+        Ok(Self {
+            setup,
+            monitor,
+            cache: Some((stamp, p)),
+            _owner: lock,
+            queue: SessionDir(dir),
+            used: Instant::now(),
+            plan: args.enrich.then(|| enrich::Plan::new(selected)),
+            partial,
+        })
+    }
+    fn step(&mut self, idle: Duration) -> Result<bool> {
+        let active = self.cache.is_some();
+        if let Some(job) = next_job(&self.queue.0)? {
+            if handle_job(&self.setup, &mut self.cache, &job)?.is_some() {
+                self.used = Instant::now();
+            }
+        } else if self.used.elapsed() >= idle && self.plan.is_none() {
+            self.cache.take();
+        } else if self.used.elapsed() >= Duration::from_millis(150)
+            && let Some(plan) = &mut self.plan
+            && let Some((stamp, p)) = &mut self.cache
+            && !plan.step(&self.setup, stamp, p)
+        {
+            self.plan = None;
+        }
+        if self.cache.as_ref().is_none_or(|(_, p)| !p.server.reusable) {
+            self.cache.take();
+            self.plan = None;
+        }
+        Ok(active != self.cache.is_some())
+    }
+}
+
+fn live(dir: &Path, id: &str, lease: &Lease) -> bool {
+    if let Some(pid) = lease.pid {
+        // SAFETY: signal zero only tests existence. No PID from a file receives a signal.
+        return pid > 0 && unsafe { libc::kill(pid, 0) } == 0;
+    }
+    let Some(timeout) = lease.seconds else {
+        return false;
+    };
+    path(dir, id)
+        .metadata()
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().unwrap_or_default() < Duration::from_secs(timeout))
+}
+
+pub fn serve() -> Result<()> {
+    let mut args: Args = Deserialize::deserialize(&mut serde_json::Deserializer::from_reader(
+        std::io::stdin().lock(),
+    ))?;
+    let base = args.root.clone().context("missing project")?;
+    let owner = watch_file(&base, "watch-owner")?;
+    owner.try_lock()?;
+    let dir = Index::cache_dir(&base)?;
+    let stop = signals()?;
+    logging::configure(&base, args.config.as_deref(), args.operation);
+    args.lang = None;
+    let mut changes = indexer::Changes::new(&base);
+    println!("ready");
+    std::io::stdout().flush()?;
+    let mut slots = BTreeMap::<String, Slot>::new();
+    let mut state = State {
+        pid: std::process::id(),
+        server_idle: args.idle.unwrap_or(15).min(15),
+        ..State::default()
+    };
+    let mut first = true;
+    let mut retry = None;
+    let mut failures = 0;
+    let mut next = Instant::now();
+    let idle = Duration::from_secs(state.server_idle);
+    loop {
+        if !dir.is_dir() {
+            break;
+        }
+        let mut dirty = false;
+        let mut warm = Vec::new();
+        if Instant::now() >= next {
+            next = Instant::now() + Duration::from_millis(100);
+            let gate = gate(&base)?;
+            let mut current = BTreeMap::new();
+            for (id, lease) in clients(&dir)? {
+                if !stop.load(Ordering::Relaxed) && live(&dir, &id, &lease) {
+                    current.insert(id, lease);
+                } else {
+                    fs::remove_file(path(&dir, &id))?;
+                }
+            }
+            if current.is_empty() {
+                drop(slots);
+                let _ = fs::remove_file(dir.join("session-state"));
+                drop(owner);
+                drop(gate);
+                return Ok(());
+            }
+            for (id, lease) in &current {
+                if state
+                    .clients
+                    .get(id)
+                    .is_none_or(|old| old.token != lease.token)
+                {
+                    warm.extend(lease.languages.iter().cloned());
+                    dirty = true;
+                }
+            }
+            dirty |= state.clients.len() != current.len();
+            state.clients = current;
+        }
+        let due = changes.ready(&base, &args) || retry.is_some_and(|t| Instant::now() >= t);
+        if first || dirty || due {
+            let mut wanted: Vec<_> = state
+                .clients
+                .values()
+                .flat_map(|c| c.languages.iter().cloned())
+                .collect();
+            wanted.sort();
+            wanted.dedup();
+            slots.retain(|lang, slot| {
+                wanted.contains(lang) && (slot.cache.is_some() || !warm.contains(lang))
+            });
+            let was_failed = state.failed;
+            let changed = match Index::refresh_count(&base, false) {
+                Ok(n) => {
+                    state.failed = false;
+                    n
+                }
+                Err(e) => {
+                    logging::error("index_refresh", &e);
+                    state.failed = true;
+                    if first {
+                        return Err(e);
+                    }
+                    None
+                }
+            };
+            let new: Vec<_> = wanted.iter().filter(|l| !slots.contains_key(*l)).collect();
+            state.errors.retain(|lang, _| wanted.contains(lang));
+            let results = parallel(&new, |lang| Slot::open(&base, &args, lang));
+            for (lang, result) in new.into_iter().zip(results) {
+                match result {
+                    Ok(slot) => {
+                        slots.insert(lang.clone(), slot);
+                        state.errors.remove(lang);
+                    }
+                    Err(e) => {
+                        logging::error("warmup", &e);
+                        state.errors.insert(lang.clone(), format!("{e:#}"));
+                    }
+                }
+            }
+            let mut refreshed = false;
+            for (lang, slot) in &mut slots {
+                slot.monitor.next = Instant::now();
+                match slot.monitor.update(&slot.setup, &mut slot.cache) {
+                    Ok(true) => {
+                        slot.used = Instant::now();
+                        slot.partial = false;
+                        state.errors.remove(lang);
+                        refreshed = true;
+                    }
+                    Err(e) => {
+                        logging::error("semantic_refresh", &e);
+                        state.errors.insert(lang.clone(), format!("{e:#}"));
+                        slot.partial = true;
+                    }
+                    Ok(false) => {}
+                }
+            }
+            if first {
+                for slot in slots.values_mut() {
+                    slot.used = Instant::now();
+                }
+                for (id, lease) in &state.clients {
+                    if lease.seconds.is_some() {
+                        let _ = File::options()
+                            .write(true)
+                            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                            .open(path(&dir, id))
+                            .and_then(|f| f.set_modified(SystemTime::now()));
+                    }
+                }
+            }
+            let partial = slots.values().any(|slot| slot.partial) || !state.errors.is_empty();
+            let published = first
+                || changed.is_some()
+                || refreshed
+                || partial != state.partial
+                || state.failed != was_failed;
+            dirty |= published;
+            state.partial = partial;
+            retry = if (state.failed || partial) && failures < 2 {
+                failures += 1;
+                Some(Instant::now() + Duration::from_millis(300 * failures))
+            } else {
+                if !partial && !state.failed {
+                    failures = 0;
+                }
+                None
+            };
+            if published {
+                state.revision += 1;
+                state.updated = changed.unwrap_or_default();
+            }
+            first = false;
+        }
+        for slot in slots.values_mut() {
+            dirty |= slot.step(idle)?;
+        }
+        if dirty {
+            state.servers = slots
+                .iter()
+                .map(|(lang, s)| {
+                    (
+                        lang.clone(),
+                        if s.cache.is_some() {
+                            "ready".into()
+                        } else {
+                            "idle".into()
+                        },
+                    )
+                })
+                .collect();
+            save(&dir, &dir.join("session-state"), &state)?;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    Ok(())
+}

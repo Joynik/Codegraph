@@ -19,7 +19,13 @@ impl Entry {
         if !opts.journal
             || matches!(
                 args.mode,
-                Mode::Index | Mode::Init | Mode::Start | Mode::Doctor | Mode::Skill
+                Mode::Index
+                    | Mode::Init
+                    | Mode::Start
+                    | Mode::Stop
+                    | Mode::Status
+                    | Mode::Doctor
+                    | Mode::Skill
             )
         {
             return None;

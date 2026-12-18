@@ -16,8 +16,10 @@ defaults. Use `codegraph` for full text output.
 | [init](#init) | Set up the project, build the graph and run start | Watcher and language servers |
 | [doctor](#doctor) | Check settings, server availability and index coverage | Nothing |
 | [skill](#skill) | Install or update the bundled project skill | Nothing |
-| [index](#index) | Create or refresh the local graph | Nothing unless you use `--watch` |
+| [index](#index) | Create or refresh the local graph | Nothing |
 | [start](#start) | Reuse or refresh the graph and warm detected servers | Watcher and language servers |
+| [status](#status) | Show project watch, index and server state | No change |
+| [stop](#stop) | Disconnect one client or stop the whole project | Other clients keep watching |
 | [def](#def) | Find definitions | Uses the session if available |
 | [refs](#refs) | Find references, including uses outside calls | Uses the session if available |
 | [callers](#callers) | Find functions that call a target | Uses the session if available |
@@ -74,18 +76,17 @@ Both commands preserve external links, unmanaged copies and local edits.
 codegraph index
 codegraph index --syntax-only
 codegraph index --status --json
-codegraph index --root ./example --watch
+codegraph index --root ./example --events
 ```
 
 Build file filters and static relationships, including calls, imports and Tauri links. Reuse
 unchanged files. The [index summary](graph.md#reading-the-index-summary) describes syntax. In Rust,
 Python and JS/TS projects with a manifest, local initialization or explicit server settings, the
 indexer then asks language servers for function definitions, references and call targets. Use
-`--lang` to limit enrichment. Use `--syntax-only` to avoid launching servers. Add `--watch` to
-monitor until Ctrl+C. Compatible watch servers stay warm for 15 seconds after indexing. Use
-`--status` with optional `--json` to inspect freshness, skipped files and confirmed counts without a
-rebuild. Use the same `--config` as during indexing. The status describes local function coverage.
-It cannot prove runtime dispatch.
+`--lang` to limit enrichment. Use `--syntax-only` to avoid launching servers. Use `--status` with
+optional `--json` to inspect freshness, skipped files and confirmed counts without a rebuild. Use
+the same `--config` as during indexing. The status describes local function coverage. It cannot
+prove runtime dispatch.
 
 A synchronized server reuses unaffected references after trailing blank lines or an isolated
 function addition or removal at the end of a file. Changes to imports, shared names and settings
@@ -95,37 +96,53 @@ trigger a full language pass.
 
 ```sh
 codegraph start
-codegraph start --lang python --idle 120
+codegraph start --lang python
 codegraph start --detach
+codegraph start --foreground --events
 ```
 
-Start handles the index automatically. You can skip a separate `index` command. It watches for
-changes and warms Rust, Python and JavaScript/TypeScript servers in parallel when detected. By
-default it returns when ready. With a controlling terminal, indexed sessions keep watching until
-that terminal closes. Idle servers can stop and restart when needed. Without a terminal, the idle
-timeout also ends the session. Use `--detach` for a hook that needs to return immediately. Detached
-startup reports a request, not readiness. Use `--no-index` to warm servers alone. Supports `--root`,
-`--lang`, `--config`, `--timeout`, `--idle`, `--json`, `--events` and `--timings`.
+One process watches the project and warms detected languages in parallel. No separate index step is
+required. Terminal startup returns when ready. Closing that terminal releases its connection.
+Without a terminal, the default connection expires after 30 idle seconds. Use `--detach` for a hook
+that returns immediately and expires after 30 idle **minutes** by default. Use `--foreground` for an
+editor that keeps the command running. See [sessions](sessions.md) for lifecycle and settings.
+
+Use `--no-index` to warm servers alone. Other options include `--root`, `--lang`, `--config`,
+`--timeout`, `--idle`, `--enrich`, `--json`, `--events` and `--timings`.
 
 A warm server can answer new queries. A saved tree can answer a matching repeat query even after the
 server exits. Codegraph saves eligible LSP-confirmed results automatically during queries. Running
 `index` or `start` alone does not precompute every possible query.
+
+### status
+
+`codegraph status` prints one line, for example `Running · Watch ON · Index current · LSP idle`. An
+idle language server can restart on demand. The index can remain current after watch stops. Use
+`status --json` for the process ID, clients, servers, errors and coverage. Supports `--root`.
+
+### stop
+
+`codegraph stop` releases the current terminal or noninteractive connection.
+`codegraph stop --detach` releases the matching hook. `codegraph stop --all` disconnects every
+client in this project, including editors. The last disconnect stops the watcher and its servers.
+The saved index remains available. Supports `--root` and `--json`.
 
 ### Editor events
 
 For a trusted project with a `.codegraph` directory, launch one child per workspace.
 
 ```sh
-codegraph index --watch --events --root ./example
+codegraph start --foreground --events --root ./example
 ```
 
 Read stdout as JSON Lines. Keep stderr for diagnostics. Each event has a numeric `version` and a
 stable `event` ID. Ignore unknown fields and IDs within version 1. A typical stream looks like this.
 
 ```jsonl
-{"version":1,"event":"index.started","syntax_only":false}
-{"version":1,"event":"index.completed","updated":12}
-{"version":1,"event":"watch.started","lifetime":"process"}
+{"version":1,"event":"start.started"}
+{"version":1,"event":"index.completed"}
+{"version":1,"event":"server.ready","language":"rust","idle":15}
+{"version":1,"event":"watch.started","lifetime":"foreground"}
 {"version":1,"event":"index.updated","updated":1}
 {"version":1,"event":"watch.stopped"}
 ```
@@ -136,16 +153,17 @@ stable `event` ID. Ignore unknown fields and IDs within version 1. A typical str
 | `index.completed` | Initial indexing finished or the index was current |
 | `index.partial` | Semantic indexing was incomplete. Check stderr and `index --status` |
 | `server.ready`, `server.failed` | Foreground start result for `language`. Ready includes `idle` in seconds |
-| `watch.started` | Observation is active. Lifetime is `process`, `terminal` or `idle` |
+| `watch.started` | Observation is active. Lifetime is `foreground`, `terminal` or `idle` |
 | `index.updated` | A new index was published. Optional `updated` counts reparsed sources, excluding deletions |
 | `index.failed` | Refresh failed. Observation continues |
-| `watch.stopped` | The standalone watcher shut down normally |
+| `watch.stopped` | The editor disconnected. Other clients can keep watching |
 | `command.failed` | Command execution failed. Read `error` and check the exit code |
 
 On workspace close, send SIGTERM to the child and wait for exit. Handle EOF and process exit even if
-a forced termination prevents a final event. Use `index --watch` for continuous events. Foreground
-`start --events` reports startup only and returns control to the caller. One-shot `index --events`
-exits after indexing. Use `--events` separately from `--json`, `--status` and `--detach`.
+a forced termination prevents a final event. Use `start --foreground --events` for continuous
+events. `start --events` reports startup only and returns control to the caller. One-shot
+`index --events` exits after indexing. Use `--events` separately from `--json`, `--status` and
+`--detach`.
 
 ## Symbol queries
 
@@ -254,15 +272,16 @@ modules. Configuration records describe the whole project.
 | `--index-only` | Initialize without launching servers |
 | `--syntax-only` | Build syntax and IPC without launching language servers |
 | `--status` | Inspect index freshness and semantic coverage without refreshing |
-| `--watch` | Keep a standalone indexer running |
+| `--foreground` | Keep the editor client attached to the project |
+| `--all` | Stop all clients for this project |
 | `--events` | Stream [editor events](#editor-events) for `index` or foreground `start` |
 | `--enrich` | On start, warm up to eight impact trees. Optionally supply named targets or positions |
-| `--detach` | Start independently of the terminal |
+| `--detach` | Start or stop a hook connection |
 | `--safe` | In-memory static impact, callers, callees, ipc or relations. No Git, servers or disk cache |
 | `--no-index` | Bypass the index, saved trees and automatic refresh |
 | `--rpc-timeout N` | Per LSP request after initialization, 1–600 seconds, default 5. The overall deadline still applies |
 | `--timeout N` | Server wait in seconds, 1–600, default 45 |
-| `--idle N` | Reuse for 1–300 idle seconds. Start defaults to 30. Live indexed Rust and JS/TS project queries can start the default session. Use 0 for one-shot queries |
+| `--idle N` | Reuse for 1–300 idle seconds. Noninteractive start defaults to 30. The watcher releases idle servers after at most 15 seconds. Live indexed Rust and JS/TS project queries can start the default session. Use 0 for one-shot queries |
 | `--depth N` | Maximum call distance, 1–16, default 4 |
 | `--max-results N` | Explicit batch limit, 1–2,000. Default 60, per target for token-limited compact trees (2,000 overall) |
 | `--context N` | Surrounding lines per side, 0–20, default 0 |
