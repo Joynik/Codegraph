@@ -366,12 +366,32 @@ impl Index {
         );
         Ok(index)
     }
+    // Serialize launches before spawning. A writer lock inside the child alone
+    // allows every concurrent reader to leave another process waiting for it.
+    fn launch_gate(root: &Path) -> Result<fs::File> {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(directory(root)?.join("automatic.lock"))?;
+        ensure!(file.metadata()?.is_file(), "invalid index launch lock");
+        Ok(file)
+    }
     pub fn require(root: &Path) -> Result<Self> {
+        if let Ok(index) = Self::current(root) {
+            return Ok(index);
+        }
+        let gate = Self::launch_gate(root)?;
+        gate.lock()?;
         if let Ok(index) = Self::current(root) {
             return Ok(index);
         }
         let worker = std::env::current_exe()?;
         let result = Command::new(worker)
+            .stdin(Stdio::from(gate))
             .args(["index", "--syntax-only", "--root"])
             .arg(root)
             .output()
@@ -387,12 +407,16 @@ impl Index {
         if let Ok(index) = Self::current(root) {
             return Some(index);
         }
+        let gate = Self::launch_gate(root).ok()?;
+        gate.try_lock().ok()?;
         let worker = std::env::current_exe().ok()?;
         let mut child = Command::new(worker)
             .args(["index", "--syntax-only", "--root"])
             .arg(root)
             .process_group(0)
-            .stdin(Stdio::null())
+            // stdin is unused by syntax indexing. Its inherited file description
+            // keeps the lock alive even if the requesting CLI has already exited.
+            .stdin(Stdio::from(gate))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

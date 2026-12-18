@@ -378,12 +378,28 @@ pub fn method_owner(index: &Index, args: &Args, target: &str) -> Option<String> 
     result
 }
 
+pub fn hash_search_path(hash: &mut impl Hasher, program: &str) {
+    // Codex prepends a new helper directory on each shell call.
+    // Keep all real tool directories in order, including any that supply the server.
+    for path in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+        if path.parent().is_some_and(|p| p.ends_with("tmp/arg0-macos"))
+            && path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("codex-arg0"))
+            && (Path::new(program).is_absolute() || !path.join(program).is_file())
+        {
+            continue;
+        }
+        path.hash(hash);
+    }
+}
+
 pub fn command_id(root: &Path, cmd: &[String]) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
     let mut hash = Xxh3::new();
     cmd.hash(&mut hash);
     let path = std::env::var_os("PATH")?;
-    path.hash(&mut hash);
+    hash_search_path(&mut hash, cmd.first()?);
     let program = Path::new(cmd.first()?);
     let binary = if program.components().count() > 1 {
         root.join(program)

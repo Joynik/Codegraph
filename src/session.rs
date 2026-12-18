@@ -67,20 +67,8 @@ fn address(setup: &Setup) -> Result<PathBuf> {
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
     let exe = std::env::current_exe()?;
     (exe.metadata()?.modified()?, exe, setup).hash(&mut hash);
-    // Codex prepends a new helper directory on each shell call.
-    // Keep all real tool directories in order, including any that supply the server.
     let program = setup.cmd.first().context("empty server command")?;
-    for path in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
-        if path.parent().is_some_and(|p| p.ends_with("tmp/arg0-macos"))
-            && path
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("codex-arg0"))
-            && (Path::new(program).is_absolute() || !path.join(program).is_file())
-        {
-            continue;
-        }
-        path.hash(&mut hash);
-    }
+    workspace::hash_search_path(&mut hash, program);
     // Explicit sharing is scoped to a trusted project and the same sandbox environment.
     let named = std::env::var_os("CODEGRAPH_SESSION").filter(|v| !v.is_empty());
     named.is_some().hash(&mut hash);

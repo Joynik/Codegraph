@@ -428,3 +428,31 @@ fn hidden_position_refreshes_saved_tree() {
 fn excluded_position_refreshes_warm_server() {
     excluded_position_after_edit("build/sample.py", true)
 }
+
+#[test]
+fn background_publication_holds_one_lease_after_the_client_exits() {
+    let f = Fixture::new();
+    let file = f.root.join("main.rs");
+    fs::write(&file, "fn hello(){}").unwrap();
+    f.index();
+    let cache = f.cache().unwrap();
+    let dir = cache.parent().unwrap();
+    let writer = fs::File::open(dir).unwrap();
+    writer.lock().unwrap();
+    let lease = fs::File::create(dir.join("automatic.lock")).unwrap();
+    fs::write(file, "fn changed(){}").unwrap();
+    f.query("missing", false);
+    // The CLI has exited. The background process still waits for the writer.
+    assert!(matches!(
+        lease.try_lock(),
+        Err(fs::TryLockError::WouldBlock)
+    ));
+    f.query("missing", false);
+    writer.unlock().unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while let Err(fs::TryLockError::WouldBlock) = lease.try_lock() {
+        assert!(Instant::now() < until, "background lease was not released");
+        std::thread::yield_now();
+    }
+    assert!(f.index().contains("updated=0"));
+}

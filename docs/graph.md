@@ -2,9 +2,11 @@
 
 Run `codegraph index --root .` at project startup to prepare the index. It prints a summary and
 exits. Use the same project root for queries. The CLI starts its own index worker in the background
-when the index is missing, corrupt or stale. Queries continue with ordinary scans when necessary.
-Use `--no-index` to bypass both reading and refreshing the index. Run `codegraph init --index-only`
-to create a persistent project index without starting servers.
+when the index is missing, corrupt or stale. Concurrent queries share one automatic index build per
+cache directory. Queries that need an immediate snapshot wait for publication and recheck it. Other
+queries continue with ordinary scans when necessary. Use `--no-index` to bypass both reading and
+refreshing the index. Run `codegraph init --index-only` to create a persistent project index without
+starting servers.
 
 The index filters candidate files for Rust, Python, JavaScript and TypeScript name lookups.
 Codegraph verifies matches in source and routes calls through the graph or language server. Swift

@@ -395,3 +395,30 @@ fn warm_start_accepts_first_cargo_lock_from_new_server() {
         serde_json::from_str(&run(p, &["index", "--status", "--json"])).unwrap();
     assert_eq!(status["languages"]["rust"]["state"], "current", "{status}");
 }
+
+#[test]
+fn semantic_index_survives_changes_to_codex_helper_directories() {
+    let d = fixture();
+    let root = d.path();
+    let path = std::env::var_os("PATH").unwrap();
+    for i in 1..=2 {
+        let helper = root.join(format!(".codex/tmp/arg0-macos/codex-arg0{i}"));
+        fs::create_dir_all(&helper).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("TMPDIR", root)
+            .env(
+                "PATH",
+                std::env::join_paths(std::iter::once(helper).chain(std::env::split_paths(&path)))
+                    .unwrap(),
+            )
+            .args(["index", "--config", "server.toml"]);
+        if i == 1 {
+            assert!(cmd.output().unwrap().status.success());
+        }
+        let result = cmd.args(["--status", "--json"]).output().unwrap();
+        let status: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(status["languages"]["rust"]["state"], "current");
+    }
+}
