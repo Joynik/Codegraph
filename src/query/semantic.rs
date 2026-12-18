@@ -103,10 +103,11 @@ fn build(
     existing: Option<&mut Project>,
 ) -> Result<()> {
     let index = Index::require(base)?;
-    let key = index.semantic_key();
+    let key = index.semantic_key(lang);
     let config = settings(base, root, args)?;
     let file = path(base, lang)?;
-    if read(&file).is_ok_and(|l| l.key == key && l.settings == config) {
+    let previous = read(&file).ok().filter(|l| l.settings == config);
+    if previous.as_ref().is_some_and(|l| l.key == key) {
         return Ok(());
     }
     let g = index.graph()?;
@@ -175,10 +176,34 @@ fn build(
         }
         defs.insert((uri, f.line - 1, ch), target);
     }
+    // Reuse a saved target only if a fresh references round still identifies
+    // that exact call site uniquely. Overloads and changed bindings need definition.
+    let mut current = HashMap::new();
+    for (site, target, _) in layer.references.iter().flatten() {
+        current
+            .entry(site)
+            .and_modify(|v: &mut Option<&Point>| {
+                if *v != Some(target) {
+                    *v = None;
+                }
+            })
+            .or_insert(Some(target));
+    }
+    let reusable: HashMap<_, _> = previous
+        .iter()
+        .flat_map(|l| l.calls.iter())
+        .filter(|(site, to)| current.get(site) == Some(&Some(to)))
+        .map(|(s, t)| (s, t))
+        .collect();
     for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
         let path = &g.files[id.0].path;
         let uri = p.open(&base.join(path))?;
         for c in f.calls.iter().filter(|c| names.contains(c.name.as_str())) {
+            let site = Point(path.clone(), c.line, c.col);
+            if let Some(to) = reusable.get(&site) {
+                layer.calls.push((site, (*to).clone()));
+                continue;
+            }
             let line = p
                 .source(&uri)?
                 .lines()
@@ -210,7 +235,7 @@ fn build(
     }
     ensure!(
         !p.server.indexing()
-            && Index::current(base)?.semantic_key() == key
+            && Index::current(base)?.semantic_key(lang) == key
             && settings(base, root, args)? == config,
         "changed during semantic indexing"
     );
@@ -243,7 +268,7 @@ pub fn load(
     args: &Args,
 ) -> Option<Layer> {
     let layer = read(&path(base, lang).ok()?).ok()?;
-    if layer.key != index.semantic_key() || layer.settings != settings(base, root, args).ok()? {
+    if layer.key != index.semantic_key(lang) || layer.settings != settings(base, root, args).ok()? {
         return None;
     }
     let graph = index.graph_mut().ok()?;

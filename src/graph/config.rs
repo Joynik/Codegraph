@@ -186,11 +186,15 @@ impl Graph {
         let mut result = Inherited::default();
         stack.push(file.clone());
         for parent in &entry.parents {
-            let mut path = import_path(file, parent)?;
+            let Some(mut path) = import_path(file, parent) else {
+                continue;
+            };
             if !path.ends_with("tsconfig.json") && path.extension().is_none_or(|e| e != "json") {
                 path.set_file_name(format!("{}.json", path.file_name()?.to_str()?));
             }
-            let inherited = self.inherit(&path, stack, budget)?;
+            let Some(inherited) = self.inherit(&path, stack, budget) else {
+                continue;
+            };
             result.base = inherited.base.or(result.base);
             result.paths = inherited.paths.or(result.paths);
         }

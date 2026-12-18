@@ -33,8 +33,13 @@ impl Rules {
         let path = dir.join(".gitignore");
         if self.respect
             && path.is_file()
-            && let Some(m) =
-                source::optional(source::read(dir, &path).and_then(|t| patterns(dir, t.lines())))
+            && let Some(m) = source::optional(source::read(dir, &path).and_then(|t| {
+                let mut builder = GitignoreBuilder::new(dir);
+                for line in t.lines() {
+                    source::optional(builder.add_line(None, line));
+                }
+                Ok(builder.build()?)
+            }))
         {
             self.git.push(m)
         }

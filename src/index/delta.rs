@@ -77,8 +77,7 @@ impl Index {
         graph: &graph::Graph,
     ) -> Result<Option<u64>> {
         let s = &h.snapshot;
-        if h.incomplete
-            || self.incomplete
+        if h.skipped != self.skipped
             || self.revision >= 64
             || s.files.len() < 128
             || s.configs != self.snapshot.configs

@@ -15,7 +15,7 @@ use std::{
 use xxhash_rust::xxh3::Xxh3;
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 20;
+const VERSION: u32 = 21;
 
 // Stream serialization into the atomic temporary file. Hash only bytes
 // successfully written, outside the serializer's small writes.
@@ -166,6 +166,7 @@ impl Snapshot {
 struct Header {
     version: u32,
     incomplete: bool,
+    skipped: BTreeSet<PathBuf>,
     snapshot: Snapshot,
     facts: Vec<tauri::Fact>,
     edges: Vec<tauri::Edge>,
@@ -185,6 +186,7 @@ pub struct Index {
     revision: u32,
     changes: BTreeMap<PathBuf, graph::Module>,
     incomplete: bool,
+    skipped: BTreeSet<PathBuf>,
     facts: Vec<tauri::Fact>,
     pub edges: Vec<tauri::Edge>,
     snapshot: Snapshot,
@@ -220,11 +222,20 @@ fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 impl Index {
-    pub fn semantic_key(&self) -> u64 {
+    pub fn skipped(&self) -> &BTreeSet<PathBuf> {
+        &self.skipped
+    }
+    pub fn semantic_key(&self, lang: &str) -> u64 {
+        let mut hash = Xxh3::new();
+        for (path, stamp) in &self.snapshot.files {
+            if language(path) == Some(lang) {
+                (path, stamp).hash(&mut hash);
+            }
+        }
         digest((
             VERSION,
             &self.snapshot.root,
-            &self.snapshot.files,
+            hash.finish(),
             &self.snapshot.configs,
             &self.snapshot.apps,
         ))
@@ -285,6 +296,7 @@ impl Index {
             .context("missing header")?;
         let Header {
             incomplete,
+            skipped,
             version,
             snapshot,
             facts,
@@ -303,6 +315,7 @@ impl Index {
             offset: end + 9,
             publication: Generation((&meta).into(), None),
             incomplete,
+            skipped,
             snapshot,
             graph: std::sync::OnceLock::new(),
             data,
@@ -415,6 +428,7 @@ impl Index {
         Ok(Self {
             snapshot: header.snapshot,
             incomplete: header.incomplete,
+            skipped: header.skipped,
             facts: header.facts,
             edges: header.edges,
             data,
@@ -433,7 +447,7 @@ impl Index {
         isolated: bool,
     ) -> Result<(Header, Vec<u8>, graph::Graph, usize)> {
         let mut previous = BTreeMap::new();
-        if let Some(index) = old.filter(|i| !i.incomplete) {
+        if let Some(index) = old {
             for ((path, stamp), filter) in index
                 .snapshot
                 .files
@@ -445,7 +459,7 @@ impl Index {
         }
         let mut graph = graph::Graph::default();
         let mut facts = Vec::new();
-        if let Some(index) = old.filter(|i| !i.incomplete) {
+        if let Some(index) = old {
             let modules = index.modules()?;
             for module in modules.files {
                 if snapshot.files.get(&module.path) == index.snapshot.files.get(&module.path) {
@@ -461,10 +475,13 @@ impl Index {
         }
         let mut filters = Vec::with_capacity(snapshot.files.len() * WIDTH);
         let mut updated = 0;
-        let mut incomplete = false;
+        let mut skipped = BTreeSet::new();
         let mut remaining = source::budget();
         for (path, stamp) in &snapshot.files {
             if let Some((_, filter)) = previous.get(path).filter(|(s, _)| *s == stamp) {
+                if old.is_some_and(|i| i.skipped.contains(path)) {
+                    skipped.insert(path.clone());
+                }
                 filters.extend_from_slice(*filter);
                 continue;
             }
@@ -483,12 +500,14 @@ impl Index {
                         .context("index input budget exceeded")?;
                     Ok(s)
                 })) else {
-                    incomplete = true;
+                    skipped.insert(path.clone());
                     filters.extend_from_slice(&filter);
                     continue;
                 };
                 let tree = source::optional(syntax::parse(path, &text));
-                incomplete |= tree.is_none();
+                if tree.is_none() {
+                    skipped.insert(path.clone());
+                }
                 if let Some(Some(tree)) = tree {
                     let start = facts.len();
                     tauri::extract(path, &text, tree.root_node(), &mut facts);
@@ -531,7 +550,8 @@ impl Index {
         Ok((
             Header {
                 version: VERSION,
-                incomplete,
+                incomplete: !skipped.is_empty(),
+                skipped,
                 snapshot,
                 facts,
                 edges,
@@ -550,10 +570,12 @@ impl Index {
         lock.lock()?;
         let old = Self::load(root).ok();
         let snapshot = Snapshot::read(root)?;
-        if old
-            .as_ref()
-            .is_some_and(|o| !o.incomplete && o.snapshot == snapshot)
-        {
+        if old.as_ref().is_some_and(|o| o.snapshot == snapshot) {
+            if let Some(old) = &old
+                && old.incomplete
+            {
+                source::warn();
+            }
             if verbose {
                 println!("current files={} updated=0", snapshot.files.len());
             }

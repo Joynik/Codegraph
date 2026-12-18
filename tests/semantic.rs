@@ -118,3 +118,83 @@ fn trait_methods_do_not_claim_concrete_calls() {
         "{out}"
     );
 }
+
+#[test]
+fn skipped_source_does_not_force_reparse_and_can_recover() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["init", "--index-only"]);
+    fs::write(p.join("bad.rs"), [255]).unwrap();
+    run(p, &["index", "--syntax-only"]);
+    assert!(run(p, &["index", "--syntax-only"]).contains("updated=0"));
+    fs::write(p.join("bad.rs"), "fn valid(){}").unwrap();
+    assert!(run(p, &["index", "--syntax-only"]).contains("updated=1"));
+    let i = codegraph::Index::current(&p.canonicalize().unwrap()).unwrap();
+    assert!(
+        i.graph()
+            .unwrap()
+            .definitions()
+            .any(|(_, f)| f.name == "valid")
+    );
+}
+#[test]
+fn own_aliases_survive_external_tsconfig() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["init", "--index-only"]);
+    fs::write(
+        p.join("tsconfig.json"),
+        r#"{"extends":"expo/tsconfig.base","compilerOptions":{"paths":{"@/*":["src/*"]}}}"#,
+    )
+    .unwrap();
+    fs::create_dir(p.join("src")).unwrap();
+    fs::write(p.join("src/util.ts"), "export function emit(){}").unwrap();
+    fs::write(
+        p.join("main.ts"),
+        "import {emit} from '@/util';function start(){emit()}",
+    )
+    .unwrap();
+    run(p, &["index", "--syntax-only"]);
+    let i = codegraph::Index::current(&p.canonicalize().unwrap()).unwrap();
+    let g = i.graph().unwrap();
+    let (_, f) = g.definitions().find(|(_, f)| f.name == "start").unwrap();
+    assert!(f.calls[0].to.is_some());
+}
+#[test]
+fn invalid_ignore_line_keeps_other_patterns() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["init", "--index-only"]);
+    fs::write(p.join(".gitignore"), "skip.rs\nbroken\\\nother.rs\n").unwrap();
+    for name in ["skip.rs", "other.rs"] {
+        fs::write(p.join(name), "fn skipped(){}").unwrap();
+    }
+    run(p, &["index", "--syntax-only"]);
+    let i = codegraph::Index::current(&p.canonicalize().unwrap()).unwrap();
+    assert!(
+        !i.sources()
+            .any(|s| s.ends_with("skip.rs") || s.ends_with("other.rs"))
+    );
+}
+
+#[test]
+fn unrelated_language_edits_skip_rust_but_rust_edits_refresh_references() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["index", "--lang", "rust"]);
+    fs::write(p.join("other.ts"), "function send(){}").unwrap();
+    run(p, &["index", "--lang", "rust"]);
+    assert_eq!(
+        fs::read_to_string(p.join("events"))
+            .unwrap()
+            .matches("initialize ")
+            .count(),
+        1
+    );
+    fs::write(p.join("other.rs"), "fn added(){}").unwrap();
+    run(p, &["index", "--lang", "rust"]);
+    let events = fs::read_to_string(p.join("events")).unwrap();
+    assert_eq!(events.matches("initialize ").count(), 2);
+    assert_eq!(events.matches("textDocument/references").count(), 5);
+    assert_eq!(events.matches("textDocument/definition").count(), 1);
+}
