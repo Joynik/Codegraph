@@ -182,6 +182,7 @@ modules. Configuration records describe the whole project.
 | `--detach` | Start independently of the terminal |
 | `--safe` | In-memory static impact, callers, callees, ipc or relations. No Git, servers or disk cache |
 | `--no-index` | Bypass the index, saved trees and automatic refresh |
+| `--rpc-timeout N` | Per LSP request after initialization, 1–600 seconds, default 5. The overall deadline still applies |
 | `--timeout N` | Server wait in seconds, 1–600, default 45 |
 | `--idle N` | Reuse for 1–300 idle seconds. Start defaults to 30. Queries join the default session if present. Use 0 for one-shot queries |
 | `--depth N` | Maximum call distance, 1–16, default 4 |

@@ -47,6 +47,7 @@ pub struct Server {
     input: SyncSender<Value>,
     output: Receiver<Result<Value>>,
     deadline: Instant,
+    pub request_limit: Option<Duration>,
     cancel: Arc<AtomicBool>,
     id: u64,
     pub caps: Value,
@@ -105,6 +106,7 @@ impl Server {
             child,
             input,
             output,
+            request_limit: None,
             deadline: Instant::now() + Duration::from_secs(seconds),
             cancel,
             id: 0,
@@ -249,6 +251,22 @@ impl Server {
         }
     }
     pub fn call(&mut self, m: &str, p: Value) -> Result<Value> {
+        let overall = self.deadline;
+        if let Some(limit) = self.request_limit {
+            self.deadline = overall.min(Instant::now() + limit);
+        }
+        let result = self.exchange(m, p);
+        let expired = Instant::now() >= self.deadline;
+        self.deadline = overall;
+        if result.is_err() && expired {
+            // A cancellation must never block behind a stalled server.
+            let _ = self.input.try_send(
+                json!({"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":self.id}}),
+            );
+        }
+        result.with_context(|| format!("LSP {m}"))
+    }
+    fn exchange(&mut self, m: &str, p: Value) -> Result<Value> {
         self.id += 1;
         self.send(json!({"id":self.id,"method":m,"params":p}))?;
         loop {

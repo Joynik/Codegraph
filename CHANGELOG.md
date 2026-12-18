@@ -4,6 +4,7 @@
 
 ### Added
 
+- Bound individual language server requests with `--rpc-timeout` and identify failed methods.
 - Enable private rotating JSON error logs through global settings.
 - Inspect potential file, network, process, event, state and database operations with
   `impact --effects`.

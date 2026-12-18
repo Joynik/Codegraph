@@ -88,6 +88,9 @@ struct Args {
     /// Language server timeout in seconds.
     #[arg(long,default_value_t=45,value_parser=clap::value_parser!(u64).range(1..=600))]
     timeout: u64,
+    /// Individual LSP request deadline after startup, in seconds.
+    #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u64).range(1..=600))]
+    rpc_timeout: u64,
     /// Keep a private language server for subsequent queries (seconds).
     #[arg(long,value_parser=clap::value_parser!(u64).range(0..=300))]
     idle: Option<u64>,
@@ -195,6 +198,7 @@ impl Project {
         if args.mode == Mode::Start {
             return query::Report::default();
         }
+        self.server.request_limit = Some(std::time::Duration::from_secs(args.rpc_timeout));
         let index = if !args.no_index
             && self.lang != "swift"
             && !args.targets.is_empty()
