@@ -198,3 +198,29 @@ fn unrelated_language_edits_skip_rust_but_rust_edits_refresh_references() {
     assert_eq!(events.matches("textDocument/references").count(), 5);
     assert_eq!(events.matches("textDocument/definition").count(), 1);
 }
+
+#[test]
+fn start_reindexes_edits_and_closes_idle_server() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["start", "--lang", "rust", "--idle", "2"]);
+    let events = || fs::read_to_string(p.join("events")).unwrap();
+    assert_eq!(events().matches("textDocument/references").count(), 2);
+    fs::write(
+        p.join("lib.rs"),
+        "struct A;\nimpl A {fn emit(&self){}}\nfn changed(a:A){a.emit()}\n",
+    )
+    .unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let log = events();
+        if log.matches("textDocument/references").count() == 4 && log.ends_with("exit False\n") {
+            break;
+        }
+        assert!(std::time::Instant::now() < until, "{log}");
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    let before = events();
+    assert!(run(p, &["callers", "emit"]).contains("changed"));
+    assert_eq!(before, events());
+}

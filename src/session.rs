@@ -411,6 +411,65 @@ impl Watch {
 }
 
 mod enrich;
+// Poll only the cheap publication identity. The shared watcher already handles
+// event coalescing, ignored files and atomic publication of the syntax layer.
+struct Monitor {
+    args: Args,
+    generation: Option<codegraph::Generation>,
+    next: Instant,
+}
+impl Monitor {
+    fn new(args: &Args, setup: &Setup) -> Option<Self> {
+        if args.no_index || !matches!(setup.lang.as_str(), "rust" | "typescript") {
+            return None;
+        }
+        let base = args.root.as_deref()?;
+        Some(Self {
+            args: args.clone(),
+            generation: Index::generation(base).ok(),
+            next: Instant::now(),
+        })
+    }
+    fn update(
+        &mut self,
+        setup: &Setup,
+        cached: &mut Option<(workspace::Stamp, Project)>,
+    ) -> Result<bool> {
+        if Instant::now() < self.next {
+            return Ok(false);
+        }
+        self.next = Instant::now() + Duration::from_millis(200);
+        let base = self.args.root.as_deref().context("missing index root")?;
+        let current = Index::generation(base)?;
+        if self.generation == Some(current) {
+            return Ok(false);
+        }
+        self.generation = Some(current);
+        let stamp = workspace::stamp(&setup.root, &[])?;
+        if let Some((old, p)) = cached {
+            p.server.reset_deadline(self.args.timeout);
+            if !p.server.reusable || (*old != stamp && p.synchronize(old, &stamp).is_err()) {
+                cached.take();
+            }
+        }
+        if cached.is_none() {
+            let cmd = Config::load(base, self.args.config.as_deref())?
+                .command(&setup.lang, &setup.root)?;
+            ensure!(
+                cmd == setup.cmd,
+                "server configuration changed, restart the session"
+            );
+            let p = Project::start(&setup.root, &setup.lang, &cmd, self.args.timeout, None)?;
+            *cached = Some((stamp, p));
+        } else if let Some((old, _)) = cached {
+            *old = stamp;
+        }
+        if let Some((_, p)) = cached {
+            query::semantic::warm(p, &self.args);
+        }
+        Ok(true)
+    }
+}
 pub fn serve() -> Result<()> {
     // A concurrently spawned sibling can inherit a writer. The end of the
     // setup tuple is the frame boundary, so startup must not wait for EOF.
@@ -441,6 +500,7 @@ pub fn serve() -> Result<()> {
         .filter(|a| a.enrich)
         .cloned()
         .map(enrich::Plan::new);
+    let mut monitor = initial.as_ref().and_then(|a| Monitor::new(a, &setup));
     if let Some(args) = initial {
         if !args.no_index
             && let Some(base) = args.root.as_deref()
@@ -466,6 +526,22 @@ pub fn serve() -> Result<()> {
             break;
         }
         let Some(job) = next_job(&dir)? else {
+            if warming.is_empty()
+                && let Some(m) = &mut monitor
+            {
+                match m.update(&setup, &mut cached) {
+                    Ok(true) => since = Instant::now(),
+                    Err(e) => {
+                        logging::error("semantic_refresh", &e);
+                        cached.take();
+                    }
+                    _ => {}
+                }
+                // Release heavy language processes earlier than long-lived watchers.
+                if plan.is_none() && since.elapsed() >= Duration::from_secs(15) {
+                    cached.take();
+                }
+            }
             if warming.is_empty()
                 && since.elapsed() >= Duration::from_millis(150)
                 && let Some(work) = &mut plan
@@ -533,7 +609,10 @@ pub fn serve() -> Result<()> {
             && args.mode == Mode::Start
             && let Some((_, p)) = &mut cached
         {
+            monitor = Monitor::new(&args, &setup);
+            p.server.client = Some(client.try_clone()?);
             query::semantic::warm(p, &args);
+            p.server.client = None;
         }
         if cached
             .as_ref()

@@ -15,6 +15,15 @@ use std::{
 };
 use url::Url;
 
+#[derive(Debug)]
+struct RpcError(String);
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for RpcError {}
+
 fn frame(input: &mut impl BufRead) -> Result<Value> {
     let mut len = None;
     let mut remaining = 16 * 1024;
@@ -318,19 +327,7 @@ impl Server {
         }
         self.deadline = overall;
         if let Err(error) = &result
-            && (expired
-                || self.cancelled()
-                || error.to_string() == "client disconnected"
-                || error.downcast_ref::<std::io::Error>().is_some()
-                || matches!(
-                    error.to_string().as_str(),
-                    "server closed stdout"
-                        | "server disconnected"
-                        | "oversize LSP header"
-                        | "oversize LSP response"
-                        | "missing Content-Length"
-                )
-                || error.downcast_ref::<serde_json::Error>().is_some())
+            && (expired || self.cancelled() || !error.is::<RpcError>())
         {
             self.reusable = false;
             // A cancellation must never block behind a stalled server.
@@ -352,9 +349,12 @@ impl Server {
                 && msg["id"] == self.id
             {
                 if msg["error"]["code"] == -32601 {
-                    bail!("unsupported {m}")
+                    bail!(RpcError(format!("unsupported {m}")))
                 }
-                ensure!(msg["error"].is_null(), "{m}: {}", msg["error"]);
+                ensure!(
+                    msg["error"].is_null(),
+                    RpcError(format!("{m}: {}", msg["error"]))
+                );
                 return Ok(msg["result"].clone());
             }
         }
