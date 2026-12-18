@@ -92,8 +92,19 @@ fn project_native_wins_unless_disabled() {
         "node_modules/typescript/package.json",
         r#"{"version":"7.1.0"}"#,
     );
+    assert_eq!(w.selected(), "system --lsp --stdio");
+    let trust = format!(
+        "trusted_projects=['{}']",
+        w.0.path().canonicalize().unwrap().display()
+    );
+    w.write("config.toml", &trust);
     assert_eq!(w.selected(), "project --lsp --stdio");
-    w.write("config.toml", "prefer_project_tsc=false");
+    w.write(
+        "config.toml",
+        &format!("{trust}\ntypescript=['tsc','--stdio']"),
+    );
+    assert_eq!(w.selected(), "system --stdio");
+    w.write("config.toml", &format!("{trust}\nprefer_project_tsc=false"));
     assert_eq!(w.selected(), "system --lsp --stdio");
 }
 

@@ -142,6 +142,8 @@ struct Config {
     typescript: Option<Vec<String>>,
     swift: Vec<String>,
     prefer_project_tsc: bool,
+    #[serde(default)]
+    trusted_projects: Vec<PathBuf>,
 }
 impl Config {
     fn command(self, lang: &str, root: &Path) -> Result<Vec<String>> {
@@ -149,7 +151,14 @@ impl Config {
             "rust" => Ok(self.rust),
             "python" => Ok(self.python),
             "swift" => Ok(self.swift),
-            _ => typescript::command(root, self.prefer_project_tsc, self.typescript),
+            _ => typescript::command(
+                root,
+                self.prefer_project_tsc
+                    && self.trusted_projects.iter().any(|p| {
+                        p.is_absolute() && p.canonicalize().is_ok_and(|path| path == root)
+                    }),
+                self.typescript,
+            ),
         }
     }
 }

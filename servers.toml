@@ -2,7 +2,9 @@
 rust = ["rust-analyzer"]
 python = ["ty", "server"]
 swift = ["sourcekit-lsp"]
-# Prefer Microsoft TypeScript 7+ in the project, then on PATH.
+# Explicit command first, then an exact trusted workspace, then PATH.
+# Set only in global settings or an explicitly selected configuration.
+# trusted_projects = ["/absolute/path/to/project"]
 # Set false to skip project discovery. An optional command replaces PATH discovery.
 # typescript = ["/opt/homebrew/bin/tsc", "--lsp", "--stdio"]
 prefer_project_tsc = true

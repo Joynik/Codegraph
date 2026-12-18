@@ -56,6 +56,10 @@ impl Config {
                 ensure!(global_settings, "logging is global only");
                 let _: crate::logging::Settings = value.try_into()?;
             }
+            ensure!(
+                global_settings || explicit.is_some() || !entries.contains_key("trusted_projects"),
+                "trusted_projects requires global settings or explicit --config"
+            );
             table.extend(entries);
             Ok(())
         };

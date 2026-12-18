@@ -2,7 +2,6 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
-    fs,
     io::Read,
     os::{
         fd::OwnedFd,
@@ -29,8 +28,9 @@ fn project(root: &Path) -> Option<String> {
     if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
         return None;
     }
-    let data = fs::read(root.join("node_modules/typescript/package.json")).ok()?;
-    let package: Value = serde_json::from_slice(&data).ok()?;
+    let data =
+        codegraph::source::read(root, &root.join("node_modules/typescript/package.json")).ok()?;
+    let package: Value = serde_json::from_str(&data).ok()?;
     supported(package["version"].as_str()?).then(|| bin.display().to_string())
 }
 
@@ -40,7 +40,17 @@ fn system(root: &Path) -> Option<String> {
     let (mut output, writer) = UnixStream::pair().ok()?;
     // A shim may exit while a descendant still holds stdout open.
     output.set_nonblocking(true).ok()?;
-    let mut child = Command::new("tsc")
+    let bin = std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("tsc"))
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                && !p.starts_with(root.join("node_modules"))
+                && p.canonicalize()
+                    .is_ok_and(|real| !real.starts_with(root.join("node_modules")))
+        })?;
+    let mut child = Command::new(&bin)
         .arg("--version")
         .current_dir(root)
         .process_group(0)
@@ -73,7 +83,7 @@ fn system(root: &Path) -> Option<String> {
         .ok()?
         .trim()
         .strip_prefix("Version ")?;
-    supported(version).then(|| "tsc".into())
+    supported(version).then(|| bin.display().to_string())
 }
 
 pub(super) fn command(
@@ -81,9 +91,6 @@ pub(super) fn command(
     prefer_project: bool,
     configured: Option<Vec<String>>,
 ) -> Result<Vec<String>> {
-    if prefer_project && let Some(bin) = project(root) {
-        return Ok(vec![bin, "--lsp".into(), "--stdio".into()]);
-    }
     if let Some(cmd) = configured {
         let program = cmd.first().context("empty TypeScript 7 server command")?;
         ensure!(
@@ -91,6 +98,9 @@ pub(super) fn command(
             "obsolete TypeScript server setting: remove the typescript override and install Microsoft TypeScript 7+"
         );
         return Ok(cmd);
+    }
+    if prefer_project && let Some(bin) = project(root) {
+        return Ok(vec![bin, "--lsp".into(), "--stdio".into()]);
     }
     let bin=system(root).context("Microsoft TypeScript 7+ required for JavaScript and TypeScript. Install it with brew install typescript or npm install -g typescript@7")?;
     Ok(vec![bin, "--lsp".into(), "--stdio".into()])
