@@ -15,9 +15,13 @@ impl Slot {
     fn open(base: &Path, args: &Args, lang: &str) -> Result<Self> {
         let mut selected = args.clone();
         selected.lang = Some(lang.into());
+        if args.parent_workspace {
+            selected.root = None;
+        }
         let (root, _) = workspace::for_start(base, &selected)?
             .pop()
             .context("missing workspace")?;
+        selected.root.clone_from(&args.root);
         let cmd = Config::load(base, args.config.as_deref())?.command(lang, &root)?;
         let setup = service(&root, lang, &cmd);
         let dir = endpoint(&setup)?;
@@ -46,7 +50,7 @@ impl Slot {
             if handle_job(&self.setup, &mut self.cache, &job)?.is_some() {
                 self.used = Instant::now();
             }
-        } else if self.used.elapsed() >= idle && self.plan.is_none() {
+        } else if self.used.elapsed() >= idle {
             self.cache.take();
         } else if self.used.elapsed() >= Duration::from_millis(150)
             && let Some(plan) = &mut self.plan

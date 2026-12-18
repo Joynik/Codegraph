@@ -39,6 +39,7 @@
 
 ### Fixed
 
+- Respect workspace roots, server search paths and idle limits during background enrichment.
 - Honor excluded Python callbacks and invalidate saved call trees when global rules change.
 - Keep existing watcher clients reachable after initialization and reject session commands in safe mode.
 - Refresh affected references for isolated edits and recheck the full language on ambiguity.

@@ -968,3 +968,70 @@ fn safe_rejects_session_control_without_creating_state() {
             .starts_with("codegraph-index-")
     }));
 }
+
+#[test]
+fn shared_start_keeps_the_parent_workspace() {
+    let d = fixture();
+    let p = d.path();
+    fs::write(p.join("Cargo.toml"), "[workspace]").unwrap();
+    let sub = p.join("src");
+    fs::create_dir(&sub).unwrap();
+    fs::rename(p.join("lib.rs"), sub.join("lib.rs")).unwrap();
+    fs::write(
+        sub.join("server.toml"),
+        format!("rust=['python3','{}/peer.py']", p.display()),
+    )
+    .unwrap();
+    run(&sub, &["start", "--lang", "rust", "--idle", "5"]);
+    run(&sub, &["stop", "--all"]);
+    assert!(p.join("events").is_file());
+}
+
+#[test]
+fn shared_start_checks_search_path_before_claiming_readiness() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["start", "--lang", "rust", "--idle", "5"]);
+    let result = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .env(
+            "PATH",
+            format!("{}:{}", p.display(), std::env::var("PATH").unwrap()),
+        )
+        .args(["start", "--config", "server.toml", "--lang", "rust"])
+        .output()
+        .unwrap();
+    run(p, &["stop", "--all"]);
+    assert!(
+        !result.status.success() && String::from_utf8_lossy(&result.stderr).contains("environment"),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn shared_start_releases_idle_server_with_pending_enrichment() {
+    let d = fixture();
+    let p = d.path();
+    let mut args = vec![
+        "start", "--lang", "rust", "--idle", "1", "--detach", "--enrich",
+    ];
+    // Missing targets are skipped one at a time, keeping the plan pending past idle.
+    args.extend(["missing.rs:1:1"; 8]);
+    run(p, &args);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    let status =
+        || serde_json::from_str::<serde_json::Value>(&run(p, &["status", "--json"])).unwrap();
+    while !status()["watch"].as_bool().unwrap() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let idle = std::time::Instant::now() + std::time::Duration::from_millis(1700);
+    while status()["servers"]["rust"] != "idle" && std::time::Instant::now() < idle {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let after = status();
+    run(p, &["stop", "--all"]);
+    assert_eq!(after["servers"]["rust"], "idle");
+}

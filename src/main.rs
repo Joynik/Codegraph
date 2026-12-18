@@ -101,6 +101,9 @@ struct Args {
     #[arg(skip)]
     #[serde(default)]
     hook_minutes: u64,
+    #[arg(skip)]
+    #[serde(default)]
+    parent_workspace: bool,
     /// Stream versioned JSON Lines events for index or foreground start.
     #[arg(long, conflicts_with_all=["json","status","detach"])]
     #[serde(default)]
@@ -390,6 +393,7 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
     let roots = workspace::for_start(base, args)?;
     let mut request = args.clone();
     request.root = Some(base.to_owned());
+    request.parent_workspace = roots.iter().any(|(root, _)| !root.starts_with(base));
     let idle = args.idle.unwrap_or(session::DEFAULT_IDLE);
     ensure!(idle > 0, "start requires a nonzero idle timeout");
     if !args.no_index {

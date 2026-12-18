@@ -173,6 +173,16 @@ fn signature(args: &Args) -> Result<u64> {
     std::env::var_os("HOME").hash(&mut hash);
     std::env::var_os("CODEX_SANDBOX_NETWORK_DISABLED").hash(&mut hash);
     workspace::hash_environment(&mut hash);
+    args.parent_workspace.hash(&mut hash);
+    let base = args.root.as_deref().context("missing project")?;
+    let cfg = Config::load(base, args.config.as_deref())?;
+    for program in [
+        cfg.rust.first(),
+        cfg.python.first(),
+        cfg.typescript.as_ref().and_then(|cmd| cmd.first()),
+    ] {
+        workspace::hash_search_path(&mut hash, program.map_or("tsc", String::as_str));
+    }
     Ok(hash.finish())
 }
 
