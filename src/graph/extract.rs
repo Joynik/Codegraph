@@ -19,6 +19,28 @@ fn definition<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<Node<'a>> {
         | "function_definition"
         | "method_definition"
         | "generator_function_declaration" => n.child_by_field_name("name"),
+        "function_expression" | "arrow_function" | "generator_function" => {
+            let parent = n.parent()?;
+            let (assignment, key) = match parent.kind() {
+                "assignment_expression" => (parent, None),
+                "pair" if parent.child_by_field_name("value") == Some(n) => {
+                    let object = parent.parent()?;
+                    (object.parent()?, Some(parent.child_by_field_name("key")?))
+                }
+                _ => return None,
+            };
+            if assignment.kind() != "assignment_expression" {
+                return None;
+            }
+            let left = assignment.child_by_field_name("left")?;
+            let property = left.child_by_field_name("property")?;
+            match (field(text, left, "object")?, raw(text, property), key) {
+                ("module", "exports", Some(k)) if k.kind() == "property_identifier" => Some(k),
+                ("module", "exports", None) => n.child_by_field_name("name").or(Some(property)),
+                ("exports" | "module.exports", _, None) => Some(property),
+                _ => None,
+            }
+        }
         "lambda"
             if n.parent().is_some_and(|a| {
                 a.kind() == "assignment" && a.child_by_field_name("right") == Some(n)

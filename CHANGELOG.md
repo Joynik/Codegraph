@@ -4,6 +4,8 @@
 
 ### Added
 
+- Index JavaScript functions exported through CommonJS assignments.
+
 - Check local setup with `doctor` and manage the bundled project skill with `skill install|update`.
   Use `init --no-skill` to skip it.
 - Resolve module-qualified Python functions and local multiple inheritance.

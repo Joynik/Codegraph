@@ -161,3 +161,27 @@ fn same_line_methods_keep_distinct_call_pairs() {
     assert_eq!(v["codegraph"]["functions"], 3);
     assert_eq!(v["codegraph"]["pairs"], 2);
 }
+
+#[test]
+fn commonjs_functions_own_their_calls() {
+    let d = tempfile::tempdir().unwrap();
+    for (i, stmt) in [
+        "exports.activate = function activate(){run()}",
+        "module.exports.start = () => run()",
+        "module.exports = function boot(){run()}",
+        "module.exports = { init: function(){run()} }",
+        "module.exports = () => run()",
+    ]
+    .iter()
+    .enumerate()
+    {
+        fs::write(
+            d.path().join("app.js"),
+            format!("function run(){{}}; other.foo = () => 0; {stmt}"),
+        )
+        .unwrap();
+        let v = read(d.path(), &["dev", "stats", "--json"]);
+        assert_eq!(v["codegraph"]["functions"], 2, "case {i}");
+        assert_eq!(v["codegraph"]["pairs"], 1, "case {i}");
+    }
+}
