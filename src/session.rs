@@ -425,13 +425,22 @@ pub fn serve() -> Result<()> {
                     .as_mut()
                     .is_none_or(|w| w.base != base || !matches!(w.child.try_wait(), Ok(None)))
             {
-                match Watch::start(base, args.mode == Mode::Start) {
-                    Ok(w) => watch = Some(w),
-                    Err(e) if args.mode == Mode::Start => {
-                        return Err(e.context("cannot watch project, use --no-index for LSP only"));
-                    }
-                    Err(_) => {}
+                if args.mode == Mode::Start {
+                    // Foreground start needs both readiness signals. LSP initialization
+                    // (especially rust-analyzer) can overlap the first index build.
+                    return thread::scope(|scope| {
+                        let watcher = scope.spawn(|| Watch::start(base, true));
+                        let response = execute(&setup, &mut cached, &client, &args);
+                        watch = Some(
+                            watcher
+                                .join()
+                                .map_err(|_| anyhow::anyhow!("watcher startup panicked"))?
+                                .context("cannot watch project, use --no-index for LSP only")?,
+                        );
+                        response
+                    });
                 }
+                watch = Watch::start(base, false).ok();
             }
             execute(&setup, &mut cached, &client, &args)
         })()

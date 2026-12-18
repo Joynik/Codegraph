@@ -550,3 +550,32 @@ while h:=inp.readline():
     assert_eq!(v[0]["lang"], "python");
     assert_eq!(v[1]["lang"], "typescript");
 }
+
+#[test]
+fn missing_language_server_does_not_hide_other_ready_workspaces() {
+    let (dir, mut cmd) = fixture("normal");
+    fs::write(dir.path().join("view.ts"), "function show() {}").unwrap();
+    let config = dir.path().join("config.toml");
+    let settings = fs::read_to_string(&config).unwrap();
+    fs::write(
+        config,
+        format!("{settings}\ntypescript=['./missing-server']"),
+    )
+    .unwrap();
+    let out = cmd
+        .env("TMPDIR", dir.path())
+        .args(["start", "--idle", "1", "--no-index"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(rows[0]["lang"], "python");
+    assert_eq!(rows[0]["ready"], true);
+    assert_eq!(rows[1]["lang"], "typescript");
+    assert!(
+        rows[1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("missing-server")
+    );
+}
