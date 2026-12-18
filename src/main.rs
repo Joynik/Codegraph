@@ -217,23 +217,23 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
     let results = parallel(&roots, |(root, lang)| {
         let start = Instant::now();
         let cmd = Config::load(args.config.as_deref())?.command(lang, root)?;
-        session::prewarm(root, lang, &cmd, &request, idle)?;
+        let lease = session::prewarm(root, lang, &cmd, &request, idle)?;
         args.elapsed(&format!("{lang}_warm"), start);
-        Ok(())
+        Ok(lease)
     });
     let mut rows = Vec::new();
     let mut ok = true;
-    for ((root, lang), result) in roots.iter().zip(results) {
+    for ((root, lang), result) in roots.iter().zip(&results) {
         let mut row = json!({"root":root,"lang":lang,"idle":idle});
         match result {
-            Ok(()) => {
+            Ok(_) => {
                 let state = if args.detach { "requested" } else { "ready" };
                 row[state] = json!(true);
                 if !args.json {
                     println!("{state} {lang} {} idle={idle}s", root.display());
                 }
             }
-            Err(e) if roots.len() == 1 => return Err(e),
+            Err(e) if roots.len() == 1 => bail!("{e:#}"),
             Err(e) => {
                 ok = false;
                 row["error"] = json!(format!("{e:#}"));

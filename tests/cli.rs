@@ -579,3 +579,69 @@ fn missing_language_server_does_not_hide_other_ready_workspaces() {
             .contains("missing-server")
     );
 }
+
+#[test]
+fn early_server_stays_available_until_mixed_start_returns() {
+    let (dir, mut start) = fixture("normal");
+    fs::write(dir.path().join("app.ts"), "function show() {}").unwrap();
+    let config = dir.path().join("config.toml");
+    let settings = fs::read_to_string(&config).unwrap();
+    fs::write(
+        config,
+        format!("{settings}\ntypescript=['python3','slow.py']"),
+    )
+    .unwrap();
+    // Simulate language initialization that takes longer than another server's idle budget.
+    fs::write(
+        dir.path().join("slow.py"),
+        r#"import json,pathlib,sys,time
+stream=sys.stdin.buffer
+n=int(stream.readline().split(b':')[1])
+stream.readline()
+request=json.loads(stream.read(n))
+deadline=time.monotonic()+3
+while not pathlib.Path('starts').exists():
+    if time.monotonic()>deadline: sys.exit(1)
+    time.sleep(.01)
+time.sleep(1.5)
+body=json.dumps(dict(jsonrpc="2.0",id=request['id'],result=dict(capabilities={}))).encode()
+sys.stdout.buffer.write(f"Content-Length: {len(body)}\r\n\r\n".encode()+body)
+sys.stdout.buffer.flush()
+stream.read()
+"#,
+    )
+    .unwrap();
+    let o = start
+        .env("TMPDIR", dir.path())
+        .args(["start", "--idle", "1", "--no-index"])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    let query = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(dir.path())
+        .env("TMPDIR", dir.path())
+        .args([
+            "refs",
+            "sample.py:1:2",
+            "--config",
+            "config.toml",
+            "--no-index",
+            "--idle",
+            "1",
+            "--timings",
+        ])
+        .output()
+        .unwrap();
+    assert!(query.status.success(), "{query:?}");
+    assert!(
+        String::from_utf8_lossy(&query.stderr).contains("server=reused"),
+        "{query:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("starts"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}

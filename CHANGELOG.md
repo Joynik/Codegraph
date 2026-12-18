@@ -48,6 +48,7 @@
 
 ### Fixed
 
+- Keep fast language servers alive while foreground startup waits for slower servers.
 - Detect system TypeScript 7+ even when the temporary directory is read-only.
 - Include JavaScript and TypeScript imports in language server reference results without repeating
   original definitions or duplicate sites.

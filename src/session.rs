@@ -173,7 +173,7 @@ fn start(setup: &Setup, initial: Option<&Args>) -> Result<()> {
     );
     Ok(())
 }
-fn submit(setup: &Setup, args: &Args) -> Result<Reply> {
+fn submit(setup: &Setup, args: &Args) -> Result<(Reply, File)> {
     let dir = endpoint(setup)?;
     let job = tempfile::Builder::new().prefix("job-").tempdir_in(&dir)?;
     let worker = File::open(&dir)?;
@@ -188,7 +188,7 @@ fn submit(setup: &Setup, args: &Args) -> Result<Reply> {
     let mut started = false;
     loop {
         if reply.try_exists()? {
-            return Ok(serde_json::from_slice(&fs::read(reply)?)?);
+            return Ok((serde_json::from_slice(&fs::read(reply)?)?, client));
         }
         if !locked(&worker)? {
             if reply.try_exists()? {
@@ -202,7 +202,7 @@ fn submit(setup: &Setup, args: &Args) -> Result<Reply> {
             started = true;
         }
         if Instant::now() >= deadline {
-            return Ok(Err("session timeout".into()));
+            return Ok((Err("session timeout".into()), client));
         }
         thread::sleep(poll_delay(submitted.elapsed()));
     }
@@ -252,16 +252,23 @@ fn available(mut local: Setup) -> Option<Setup> {
 pub fn active_idle(root: &Path, lang: &str, cmd: &[String]) -> u64 {
     available(setup(root, lang, cmd, DEFAULT_IDLE)).map_or(0, |s| s.idle)
 }
-pub fn prewarm(root: &Path, lang: &str, cmd: &[String], args: &Args, idle: u64) -> Result<()> {
+// Keep the client lock alive until the entire foreground start has completed.
+pub fn prewarm(
+    root: &Path,
+    lang: &str,
+    cmd: &[String],
+    args: &Args,
+    idle: u64,
+) -> Result<Option<File>> {
     let mut target = setup(root, lang, cmd, idle);
     if args.detach {
         target.terminal = None;
-        return start(&target, Some(args));
+        start(&target, Some(args))?;
+        return Ok(None);
     }
-    submit(&target, args)?
-        .map_err(anyhow::Error::msg)?
-        .finish(args, lang);
-    Ok(())
+    let (reply, lease) = submit(&target, args)?;
+    reply.map_err(anyhow::Error::msg)?.finish(args, lang);
+    Ok(Some(lease))
 }
 pub fn once(root: &Path, lang: &str, cmd: &[String], args: &Args) -> Result<query::Report> {
     let start = Instant::now();
@@ -278,7 +285,7 @@ pub fn request(
     let setup =
         available(setup(root, lang, cmd, idle)).unwrap_or_else(|| setup(root, lang, cmd, idle));
     match submit(&setup, args) {
-        Ok(response) => Ok(response.map_err(anyhow::Error::msg)?.finish(args, lang)),
+        Ok((response, _)) => Ok(response.map_err(anyhow::Error::msg)?.finish(args, lang)),
         Err(e) => {
             eprintln!("session unavailable ({e:#}); using one-shot server");
             once(root, lang, cmd, args)
@@ -401,12 +408,24 @@ pub fn serve() -> Result<()> {
         cached = Some((stamp, project));
     }
     let mut since = Instant::now();
-    while since.elapsed() < idle && !setup.terminal.is_some_and(terminal_closed) {
+    let mut warming: Vec<File> = Vec::new();
+    while !setup.terminal.is_some_and(terminal_closed) {
+        // Fast servers must not expire while sibling servers are still starting.
+        warming.retain(|file| locked(file).unwrap_or(false));
+        if !warming.is_empty() {
+            since = Instant::now();
+        } else if since.elapsed() >= idle {
+            break;
+        }
         if cached.as_ref().is_some_and(|(_, p)| p.server.cancelled()) {
             break;
         }
         let Some(job) = next_job(&dir)? else {
-            thread::sleep(poll_delay(since.elapsed()));
+            thread::sleep(if warming.is_empty() {
+                poll_delay(since.elapsed())
+            } else {
+                Duration::from_millis(20)
+            });
             continue;
         };
         let client = File::open(job.join("client.lock"))?;
@@ -454,6 +473,9 @@ pub fn serve() -> Result<()> {
         fs::rename(pending, job.join("reply"))?;
         if !response.as_ref().is_ok_and(|r| r.report.errors.is_empty()) {
             break;
+        }
+        if args.mode == Mode::Start {
+            warming.push(client);
         }
         since = Instant::now();
     }

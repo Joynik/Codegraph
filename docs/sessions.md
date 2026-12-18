@@ -15,9 +15,10 @@ Select `--lang python`, `--lang typescript` or `--lang rust` to start only one l
 `--root` if the same language has several workspaces. Start runs server initialization and watcher
 setup concurrently and waits for both. Use `start --no-index` for servers alone.
 
-With `--json`, one server returns an object. Multiple servers return an array ordered by language.
-If a server fails in a mixed project, successful servers remain available. Check the error in the
-corresponding entry and exit code 2.
+During foreground startup the idle timeout begins when all languages finish starting. With `--json`,
+one server returns an object. Multiple servers return an array ordered by language. If a server
+fails in a mixed project, successful servers remain available. Check the error in the corresponding
+entry and exit code 2.
 
 In a read-only sandbox, omit `--idle` and batch targets in one query. Each workspace and language
 shares one server within the query. Reuse across commands requires a writable temporary directory
