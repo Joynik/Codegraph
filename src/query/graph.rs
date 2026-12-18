@@ -173,23 +173,18 @@ impl Traversal<'_> {
             } else {
                 let lang = language(&module.path);
                 if strict
-                    && g.files.iter().any(|m| {
+                    && g.indirect_files(&node.name).any(|m| {
                         language(&m.path) == lang
                             && (m.incomplete || self.args.mode == Mode::Impact)
-                            && m.indirect.binary_search(&node.name).is_ok()
                     })
                 {
                     return None;
                 }
-                for (from, f) in g.definitions() {
-                    for call in f.calls.iter().filter(|c| !c.callback) {
-                        let candidate = strict
-                            && call.to.is_none()
-                            && call.name == node.name
-                            && language(&g.files[from.0].path) == lang;
-                        if call.to == Some(id) || (candidate && resolve(from, call)? == id) {
-                            edges.push((from, call));
-                        }
+                for (from, call) in g.candidates(id) {
+                    let candidate =
+                        strict && call.to.is_none() && language(&g.files[from.0].path) == lang;
+                    if call.to == Some(id) || (candidate && resolve(from, call)? == id) {
+                        edges.push((from, call));
                     }
                 }
             }

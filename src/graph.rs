@@ -12,6 +12,16 @@ pub type Id = (usize, usize);
 #[derive(Serialize, Deserialize, Default)]
 pub struct Graph {
     pub files: Vec<Module>,
+    #[serde(skip)]
+    reverse: std::sync::OnceLock<Reverse>,
+}
+
+// Preserve definition and source order, including unresolved receiver calls.
+// Resolved aliases belong to the destination's bucket, not the spelling at the call site.
+#[derive(Default)]
+struct Reverse {
+    calls: HashMap<String, Vec<(Id, usize)>>,
+    indirect: HashMap<String, Vec<usize>>,
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Module {
@@ -128,15 +138,49 @@ impl Graph {
                 .map(|(id, _)| id),
         )
     }
-    pub fn incoming(&self, to: Id) -> impl Iterator<Item = (Id, &Call)> {
-        self.definitions().flat_map(move |(id, f)| {
-            f.calls
-                .iter()
-                .filter(move |c| !c.callback && c.to == Some(to))
-                .map(move |c| (id, c))
+    fn reverse(&self) -> &Reverse {
+        self.reverse.get_or_init(|| {
+            let mut reverse = Reverse::default();
+            for (i, file) in self.files.iter().enumerate() {
+                for name in &file.indirect {
+                    reverse.indirect.entry(name.clone()).or_default().push(i);
+                }
+            }
+            for (from, f) in self.definitions() {
+                for (offset, call) in f.calls.iter().enumerate().filter(|(_, c)| !c.callback) {
+                    let name = call.to.map_or(&call.name, |id| &self.function(id).name);
+                    reverse
+                        .calls
+                        .entry(name.clone())
+                        .or_default()
+                        .push((from, offset));
+                }
+            }
+            reverse
         })
     }
+    pub fn indirect_files(&self, name: &str) -> impl Iterator<Item = &Module> {
+        self.reverse()
+            .indirect
+            .get(name)
+            .into_iter()
+            .flatten()
+            .map(|&i| &self.files[i])
+    }
+    pub fn candidates(&self, to: Id) -> impl Iterator<Item = (Id, &Call)> {
+        self.reverse()
+            .calls
+            .get(&self.function(to).name)
+            .into_iter()
+            .flatten()
+            .map(|&(id, n)| (id, &self.function(id).calls[n]))
+    }
+    pub fn incoming(&self, to: Id) -> impl Iterator<Item = (Id, &Call)> {
+        self.candidates(to)
+            .filter(move |(_, call)| call.to == Some(to))
+    }
     pub(crate) fn link(&mut self) {
+        self.reverse.take();
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
         let mut names: HashMap<String, Vec<Id>> = HashMap::new();
         for (id, f) in self.definitions() {
