@@ -2,55 +2,89 @@
 //! A reference in a receiver is evidence of a possible invocation, not runtime proof.
 use super::*;
 
-fn argument(line: &str, name: &str) -> Option<(usize, usize)> {
-    let (head, tail) = line.split_once('(')?;
-    let args = tail.strip_suffix(')')?;
-    if args.contains(['(', ')', '=', '*', '\'', '"', '[', '{']) {
-        return None;
-    }
-    let index = args.split(',').position(|arg| arg.trim() == name)?;
-    let method = head.rsplit('.').next()?;
-    if method.is_empty() || !method.chars().all(|c| c.is_alphanumeric() || c == '_') {
-        return None;
-    }
-    Some((
-        head[..head.len() - method.len()].encode_utf16().count(),
-        index,
-    ))
+use tree_sitter::Node;
+
+fn column(text: &str, node: Node) -> usize {
+    let end = node.start_byte();
+    text[end - node.start_position().column..end]
+        .encode_utf16()
+        .count()
 }
 
-fn parameter(signature: &str, index: usize) -> Option<(String, usize)> {
-    let (head, tail) = signature.split_once("def ")?;
-    let (func, args) = tail.split_once('(')?;
-    let mut offset = head.len() + 4 + func.len() + 1;
-    let mut depth = 0;
-    let mut slot = 0;
-    for (i, ch) in args.char_indices() {
-        match ch {
-            '[' | '(' => depth += 1,
-            ']' | ')' if depth > 0 => depth -= 1,
-            ',' | ')' if depth == 0 => {
-                let field = &signature[offset..head.len() + 4 + func.len() + 1 + i];
-                let param = field.trim_start().split([':', '=', ' ']).next()?;
-                if param.starts_with('*') {
-                    return None;
-                }
-                if !matches!(param, "self" | "cls") {
-                    if slot == index {
-                        let pos = offset + field.len() - field.trim_start().len();
-                        return Some((param.into(), signature[..pos].encode_utf16().count()));
-                    }
-                    slot += 1;
-                }
-                if ch == ')' {
-                    break;
-                }
-                offset += field.len() + 1;
-            }
-            _ => {}
+fn argument(line: &str, name: &str) -> Option<(usize, usize)> {
+    let tree = codegraph::parse_source(Path::new("callback.py"), line).ok()??;
+    let mut matches = line.match_indices(name).filter_map(|(at, _)| {
+        let arg = tree
+            .root_node()
+            .named_descendant_for_byte_range(at, at + name.len())?;
+        if arg.kind() != "identifier" || arg.byte_range() != (at..at + name.len()) {
+            return None;
         }
+        let args = arg.parent()?;
+        if args.kind() != "argument_list" || args.has_error() {
+            return None;
+        }
+        let fun = args.parent()?.child_by_field_name("function")?;
+        let method = match fun.kind() {
+            "attribute" => fun.child_by_field_name("attribute")?,
+            "identifier" => fun,
+            _ => return None,
+        };
+        let mut cursor = args.walk();
+        let mut slot = 0;
+        for child in args.named_children(&mut cursor) {
+            if child == arg {
+                return Some((column(line, method), slot));
+            }
+            match child.kind() {
+                "comment" => continue,
+                "keyword_argument" | "list_splat" | "dictionary_splat" => return None,
+                _ => slot += 1,
+            }
+        }
+        None
+    });
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}
+
+fn parameter_at(signature: &str, index: usize) -> Option<(String, usize, usize)> {
+    let tree = codegraph::parse_source(Path::new("callback.py"), signature).ok()??;
+    let def = tree.root_node().named_child(0)?;
+    if def.kind() != "function_definition" {
+        return None;
+    }
+    let args = def.child_by_field_name("parameters")?;
+    if args.has_error() {
+        return None;
+    }
+    let mut cursor = args.walk();
+    let mut slot = 0;
+    for child in args.named_children(&mut cursor) {
+        let id = match child.kind() {
+            "comment" | "positional_separator" => continue,
+            "identifier" => child,
+            "typed_parameter" => child.named_child(0)?,
+            "default_parameter" | "typed_default_parameter" => child.child_by_field_name("name")?,
+            _ => return None,
+        };
+        if id.kind() != "identifier" {
+            return None;
+        }
+        let name = &signature[id.byte_range()];
+        if matches!(name, "self" | "cls") {
+            continue;
+        }
+        if slot == index {
+            return Some((name.into(), id.start_position().row, column(signature, id)));
+        }
+        slot += 1;
     }
     None
+}
+#[cfg(test)]
+fn parameter(text: &str, index: usize) -> Option<(String, usize)> {
+    parameter_at(text, index).map(|(name, _, col)| (name, col))
 }
 
 impl Project {
@@ -87,12 +121,15 @@ impl Project {
         let signature = self
             .source(dest)?
             .lines()
-            .nth(n)
-            .context("missing receiver")?;
-        let Some((param, char_index)) = parameter(signature, index) else {
+            .skip(n)
+            .take(64)
+            .take_while(|line| line.len() <= 4096)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let Some((param, delta, char_index)) = parameter_at(&signature, index) else {
             return Ok(vec![]);
         };
-        let refs=self.server.call("textDocument/references",json!({"textDocument":{"uri":dest},"position":{"line":n,"character":char_index},"context":{"includeDeclaration":false}}))?;
+        let refs=self.server.call("textDocument/references",json!({"textDocument":{"uri":dest},"position":{"line":n+delta,"character":char_index},"context":{"includeDeclaration":false}}))?;
         let mut hints = vec![];
         for r in refs.as_array().into_iter().flatten() {
             if r["uri"] != dest {
@@ -111,6 +148,16 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn trailing_comment_and_nested_defaults_preserve_slots() {
+        assert_eq!(argument("put(x, work)  # queue", "work"), Some((0, 1)));
+        let text = "def put(opts={'key': 'a,b'}, cb=None):";
+        assert_eq!(
+            parameter(text, 1),
+            Some(("cb".into(), text.find("cb").unwrap()))
+        );
+        assert_eq!(argument("put(*args, work)", "work"), None);
+    }
     #[test]
     fn simple_callback_maps_only_positional_arguments() {
         assert_eq!(argument("    store.put(x, work)", "work"), Some((10, 1)));

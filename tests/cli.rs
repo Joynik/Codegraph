@@ -26,6 +26,15 @@ fn check_exit(dir: &TempDir) {
     let end = Instant::now() + Duration::from_secs(2);
     // SAFETY: signal zero probes existence without sending a signal.
     while unsafe { libc::kill(pid, 0) } == 0 {
+        // In a container without an init reaper an exited child may keep its PID.
+        // A comm field may contain spaces or parentheses, so split at the last ')'.
+        #[cfg(target_os = "linux")]
+        if fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+            stat.rsplit_once(')')
+                .is_some_and(|(_, tail)| tail.split_whitespace().next() == Some("Z"))
+        }) {
+            return;
+        }
         assert!(Instant::now() < end, "descendant still running");
         std::thread::yield_now();
     }

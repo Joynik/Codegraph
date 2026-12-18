@@ -27,7 +27,7 @@ mod discovery;
 pub use discovery::visit_with_apps;
 pub mod graph;
 mod syntax;
-pub use syntax::{RustTestScopes, evidence};
+pub use syntax::{RustTestScopes, evidence, parse as parse_source};
 pub mod tauri;
 
 pub fn is_test_file(path: &Path) -> bool {
