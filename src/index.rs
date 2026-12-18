@@ -15,7 +15,7 @@ use std::{
 use xxhash_rust::xxh3::Xxh3;
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 22;
+const VERSION: u32 = 23;
 
 // Stream serialization into the atomic temporary file. Hash only bytes
 // successfully written, outside the serializer's small writes.
@@ -168,6 +168,7 @@ struct Header {
     version: u32,
     incomplete: bool,
     skipped: BTreeSet<PathBuf>,
+    deferred: BTreeSet<PathBuf>,
     snapshot: Snapshot,
     facts: Vec<tauri::Fact>,
     edges: Vec<tauri::Edge>,
@@ -188,6 +189,7 @@ pub struct Index {
     changes: BTreeMap<PathBuf, graph::Module>,
     incomplete: bool,
     skipped: BTreeSet<PathBuf>,
+    deferred: BTreeSet<PathBuf>,
     facts: Vec<tauri::Fact>,
     pub edges: Vec<tauri::Edge>,
     snapshot: Snapshot,
@@ -298,6 +300,7 @@ impl Index {
         let Header {
             incomplete,
             skipped,
+            deferred,
             version,
             snapshot,
             facts,
@@ -317,6 +320,7 @@ impl Index {
             publication: Generation((&meta).into(), None),
             incomplete,
             skipped,
+            deferred,
             snapshot,
             graph: std::sync::OnceLock::new(),
             data,
@@ -430,6 +434,7 @@ impl Index {
             snapshot: header.snapshot,
             incomplete: header.incomplete,
             skipped: header.skipped,
+            deferred: header.deferred,
             facts: header.facts,
             edges: header.edges,
             data,
@@ -455,7 +460,10 @@ impl Index {
                 .iter()
                 .zip(index.data[index.offset..].as_chunks::<WIDTH>().0)
             {
-                previous.insert(path, (stamp, filter));
+                // An unchanged file skipped only for this build's byte budget can fit now.
+                if !index.deferred.contains(path) {
+                    previous.insert(path, (stamp, filter));
+                }
             }
         }
         let mut graph = graph::Graph::default();
@@ -477,6 +485,7 @@ impl Index {
         let mut filters = Vec::with_capacity(snapshot.files.len() * WIDTH);
         let mut updated = 0;
         let mut skipped = BTreeSet::new();
+        let mut deferred = BTreeSet::new();
         let mut remaining = source::budget();
         for (path, stamp) in &snapshot.files {
             if let Some((_, filter)) = previous.get(path).filter(|(s, _)| *s == stamp) {
@@ -496,9 +505,10 @@ impl Index {
                     );
                 }
                 let Some(text) = source::optional(source::read(root, &file).and_then(|s| {
-                    remaining = remaining
-                        .checked_sub(s.len() as u64)
-                        .context("index input budget exceeded")?;
+                    remaining = remaining.checked_sub(s.len() as u64).with_context(|| {
+                        deferred.insert(path.clone());
+                        "index input budget exceeded"
+                    })?;
                     Ok(s)
                 })) else {
                     skipped.insert(path.clone());
@@ -553,6 +563,7 @@ impl Index {
                 version: VERSION,
                 incomplete: !skipped.is_empty(),
                 skipped,
+                deferred,
                 snapshot,
                 facts,
                 edges,

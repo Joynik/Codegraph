@@ -205,11 +205,7 @@ fn build(
     let files: HashSet<_> = g.files.iter().map(|m| m.path.as_path()).collect();
     for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
         let uri = p.open(&base.join(&g.files[id.0].path))?;
-        let line = p
-            .source(&uri)?
-            .lines()
-            .nth(f.line - 1)
-            .context("missing definition")?;
+        let line = p.source_line(&uri, f.line - 1)?;
         let ch = utf16(line, f.col)?;
         let target = Point::of(g, id);
         charge(&target, &target)?;
@@ -265,11 +261,7 @@ fn build(
                 layer.calls.push((site, (*to).clone()));
                 continue;
             }
-            let line = p
-                .source(&uri)?
-                .lines()
-                .nth(c.line - 1)
-                .context("missing call")?;
+            let line = p.source_line(&uri, c.line - 1)?;
             let pos = json!({"line":c.line-1,"character":utf16(line,c.col)?});
             let reply = p
                 .server
@@ -457,22 +449,43 @@ impl Layer {
                     );
                 }
                 if let Some(refs) = &self.references {
+                    let mut by_file = std::collections::BTreeMap::<_, Vec<_>>::new();
                     for (site, to, test) in refs {
-                        if to == &def {
-                            let prefix = if *test { "[test] " } else { "" };
-                            let detail = if out.rows.len() < args.max_results as usize {
-                                site.line(base)?.trim().chars().take(140).collect()
-                            } else {
-                                String::new()
-                            };
-                            out.add(
-                                args,
-                                target,
-                                "ref",
-                                "",
-                                format!("{prefix}{}", site.site()),
-                                detail,
-                            );
+                        if to != &def {
+                            continue;
+                        }
+                        if out.rows.len() >= args.max_results as usize {
+                            out.omitted += 1;
+                            continue;
+                        }
+                        let prefix = if *test { "[test] " } else { "" };
+                        by_file
+                            .entry(&site.0)
+                            .or_default()
+                            .push((site.1, out.rows.len()));
+                        out.add(
+                            args,
+                            target,
+                            "ref",
+                            "",
+                            format!("{prefix}{}", site.site()),
+                            String::new(),
+                        );
+                    }
+                    // Read each file once without changing the server's reference order.
+                    for (path, mut sites) in by_file {
+                        sites.sort_unstable();
+                        let text = codegraph::source::read(base, &base.join(path))?;
+                        let mut lines = text.lines().enumerate().peekable();
+                        for (line, idx) in sites {
+                            while lines.peek().is_some_and(|(n, _)| *n + 1 < line) {
+                                lines.next();
+                            }
+                            let (_, text) = lines
+                                .peek()
+                                .filter(|(n, _)| *n + 1 == line)
+                                .context("missing reference line")?;
+                            out.rows[idx].detail = text.trim().chars().take(140).collect();
                         }
                     }
                 } else {

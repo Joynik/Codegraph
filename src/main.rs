@@ -207,6 +207,7 @@ struct Project {
     files: HashMap<String, String>,
     file_order: std::collections::VecDeque<String>,
     file_bytes: usize,
+    line_blocks: HashMap<String, Vec<usize>>,
     test_scopes: HashMap<String, codegraph::RustTestScopes>,
 }
 impl Project {
@@ -232,6 +233,7 @@ impl Project {
             files: HashMap::new(),
             file_order: Default::default(),
             file_bytes: 0,
+            line_blocks: Default::default(),
             test_scopes: HashMap::new(),
         })
     }

@@ -288,6 +288,7 @@ impl Project {
                 .context("document version exhausted")?;
             self.server.notify("textDocument/didChange",json!({"textDocument":{"uri":uri,"version":self.version},"contentChanges":[change]}))?;
             self.test_scopes.remove(&uri);
+            self.line_blocks.remove(&uri);
             self.file_bytes = bytes;
             self.files.insert(uri, text);
         }
@@ -304,6 +305,7 @@ impl Project {
                 break;
             };
             self.test_scopes.remove(&uri);
+            self.line_blocks.remove(&uri);
             if let Some(buffer) = self.files.remove(&uri) {
                 self.file_bytes -= buffer.capacity();
             }
@@ -326,6 +328,28 @@ impl Project {
             self.files.insert(uri.into(), text);
         }
         Ok(&self.files[uri])
+    }
+    // Store only every 64th offset. Evict these with the document.
+    fn source_line(&mut self, uri: &str, row: usize) -> Result<&str> {
+        self.source(uri)?;
+        let text = &self.files[uri];
+        let blocks = self
+            .line_blocks
+            .entry(uri.to_owned())
+            .or_insert_with(|| vec![0]);
+        while blocks.len() <= row / 64 {
+            let start = *blocks.last().context("missing line block")?;
+            let offset = text[start..]
+                .match_indices('\n')
+                .nth(63)
+                .context("line outside file")?
+                .0;
+            blocks.push(start + offset + 1);
+        }
+        text[blocks[row / 64]..]
+            .lines()
+            .nth(row % 64)
+            .context("line outside file")
     }
     fn open(&mut self, file: &Path) -> Result<String> {
         ensure!(
@@ -363,16 +387,17 @@ impl Project {
         if !file.starts_with(&self.root) || file.canonicalize().ok().as_ref() != Some(&file) {
             return Ok((format!("{}:{}:{}", path, row + 1, ch + 1), String::new()));
         }
-        self.source(uri)?;
-        let source = &self.files[uri];
-        let line = source.lines().nth(row).context("line outside file")?;
+        let line = self.source_line(uri, row)?;
+        let snippet = line.trim().chars().take(140).collect();
         let prefix = String::from_utf16(&line.encode_utf16().take(ch).collect::<Vec<_>>())?;
         let col = prefix.chars().count() + 1;
         let mut test = codegraph::is_test_file(Path::new(&path));
         if !test && language(&file) == Some("rust") {
             if !self.test_scopes.contains_key(uri) {
-                self.test_scopes
-                    .insert(uri.into(), codegraph::RustTestScopes::parse(source)?);
+                self.test_scopes.insert(
+                    uri.into(),
+                    codegraph::RustTestScopes::parse(&self.files[uri])?,
+                );
             }
             test = self.test_scopes[uri].contains(row, prefix.len());
         }
@@ -384,7 +409,7 @@ impl Project {
                 row + 1,
                 col
             ),
-            line.trim().chars().take(140).collect(),
+            snippet,
         ))
     }
     fn resolve(&mut self, target: &str, args: &Args, index: Option<&Index>) -> Result<Value> {
