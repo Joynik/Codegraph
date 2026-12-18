@@ -43,7 +43,10 @@ impl Report {
             if d == 0 {
                 root = Some(id);
             }
-            if language(&g.files[id.0].path) == Some("python") && !f.flow.is_empty() {
+            if language(&g.files[id.0].path) == Some("python")
+                && (!f.flow.is_empty()
+                    || (args.agent && f.calls.iter().any(|c| c.file_mode.is_some())))
+            {
                 flows.push((id, d));
             }
             for call in f.calls.iter().filter(|c| !c.callback) {
@@ -231,12 +234,13 @@ fn flow_steps(f: &codegraph::graph::Function, agent: bool) -> String {
             m.end,
             m.role.as_ref(),
             m.condition.as_deref(),
+            None,
         )
     });
     let last_context = f.flow.iter().rev().find(|m| m.role.as_ref() == "with");
     let calls = f.calls.iter().filter(|c| !c.callback).filter_map(|c| {
-        let priority = if (c.to.is_some()
-            && last_context.is_some_and(|m| (m.line..=m.end).contains(&c.line)))
+        let priority = if (agent && c.file_mode.is_some())
+            || (c.to.is_some() && last_context.is_some_and(|m| (m.line..=m.end).contains(&c.line)))
             || c.effect.is_some()
             || matches!(
                 c.name.as_str(),
@@ -254,6 +258,7 @@ fn flow_steps(f: &codegraph::graph::Function, agent: bool) -> String {
             c.line,
             c.operation.as_deref().unwrap_or(&c.name),
             None,
+            c.file_mode.filter(|_| agent),
         ))
     });
     let mut steps = Vec::with_capacity(17);
@@ -278,10 +283,11 @@ fn flow_steps(f: &codegraph::graph::Function, agent: bool) -> String {
     let last = guards().next_back();
     let mut parts = Vec::<String>::new();
     let mut previous = None;
-    for (_, line, end, name, guard) in steps {
+    for (_, line, end, name, guard, mode) in steps {
         let check = guard.filter(|_| agent && (Some(line) == first || Some(line) == last));
         // Keep guarded steps separate. Only consecutive identical names share a range list.
         if agent
+            && mode.is_none()
             && check.is_none()
             && previous == Some(name)
             && let Some(last) = parts.last_mut()
@@ -292,10 +298,13 @@ fn flow_steps(f: &codegraph::graph::Function, agent: bool) -> String {
             }
             continue;
         }
-        previous = check.is_none().then_some(name);
+        previous = (mode.is_none() && check.is_none()).then_some(name);
         let mut token = format!("{}@{line}", name.chars().take(48).collect::<String>());
         if line != end {
             token.push_str(&format!("-{end}"));
+        }
+        if let Some(bits) = mode {
+            token.push_str(&format!("(0o{bits:03o})"));
         }
         if let Some(check) = check {
             token.push_str(&format!(" [{check}]"));

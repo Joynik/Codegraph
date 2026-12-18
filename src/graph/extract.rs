@@ -1080,6 +1080,11 @@ pub(crate) fn extract(
             module.functions[from].calls.push(Call {
                 via,
                 immediate: false,
+                file_mode: if python.is_some() && !callback {
+                    python::file_mode(text, n, name)
+                } else {
+                    None
+                },
                 context_manager: python.is_some() && !callback && python::context_manager(n),
                 operation: if rust && n.kind() == "call_expression" {
                     rust_operation(text, n, name)

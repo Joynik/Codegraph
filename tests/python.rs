@@ -713,3 +713,33 @@ fn python_guards_distinguish_context_managers_from_arguments_and_body_calls() {
     assert!(guards.iter().any(|l| l.contains(":2 publish with lock")));
     assert!(guards.iter().any(|l| l.contains(":5 restore with lock")));
 }
+
+#[test]
+fn python_mode_evidence_accepts_only_literal_octal_permission_arguments() {
+    let text = compact_effects(
+        r#"def publish():
+    if denied:
+        raise ValueError()
+    folder.mkdir(mode=0o700, parents=True)
+    os.chmod(folder, 0o750)
+    atomic_write(path, b"private", 0o600)
+    other.chmod(mode="secret")
+    os.chmod(path, 0o777 & mask)
+    atomic_write(path, 0o111, dynamic)
+    unknown(mode=0o345)
+    folder.chmod(123456)
+def atomic_write(path, data, mode): pass
+"#,
+        &[],
+    );
+    for value in [
+        "folder.mkdir@4(0o700)",
+        "os.chmod@5(0o750)",
+        "atomic_write@6(0o600)",
+    ] {
+        assert!(text.contains(value), "{text}");
+    }
+    for hidden in ["private", "secret", "0o777", "0o111", "0o345", "123456"] {
+        assert!(!text.contains(hidden), "{text}");
+    }
+}

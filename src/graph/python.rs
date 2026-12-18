@@ -322,6 +322,48 @@ pub(super) fn lambda_argument(n: Node) -> Option<Node> {
     (fun.kind() == "identifier").then_some(fun)
 }
 
+// Retain the permission bits only. Never copy argument text into the graph.
+pub(super) fn file_mode(text: &str, call: Node, name: &str) -> Option<u16> {
+    let position = match name {
+        "atomic_write" => 2,
+        "mkdir" | "chmod" => {
+            let fun = call.child_by_field_name("function")?;
+            match field(text, fun, "object") {
+                None | Some("os") => 1,
+                Some(_) => 0,
+            }
+        }
+        _ => return None,
+    };
+    let args = call.child_by_field_name("arguments")?;
+    let mut cursor = args.walk();
+    let mut pos = 0;
+    for arg in args.named_children(&mut cursor) {
+        let value = match arg.kind() {
+            "comment" => continue,
+            "list_splat" | "dictionary_splat" => return None,
+            "keyword_argument" if field(text, arg, "name") == Some("mode") => {
+                arg.child_by_field_name("value")?
+            }
+            "keyword_argument" => continue,
+            _ if pos == position => arg,
+            _ => {
+                pos += 1;
+                continue;
+            }
+        };
+        if value.kind() != "integer" || !(5..=6).contains(&value.byte_range().len()) {
+            return None;
+        }
+        let literal = raw(text, value);
+        let digits = literal
+            .strip_prefix("0o")
+            .or_else(|| literal.strip_prefix("0O"))?;
+        return u16::from_str_radix(digits, 8).ok();
+    }
+    None
+}
+
 // Only the expression bound by "with" sets up the context, not its arguments.
 pub(super) fn context_manager(call: Node) -> bool {
     let mut parent = call.parent();
