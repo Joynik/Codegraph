@@ -75,3 +75,46 @@ fn edits_sync_open_buffers_and_config_changes_restart() {
     assert_eq!(events.matches("didChange").count(), 2);
     assert_eq!(events.lines().filter(|s| *s == "initialize").count(), 2);
 }
+
+fn python_project(root: &Path) {
+    fs::write(
+        root.join("config.toml"),
+        format!(
+            "python=['python3','{}/tests/scope_peer.py']",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    fs::write(root.join("a.py"), "def leaf(): pass\ndef parent(): leaf()").unwrap();
+    ok(run(root, &["index"]));
+}
+
+#[test]
+fn saved_python_tree_survives_frontend_edits_but_not_new_callers() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    python_project(root);
+    let cached = || {
+        let output = run(
+            root,
+            &[
+                "callers",
+                "a.py:1:5",
+                "--config",
+                "config.toml",
+                "--timings",
+            ],
+        );
+        let hit = String::from_utf8_lossy(&output.stderr).contains("cached_trees=1");
+        assert!(ok(output).contains("parent"));
+        hit
+    };
+    assert!(!cached());
+    assert!(cached());
+    fs::write(root.join("client.ts"), "function other(){}").unwrap();
+    ok(run(root, &["index"]));
+    assert!(cached());
+    fs::write(root.join("new.py"), "from a import leaf\ndef new(): leaf()").unwrap();
+    ok(run(root, &["index"]));
+    assert!(!cached());
+}

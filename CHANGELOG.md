@@ -4,6 +4,8 @@
 
 ### Added
 
+- Reuse saved call trees across unrelated language edits. Rust and JS/TS stay linked for Tauri.
+
 - Keep compatible language servers running when editing open source documents.
 
 - Analyze named static relationships in memory with `--safe` without launching external tools.

@@ -46,6 +46,12 @@ and releases the watcher lease. Without a controlling terminal, the idle timeout
 A detached agent hook must share the same workspace, environment, temporary directory and thread or
 session key as subsequent queries to reuse it.
 
+Saved trees use language-specific input sets. Python changes leave Rust and JS/TS trees intact and
+vice versa. Rust and JS/TS share invalidation because of IPC. Each set includes all files in those
+languages, including new caller sites, plus tracked configuration, explicit positions, server
+binaries and script arguments. Use `--no-index` for custom cross-language servers or changes outside
+those sets.
+
 ## Optional hook
 
 For a session-start hook in a trusted repository, run `codegraph start --detach`. The command

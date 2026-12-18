@@ -16,11 +16,29 @@ fn digest(key: impl Hash) -> u64 {
     h.finish()
 }
 
-fn revision(base: &Path, root: &Path, cmd: &[String], explicit: &[PathBuf]) -> Option<u64> {
+fn revision(
+    base: &Path,
+    root: &Path,
+    cmd: &[String],
+    explicit: &[PathBuf],
+    lang: &str,
+) -> Option<u64> {
     let mut hash = DefaultHasher::new();
-    workspace::stamp(base, explicit).ok()?.hash(&mut hash);
-    if root != base {
-        workspace::stamp(root, explicit).ok()?.hash(&mut hash);
+    // Keep the whole source language: a formerly unrelated file can add a
+    // caller or alias. Rust impact can also cross into frontend sources.
+    for dir in std::iter::once(base).chain((root != base).then_some(root)) {
+        let mut stamp = workspace::stamp(dir, explicit).ok()?;
+        stamp.files.retain(|p, _| match language(p) {
+            None => true,
+            Some(other) => {
+                other == lang
+                    || matches!(
+                        (lang, other),
+                        ("rust", "typescript") | ("typescript", "rust")
+                    )
+            }
+        });
+        stamp.hash(&mut hash);
     }
     workspace::hash_environment(&mut hash);
     let path = std::env::var_os("PATH")?;
@@ -55,6 +73,7 @@ pub(crate) struct Trees {
     signature: u64,
     revision: u64,
     explicit: Vec<PathBuf>,
+    lang: String,
 }
 impl Trees {
     pub fn open(
@@ -75,7 +94,7 @@ impl Trees {
         }
         let dir = Index::cache_dir(base).ok()?;
         let explicit = workspace::explicit_files(base, targets);
-        let revision = revision(base, &ws.0, cmd, &explicit)?;
+        let revision = revision(base, &ws.0, cmd, &explicit, &ws.1)?;
         let signature = digest((
             ws,
             cmd,
@@ -89,6 +108,7 @@ impl Trees {
             signature,
             revision,
             explicit,
+            lang: ws.1.clone(),
         })
     }
     fn slot(&self, target: &str) -> (PathBuf, u64) {
@@ -125,7 +145,7 @@ impl Trees {
     ) {
         if report.omitted != 0
             || !report.errors.is_empty()
-            || revision(base, root, cmd, &self.explicit) != Some(self.revision)
+            || revision(base, root, cmd, &self.explicit, &self.lang) != Some(self.revision)
         {
             return;
         }
