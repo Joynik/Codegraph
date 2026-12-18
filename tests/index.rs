@@ -24,7 +24,8 @@ impl Fixture {
     }
     fn index(&self) -> String {
         let output = self
-            .cmd(env!("CARGO_BIN_EXE_codegraph-index"))
+            .cmd(env!("CARGO_BIN_EXE_codegraph"))
+            .arg("index")
             .output()
             .unwrap();
         assert!(output.status.success(), "{:?}", output);
@@ -135,7 +136,8 @@ fn concurrent_workers_publish_one_complete_snapshot() {
     fs::write(f.root.join("main.js"), "function hello() {}").unwrap();
     let workers: Vec<_> = (0..4)
         .map(|_| {
-            f.cmd(env!("CARGO_BIN_EXE_codegraph-index"))
+            f.cmd(env!("CARGO_BIN_EXE_codegraph"))
+                .arg("index")
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .unwrap()

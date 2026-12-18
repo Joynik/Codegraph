@@ -30,7 +30,7 @@ impl Fixture {
             .unwrap()
     }
     fn build(&self) {
-        let o = self.run(env!("CARGO_BIN_EXE_codegraph-index"), &[]);
+        let o = self.run(env!("CARGO_BIN_EXE_codegraph"), &["index"]);
         assert!(o.status.success(), "{o:?}");
     }
     fn query(&self, args: &[&str]) -> Output {

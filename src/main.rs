@@ -1,32 +1,43 @@
 use codegraph::{Index, language};
 mod callback;
+mod indexer;
 mod lsp;
 mod query;
 mod session;
+mod settings;
 mod typescript;
 mod workspace;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, ValueEnum};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::fs;
 use std::time::Instant;
 use std::{
     collections::{HashMap, HashSet},
-    fs,
     path::{Path, PathBuf},
 };
 use url::Url;
 
 #[derive(Clone, Copy, serde::Serialize, Deserialize, ValueEnum, PartialEq)]
 enum Mode {
+    /// Create project files, index sources and warm the servers.
+    Init,
+    /// Build or refresh the index without starting language servers.
+    Index,
     /// Prewarm detected language servers and watch the source tree.
     Start,
     /// List registered Tauri calls, optionally filtered by command or frontend function.
     Ipc,
+    /// Find definitions.
     Def,
+    /// Find references.
     Refs,
+    /// Trace incoming calls.
     Callers,
+    /// Trace outgoing calls.
     Callees,
+    /// Follow callers and report affected tests and bridges.
     Impact,
 }
 #[derive(Parser, Clone, serde::Serialize, Deserialize)]
@@ -37,13 +48,26 @@ enum Mode {
 struct Args {
     #[arg(value_enum)]
     mode: Mode,
+    /// Names, qualified names or file positions.
     targets: Vec<String>,
+    /// Initialize storage without launching servers (init).
+    #[arg(long, conflicts_with = "detach")]
+    index_only: bool,
+    /// Keep refreshing on file changes (index).
+    #[arg(long)]
+    watch: bool,
+    #[arg(long, hide = true, requires = "watch")]
+    follow_session: bool,
+    /// Project directory (default is the current directory).
     #[arg(long)]
     root: Option<PathBuf>,
+    /// Restrict workspace detection to one language.
     #[arg(long,value_parser=["rust","python","typescript","swift"])]
     lang: Option<String>,
+    /// Maximum call depth.
     #[arg(long,default_value_t=4,value_parser=clap::value_parser!(u64).range(1..=16))]
     depth: u64,
+    /// Maximum number of results.
     #[arg(long,default_value_t=60,value_parser=clap::value_parser!(u64).range(1..=2000))]
     max_results: u64,
     /// Source lines before and after each result (0 disables snippets).
@@ -52,6 +76,7 @@ struct Args {
     /// Approximate response cap, one token per three UTF-8 bytes.
     #[arg(long,value_parser=clap::value_parser!(u64).range(32..=1_000_000))]
     max_tokens: Option<u64>,
+    /// Language server timeout in seconds.
     #[arg(long,default_value_t=45,value_parser=clap::value_parser!(u64).range(1..=600))]
     timeout: u64,
     /// Keep a private language server for subsequent queries (seconds).
@@ -60,6 +85,7 @@ struct Args {
     /// Print elapsed milliseconds and server reuse to stderr.
     #[arg(long)]
     timings: bool,
+    /// Return machine-readable JSON.
     #[arg(long)]
     json: bool,
     /// Group relationships by file and shorten repeated paths (text only).
@@ -77,9 +103,10 @@ struct Args {
     /// Skip the local source index and its background refresh.
     #[arg(long)]
     no_index: bool,
-    /// Start in the background independently of the terminal (start only).
+    /// Start in the background independently of the terminal (start or init).
     #[arg(long)]
     detach: bool,
+    /// Use an explicit trusted server configuration.
     #[arg(long)]
     config: Option<PathBuf>,
 }
@@ -93,16 +120,6 @@ struct Config {
     prefer_project_tsc: bool,
 }
 impl Config {
-    fn load(path: Option<&Path>) -> Result<Self> {
-        let mut defaults = toml::from_str::<toml::Table>(include_str!("../servers.toml"))?;
-        let user = std::env::var_os("HOME")
-            .map(|h| PathBuf::from(h).join(".config/codegraph/servers.toml"));
-        if let Some(file) = path.or(user.as_deref().filter(|p| p.exists())) {
-            let settings = toml::from_str::<toml::Table>(&fs::read_to_string(file)?)?;
-            defaults.extend(settings);
-        }
-        Ok(defaults.try_into()?)
-    }
     fn command(self, lang: &str, root: &Path) -> Result<Vec<String>> {
         match lang {
             "rust" => Ok(self.rust),
@@ -216,7 +233,7 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
     ensure!(idle > 0, "start requires a nonzero idle timeout");
     let results = parallel(&roots, |(root, lang)| {
         let start = Instant::now();
-        let cmd = Config::load(args.config.as_deref())?.command(lang, root)?;
+        let cmd = Config::load(base, args.config.as_deref())?.command(lang, root)?;
         let lease = session::prewarm(root, lang, &cmd, &request, idle)?;
         args.elapsed(&format!("{lang}_warm"), start);
         Ok(lease)
@@ -262,7 +279,7 @@ fn query_group(
 ) -> Result<query::Report> {
     let (root, lang) = ws;
     let start = Instant::now();
-    let cmd = Config::load(args.config.as_deref())?.command(lang, root)?;
+    let cmd = Config::load(base, args.config.as_deref())?.command(lang, root)?;
     let mut request = args.clone();
     request.root = Some(base.to_owned());
     let unique = targets.iter().collect::<HashSet<_>>().len() == targets.len();
@@ -317,6 +334,41 @@ fn run(args: &Args) -> Result<bool> {
         .as_deref()
         .unwrap_or(Path::new("."))
         .canonicalize()?;
+    ensure!(
+        !args.watch || args.mode == Mode::Index,
+        "--watch requires index"
+    );
+    ensure!(
+        !args.index_only || args.mode == Mode::Init,
+        "--index-only requires init"
+    );
+    if matches!(args.mode, Mode::Index | Mode::Init) {
+        ensure!(
+            args.targets.is_empty() && !args.no_index,
+            "index and init require indexing and take no targets"
+        );
+        if args.mode == Mode::Index {
+            ensure!(
+                !args.detach && !args.json,
+                "index supports --root and --watch"
+            );
+            indexer::run(&base, args)?;
+            return Ok(true);
+        }
+        settings::initialize(&base)?;
+        Index::require(&base)?;
+        if args.index_only {
+            if args.json {
+                println!("{}", json!({"ready":true,"root":base}));
+            } else {
+                println!("ready {}", base.display());
+            }
+            return Ok(true);
+        }
+        let mut start = args.clone();
+        start.mode = Mode::Start;
+        return warm(&base, &start);
+    }
     if args.mode == Mode::Start {
         ensure!(
             args.targets.is_empty(),
@@ -402,11 +454,41 @@ fn main() -> std::process::ExitCode {
         }
         return 0.into();
     }
+    if std::env::args_os().len() == 1 {
+        println!(
+            "Codegraph {}  ·  codegraph COMMAND [TARGETS] [OPTIONS]",
+            env!("CARGO_PKG_VERSION")
+        );
+        for mode in Mode::value_variants() {
+            if let Some(v) = mode.to_possible_value() {
+                println!(
+                    "  {:12} {}",
+                    v.get_name(),
+                    v.get_help().map_or_else(String::new, ToString::to_string)
+                );
+            }
+        }
+        println!(
+            "Options  --root DIR  --lang LANG  --depth N  --compact  --json\nMore     -h for all options, -V for version"
+        );
+        return 0.into();
+    }
+    if std::env::args_os().nth(1).is_some_and(|a| a == "-h") {
+        use clap::CommandFactory;
+        if Args::command().print_long_help().is_err() {
+            return 1.into();
+        }
+        return 0.into();
+    }
     let mut args = Args::parse();
     if args.focus.is_some() && args.context == 0 {
         args.context = 1;
     }
-    if !matches!(args.mode, Mode::Start | Mode::Ipc) && args.targets.is_empty() {
+    if !matches!(
+        args.mode,
+        Mode::Start | Mode::Init | Mode::Index | Mode::Ipc
+    ) && args.targets.is_empty()
+    {
         use clap::CommandFactory;
         Args::command()
             .error(

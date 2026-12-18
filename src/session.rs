@@ -347,8 +347,8 @@ struct Watch {
 }
 impl Watch {
     fn start(base: &Path, wait: bool) -> Result<Self> {
-        let mut child = Command::new(std::env::current_exe()?.with_file_name("codegraph-index"))
-            .args(["--watch", "--follow-session", "--root"])
+        let mut child = Command::new(std::env::current_exe()?)
+            .args(["index", "--watch", "--follow-session", "--root"])
             .arg(base)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

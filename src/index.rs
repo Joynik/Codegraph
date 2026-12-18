@@ -83,8 +83,18 @@ pub struct Index {
     graph: std::sync::OnceLock<graph::Graph>,
 }
 fn directory(root: &Path) -> Result<PathBuf> {
-    let path = std::env::temp_dir().join(format!("codegraph-index-v5-{:016x}", digest(root)));
-    match fs::DirBuilder::new().mode(0o700).create(&path) {
+    let state = root.join(".codegraph");
+    let path = if state.try_exists()? {
+        private_dir(&state)?;
+        state.join("cache")
+    } else {
+        std::env::temp_dir().join(format!("codegraph-index-v6-{:016x}", digest(root)))
+    };
+    private_dir(&path)?;
+    Ok(path)
+}
+fn private_dir(path: &Path) -> Result<()> {
+    match fs::DirBuilder::new().mode(0o700).create(path) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
         _ => {}
     }
@@ -94,7 +104,7 @@ fn directory(root: &Path) -> Result<PathBuf> {
         m.is_dir() && m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0,
         "unsafe index directory"
     );
-    Ok(path)
+    Ok(())
 }
 impl Index {
     pub fn cache_dir(root: &Path) -> Result<PathBuf> {
@@ -157,12 +167,12 @@ impl Index {
         if let Ok(index) = Self::current(root) {
             return Ok(index);
         }
-        let worker = std::env::current_exe()?.with_file_name("codegraph-index");
+        let worker = std::env::current_exe()?;
         let result = Command::new(worker)
-            .arg("--root")
+            .args(["index", "--root"])
             .arg(root)
             .output()
-            .context("start codegraph-index")?;
+            .context("start codegraph index")?;
         ensure!(
             result.status.success(),
             "index failed: {}",
@@ -174,11 +184,9 @@ impl Index {
         if let Ok(index) = Self::current(root) {
             return Some(index);
         }
-        let worker = std::env::current_exe()
-            .ok()?
-            .with_file_name("codegraph-index");
+        let worker = std::env::current_exe().ok()?;
         let mut child = Command::new(worker)
-            .arg("--root")
+            .args(["index", "--root"])
             .arg(root)
             .process_group(0)
             .stdin(Stdio::null())
