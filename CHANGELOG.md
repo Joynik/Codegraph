@@ -4,6 +4,8 @@
 
 ### Added
 
+- Identify more Python file, network, database and subprocess operations with `--effects`.
+
 - Inspect Python decorators and awaited calls, trace named lambdas and flag callback candidates.
 
 - Trace Python class methods, single inheritance, super calls and simple local instances.

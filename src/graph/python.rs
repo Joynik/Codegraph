@@ -104,3 +104,60 @@ impl<'a> Bindings<'a> {
         Some(Receiver::Named(class.into()))
     }
 }
+
+// Match operation spellings, never arguments or inferred runtime values.
+pub(super) fn effect(
+    module: &super::Module,
+    text: &str,
+    node: Node,
+    callee: &str,
+) -> Option<super::Effect> {
+    use super::Effect::*;
+    let (owner, method) = if let Some((object, method)) = callee.rsplit_once('.') {
+        let namespace = module
+            .imports
+            .get(object)
+            .filter(|(_, key)| key == "*")
+            .map(|(src, _)| src.as_str());
+        (namespace.unwrap_or(object), method)
+    } else {
+        let (src, name) = module.imports.get(callee)?;
+        (src.as_str(), name.as_str())
+    };
+    let path = || {
+        node.child_by_field_name("function")
+            .and_then(|fun| fun.child_by_field_name("object"))
+            .and_then(|obj| field(text, obj, "function"))
+            .is_some_and(|ctor| matches!(ctor, "Path" | "pathlib.Path"))
+            || matches!(owner, "path" | "file" | "filepath")
+    };
+    Some(match (owner, method) {
+        ("os", "remove" | "unlink" | "rmdir") | ("shutil", "rmtree") => Delete,
+        ("os", "mkdir" | "makedirs" | "rename" | "replace")
+        | ("shutil", "copy" | "copy2" | "copyfile" | "move" | "copytree") => Write,
+        (_, "read_text" | "read_bytes") if path() => Read,
+        (_, "write_text" | "write_bytes" | "touch" | "mkdir" | "rename" | "replace") if path() => {
+            Write
+        }
+        (_, "unlink" | "rmdir") if path() => Delete,
+        (
+            "subprocess",
+            "run" | "Popen" | "check_call" | "check_output" | "call" | "getoutput"
+            | "getstatusoutput",
+        )
+        | ("asyncio", "create_subprocess_exec" | "create_subprocess_shell")
+        | ("os", "system" | "popen" | "execv" | "execve") => Process,
+        (
+            "requests" | "httpx" | "aiohttp",
+            "get" | "put" | "post" | "patch" | "delete" | "request" | "options" | "head" | "stream",
+        )
+        | ("urllib.request" | "urllib/request", "urlopen" | "urlretrieve") => Network,
+        (
+            "db" | "cursor" | "conn" | "connection" | "session",
+            "execute" | "executemany" | "executescript" | "query" | "commit" | "rollback" | "flush"
+            | "scalar" | "scalars",
+        )
+        | ("sqlite3" | "psycopg" | "psycopg2" | "asyncpg", "connect") => Database,
+        _ => return None,
+    })
+}

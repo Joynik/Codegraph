@@ -391,10 +391,16 @@ fn rust_receiver(mut qualifier: &str, call: Node) -> Receiver {
 }
 
 // Spellings are hints only. Never store argument text or infer a runtime operation.
-fn effect(path: &Path, text: &str, node: Node) -> Option<Effect> {
+fn effect(module: &Module, text: &str, node: Node) -> Option<Effect> {
     use Effect::*;
     let callee = field(text, node, "function")?;
-    Some(match (language(path)?, callee) {
+    let lang = language(&module.path)?;
+    if lang == "python"
+        && let Some(e) = python::effect(module, text, node, callee)
+    {
+        return Some(e);
+    }
+    Some(match (lang, callee) {
         ("rust", name) if name.ends_with(".write_all") || name.ends_with(".persist") => Write,
         ("rust", "std::fs::write" | "fs::write" | "std::fs::File::create" | "File::create")
         | ("typescript", "fs.writeFile" | "fs.writeFileSync" | "fs.promises.writeFile") => Write,
@@ -404,13 +410,10 @@ fn effect(path: &Path, text: &str, node: Node) -> Option<Effect> {
         )
         | ("typescript", "fs.readFile" | "fs.readFileSync" | "fs.promises.readFile") => Read,
         ("rust", "fs::remove_file" | "std::fs::remove_file")
-        | ("python", "os.remove" | "os.unlink")
         | ("typescript", "fs.unlink" | "fs.unlinkSync") => Delete,
-        ("python", "subprocess.run" | "subprocess.Popen" | "os.system")
-        | ("typescript", "child_process.exec" | "child_process.spawn")
+        ("typescript", "child_process.exec" | "child_process.spawn")
         | ("rust", "Command::new" | "std::process::Command::new") => Process,
-        ("python", "requests.get" | "requests.post" | "httpx.get" | "httpx.post")
-        | ("typescript", "fetch" | "window.fetch" | "axios.get" | "axios.post")
+        ("typescript", "fetch" | "window.fetch" | "axios.get" | "axios.post")
         | ("rust", "reqwest::get") => Network,
         ("typescript", "emit" | "window.dispatchEvent") | ("rust", "app.emit" | "window.emit") => {
             Event
@@ -420,7 +423,7 @@ fn effect(path: &Path, text: &str, node: Node) -> Option<Effect> {
             "localStorage.setItem" | "localStorage.removeItem" | "sessionStorage.setItem",
         ) => State,
         (
-            "python" | "typescript" | "rust",
+            "typescript" | "rust",
             "db.execute" | "cursor.execute" | "connection.execute" | "db.query",
         ) => Database,
         ("python", "open" | "io.open") => {
@@ -914,17 +917,18 @@ pub(crate) fn extract(
                     });
                 }
             }
+            let effect = if callback {
+                None
+            } else {
+                effect(&module, text, n)
+            };
             module.functions[from].calls.push(Call {
                 operation: if rust && n.kind() == "call_expression" {
                     rust_operation(text, n, name)
                 } else {
                     None
                 },
-                effect: if callback {
-                    None
-                } else {
-                    effect(path, text, n)
-                },
+                effect,
                 name: name.into(),
                 line,
                 col,

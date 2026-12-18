@@ -235,3 +235,57 @@ async def consume():
         );
     }
 }
+
+#[test]
+fn python_effects_follow_import_aliases_without_argument_values() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(
+        p.join("app.py"),
+        r#"from pathlib import Path
+import httpx as web
+from subprocess import check_output as invoke
+def update(cursor):
+    Path('secret').write_text('secret')
+    Path('secret').read_bytes()
+    Path('secret').unlink()
+    web.patch('secret')
+    cursor.executemany('secret', [])
+    invoke(['secret'])
+    config.get('secret')
+    open('secret', mode='w')
+"#,
+    )
+    .unwrap();
+    let graph = codegraph::Index::isolated(&p.canonicalize().unwrap()).unwrap();
+    let f = graph
+        .graph()
+        .unwrap()
+        .definitions()
+        .find(|(_, f)| f.name == "update")
+        .unwrap()
+        .1;
+    let effects: Vec<_> = f
+        .calls
+        .iter()
+        .filter_map(|c| c.effect.map(|e| format!("{e:?}")))
+        .collect();
+    assert_eq!(
+        effects,
+        [
+            "Write", "Read", "Delete", "Network", "Database", "Process", "Write"
+        ]
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args(["impact", "update", "--safe", "--effects", "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("network?effectgraph") && !text.contains("secret"),
+        "{text}"
+    );
+}
