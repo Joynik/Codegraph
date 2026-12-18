@@ -44,6 +44,7 @@ fn frame(input: &mut impl BufRead) -> Result<Value> {
 pub struct Server {
     pub client: Option<std::fs::File>,
     child: Child,
+    pub reusable: bool,
     input: SyncSender<Value>,
     output: Receiver<Result<Value>>,
     deadline: Instant,
@@ -57,9 +58,24 @@ pub struct Server {
 }
 impl Drop for Server {
     fn drop(&mut self) {
+        self.client = None;
+        if self.reusable && !self.cancelled() {
+            self.deadline = Instant::now() + Duration::from_millis(200);
+            if self.exchange("shutdown", Value::Null).is_ok()
+                && self.notify("exit", Value::Null).is_ok()
+            {
+                // EOF acknowledges exit. Keep the leader unreaped until group cleanup.
+                let _ = self.output.recv_timeout(Duration::from_millis(100));
+            }
+        }
         // The child owns a new process group. Never signal the caller's group.
         let group = -(self.child.id() as i32);
         // SAFETY: kill only takes integer arguments. The child is still unreaped.
+        unsafe {
+            libc::kill(group, libc::SIGTERM);
+        }
+        let _ = self.output.recv_timeout(Duration::from_millis(30));
+        // SAFETY: the leader is still unreaped and owns the process group.
         unsafe {
             libc::kill(group, libc::SIGKILL);
         }
@@ -114,6 +130,7 @@ impl Server {
             language,
             client,
             child,
+            reusable: false,
             input,
             output,
             request_limit: None,
@@ -214,6 +231,7 @@ impl Server {
                 bail!("unexpected response during initialization");
             }
         }
+        s.reusable = true;
         Ok(s)
     }
     pub fn notify(&self, m: &str, p: Value) -> Result<()> {
@@ -299,7 +317,22 @@ impl Server {
             self.log_rpc(m, start, self.deadline, overall, e);
         }
         self.deadline = overall;
-        if result.is_err() && expired {
+        if let Err(error) = &result
+            && (expired
+                || self.cancelled()
+                || error.to_string() == "client disconnected"
+                || error.downcast_ref::<std::io::Error>().is_some()
+                || matches!(
+                    error.to_string().as_str(),
+                    "server closed stdout"
+                        | "server disconnected"
+                        | "oversize LSP header"
+                        | "oversize LSP response"
+                        | "missing Content-Length"
+                )
+                || error.downcast_ref::<serde_json::Error>().is_some())
+        {
+            self.reusable = false;
             // A cancellation must never block behind a stalled server.
             let _ = self.input.try_send(
                 json!({"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":self.id}}),

@@ -336,7 +336,8 @@ fn execute(
 fn next_job(dir: &Path) -> Result<Option<PathBuf>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        if !entry.file_name().to_string_lossy().starts_with("job-") || !entry.file_type()?.is_dir()
+        if !entry.file_name().to_string_lossy().starts_with("job-")
+            || !entry.file_type().is_ok_and(|t| t.is_dir())
         {
             continue;
         }
@@ -476,10 +477,21 @@ pub fn serve() -> Result<()> {
             });
             continue;
         };
-        let client = File::open(job.join("client.lock"))?;
-        let request = job.join("request");
-        let args: Args = serde_json::from_slice(&fs::read(&request)?)?;
-        fs::remove_file(request)?;
+        let claim = (|| -> Result<(File, Args)> {
+            let client = File::open(job.join("client.lock"))?;
+            let request = job.join("request");
+            let args = serde_json::from_slice(&fs::read(&request)?)?;
+            fs::remove_file(request)?;
+            Ok((client, args))
+        })();
+        let (client, args) = match claim {
+            Ok(pair) => pair,
+            Err(e) => {
+                logging::error("session_claim", &e);
+                discard_job(&job);
+                continue;
+            }
+        };
         if !locked(&client)? {
             discard_job(&job);
             continue;
@@ -513,15 +525,29 @@ pub fn serve() -> Result<()> {
         })()
         .inspect_err(|e| logging::error("worker_request", e))
         .map_err(|e| format!("{e:#}"));
+        if cached
+            .as_ref()
+            .is_some_and(|(_, project)| !project.server.reusable)
+        {
+            cached.take();
+        }
         if !locked(&client)? {
             discard_job(&job);
-            break;
+            continue;
         }
         let pending = job.join("output");
-        fs::write(&pending, serde_json::to_vec(&response)?)?;
-        fs::rename(pending, job.join("reply"))?;
-        if !response.as_ref().is_ok_and(|r| r.report.errors.is_empty()) {
-            break;
+        let bytes = serde_json::to_vec(&response)?;
+        if let Err(error) =
+            fs::write(&pending, bytes).and_then(|_| fs::rename(pending, job.join("reply")))
+        {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err(error.into());
+            }
+            discard_job(&job);
+            continue;
+        }
+        if response.is_err() {
+            continue;
         }
         if args.mode == Mode::Start {
             if args.enrich {

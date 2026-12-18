@@ -112,3 +112,57 @@ fn nested_tsconfig_inherits_aliases() {
     .unwrap();
     assert!(index(p).contains("pairs=0"));
 }
+#[test]
+fn query_errors_preserve_sessions_and_shutdown_is_orderly() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(p.join("app.py"), "def leaf(): pass").unwrap();
+    fs::write(p.join("config.toml"), "python=['python3','peer.py']").unwrap();
+    fs::write(
+        p.join("peer.py"),
+        r#"import sys,json
+s=sys.stdin.buffer
+while h:=s.readline():
+ n=int(h.split(b':')[1]);s.readline();q=json.loads(s.read(n));m=q['method']
+ with open('events','a') as f: print(m,file=f)
+ if m=='exit':break
+ if 'id' not in q:continue
+ r={'capabilities':{}} if m=='initialize' else []
+ b=json.dumps(dict(jsonrpc='2.0',id=q['id'],result=r)).encode()
+ sys.stdout.buffer.write(f'Content-Length: {len(b)}\r\n\r\n'.encode()+b);sys.stdout.buffer.flush()
+"#,
+    )
+    .unwrap();
+    for target in ["leaf", "app.py:1:5"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(p)
+            .env("HOME", p)
+            .env("TMPDIR", p)
+            .args([
+                "refs",
+                target,
+                "--config",
+                "config.toml",
+                "--no-index",
+                "--idle",
+                "1",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), target != "leaf", "{out:?}");
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let events = fs::read_to_string(p.join("events")).unwrap();
+        assert_eq!(
+            events.lines().filter(|s| *s == "initialize").count(),
+            1,
+            "{events}"
+        );
+        if events.ends_with("shutdown\nexit\n") {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "{events}");
+        std::thread::yield_now();
+    }
+}
