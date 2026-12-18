@@ -699,6 +699,7 @@ fn execute(
                 .or_insert(qualified);
         }
     }
+    let mut tried_hints = false;
     let mut routed = HashSet::new();
     for target in &targets {
         let target = aliases.get(target).copied().flatten().unwrap_or(target);
@@ -755,8 +756,9 @@ fn execute(
                         .insert(target.clone(), conflict.0.clone());
                 } else {
                     // A cold, unqualified lookup can miss while automatic indexing runs.
-                    // Join that worker once, only for hints, without retrying the query.
-                    if index.is_none()
+                    if args.agent
+                        && !tried_hints
+                        && index.is_none()
                         && !args.no_index
                         && !swift_only
                         && !args.safe
@@ -764,9 +766,8 @@ fn execute(
                         && position(target).is_none()
                         && args.lang.is_none()
                     {
-                        index = Index::require(&base)
-                            .inspect_err(|err| logging::error("index", err))
-                            .ok();
+                        tried_hints = true;
+                        index = Index::for_hints(&base);
                     }
                     if let Some(i) = &index {
                         report.suggest(i, args, target);

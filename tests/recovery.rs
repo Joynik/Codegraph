@@ -269,3 +269,23 @@ fn agent_reports_retry_on_cold_and_indexed_misses_without_executing_it() {
         assert_eq!(text.lines().count(), 1);
     }
 }
+
+#[test]
+fn prefer_same_spelling_when_compound_candidates_tie() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(
+        p.join("lib.rs"),
+        "enum Action { RemoveItem }\nstruct Store; impl Store { fn remove_item(&self){} }",
+    )
+    .unwrap();
+    for (name, first) in [
+        ("remove_item_entry", "Store.remove_item "),
+        ("RemoveItemEntry", "Action.RemoveItem "),
+    ] {
+        let data = parse(run(p, &["impact", name, "--safe", "--json"]));
+        let hints = data["suggestions"][name].as_array().unwrap();
+        assert_eq!(hints.len(), 2);
+        assert!(hints[0].as_str().unwrap().starts_with(first), "{data}");
+    }
+}

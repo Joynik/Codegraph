@@ -72,7 +72,12 @@ fn rank(name: &str, parts: &[String], candidate: &str) -> Option<u8> {
         return None;
     }
     let same = short.iter().zip(long).take_while(|(a, b)| a == b).count();
-    (short[same..] == long[same + 1..]).then_some(4)
+    // Break word-level ties in favor of the spelling the caller used.
+    let same_spelling = name.starts_with(candidate)
+        || candidate.starts_with(name)
+        || name.ends_with(candidate)
+        || candidate.ends_with(name);
+    (short[same..] == long[same + 1..]).then_some(if same_spelling { 4 } else { 5 })
 }
 
 impl Report {

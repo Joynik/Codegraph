@@ -382,6 +382,24 @@ impl Index {
         ensure!(file.metadata()?.is_file(), "invalid index launch lock");
         Ok(file)
     }
+    /// Give a running syntax worker a short chance to publish optional hints.
+    /// The client may itself hold a lock the worker needs.
+    pub fn for_hints(root: &Path) -> Option<Self> {
+        use std::time::{Duration, Instant};
+        let gate = Self::launch_gate(root).ok()?;
+        let until = Instant::now() + Duration::from_millis(100);
+        loop {
+            match gate.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                Err(_) => return None,
+            }
+        }
+        drop(gate);
+        Self::current(root).ok()
+    }
     pub fn require(root: &Path) -> Result<Self> {
         if let Ok(index) = Self::current(root) {
             return Ok(index);
