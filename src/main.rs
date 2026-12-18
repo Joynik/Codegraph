@@ -1,3 +1,4 @@
+use codegraph::{Index, language};
 mod callback;
 mod lsp;
 mod query;
@@ -56,6 +57,9 @@ struct Args {
     /// Expand test sites instead of counting them in call trees.
     #[arg(long)]
     tests: bool,
+    /// Skip the local source index and its background refresh.
+    #[arg(long)]
+    no_index: bool,
     #[arg(long)]
     config: Option<PathBuf>,
 }
@@ -107,15 +111,6 @@ impl Config {
         }
     }
 }
-fn language(file: &Path) -> Option<&'static str> {
-    match file.extension()?.to_str()? {
-        "rs" => Some("rust"),
-        "py" | "pyi" => Some("python"),
-        "ts" | "tsx" | "mts" | "cts" => Some("typescript"),
-        "swift" => Some("swift"),
-        _ => None,
-    }
-}
 fn position(s: &str) -> Option<(&Path, usize, usize)> {
     let (a, c) = s.rsplit_once(':')?;
     let (f, l) = a.rsplit_once(':')?;
@@ -146,10 +141,21 @@ impl Project {
         })
     }
     fn batch(&mut self, args: &Args) -> query::Report {
+        let index = if !args.no_index
+            && self.lang != "swift"
+            && args.targets.iter().any(|t| position(t).is_none())
+        {
+            args.root
+                .as_deref()
+                .filter(|base| self.root.starts_with(base))
+                .and_then(|base| Index::current(base).ok())
+        } else {
+            None
+        };
         let mut report = query::Report::default();
         for target in &args.targets {
             let mut per_target = query::Report::default();
-            if let Err(e) = self.query(target, args, &mut per_target) {
+            if let Err(e) = self.query(target, args, &mut per_target, index.as_ref()) {
                 report.errors.push(format!("{target}: {e:#}"));
             }
             report.merge(per_target, Path::new(""));
@@ -166,13 +172,25 @@ fn run(args: &Args) -> Result<bool> {
         .canonicalize()?;
     let mut groups = std::collections::BTreeMap::<workspace::Workspace, Vec<String>>::new();
     let mut report = query::Report::default();
+    let swift_only = args.lang.as_deref() == Some("swift")
+        || args
+            .targets
+            .iter()
+            .all(|t| position(t).is_some_and(|(p, _, _)| language(p) == Some("swift")));
+    let index = if !args.no_index && !swift_only {
+        Index::automatic(&base)
+    } else {
+        None
+    };
     for target in &args.targets {
-        match workspace::choose(&base, target, args) {
+        match workspace::choose(&base, target, args, index.as_ref()) {
             Ok(ws) => groups.entry(ws).or_default().push(target.clone()),
             Err(e) => report.errors.push(format!("{target}: {e:#}")),
         }
     }
 
+    // LSP startup can take seconds. Revalidate in the executing process before resolution.
+    drop(index);
     for ((root, lang), targets) in groups {
         let cmd = Config::load(args.config.as_deref())?.command(&lang, &root);
         let mut request = args.clone();

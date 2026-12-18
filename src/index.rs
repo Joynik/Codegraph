@@ -1,0 +1,214 @@
+//! A filter can reject a file, never establish a symbol or a relationship.
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    io::Write,
+    os::unix::{
+        fs::{DirBuilderExt, MetadataExt},
+        process::CommandExt,
+    },
+    process::{Command, Stdio},
+};
+
+const WIDTH: usize = 2048;
+fn digest(value: impl Hash) -> u64 {
+    let mut hash = DefaultHasher::new();
+    value.hash(&mut hash);
+    hash.finish()
+}
+// Any substring must have all of its three-byte windows in the containing file.
+// A short name has no windows and passes every filter. Collisions only add candidates.
+fn bits(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    bytes.windows(3).map(|w| {
+        let triple = u32::from_le_bytes([w[0], w[1], w[2], 0]);
+        (triple.wrapping_mul(2_654_435_761) >> (32 - (WIDTH * 8).ilog2())) as usize
+    })
+}
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct Snapshot {
+    root: PathBuf,
+    head: Option<String>,
+    files: BTreeMap<PathBuf, u64>,
+}
+impl Snapshot {
+    fn read(root: &Path) -> Result<Self> {
+        let head = root
+            .ancestors()
+            .any(|p| p.join(".git").exists())
+            .then(|| {
+                Command::new("git")
+                    .args(["rev-parse", "--verify", "HEAD"])
+                    .current_dir(root)
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .and_then(|o| String::from_utf8(o.stdout).ok())
+                    .map(|s| s.trim().to_owned())
+            })
+            .flatten();
+        let mut files = BTreeMap::new();
+        visit(root, &mut |p| {
+            if language(p).is_some() {
+                let m = p.metadata()?;
+                files.insert(
+                    p.strip_prefix(root)?.to_owned(),
+                    digest((m.ino(), m.len(), m.modified()?, m.ctime(), m.ctime_nsec())),
+                );
+            }
+            Ok(())
+        })?;
+        Ok(Self {
+            root: root.to_owned(),
+            head,
+            files,
+        })
+    }
+}
+pub struct Index {
+    snapshot: Snapshot,
+    data: Vec<u8>,
+}
+fn directory(root: &Path) -> Result<PathBuf> {
+    let path = std::env::temp_dir().join(format!("codegraph-index-v1-{:016x}", digest(root)));
+    match fs::DirBuilder::new().mode(0o700).create(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+        _ => {}
+    }
+    let m = path.symlink_metadata()?;
+    // SAFETY: geteuid has no preconditions.
+    ensure!(
+        m.is_dir() && m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0,
+        "unsafe index directory"
+    );
+    Ok(path)
+}
+impl Index {
+    fn load(root: &Path) -> Result<Self> {
+        let mut data = fs::read(directory(root)?.join("sources"))?;
+        let (checksum, body) = data.split_at_checked(8).context("missing checksum")?;
+        ensure!(
+            checksum == digest(body).to_le_bytes(),
+            "index checksum mismatch"
+        );
+        let end = body
+            .iter()
+            .position(|&x| x == b'\n')
+            .context("missing header")?;
+        let snapshot: Snapshot = serde_json::from_slice(&body[..end])?;
+        ensure!(
+            snapshot.root == root && body.len() - end - 1 == snapshot.files.len() * WIDTH,
+            "invalid index layout"
+        );
+        data.drain(..end + 9);
+        Ok(Self { snapshot, data })
+    }
+    pub fn current(root: &Path) -> Result<Self> {
+        let index = Self::load(root)?;
+        ensure!(index.snapshot == Snapshot::read(root)?, "outdated index");
+        Ok(index)
+    }
+    pub fn automatic(root: &Path) -> Option<Self> {
+        if let Ok(index) = Self::current(root) {
+            return Some(index);
+        }
+        let worker = std::env::current_exe()
+            .ok()?
+            .with_file_name("codegraph-index");
+        let mut child = Command::new(worker)
+            .arg("--root")
+            .arg(root)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        None
+    }
+    pub fn visit(
+        &self,
+        root: &Path,
+        name: &str,
+        f: &mut impl FnMut(&Path) -> Result<()>,
+    ) -> Result<()> {
+        let mask: Vec<_> = bits(name.as_bytes()).collect();
+        for (path, filter) in self
+            .snapshot
+            .files
+            .keys()
+            .zip(self.data.as_chunks::<WIDTH>().0)
+        {
+            if language(path) != Some("swift")
+                && !mask.iter().all(|&b| filter[b / 8] & (1 << (b % 8)) != 0)
+            {
+                continue;
+            }
+            let full = self.snapshot.root.join(path);
+            if full.starts_with(root) {
+                f(&full)?
+            }
+        }
+        Ok(())
+    }
+    pub fn refresh(root: &Path) -> Result<()> {
+        let dir = directory(root)?;
+        let lock = fs::File::open(&dir)?;
+        lock.lock()?;
+        let old = Self::load(root).ok();
+        let snapshot = Snapshot::read(root)?;
+        if old.as_ref().is_some_and(|o| o.snapshot == snapshot) {
+            println!("current files={} updated=0", snapshot.files.len());
+            return Ok(());
+        }
+        let mut previous = BTreeMap::new();
+        if let Some(index) = &old {
+            for ((path, stamp), filter) in index
+                .snapshot
+                .files
+                .iter()
+                .zip(index.data.as_chunks::<WIDTH>().0)
+            {
+                previous.insert(path, (stamp, filter));
+            }
+        }
+        let mut body = serde_json::to_vec(&snapshot)?;
+        body.push(b'\n');
+        let mut updated = 0;
+        for (path, stamp) in &snapshot.files {
+            if let Some((_, filter)) = previous.get(path).filter(|(s, _)| *s == stamp) {
+                body.extend_from_slice(*filter);
+                continue;
+            }
+            let mut filter = [0u8; WIDTH];
+            if language(path) != Some("swift") {
+                let text = fs::read_to_string(root.join(path))?;
+                for bit in bits(text.as_bytes()) {
+                    filter[bit / 8] |= 1 << (bit % 8);
+                }
+                updated += 1;
+            }
+            body.extend_from_slice(&filter);
+        }
+        ensure!(
+            snapshot == Snapshot::read(root)?,
+            "sources changed during indexing"
+        );
+        let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+        file.write_all(&digest(body.as_slice()).to_le_bytes())?;
+        file.write_all(&body)?;
+        file.persist(dir.join("sources"))?;
+        println!(
+            "ready files={} updated={} bytes={} git={}",
+            snapshot.files.len(),
+            updated,
+            body.len() + 8,
+            snapshot.head.as_deref().unwrap_or("none")
+        );
+        Ok(())
+    }
+}

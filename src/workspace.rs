@@ -6,7 +6,7 @@ fn marker(root: &Path, lang: &str) -> bool {
     let names: &[&str] = match lang {
         "rust" => &["Cargo.toml"],
         "python" => &["pyproject.toml", "setup.py"],
-        "typescript" => &["tsconfig.json", "package.json"],
+        "typescript" => &["jsconfig.json", "tsconfig.json", "package.json"],
         "swift" => &["Package.swift", "project.yml"],
         _ => &[],
     };
@@ -23,28 +23,7 @@ fn nearest(start: &Path, base: &Path, lang: &str, explicit: bool) -> Workspace {
     }
     (base.to_owned(), lang.into())
 }
-pub fn skip(name: &str) -> bool {
-    name.starts_with('.')
-        || matches!(
-            name,
-            "node_modules" | "target" | "build" | "dist" | "vendor" | "__pycache__"
-        )
-}
-fn visit(dir: &Path, f: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        if skip(&entry.file_name().to_string_lossy()) {
-            continue;
-        }
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            visit(&entry.path(), f)?
-        } else if kind.is_file() {
-            f(&entry.path())?
-        }
-    }
-    Ok(())
-}
+pub use codegraph::{skip, visit};
 // Use metadata only to invalidate a warm session, never to infer code relationships.
 pub fn stamp(root: &Path) -> Result<u64> {
     let mut files = Vec::new();
@@ -54,7 +33,15 @@ pub fn stamp(root: &Path) -> Result<u64> {
                 .is_some_and(|x| matches!(x.to_str(), Some("toml" | "lock" | "json" | "yml")))
         {
             let meta = p.metadata()?;
-            files.push((p.to_owned(), meta.len(), meta.modified()?));
+            use std::os::unix::fs::MetadataExt;
+            files.push((
+                p.to_owned(),
+                meta.len(),
+                meta.modified()?,
+                meta.ino(),
+                meta.ctime(),
+                meta.ctime_nsec(),
+            ));
         }
         Ok(())
     })?;
@@ -63,7 +50,7 @@ pub fn stamp(root: &Path) -> Result<u64> {
     files.hash(&mut hash);
     Ok(hash.finish())
 }
-pub fn choose(base: &Path, target: &str, args: &Args) -> Result<Workspace> {
+pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> Result<Workspace> {
     if let Some((file, _, _)) = position(target) {
         let file = base.join(file).canonicalize()?;
         let lang = language(&file).context("unsupported file")?;
@@ -81,7 +68,7 @@ pub fn choose(base: &Path, target: &str, args: &Args) -> Result<Workspace> {
     let name = target.rsplit('.').next().unwrap_or(target);
     let mut roots = HashSet::new();
     let mut declarations = HashSet::new();
-    visit(base, &mut |p| {
+    let mut check = |p: &Path| {
         let Some(lang) = language(p) else {
             return Ok(());
         };
@@ -118,7 +105,12 @@ pub fn choose(base: &Path, target: &str, args: &Args) -> Result<Workspace> {
             declarations.insert(ws);
         }
         Ok(())
-    })?;
+    };
+    if let Some(index) = index {
+        index.visit(base, name, &mut check)?;
+    } else {
+        visit(base, &mut check)?;
+    }
     let options = if declarations.is_empty() {
         roots
     } else {

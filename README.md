@@ -1,7 +1,7 @@
 # Codegraph
 
 Local Rust CLI for agents on Apple Silicon macOS. Build with `mise run build-release`. Use the
-resulting `codegraph` binary from the Cargo release directory.
+resulting `codegraph` and `codegraph-index` binaries together from the Cargo release directory.
 
 ## Queries
 
@@ -57,6 +57,26 @@ be dropped, targets share the budget in rounds. Text and JSON keep complete rows
 indicates a partial result. Check `omitted` for missing rows and `omitted_context_lines` for omitted
 lines around retained sites. If even metadata exceeds the budget, JSON returns a minimal truncated
 result with an error count.
+
+## Local source index
+
+Run `codegraph-index --root .` at project startup to prepare the index. It prints a summary and
+exits. Use the same root and temporary directory for queries. By default the CLI starts the adjacent
+indexer in the background when the index is missing, corrupt or stale. Queries continue with
+ordinary scans when necessary. Use `--no-index` to bypass both reading and refreshing the index.
+Installing just the query binary also allows ordinary scans.
+
+The index filters candidate files for Rust, Python, JavaScript and TypeScript name lookups.
+Codegraph verifies matches in source and asks the language server for relationships. Swift files
+bypass the filter. JavaScript uses the TypeScript server and `--lang typescript`. Use a project with
+a compatible TypeScript installation and JS support enabled.
+
+Each query checks source paths and metadata including size, inode, modification and change times.
+Git HEAD is an additional check where available. Untracked and ignored source files follow the same
+directory rules as ordinary scans. There is no continuous watcher. Only changed or new files need
+fresh filters. The worker replaces the entire snapshot atomically under a writer lock. The private
+`codegraph-index-v1-*` directory under the system temporary directory holds paths, metadata and
+binary filters. Treat these as sensitive project data. The OS can evict the cache.
 
 ## Optional reuse
 

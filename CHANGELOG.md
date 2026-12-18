@@ -4,6 +4,9 @@
 
 ### Added
 
+- Prewarm source searches with `codegraph-index` or let Codegraph refresh the index in the
+  background. Use `--no-index` for a direct scan.
+- Query JavaScript, JSX, MJS and CJS files through the TypeScript server.
 - Query definitions, references, incoming and outgoing calls, and change impact from local language
   servers in compact text or JSON.
 - Batch symbols per workspace, configure server commands and limit query output.

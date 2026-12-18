@@ -1,0 +1,152 @@
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    dir: TempDir,
+    root: PathBuf,
+}
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        fs::create_dir(&root).unwrap();
+        Self { dir, root }
+    }
+    fn cmd(&self, bin: &str) -> Command {
+        let mut cmd = Command::new(bin);
+        cmd.current_dir(&self.root).env("TMPDIR", self.dir.path());
+        cmd
+    }
+    fn index(&self) -> String {
+        let output = self
+            .cmd(env!("CARGO_BIN_EXE_codegraph-index"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        String::from_utf8(output.stdout).unwrap()
+    }
+    fn cache(&self) -> Option<PathBuf> {
+        fs::read_dir(self.dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.path().join("sources"))
+            .find(|p| p.is_file())
+    }
+    fn query(&self, symbol: &str, skip: bool) -> String {
+        let mut cmd = self.cmd(env!("CARGO_BIN_EXE_codegraph"));
+        if skip {
+            cmd.arg("--no-index");
+        }
+        let result = cmd.args(["def", symbol, "--json"]).output().unwrap();
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    }
+    fn git(&self, args: &[&str]) {
+        let result = self
+            .cmd("git")
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    }
+}
+#[test]
+fn first_query_builds_in_background_unless_disabled() {
+    let f = Fixture::new();
+    fs::write(f.root.join("main.rs"), "fn hello() {}").unwrap();
+    let expected = f.query("missing", true);
+    assert!(expected.contains("no matching source"));
+    assert!(f.cache().is_none());
+    assert_eq!(f.query("missing", false), expected);
+    let until = Instant::now() + Duration::from_secs(5);
+    while f.cache().is_none() {
+        assert!(Instant::now() < until, "no background publication");
+        std::thread::yield_now();
+    }
+    assert!(f.index().starts_with("current"));
+}
+#[test]
+fn incremental_edits_additions_renames_and_deletions() {
+    let f = Fixture::new();
+    fs::write(f.root.join("main.rs"), "fn hello() {}").unwrap();
+    let py = f.root.join("main.py");
+    fs::write(&py, "def world(): pass").unwrap();
+    assert!(f.index().contains("updated=2"));
+    assert!(f.index().contains("updated=0"));
+    fs::write(&py, "def hello(): pass").unwrap();
+    assert!(f.index().contains("updated=1"));
+    assert!(f.query("hello", false).contains("multiple candidate"));
+    let js = f.root.join("init.mjs");
+    fs::write(&js, "export function hello() {}").unwrap();
+    assert!(f.index().contains("files=3 updated=1"));
+    fs::remove_file(py).unwrap();
+    fs::rename(&js, f.root.join("new.jsx")).unwrap();
+    assert!(f.index().contains("files=2 updated=1"));
+    assert_eq!(f.query("hello", false), f.query("hello", true));
+}
+#[test]
+fn switched_revision_and_uncommitted_sources_are_visible() {
+    let f = Fixture::new();
+    f.git(&["init", "-b", "primary"]);
+    fs::write(f.root.join("main.rs"), "fn shared_name() {}").unwrap();
+    f.git(&["add", "."]);
+    f.git(&["commit", "-m", "first"]);
+    f.git(&["switch", "-c", "alternate"]);
+    f.git(&["commit", "--allow-empty", "-m", "next"]);
+    assert!(!f.index().contains("git=none"));
+    f.git(&["switch", "primary"]);
+    assert!(f.index().contains("ready files=1 updated=0"));
+    fs::write(f.root.join("new.cjs"), "function shared_name() {}").unwrap();
+    assert!(f.query("shared_name", false).contains("multiple candidate"));
+    f.index();
+    assert!(f.query("shared_name", false).contains("multiple candidate"));
+}
+#[test]
+fn corrupted_index_recovers_and_preserves_unicode_and_short_names() {
+    let f = Fixture::new();
+    fs::write(f.root.join("main.js"), "function x() {} function імʼя() {}").unwrap();
+    fs::write(f.root.join("main.py"), "def x(): pass\ndef імʼя(): pass").unwrap();
+    f.index();
+    fs::write(f.cache().unwrap(), b"broken").unwrap();
+    assert!(f.index().contains("updated=2"));
+    for name in ["x", "імʼя"] {
+        assert!(f.query(name, false).contains("multiple candidate"));
+        assert_eq!(f.query(name, false), f.query(name, true));
+    }
+}
+#[test]
+fn concurrent_workers_publish_one_complete_snapshot() {
+    let f = Fixture::new();
+    fs::write(f.root.join("main.js"), "function hello() {}").unwrap();
+    let workers: Vec<_> = (0..4)
+        .map(|_| {
+            f.cmd(env!("CARGO_BIN_EXE_codegraph-index"))
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let mut writes = 0;
+    for worker in workers {
+        let output = worker.wait_with_output().unwrap();
+        assert!(output.status.success());
+        writes += usize::from(output.stdout.starts_with(b"ready"));
+    }
+    assert_eq!(writes, 1);
+    assert!(f.index().starts_with("current"));
+}

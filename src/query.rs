@@ -184,10 +184,11 @@ impl Project {
         );
         let uri = uri_of(file)?;
         if self.opened.insert(uri.clone()) {
-            let id = if file.extension().is_some_and(|x| x == "tsx") {
-                "typescriptreact"
-            } else {
-                &self.lang
+            let id = match file.extension().and_then(|x| x.to_str()) {
+                Some("jsx") => "javascriptreact",
+                Some("js" | "cjs" | "mjs") => "javascript",
+                Some("tsx") => "typescriptreact",
+                _ => &self.lang,
             };
             let text = fs::read_to_string(file)?;
             self.server.notify(
@@ -238,7 +239,7 @@ impl Project {
             line.trim().chars().take(140).collect(),
         ))
     }
-    fn resolve(&mut self, target: &str, args: &Args) -> Result<Value> {
+    fn resolve(&mut self, target: &str, args: &Args, index: Option<&Index>) -> Result<Value> {
         if let Some((file, row, col)) = position(target) {
             let uri = self.open(
                 &args
@@ -260,7 +261,17 @@ impl Project {
         }
         let (owner, name) = target.rsplit_once('.').unwrap_or(("", target));
         let mut files = vec![];
-        scan(&self.server, &self.root, &self.lang, name, &mut files)?;
+        if let Some(index) = index {
+            index.visit(&self.root, name, &mut |p| {
+                self.server.check()?;
+                if language(p) == Some(&self.lang) && fs::read_to_string(p)?.contains(name) {
+                    files.push(p.to_owned());
+                }
+                Ok(())
+            })?;
+        } else {
+            scan(&self.server, &self.root, &self.lang, name, &mut files)?;
+        }
         files.sort();
         let mut matches = vec![];
         for p in files {
@@ -328,9 +339,15 @@ impl Project {
             })
             .collect()
     }
-    pub fn query(&mut self, target: &str, args: &Args, out: &mut Report) -> Result<()> {
+    pub fn query(
+        &mut self,
+        target: &str,
+        args: &Args,
+        out: &mut Report,
+        index: Option<&Index>,
+    ) -> Result<()> {
         self.server.check()?;
-        let loc = self.resolve(target, args)?;
+        let loc = self.resolve(target, args, index)?;
         let before = out.rows.len();
         match args.mode {
             Mode::Def => {
