@@ -6,7 +6,8 @@ description: Trace callers before changing or removing symbols.
 # Codegraph
 
 Start at the project root with `codegraph impact Owner.name` for one key function. Add `--effects`
-for state changes. Query another symbol only for an unresolved link.
+for state changes. Use the project index by default. Avoid `--safe` and `--no-index` unless explicitly
+requested. Query another symbol only for an unresolved link.
 
 For each requested scenario, trace the caller through the relevant branches. Read the cited ranges
 to recover abbreviated conditions. State the exact acceptance rules, exceptions and skipped cases
