@@ -1,7 +1,10 @@
 # Language servers
 
-Defaults are embedded from [servers.toml](../servers.toml). Override individual keys in
-`~/.config/codegraph/servers.toml` or use `--config PATH`. Commands are argument arrays. Set
+[Initialization](commands.md#init) writes defaults to `~/.config/codegraph/servers.toml` and a local
+override template to `.codegraph/servers.toml`. It preserves existing files. Codegraph loads
+[embedded defaults](../servers.toml), then global settings, then local keys from the query root.
+Keep the project directory `.codegraph/` private (0700) and its settings file private (0600). Use
+`--config PATH` to apply one file directly over embedded defaults. Commands are argument arrays. Set
 `prefer_project_tsc = false` to skip project-local TypeScript discovery. Use only trusted
 configurations and repositories. The CLI runs installed tools and can execute the local TypeScript
 binary. Servers can write caches or run build tools. Rust build scripts and procedural macros are

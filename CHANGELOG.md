@@ -4,6 +4,10 @@
 
 ### Added
 
+- Initialize project storage and server settings with `codegraph init`. View a short command menu
+  with `codegraph` or full help with `codegraph -h`.
+- Inspect project configuration, imports, exports and type relationships with `codegraph relations`.
+- Resolve local TypeScript path mappings, Rust parent imports and module aliases.
 - Inspect query timings and server reuse with `--timings`. Set `CODEGRAPH_SESSION` to share a worker
   between trusted hooks and agent threads in the same environment.
 - Reuse LSP-confirmed call trees across sessions and look up incoming calls by destination.
@@ -25,9 +29,9 @@
   impact, callers and definition-site references include matching frontend calls.
 - Fall back to background metadata checks when native notifications are unavailable.
 - Prewarm a reusable language server with `codegraph start`. Watch saved files during indexed
-  sessions or with `codegraph-index --watch`. Only the indexer launches Git.
+  sessions or with `codegraph index --watch`. Only the indexer launches Git.
 - Close terminal sessions on hangup. Use `start --detach` for nonblocking agent hooks.
-- Prewarm source searches with `codegraph-index` or let Codegraph refresh the index in the
+- Prewarm source searches with `codegraph index` or let Codegraph refresh the index in the
   background. Use `--no-index` for a direct scan.
 - Query JavaScript, JSX, MJS and CJS files through the TypeScript server.
 - Query definitions, references, incoming and outgoing calls, and change impact from local language
@@ -39,6 +43,8 @@
 
 ### Changed
 
+- Install one executable. Use `codegraph index` for standalone indexing and `codegraph start` for a
+  watched index and warm servers.
 - Detect project languages with `codegraph start`. Warm servers and query independent workspaces in
   parallel. Select one language with `--lang`.
 - Start the language server while the initial index is being built.

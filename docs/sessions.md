@@ -6,7 +6,7 @@ does not detect an editor opening or install hooks.
 
 ```sh
 codegraph start
-codegraph impact Workspace.save_projects pi_hooks_installed
+codegraph impact ExampleClass.exampleMethod exampleFunction
 ```
 
 `codegraph start` scans source files and warms detected servers in parallel. JavaScript and
@@ -68,7 +68,7 @@ read-only process cannot submit a file-based request. Keep hooks in the same san
 ```sh
 export CODEGRAPH_SESSION=review
 codegraph start --detach
-codegraph impact save_project --timings
+codegraph impact exampleFunction --timings
 ```
 
 `--timings` writes milliseconds to stderr. Look for `server=reused` on a live request, or

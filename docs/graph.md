@@ -1,10 +1,10 @@
 # Local source index
 
-Run `codegraph-index --root .` at project startup to prepare the index. It prints a summary and
-exits. Use the same root and temporary directory for queries. By default the CLI starts the adjacent
-indexer in the background when the index is missing, corrupt or stale. Queries continue with
-ordinary scans when necessary. Use `--no-index` to bypass both reading and refreshing the index.
-Installing just the query binary also allows ordinary scans.
+Run `codegraph index --root .` at project startup to prepare the index. It prints a summary and
+exits. Use the same project root for queries. The CLI starts its own index worker in the background
+when the index is missing, corrupt or stale. Queries continue with ordinary scans when necessary.
+Use `--no-index` to bypass both reading and refreshing the index. Run `codegraph init --index-only`
+to create a persistent project index without starting servers.
 
 The index filters candidate files for Rust, Python, JavaScript and TypeScript name lookups.
 Codegraph verifies matches in source and routes calls through the graph or language server. Swift
@@ -13,11 +13,25 @@ project with a compatible TypeScript installation and JS support enabled.
 
 Each query checks source paths and metadata including size, inode, modification and change times.
 Only the indexer checks Git HEAD. Untracked and ignored source files follow the same directory rules
-as ordinary scans. Use `codegraph-index --watch` for standalone monitoring until Ctrl+C. Only
+as ordinary scans. Use `codegraph index --watch` for standalone monitoring until Ctrl+C. Only
 changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
-writer lock. The private `codegraph-index-v5-*` directory under the system temporary directory holds
-paths, metadata, call graphs, Tauri edges and binary filters. Treat these as sensitive project data.
-The OS can evict the cache.
+writer lock. After initialization, `.codegraph/cache/` holds paths, metadata, call graphs, Tauri
+edges and binary filters. Treat these as sensitive project data. Without initialization, the OS can
+evict the temporary `codegraph-index-v6-*` cache.
+
+## Configuration and structural relationships
+
+Use [relations](commands.md#relations) for declarations, import and export sites, type uses,
+inheritance and implementations. These records describe source syntax. They do not establish runtime
+dispatch. A file-level configuration record points to the start of the file.
+
+The index tracks common Cargo, Python, JavaScript, formatting and build manifests, Tauri settings,
+selected JSON and TOML configurations and GitHub workflow YAML. It stores paths and metadata. Only
+TypeScript and JavaScript path mapping requires configuration contents. The nearest `tsconfig.json`
+or `jsconfig.json` supplies local `baseUrl` and `paths` rules, including comments and trailing
+commas. Single-target mappings are resolved inside indexed files. Inherited settings, multiple
+fallback targets and ambiguous paths may require the language server. The CLI rechecks configuration
+metadata even when no source file changed.
 
 ## Hybrid call graph
 
@@ -27,10 +41,10 @@ callers after a file moves or changes. Languages stay separate unless a bridge s
 evidence. Swift continues to use its language server.
 
 ```sh
-codegraph-index
-codegraph callers Workspace.save_projects --depth 1
-codegraph callers readHooks --depth 2
-codegraph impact Workspace.save_projects pi_hooks_installed --depth 6 --max-results 100
+codegraph index
+codegraph callers ExampleClass.exampleMethod --depth 1
+codegraph callers exampleFunction --depth 2
+codegraph impact ExampleClass.exampleMethod exampleFunction --depth 6 --max-results 100
 ```
 
 With a current index, named callers, callees and impact requests try local traversal first. Graph
@@ -39,10 +53,11 @@ unresolved candidate calls and potentially indirect impact references can send t
 LSP. Other targets in the same batch can still use the graph. File positions, definitions and
 references use LSP. Use `--no-index` for a direct LSP check.
 
-Rust supports grouped crate imports and explicit public renames. TypeScript supports relative named
-re-exports, named default functions, namespace calls, class field arrows, same-file inheritance and
-arrow functions wrapped in an imported React useCallback. Cyclic re-exports stop resolution. Dynamic
-dispatch, macros, wildcard exports and conditional builds may be incomplete.
+Rust supports grouped crate imports, parent modules, imported module aliases and explicit public
+renames. TypeScript supports relative named re-exports, named default functions, namespace calls,
+class field arrows, same-file inheritance and arrow functions wrapped in an imported React
+useCallback. Cyclic re-exports stop resolution. Dynamic dispatch, macros, wildcard exports and
+conditional builds may be incomplete.
 
 Use `callers NAME --include-possible` with the `codegraph` command to see possible function
 arguments and JSX handlers in local graph results. A `callback?graph` row records a passed function.
@@ -76,8 +91,8 @@ match. Codegraph applies formatting and the token budget after lookup. Trees can
 text. Requests with snippets, possible implementations, duplicate targets in a group, or
 `--no-index` bypass this cache. Errors, truncated trees and empty results are never saved.
 
-The private temporary index directory holds up to 256 tree files of 256 KiB each. Each write uses
-atomic replacement. Metadata changes to sources, manifests, tracked settings or server executables
+The private index directory holds up to 256 tree files of 256 KiB each. Each write uses atomic
+replacement. Metadata changes to sources, manifests, tracked settings or server executables
 invalidate old entries. The checksum detects incomplete or mismatched records. External
 dependencies, ignored directories and changes behind toolchain shims may escape detection. Use
 `--idle 0 --no-index` for a fresh LSP check.
@@ -89,14 +104,14 @@ server and cache. For changes outside the workspace use `--idle 0 --no-index`.
 ## Tauri command graph
 
 Run from the application directory that contains both frontend sources and `src-tauri`. The
-standalone query waits for a current index, including on first use. It needs the companion indexer
+standalone query waits for a current index, including on first use. It uses the current executable
 for refreshes and does not start a language server.
 
 ```sh
 codegraph ipc
-codegraph ipc change read_hooks --json
-codegraph ipc readHooks --context 1
-codegraph impact Workspace.save_projects pi_hooks_installed --depth 4
+codegraph ipc example_command other_command --json
+codegraph ipc exampleFunction --context 1
+codegraph impact ExampleClass.exampleMethod exampleFunction --depth 4
 ```
 
 `ipc` lists static links by command or frontend function name. Each link includes the call, Rust

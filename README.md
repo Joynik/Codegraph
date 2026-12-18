@@ -9,14 +9,23 @@ can trace a Rust command back to the React components that use it. Swift support
 
 ## Install
 
-Install [Rust and Cargo](https://rustup.rs/). From the Codegraph source directory, run
+After the first release, install on an Apple Silicon Mac with Homebrew.
+
+```sh
+brew install joynik/tap/codegraph
+```
+
+To install from source, install [Rust and Cargo](https://rustup.rs/) and run the following commands
+from the Codegraph source directory.
 
 ```sh
 cargo install --path . --locked
 codegraph --help
 ```
 
-Cargo installs both Codegraph and its indexer. Keep both commands on your `PATH`.
+One executable includes the indexer. Run `codegraph` for a short menu, `codegraph -h` for help or
+`codegraph -V`, `codegraph -v`, `codegraph --version` for the version. See the
+[complete command reference](docs/commands.md).
 
 ## Dependencies
 
@@ -44,20 +53,21 @@ in [the server settings](docs/servers.md).
 
 ## Try it
 
-Open a trusted project and replace `save_project` with a function in your code.
+Open a trusted project and replace `exampleFunction` with a function in your code.
 
 ```sh
-codegraph def save_project
-codegraph callers save_project --depth 1
-codegraph impact save_project
+codegraph def exampleFunction
+codegraph callers exampleFunction --depth 1
+codegraph impact exampleFunction
 ```
 
 The first command finds the function. The second shows direct calls. The third follows callers
 further so you can decide which files to review and which tests to run.
 
-The first query can take a few seconds. Codegraph prepares its index automatically. Run
-`codegraph start` to warm up the servers for the languages in your project. Use
-`codegraph start --lang rust` to start Rust alone. See [sessions](docs/sessions.md) for agent hooks.
+Run `codegraph init` once to keep the index and local settings in `.codegraph/`. This also starts
+the language servers. On later visits, use `codegraph start` to warm them again. For a one-time
+graph update without servers, run `codegraph index`. You can also query directly with a temporary
+index. See [settings](docs/servers.md) and [sessions](docs/sessions.md).
 
 See the [user guide](docs/README.md) for more examples. To give your agent the
 [Codegraph skill](skills/codegraph/SKILL.md), import the local folder `skills/codegraph` in Skills

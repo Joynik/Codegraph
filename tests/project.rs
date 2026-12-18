@@ -255,3 +255,58 @@ fn type_signatures_do_not_become_function_bodies() {
         2
     );
 }
+
+#[test]
+fn reference_covers_every_public_command_and_option() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = cli(dir.path()).arg("-h").output().unwrap();
+    assert!(out.status.success());
+    let help = String::from_utf8(out.stdout).unwrap();
+    let reference = include_str!("../docs/commands.md");
+    let mut commands = 0;
+    let mut options = 0;
+    for line in help.lines().map(str::trim) {
+        if let Some((name, _)) = line.strip_prefix("- ").and_then(|s| s.split_once(':')) {
+            assert!(
+                reference.lines().any(|h| h == format!("### {name}")),
+                "missing {name}"
+            );
+            commands += 1;
+        } else if line.starts_with('-') {
+            for option in line.split_whitespace().take_while(|w| w.starts_with('-')) {
+                let flag = option.trim_end_matches(',');
+                assert!(
+                    reference
+                        .split("## All options")
+                        .nth(1)
+                        .unwrap()
+                        .contains(&format!("`{flag}")),
+                    "missing {flag}"
+                );
+                options += 1;
+            }
+        }
+    }
+    assert!(commands > 0 && options > 0);
+}
+
+#[test]
+fn version_aliases_match_and_are_discoverable() {
+    let dir = tempfile::tempdir().unwrap();
+    for flag in ["-V", "-v", "--version"] {
+        let out = cli(dir.path()).arg(flag).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("codegraph {}\n", env!("CARGO_PKG_VERSION"))
+        );
+        assert!(out.stderr.is_empty());
+        for args in [vec![], vec!["-h"], vec!["--help"]] {
+            let help = cli(dir.path()).args(args).output().unwrap();
+            assert!(
+                String::from_utf8_lossy(&help.stdout).contains(flag),
+                "{flag}"
+            );
+        }
+    }
+}

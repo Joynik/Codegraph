@@ -1,0 +1,197 @@
+# Codegraph command reference
+
+Run `codegraph COMMAND [TARGETS] [OPTIONS]` from the root of a trusted project. One executable
+handles queries, indexing and background workers.
+
+| Command | Purpose | What stays running |
+| --- | --- | --- |
+| [init](#init) | Set up the project, build the graph and run start | Watcher and language servers |
+| [index](#index) | Create or refresh the static graph | Nothing unless you use `--watch` |
+| [start](#start) | Reuse or refresh the graph and warm detected servers | Watcher and language servers |
+| [def](#def) | Find definitions | Uses the session if available |
+| [refs](#refs) | Find references, including uses outside calls | Uses the session if available |
+| [callers](#callers) | Find functions that call a target | Uses the session if available |
+| [callees](#callees) | Find functions a target calls | Uses the session if available |
+| [impact](#impact) | Trace callers, references, tests and supported bridges | Uses the session if available |
+| [ipc](#ipc) | Trace registered Tauri commands across languages | Nothing |
+| [relations](#relations) | Inspect configuration files, imports, exports and types | Nothing |
+| [Options](#all-options) | Check defaults, ranges and output controls | |
+
+```sh
+codegraph
+codegraph -h
+codegraph -V
+```
+
+Use the first command for a short menu, the second for detailed help and the third for the version.
+`codegraph -v` and `codegraph --version` print the same version.
+
+## Project setup
+
+### init
+
+```sh
+codegraph init
+codegraph init --index-only
+codegraph init --root ./example --lang rust --idle 120
+```
+
+Run once to create `.codegraph/cache/`, a local `.codegraph/servers.toml` and a private
+`.codegraph/.gitignore`. The first initialization also creates `~/.config/codegraph/servers.toml`
+when HOME is available. Existing files are preserved. Local settings override global keys. An
+explicit `--config FILE` selects that file over the built-in defaults and skips both user files.
+
+The default builds the graph and starts a session. If a language server fails, the index remains
+available. Use `--index-only` for an empty project, CI or a machine without servers. Supports
+`--root`, `--json`, `--timings` and the server options of `start`. Do not combine `--index-only`
+with `--detach`.
+
+### index
+
+```sh
+codegraph index
+codegraph index --root ./example --watch
+```
+
+Build file filters and static relationships, including calls, imports and Tauri links. Reuse
+unchanged files. Exit after printing a summary. Add `--watch` to keep monitoring until Ctrl+C.
+Supports `--root` and `--timings`. This command does not launch a language server.
+
+### start
+
+```sh
+codegraph start
+codegraph start --lang python --idle 120
+codegraph start --detach
+```
+
+Start handles the index automatically. You can skip a separate `index` command. It watches for
+changes and warms Rust, Python and JavaScript/TypeScript servers in parallel when detected. By
+default it returns when ready. Closing the terminal ends its session. Use `--detach` for a hook that
+needs to return immediately. Detached startup reports a request, not readiness. Use `--no-index` to
+warm servers alone. Supports `--root`, `--lang`, `--config`, `--timeout`, `--idle`, `--json` and
+`--timings`.
+
+A warm server can answer new queries. A saved tree can answer a matching repeat query even after the
+server exits. Codegraph saves eligible LSP-confirmed results automatically during queries. Running
+`index` or `start` alone does not precompute every possible query.
+
+## Symbol queries
+
+Replace the examples with a name, an owner and member such as `ExampleClass.exampleMethod`, or a
+position such as `src/example.ts:12:5`. Lines and Unicode columns start at one. Supply several
+targets to share a session and an output budget.
+
+All five commands accept `--root`, `--lang`, `--config`, `--timeout`, `--idle`, `--no-index`,
+`--max-results`, `--context`, `--focus`, `--max-tokens`, `--json`, `--compact` and `--timings`.
+
+### def
+
+```sh
+codegraph def exampleFunction
+codegraph def src/example.py:12:5 --json
+```
+
+Locate the declaration or implementation of a symbol. Use a position when names conflict.
+
+### refs
+
+```sh
+codegraph refs ExampleClass.exampleMethod --context 1
+```
+
+Find uses outside the definition. References can include imports or values passed as callbacks.
+
+### callers
+
+```sh
+codegraph callers ExampleClass.exampleMethod --depth 1
+```
+
+Trace incoming calls. Use `--depth 1` for direct callers, `--tests` to expand test sites and
+`--include-possible` to include candidate callback registrations.
+
+### callees
+
+```sh
+codegraph callees exampleFunction --depth 2
+```
+
+Follow outgoing calls up to `--depth` levels. Coverage depends on the index and server.
+
+### impact
+
+```sh
+codegraph impact ExampleClass.exampleMethod exampleFunction --compact --max-tokens 2000
+codegraph impact exampleFunction --depth 3 --tests --include-possible
+```
+
+Inspect the definition and trace incoming calls. Check references and supported Tauri bridges. Use
+`--depth`, `--tests` and `--include-possible` to adjust scope. Possible implementations and
+callbacks need source verification.
+
+## Index queries
+
+These queries wait for a current index. They accept `--root`, `--json`, `--compact`,
+`--max-results`, `--max-tokens` and `--timings`.
+
+### ipc
+
+```sh
+codegraph ipc
+codegraph ipc example_command exampleFunction --json
+```
+
+List Tauri links or filter by Rust command or frontend function. Standard output includes the
+caller, handler and registration locations. Use `--context` or `--focus` for source excerpts.
+
+### relations
+
+```sh
+codegraph relations config
+codegraph relations paths
+codegraph relations import export --max-results 20
+codegraph relations ExampleType --lang rust --json
+```
+
+List structural evidence by kind, exact symbol, file path fragment or detail fragment. Omit the
+filter for all kinds. Kind names take priority over text matches. Use `--lang` to restrict source
+modules. Configuration records describe the whole project.
+
+| Filter | Evidence |
+| --- | --- |
+| `config`, `paths` | Recognized files and TypeScript path patterns |
+| `import`, `export` | Imported names and exported bindings |
+| `struct`, `enum`, `type`, `trait`, `class`, `interface` | Declarations |
+| `signature` | Method signatures and function properties without bodies |
+| `impl`, `implements`, `extends`, `uses-type` | Implementation, inheritance and type-use sites |
+
+## All options
+
+| Option | Meaning and default |
+| --- | --- |
+| `-h`, `--help` | Show command and option help |
+| `-V`, `-v`, `--version` | Show the installed version |
+| `--root DIR` | Search from DIR, default current directory |
+| `--lang LANG` | Choose `rust`, `python`, `typescript` (includes JS) or experimental `swift` for queries |
+| `--config FILE` | Select a trusted TOML server configuration |
+| `--index-only` | Initialize without launching servers |
+| `--watch` | Keep a standalone indexer running |
+| `--detach` | Start independently of the terminal |
+| `--no-index` | Bypass the index, saved trees and automatic refresh |
+| `--timeout N` | Server wait in seconds, 1–600, default 45 |
+| `--idle N` | Reuse for 1–300 idle seconds. Start defaults to 30. Queries join the default session if present. Use 0 for one-shot queries |
+| `--depth N` | Maximum call distance, 1–16, default 4 |
+| `--max-results N` | Row limit across targets, 1–2,000, default 60 |
+| `--context N` | Surrounding lines per side, 0–20, default 0 |
+| `--focus SYMBOL` | Restrict excerpts to one label. Enables one context line by default |
+| `--tests` | Expand test callers instead of reporting counts |
+| `--include-possible` | Show supported candidate callbacks and implementations |
+| `--compact` | Group repeated paths and calls in text |
+| `--json` | Return JSON. Incompatible with `--compact` |
+| `--max-tokens N` | Approximate output cap, 32–1,000,000, default unlimited. Allows 3 UTF-8 bytes per token |
+| `--timings` | Write elapsed milliseconds and available session diagnostics to stderr |
+
+Exit 0 means success. Exit 1 means startup or execution failed. Exit 2 indicates invalid arguments,
+a query error or partial results. See [output conventions](queries.md) and
+[session behavior](sessions.md).

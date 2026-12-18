@@ -45,9 +45,14 @@ enum Mode {
 #[derive(Parser, Clone, serde::Serialize, Deserialize)]
 #[command(
     version,
+    disable_version_flag = true,
     about = "Local code relationships. Use NAME, Owner.name or FILE:LINE:COLUMN (1-based Unicode)."
 )]
 struct Args {
+    /// Show the installed version.
+    #[arg(short='V',visible_short_alias='v',long="version",action=clap::ArgAction::Version)]
+    #[serde(skip)]
+    version: Option<bool>,
     #[arg(value_enum)]
     mode: Mode,
     /// Names, qualified names or file positions.
@@ -475,7 +480,7 @@ fn main() -> std::process::ExitCode {
             }
         }
         println!(
-            "Options  --root DIR  --lang LANG  --depth N  --compact  --json\nMore     -h for all options, -V for version"
+            "Options  --root DIR  --lang LANG  --depth N  --compact  --json\nMore     -h, --help for all options\nVersion  -V, -v, --version"
         );
         return 0.into();
     }
