@@ -179,6 +179,7 @@ modules. Configuration records describe the whole project.
 | `--index-only` | Initialize without launching servers |
 | `--watch` | Keep a standalone indexer running |
 | `--detach` | Start independently of the terminal |
+| `--safe` | In-memory static impact, callers, callees, ipc or relations. No Git, servers or disk cache |
 | `--no-index` | Bypass the index, saved trees and automatic refresh |
 | `--timeout N` | Server wait in seconds, 1–600, default 45 |
 | `--idle N` | Reuse for 1–300 idle seconds. Start defaults to 30. Queries join the default session if present. Use 0 for one-shot queries |

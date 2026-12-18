@@ -134,7 +134,12 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
         if !text.contains(name) {
             return Ok(());
         }
-        let ws = nearest(p.parent().unwrap_or(base), base, lang, args.root.is_some());
+        let ws = nearest(
+            p.parent().unwrap_or(base),
+            base,
+            lang,
+            args.safe || args.root.is_some(),
+        );
         roots.insert(ws.clone());
         if text.lines().any(|line| {
             line.match_indices(name).any(|(at, _)| {

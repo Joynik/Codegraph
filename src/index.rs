@@ -37,6 +37,31 @@ struct Snapshot {
 }
 type Stamps = BTreeMap<PathBuf, u64>;
 impl Snapshot {
+    fn isolated(root: &Path) -> Result<Self> {
+        let (files, configs, apps) = Self::sources(root)?;
+        ensure!(
+            files.len() + configs.len() <= 50000,
+            "too many files for safe mode"
+        );
+        let mut total = 0;
+        for name in files.keys().chain(configs.keys()) {
+            let path = root.join(name);
+            let size = path.metadata()?.len();
+            ensure!(
+                size <= 8 * 1024 * 1024 && path.canonicalize()? == path,
+                "unsafe or oversized input"
+            );
+            total += size;
+            ensure!(total <= 128 * 1024 * 1024, "safe input budget exceeded");
+        }
+        Ok(Self {
+            root: root.into(),
+            head: None,
+            files,
+            configs,
+            apps,
+        })
+    }
     fn read(root: &Path) -> Result<Self> {
         let head = root
             .ancestors()
@@ -272,23 +297,25 @@ impl Index {
         }
         Ok(())
     }
-    pub fn refresh(root: &Path) -> Result<()> {
-        Self::refresh_with_output(root, true)
+    pub fn isolated(root: &Path) -> Result<Self> {
+        let snapshot = Snapshot::isolated(root)?;
+        let (header, data, graph, _) = Self::build(root, snapshot, None, true)?;
+        Ok(Self {
+            snapshot: header.snapshot,
+            facts: header.facts,
+            edges: header.edges,
+            data,
+            graph: graph.into(),
+        })
     }
-    pub fn refresh_with_output(root: &Path, verbose: bool) -> Result<()> {
-        let dir = directory(root)?;
-        let lock = fs::File::open(&dir)?;
-        lock.lock()?;
-        let old = Self::load(root).ok();
-        let snapshot = Snapshot::read(root)?;
-        if old.as_ref().is_some_and(|o| o.snapshot == snapshot) {
-            if verbose {
-                println!("current files={} updated=0", snapshot.files.len());
-            }
-            return Ok(());
-        }
+    fn build(
+        root: &Path,
+        snapshot: Snapshot,
+        old: Option<&Self>,
+        isolated: bool,
+    ) -> Result<(Header, Vec<u8>, graph::Graph, usize)> {
         let mut previous = BTreeMap::new();
-        if let Some(index) = &old {
+        if let Some(index) = old {
             for ((path, stamp), filter) in index
                 .snapshot
                 .files
@@ -300,7 +327,7 @@ impl Index {
         }
         let mut graph = graph::Graph::default();
         let mut facts = Vec::new();
-        if let Some(index) = &old {
+        if let Some(index) = old {
             let modules: graph::Graph =
                 serde_json::from_slice(&index.data[index.snapshot.files.len() * WIDTH..])?;
             for module in modules.files {
@@ -324,7 +351,14 @@ impl Index {
             }
             let mut filter = [0u8; WIDTH];
             if language(path) != Some("swift") {
-                let text = fs::read_to_string(root.join(path))?;
+                let file = root.join(path);
+                if isolated {
+                    ensure!(
+                        file.canonicalize()? == file && file.metadata()?.len() <= 8 * 1024 * 1024,
+                        "unsafe or oversized source"
+                    );
+                }
+                let text = fs::read_to_string(file)?;
                 if let Some(tree) = syntax::parse(path, &text)? {
                     let start = facts.len();
                     tauri::extract(path, &text, tree.root_node(), &mut facts);
@@ -347,7 +381,7 @@ impl Index {
             }
             filters.extend_from_slice(&filter);
         }
-        drop(old);
+
         for file in snapshot.configs.keys() {
             let info = if file.ends_with("tsconfig.json") || file.ends_with("jsconfig.json") {
                 graph::config::ConfigFile::read(&root.join(file)).unwrap_or_default()
@@ -356,18 +390,43 @@ impl Index {
             };
             graph.configs.insert(file.clone(), info);
         }
-        ensure!(
-            snapshot == Snapshot::read(root)?,
-            "sources changed during indexing"
-        );
+        let current = if isolated {
+            Snapshot::isolated(root)?
+        } else {
+            Snapshot::read(root)?
+        };
+        ensure!(snapshot == current, "sources changed during indexing");
         graph.link();
         let edges = tauri::link(&facts, &snapshot.apps);
-        let header = Header {
-            version: VERSION,
-            snapshot,
-            facts,
-            edges,
-        };
+        Ok((
+            Header {
+                version: VERSION,
+                snapshot,
+                facts,
+                edges,
+            },
+            filters,
+            graph,
+            updated,
+        ))
+    }
+    pub fn refresh(root: &Path) -> Result<()> {
+        Self::refresh_with_output(root, true)
+    }
+    pub fn refresh_with_output(root: &Path, verbose: bool) -> Result<()> {
+        let dir = directory(root)?;
+        let lock = fs::File::open(&dir)?;
+        lock.lock()?;
+        let old = Self::load(root).ok();
+        let snapshot = Snapshot::read(root)?;
+        if old.as_ref().is_some_and(|o| o.snapshot == snapshot) {
+            if verbose {
+                println!("current files={} updated=0", snapshot.files.len());
+            }
+            return Ok(());
+        }
+        let (header, filters, graph, updated) = Self::build(root, snapshot, old.as_ref(), false)?;
+        drop(old);
         let mut body = serde_json::to_vec(&header)?;
         body.push(b'\n');
         body.extend_from_slice(&filters);

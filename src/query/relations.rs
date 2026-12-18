@@ -1,7 +1,11 @@
 use super::*;
 
 pub fn relations(base: &Path, args: &Args) -> Result<Report> {
-    let index = Index::require(base)?;
+    let index = if args.safe {
+        Index::isolated(base)?
+    } else {
+        Index::require(base)?
+    };
     let graph = index.graph()?;
     let mut batch = Report::default();
     let mut names = args.targets.clone();

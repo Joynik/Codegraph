@@ -17,9 +17,14 @@ use url::Url;
 
 fn frame(input: &mut impl BufRead) -> Result<Value> {
     let mut len = None;
+    let mut remaining = 16 * 1024;
+    use std::io::Read;
     loop {
         let mut s = String::new();
-        ensure!(input.read_line(&mut s)? > 0, "server closed stdout");
+        let n = input.by_ref().take(remaining).read_line(&mut s)?;
+        ensure!(n > 0, "server closed stdout");
+        remaining -= n as u64;
+        ensure!(remaining > 0, "oversize LSP header");
         if s.trim().is_empty() {
             break;
         }
@@ -258,4 +263,10 @@ impl Server {
             }
         }
     }
+}
+
+#[test]
+fn reject_unbounded_response_headers() {
+    let frame_bytes = format!("X: {}\r\nContent-Length: 2\r\n\r\n{{}}", "a".repeat(65536));
+    assert!(frame(&mut frame_bytes.as_bytes()).is_err());
 }

@@ -49,3 +49,16 @@ One point for each evidenced item, 30 total. Check against the pinned source bef
 Primary anchors are DiscoveredServers.tsx, app/api.ts, mcp/sync.rs (795, 960–1017), storage.rs and
 mcp/sync/tests.rs (1369 onward). Validate the UI return path independently. Record false positives
 and unsupported claims separately. Do not award points for tool choice.
+
+## Resource checks
+
+Run soak.py only on request with a release binary and system ty available. Record CSV for 14,400
+seconds with 1, 2, 4 and 8 clients separately. Each ten queries incorporate an edit. Check for
+10,000 successful queries and 1,000 edits, retained processes after idle and steady-state RSS by
+PID. Repeat with 100,000 and 1,000,000 functions. Sampling between batches misses transient CLI and
+index peaks. Use Instruments or time -l separately for those. RSS alone cannot prove a leak.
+
+The static safe route skips disk indexes, Git, LSP, explicit positions and server settings. It skips
+symlink entries, checks canonical paths and limits source and configuration input to 8 MiB per file,
+128 MiB total and 50,000 files. It assumes a stable directory during inspection. Use OS isolation
+for hostile concurrent writers. These input limits do not cap parser heap usage.

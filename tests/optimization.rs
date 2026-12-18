@@ -1,0 +1,40 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn run(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+fn ok(out: Output) -> String {
+    assert!(out.status.success(), "{:?}", out);
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn safe_static_queries_ignore_disk_state_and_never_fall_back() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::write(root.join("lib.rs"), "fn leaf(){} fn parent(){leaf()}").unwrap();
+    fs::write(root.join(".codegraph"), "invalid").unwrap();
+    let outside = tempfile::NamedTempFile::new().unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.join("outside.rs")).unwrap();
+    assert!(ok(run(root, &["--safe", "impact", "leaf"])).contains("parent"));
+    for mode in ["start", "init", "index", "refs", "def"] {
+        assert!(!run(root, &[mode, "leaf", "--safe"]).status.success());
+    }
+    assert!(
+        !run(root, &["impact", "outside.rs:1:1", "--safe"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        fs::read_to_string(root.join(".codegraph")).unwrap(),
+        "invalid"
+    );
+}

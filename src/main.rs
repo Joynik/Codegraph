@@ -108,6 +108,9 @@ struct Args {
     /// Include possible callback registrations and LSP impact implementations as leaves.
     #[arg(long)]
     include_possible: bool,
+    /// Static analysis in memory without Git, project settings, disk caches or servers.
+    #[arg(long, conflicts_with_all=["no_index","config","detach","watch"])]
+    safe: bool,
     /// Skip the local source index and its background refresh.
     #[arg(long)]
     no_index: bool,
@@ -359,6 +362,15 @@ fn run(args: &Args) -> Result<bool> {
         !args.index_only || args.mode == Mode::Init,
         "--index-only requires init"
     );
+    if args.safe {
+        ensure!(
+            matches!(
+                args.mode,
+                Mode::Impact | Mode::Callers | Mode::Callees | Mode::Relations | Mode::Ipc
+            ) && args.targets.iter().all(|t| position(t).is_none()),
+            "--safe supports only named static queries, relations and ipc"
+        );
+    }
     if matches!(args.mode, Mode::Index | Mode::Init) {
         ensure!(
             args.targets.is_empty() && !args.no_index,
@@ -410,7 +422,9 @@ fn run(args: &Args) -> Result<bool> {
             .iter()
             .all(|t| position(t).is_some_and(|(p, _, _)| language(p) == Some("swift")));
     let clock = Instant::now();
-    let index = if !args.no_index && !swift_only {
+    let index = if args.safe {
+        Some(Index::isolated(&base)?)
+    } else if !args.no_index && !swift_only {
         Index::automatic(&base)
     } else {
         None
@@ -426,6 +440,12 @@ fn run(args: &Args) -> Result<bool> {
                 {
                     report.merge(local, Path::new(""));
                 } else {
+                    if args.safe {
+                        report.errors.push(format!(
+                            "{target}: static analysis incomplete, LSP disabled"
+                        ));
+                        continue;
+                    }
                     groups.entry(ws).or_default().push(target.clone())
                 }
             }
