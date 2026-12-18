@@ -8,7 +8,11 @@ fn relevant(root: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else {
         return true;
     };
-    if relative.ends_with(".venv/pyvenv.cfg")
+    if ["rust", "typescript"].iter().any(|lang| {
+        super::workspace::dependency_files(lang)
+            .iter()
+            .any(|file| relative.ends_with(file))
+    }) || relative.ends_with(".venv/pyvenv.cfg")
         || relative.ends_with(".python-version")
         || relative
             .components()
@@ -30,6 +34,19 @@ fn relevant(root: &Path, path: &Path) -> bool {
     !relative
         .iter()
         .any(|part| codegraph::skip(&part.to_string_lossy()))
+}
+
+fn poll(root: &Path, options: &super::Args, previous: &mut Option<u64>) -> bool {
+    let Ok(index) = Index::current(root) else {
+        return true;
+    };
+    if options.syntax_only || options.follow_session {
+        return false;
+    }
+    let current = super::query::semantic::poll_key(root, options, &index);
+    let changed = *previous != current;
+    *previous = current;
+    changed
 }
 
 pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
@@ -85,6 +102,10 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
         eprintln!("Native notifications unavailable ({e}), checking source metadata every 2s");
     }
     Index::refresh(root)?;
+    let mut last_poll = None;
+    if watcher.is_err() {
+        poll(root, options, &mut last_poll);
+    }
     super::query::semantic::refresh(root, options);
     loop {
         if watcher.is_ok() {
@@ -100,7 +121,9 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
         } else {
             match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) if Index::current(root).is_ok() => continue,
+                Err(mpsc::RecvTimeoutError::Timeout) if !poll(root, options, &mut last_poll) => {
+                    continue;
+                }
                 _ => {}
             }
         }
@@ -114,4 +137,40 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     drop(_session);
     drop(shutdown);
     Ok(())
+}
+
+#[test]
+fn poll_and_events_detect_dependency_changes() {
+    use clap::Parser;
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    std::fs::write(root.join("lib.rs"), "fn hello(){}").unwrap();
+    std::fs::write(root.join("server.toml"), "rust=['/bin/sh']").unwrap();
+    let args = super::Args::parse_from([
+        "codegraph",
+        "index",
+        "--config",
+        root.join("server.toml").to_str().unwrap(),
+    ]);
+    std::fs::create_dir(root.join(".codegraph")).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(
+        root.join(".codegraph"),
+        std::fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+    Index::refresh(&root).unwrap();
+    let mut last = None;
+    poll(&root, &args, &mut last);
+    assert!(!poll(&root, &args, &mut last));
+    std::fs::write(root.join("Cargo.lock"), "version = 4").unwrap();
+    assert!(poll(&root, &args, &mut last));
+    assert!(!poll(&root, &args, &mut last));
+    for f in [
+        ".cargo/config",
+        "node_modules/.modules.yaml",
+        "node_modules/.package-lock.json",
+    ] {
+        assert!(relevant(&root, &root.join(f)));
+    }
 }

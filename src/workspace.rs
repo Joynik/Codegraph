@@ -95,16 +95,11 @@ pub fn stamp(root: &Path, explicit: &[PathBuf], lang: &str) -> Result<Stamp> {
         record(&p, p.metadata()?)?;
     }
     // These inputs are under directories deliberately excluded from source traversal.
-    for name in [
+    for name in dependency_files(lang).iter().copied().chain([
         ".codegraph/index.toml",
         ".codegraph/config.toml",
-        ".cargo/config.toml",
-        ".cargo/config",
-        "node_modules/.package-lock.json",
-        "node_modules/.modules.yaml",
-        "node_modules/typescript/package.json",
         ".venv/pyvenv.cfg",
-    ] {
+    ]) {
         let p = root.join(name);
         if let Ok(meta) = p.metadata() {
             record(&p, meta)?;
@@ -630,6 +625,41 @@ pub fn python_dependencies(root: &Path, modules: &[PathBuf]) -> u64 {
                 record(path.with_extension(ext));
                 record(path.join("__init__").with_extension(ext));
             }
+        }
+    }
+    hash.finish()
+}
+
+pub fn dependency_files(lang: &str) -> &'static [&'static str] {
+    match lang {
+        "rust" => &[
+            "Cargo.lock",
+            "rust-toolchain",
+            "rust-toolchain.toml",
+            ".cargo/config.toml",
+            ".cargo/config",
+        ],
+        "typescript" => &[
+            "package-lock.json",
+            "yarn.lock",
+            "pnpm-lock.yaml",
+            "node_modules/typescript/package.json",
+            "node_modules/.package-lock.json",
+            "node_modules/.modules.yaml",
+        ],
+        _ => &[],
+    }
+}
+pub fn dependency_stamp(root: &Path, lang: &str) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let mut hash = Xxh3::new();
+    for name in dependency_files(lang)
+        .iter()
+        .copied()
+        .chain([".codegraph/index.toml"])
+    {
+        if let Ok(m) = root.join(name).metadata() {
+            (name, m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec()).hash(&mut hash);
         }
     }
     hash.finish()

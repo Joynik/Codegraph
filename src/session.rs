@@ -426,7 +426,7 @@ mod enrich;
 struct Monitor {
     args: Args,
     generation: Option<codegraph::Generation>,
-    python_inputs: Option<u64>,
+    dependency_key: Option<u64>,
     modules: Vec<PathBuf>,
     next: Instant,
 }
@@ -440,7 +440,7 @@ impl Monitor {
             args: args.clone(),
             generation: Index::generation(base).ok(),
             modules: Vec::new(),
-            python_inputs: None,
+            dependency_key: None,
             next: Instant::now(),
         })
     }
@@ -456,27 +456,27 @@ impl Monitor {
             Instant::now() + Duration::from_millis(if setup.lang == "python" { 750 } else { 200 });
         let base = self.args.root.as_deref().context("missing index root")?;
         let current = Index::generation(base)?;
-        let python_inputs = if setup.lang == "python" {
-            if self.python_inputs.is_none() || self.generation != Some(current) {
+        let dependency_key = if setup.lang == "python" {
+            if self.dependency_key.is_none() || self.generation != Some(current) {
                 self.modules = workspace::python_modules(Index::current(base)?.graph()?);
             }
             Some(workspace::python_dependencies(&setup.root, &self.modules))
         } else {
-            None
+            Some(workspace::dependency_stamp(&setup.root, &setup.lang))
         };
         // The first observation establishes a baseline for the already warm server.
-        if self.python_inputs.is_none() && self.generation == Some(current) {
-            self.python_inputs = python_inputs;
+        if self.dependency_key.is_none() && self.generation == Some(current) {
+            self.dependency_key = dependency_key;
         }
-        if self.python_inputs.is_some() && self.python_inputs != python_inputs {
+        if self.dependency_key.is_some() && self.dependency_key != dependency_key {
             cached.take();
         }
-        if self.generation == Some(current) && self.python_inputs == python_inputs {
+        if self.generation == Some(current) && self.dependency_key == dependency_key {
             return Ok(false);
         }
         logging::new_operation();
         self.generation = Some(current);
-        self.python_inputs = python_inputs;
+        self.dependency_key = dependency_key;
         let stamp = workspace::stamp(&setup.root, &[], &setup.lang)?;
         let identity =
             Config::load(base, self.args.config.as_deref())?.identity(&setup.lang, &setup.root);

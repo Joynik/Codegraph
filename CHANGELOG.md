@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- Refresh saved links when hidden Cargo or package metadata changes, including during polling.
 - Resume interrupted skill updates and ignore unsafe saved call tree files.
 - Keep settings sections active and explain duplicate options without printing private values.
 - Correlate LSP errors by operation and retry transient read failures within the request deadline.

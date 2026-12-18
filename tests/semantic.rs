@@ -456,3 +456,20 @@ fn offline_reader_reuses_host_index_but_rejects_changed_rustflags() {
         cmd.env("RUSTFLAGS", "--cfg changed");
     }
 }
+
+#[test]
+fn cargo_config_without_extension_invalidates_saved_edges() {
+    let dir = fixture();
+    let p = dir.path();
+    run(p, &["init", "--index-only", "--no-skill"]);
+    run(p, &["index"]);
+    fs::create_dir(p.join(".cargo")).unwrap();
+    fs::write(p.join(".cargo/config"), "[build]\njobs=2").unwrap();
+    let status = || {
+        serde_json::from_str::<serde_json::Value>(&run(p, &["index", "--status", "--json"]))
+            .unwrap()
+    };
+    assert_eq!(status()["languages"]["rust"]["state"], "stale");
+    run(p, &["index"]);
+    assert_eq!(status()["languages"]["rust"]["state"], "current");
+}

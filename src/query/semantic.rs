@@ -40,38 +40,11 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) ->
         .context("server identity unavailable")?;
     (root, config, identity).hash(&mut hash);
     workspace::hash_environment(&mut hash);
-    use std::os::unix::fs::MetadataExt;
-    let inputs: &[&str] = if lang == "rust" {
-        &[
-            "Cargo.lock",
-            "rust-toolchain",
-            "rust-toolchain.toml",
-            ".cargo/config.toml",
-        ]
-    } else if lang == "python" {
+    if lang == "python" {
         workspace::python_dependencies(root, &workspace::python_modules(index.graph()?))
             .hash(&mut hash);
-        &[]
-    } else {
-        &[
-            "package-lock.json",
-            "yarn.lock",
-            "pnpm-lock.yaml",
-            "node_modules/typescript/package.json",
-        ]
-    };
-    for name in inputs.iter().copied().chain([".codegraph/index.toml"]) {
-        if let Ok(meta) = root.join(name).symlink_metadata() {
-            (
-                name,
-                meta.ino(),
-                meta.len(),
-                meta.ctime(),
-                meta.ctime_nsec(),
-            )
-                .hash(&mut hash);
-        }
     }
+    workspace::dependency_stamp(root, lang).hash(&mut hash);
     Ok(hash.finish())
 }
 fn read(file: &Path) -> Result<Layer> {
@@ -670,4 +643,18 @@ pub fn status(base: &Path, args: &Args) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+// Check dependencies independently of syntax changes when native events are unavailable.
+pub(crate) fn poll_key(base: &Path, args: &Args, index: &Index) -> Option<u64> {
+    let mut hash = xxhash_rust::xxh3::Xxh3::new();
+    for (root, lang) in workspace::for_start(base, args).ok()? {
+        (
+            root.as_path(),
+            &lang,
+            settings(base, &root, &lang, args, index).ok(),
+        )
+            .hash(&mut hash);
+    }
+    Some(hash.finish())
 }
