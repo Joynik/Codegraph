@@ -4,6 +4,9 @@
 
 ### Added
 
+- Inspect potential file, network, process, event, state and database operations with
+  `impact --effects`.
+
 - Request syntax-selected evidence and compact call trees together with `--agent`.
 
 - Warm impact trees in idle sessions with `start --enrich`.

@@ -17,7 +17,7 @@ as ordinary scans. Use `codegraph index --watch` for standalone monitoring until
 changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
 writer lock. After initialization, `.codegraph/cache/` holds paths, metadata, call graphs, Tauri
 edges and binary filters. Treat these as sensitive project data. Without initialization, the OS can
-evict the temporary `codegraph-index-v13-*` cache.
+evict the temporary `codegraph-index-v14-*` cache.
 
 ## Reading the index summary
 
@@ -144,3 +144,11 @@ command definition. Remaining depth follows frontend callers through the shared 
 includes IPC sites when queried at a command definition. Use a file position or `--lang rust` to
 disambiguate names. `--no-index` keeps the original language-server-only behavior. Use `ipc` to
 check coverage explicitly if the index is unavailable or a workspace is nested.
+
+## Potential effects
+
+`codegraph impact Example.method --effects` follows resolved outgoing calls breadth first. Question
+marks indicate syntax candidates. Examples include fs::write, os.remove, fetch, db.query,
+localStorage.setItem, app.emit and subprocess.run. A process builder can be discarded before
+execution. Receiver names may be shadowed. Unresolved wrappers, aliases, dynamic dispatch and
+callbacks can hide operations. No matches cannot prove purity. Effect records omit arguments.

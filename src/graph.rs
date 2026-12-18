@@ -52,6 +52,19 @@ pub struct Function {
     parent: Option<usize>,
     pub calls: Vec<Call>,
 }
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+#[derive(Debug)]
+pub enum Effect {
+    Read,
+    Write,
+    Delete,
+    Process,
+    Network,
+    Event,
+    State,
+    Database,
+}
 impl Function {
     pub fn label(&self) -> String {
         if self.owner.is_empty() {
@@ -63,6 +76,8 @@ impl Function {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Call {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<Effect>,
     pub name: String,
     pub line: usize,
     pub col: usize,

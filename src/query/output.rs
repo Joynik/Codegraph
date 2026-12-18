@@ -272,7 +272,11 @@ fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> 
             };
             let file = aliases.get(path).map_or(path, String::as_str);
             let coords = &r.site[path.len() + 1..];
-            let kind = r.kind.replace("lspgraph", "l").replace("graph", "g");
+            let kind = r
+                .kind
+                .replace("?effectgraph", "?")
+                .replace("lspgraph", "l")
+                .replace("graph", "g");
             if r.kind == "def" {
                 writeln!(text, "def {file}:{coords}")?;
                 continue;
@@ -372,7 +376,11 @@ fn saved_ipc_rows_render_independently_of_initial_format() {
 impl Report {
     pub(crate) fn evidence(&mut self, base: &Path) -> Result<()> {
         let mut files = BTreeMap::<&str, Vec<_>>::new();
-        for row in &self.rows {
+        for row in self
+            .rows
+            .iter()
+            .filter(|r| !r.kind.ends_with("?effectgraph"))
+        {
             let Some((path, line)) = source_site(row) else {
                 continue;
             };

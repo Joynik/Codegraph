@@ -183,3 +183,35 @@ fn agent_snippets_show_guard_and_call_without_neighbor_statements() {
         "{answer}"
     );
 }
+
+#[test]
+fn effects_follow_calls_once_and_ignore_comments_and_unrelated_functions() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::write(
+        root.join("app.py"),
+        r#"import os
+def write():
+    os.remove("hidden-path")
+def outer():
+    # requests.get("fake")
+    write()
+    write()
+def unused():
+    subprocess.run(["private"])
+def caller():
+    outer()
+"#,
+    )
+    .unwrap();
+    let out = ok(run(
+        root,
+        &["impact", "outer", "--effects", "--safe", "--agent"],
+    ));
+    assert_eq!(out.matches("delete?").count(), 1, "{out}");
+    assert!(out.contains("app.py") && out.contains("write"), "{out}");
+    assert!(
+        !out.contains("network?") && !out.contains("process?") && !out.contains("hidden-path"),
+        "{out}"
+    );
+}

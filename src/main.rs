@@ -96,6 +96,9 @@ struct Args {
     /// Return machine-readable JSON.
     #[arg(long)]
     json: bool,
+    /// Include candidate effects in named impact queries.
+    #[arg(long, conflicts_with = "no_index")]
+    effects: bool,
     /// Compact call trees with syntax-selected evidence and a default 2000-token estimate.
     #[arg(long, conflicts_with_all=["json","context","enrich"])]
     agent: bool,
@@ -381,6 +384,11 @@ fn run(args: &Args) -> Result<bool> {
         !args.agent || matches!(args.mode, Mode::Impact | Mode::Callers | Mode::Callees),
         "--agent requires impact, callers or callees"
     );
+    ensure!(
+        !args.effects
+            || (args.mode == Mode::Impact && args.targets.iter().all(|t| position(t).is_none())),
+        "--effects requires named impact targets"
+    );
     if args.safe {
         ensure!(
             matches!(
@@ -435,6 +443,7 @@ fn run(args: &Args) -> Result<bool> {
     }
     let mut groups = std::collections::BTreeMap::<workspace::Workspace, Vec<String>>::new();
     let mut report = query::Report::default();
+    let mut effects = query::Report::default();
     let swift_only = args.lang.as_deref() == Some("swift")
         || args
             .targets
@@ -443,6 +452,8 @@ fn run(args: &Args) -> Result<bool> {
     let clock = Instant::now();
     let index = if args.safe {
         Some(Index::isolated(&base)?)
+    } else if args.effects {
+        Some(Index::require(&base)?)
     } else if !args.no_index && !swift_only {
         Index::automatic(&base)
     } else {
@@ -453,6 +464,11 @@ fn run(args: &Args) -> Result<bool> {
     for target in &args.targets {
         match workspace::choose(&base, target, args, index.as_ref()) {
             Ok(ws) => {
+                if args.effects
+                    && let Some(i) = &index
+                {
+                    effects.effects(i.graph()?, &base, &ws, target, args);
+                }
                 if let Some(local) = index
                     .as_ref()
                     .and_then(|i| query::indexed(i, &base, &ws, target, args, None))
@@ -497,6 +513,7 @@ fn run(args: &Args) -> Result<bool> {
         }
     }
     let clock = Instant::now();
+    report.merge(effects, Path::new(""));
     report.limit(args.max_results as usize);
     if args.agent {
         report.evidence(&base)?;

@@ -338,6 +338,65 @@ fn rust_receiver(mut qualifier: &str, call: Node) -> Receiver {
     Receiver::Named(qualifier.into())
 }
 
+// Spellings are hints only. Never store argument text or infer a runtime operation.
+fn effect(path: &Path, text: &str, node: Node) -> Option<Effect> {
+    use Effect::*;
+    let callee = field(text, node, "function")?;
+    Some(match (language(path)?, callee) {
+        ("rust", "std::fs::write" | "fs::write" | "std::fs::File::create" | "File::create")
+        | ("typescript", "fs.writeFile" | "fs.writeFileSync" | "fs.promises.writeFile") => Write,
+        (
+            "rust",
+            "std::fs::read" | "std::fs::read_to_string" | "fs::read" | "fs::read_to_string",
+        )
+        | ("typescript", "fs.readFile" | "fs.readFileSync" | "fs.promises.readFile") => Read,
+        ("rust", "fs::remove_file" | "std::fs::remove_file")
+        | ("python", "os.remove" | "os.unlink")
+        | ("typescript", "fs.unlink" | "fs.unlinkSync") => Delete,
+        ("python", "subprocess.run" | "subprocess.Popen" | "os.system")
+        | ("typescript", "child_process.exec" | "child_process.spawn")
+        | ("rust", "Command::new" | "std::process::Command::new") => Process,
+        ("python", "requests.get" | "requests.post" | "httpx.get" | "httpx.post")
+        | ("typescript", "fetch" | "window.fetch" | "axios.get" | "axios.post")
+        | ("rust", "reqwest::get") => Network,
+        ("typescript", "emit" | "window.dispatchEvent") | ("rust", "app.emit" | "window.emit") => {
+            Event
+        }
+        (
+            "typescript",
+            "localStorage.setItem" | "localStorage.removeItem" | "sessionStorage.setItem",
+        ) => State,
+        (
+            "python" | "typescript" | "rust",
+            "db.execute" | "cursor.execute" | "connection.execute" | "db.query",
+        ) => Database,
+        ("python", "open" | "io.open") => {
+            let args = node.child_by_field_name("arguments")?;
+            let mut cursor = args.walk();
+            let mut arguments = args.named_children(&mut cursor);
+            arguments.next()?;
+            let mut mode = "r";
+            for arg in arguments {
+                if arg.kind() == "keyword_argument" && field(text, arg, "name") != Some("mode") {
+                    continue;
+                }
+                let value = arg.child_by_field_name("value").unwrap_or(arg);
+                if value.kind() != "string" {
+                    return None;
+                }
+                mode = raw(text, value);
+                break;
+            }
+            if mode.contains(['w', 'a', 'x', '+']) {
+                Write
+            } else {
+                Read
+            }
+        }
+        _ => return None,
+    })
+}
+
 fn call_target<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<(Node<'a>, Receiver, bool)> {
     let render = matches!(n.kind(), "jsx_opening_element" | "jsx_self_closing_element");
     let mut fun = if render {
@@ -583,6 +642,7 @@ pub(crate) fn extract(
                 handled.insert(id.id());
             }
             module.functions[from].calls.push(Call {
+                effect: effect(path, text, n),
                 name: name.into(),
                 line,
                 col,
