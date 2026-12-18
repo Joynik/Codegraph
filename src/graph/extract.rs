@@ -463,7 +463,7 @@ fn parameter_binds(text: &str, params: Node, name: &str) -> bool {
         .any(|word| word == name)
 }
 
-// Rust macro arguments are token trees. Accept simple unqualified calls inside
+// Rust macro arguments are token trees. Collect candidate calls inside
 // standard expression macros only. Opaque token streams remain LSP candidates.
 fn macro_call(text: &str, id: Node) -> bool {
     if id.kind() != "identifier"
@@ -471,9 +471,7 @@ fn macro_call(text: &str, id: Node) -> bool {
         || !id
             .next_sibling()
             .is_some_and(|next| next.kind() == "token_tree" && raw(text, next).starts_with('('))
-        || id
-            .prev_sibling()
-            .is_some_and(|prev| matches!(prev.kind(), "." | "::" | "!"))
+        || id.prev_sibling().is_some_and(|prev| prev.kind() == "!")
     {
         return false;
     }
@@ -493,6 +491,10 @@ fn macro_call(text: &str, id: Node) -> bool {
                         | "println"
                         | "eprintln"
                         | "vec"
+                        | "matches"
+                        | "write"
+                        | "writeln"
+                        | "panic"
                 )
             );
         }
@@ -632,11 +634,21 @@ pub(crate) fn extract(
             }
             arms.insert(value.id(), (from, names));
         }
-        let callback = n.kind() == "identifier"
-            && n.parent()
-                .is_some_and(|p| matches!(p.kind(), "arguments" | "jsx_expression"))
-            && matches!(language(path), Some("rust" | "typescript"));
+        let qualified_callback = n.kind() == "identifier"
+            && n.parent().is_some_and(|p| {
+                p.kind() == "scoped_identifier"
+                    && p.child_by_field_name("name") == Some(n)
+                    && p.parent().is_some_and(|a| a.kind() == "arguments")
+            });
+        let callback = qualified_callback
+            || n.kind() == "identifier"
+                && n.parent()
+                    .is_some_and(|p| matches!(p.kind(), "arguments" | "jsx_expression"))
+                && matches!(language(path), Some("rust" | "typescript"));
         let in_macro = macro_call(text, n);
+        let qualified_macro = in_macro
+            && n.prev_sibling()
+                .is_some_and(|p| matches!(p.kind(), "." | "::"));
         let parent = if in_macro
             || matches!(
                 n.kind(),
@@ -682,6 +694,16 @@ pub(crate) fn extract(
             && let Some(from) = parent
         {
             let name = raw(text, id);
+            if qualified_macro {
+                receiver = Receiver::Unknown;
+            }
+            if qualified_callback {
+                receiver = n
+                    .parent()
+                    .and_then(|p| field(text, p, "path"))
+                    .map(|p| Receiver::Named(p.into()))
+                    .unwrap_or(Receiver::Unknown);
+            }
             if receiver == Receiver::Local {
                 if shadowed(&module, text, n, name) {
                     receiver = Receiver::Unknown;

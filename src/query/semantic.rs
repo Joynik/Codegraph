@@ -178,11 +178,7 @@ fn build(
     for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
         let path = &g.files[id.0].path;
         let uri = p.open(&base.join(path))?;
-        for c in f
-            .calls
-            .iter()
-            .filter(|c| !c.callback && names.contains(c.name.as_str()))
-        {
+        for c in f.calls.iter().filter(|c| names.contains(c.name.as_str())) {
             let line = p
                 .source(&uri)?
                 .lines()

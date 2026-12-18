@@ -84,3 +84,21 @@ fn offline_queries_resolve_names_and_sites_without_starting_a_server() {
     }
     assert_eq!(before, fs::read(p.join("events")).unwrap());
 }
+
+#[test]
+fn scoped_callbacks_and_macro_receivers_keep_distinct_roles() {
+    let d = fixture();
+    let p = d.path();
+    fs::write(p.join("lib.rs"),"struct A;\nimpl A {fn emit(&self){}}\nfn send(a:A){assert!(a.emit()); register(A::emit)}\n").unwrap();
+    run(p, &["index"]);
+    let direct = run(p, &["callers", "emit"]);
+    assert!(
+        direct.contains("send") && !direct.contains("callback"),
+        "{direct}"
+    );
+    let all = run(p, &["impact", "emit", "--include-possible"]);
+    assert!(
+        all.contains("callback?graph") && all.contains("lib.rs:3:45"),
+        "{all}"
+    );
+}
