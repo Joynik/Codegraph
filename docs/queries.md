@@ -34,7 +34,9 @@ for IPC coverage.
 
 - `--depth 4` limits call traversal to four edges by default.
 - `--max-results 60` limits rows across all targets before text grouping. Omitted counts cover
-  discovered rows only. Deeper branches can remain unexplored.
+  discovered rows only. With compact text and a token cap, omitting this flag allows up to 60
+  rows per requested target and 2,000 overall. An explicit limit always applies to the batch.
+  Deeper branches can remain unexplored.
 - `--tests` expands test sites in incoming trees. Otherwise heuristic test paths and Rust test
   modules contribute counts and traversal stops at those tests.
 - `--timeout 45` bounds server waits in seconds per workspace.
@@ -69,21 +71,23 @@ codegraph callers exampleFunction --compact --include-possible
 `--compact` groups calls by target, direction, depth, parent and file. Read
 `2←g exampleFunction @1 ExampleView 109:14` as a static call to exampleFunction from ExampleView at
 line 109, column 14 in file @1. First-level calls can omit the parent already named in the target
-heading. A pipe separates sibling symbols. Commas separate sites of one symbol. A bare arrow
-indicates a language server result. The suffixes `g`, `l` and `ipc` indicate static analysis, a
-server-checked graph edge and a Tauri command. A trailing `!` marks the depth limit, `*` a shared
+heading. Compact call trees fold unique aliases of the same method. Methods can inherit the
+owner from a qualified heading when the short name is unambiguous in that group. A pipe separates
+siblings. Commas separate sites. The suffixes `g`, `l` and `ipc` indicate local graph evidence,
+a live or saved LSP result and a Tauri command. A trailing `!` marks the depth limit, `*` a shared
 node and `↻` recursion. Question marks mark possible callbacks.
 
 Compact text keeps the definition location and omits its source text. For IPC it shows the command,
 frontend symbol and frontend location. Use ordinary text or `--json` to get the backend and
 registration locations. The CLI rejects `--compact` together with `--json`.
 
-When the byte budget forces compact text to drop rows, each target gets a turn. Within each target
-the CLI prefers definitions, the focused symbol and IPC links. This only applies to discovered rows.
+When the byte budget forces compact text to drop rows, each target gets a turn. Multi-target queries
+prioritize definitions, the focused symbol and direct links. Later rows favor targets with less
+accumulated text. A single target prioritizes IPC links after definitions and focus. This only applies to discovered rows.
 Increase `--max-results` if traversal stops early.
 
 `--focus SYMBOL` keeps the relationship list and restricts excerpts to matching result symbols. Use
-the exact label from the output. If no label matches, no excerpt appears. The default radius with
+the full symbol name, including any owner omitted by compact grouping. If no label matches, no excerpt appears. The default radius with
 focus is one line, including when `--context 0` is specified. Use `--context N` to increase it.
 
 ## Partial results
@@ -111,3 +115,8 @@ a call. Excerpts can span lines, omit function bodies and stop at an ellipsis. T
 inspection, not a complete control-flow or reachability analysis. Use `--focus` to narrow excerpts
 and `--max-tokens` to change the 2,000 token estimate. The cap uses three UTF-8 bytes per estimated
 token. It cannot predict a model's billing.
+
+
+Rust excerpts can include a `before` hint for earlier fallible setup in the same function.
+It can link to a method in the same implementation, a field assignment, a local type declaration
+or an adjacent map lookup. Hints cover selected syntax only. Verify control flow at the cited lines.

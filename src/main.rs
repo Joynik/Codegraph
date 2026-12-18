@@ -436,7 +436,7 @@ fn query_group(
     args.elapsed(&format!("{lang}_group"), start);
     Ok(result)
 }
-fn run(args: &Args) -> Result<bool> {
+fn run(args: &Args, batch_limit: usize) -> Result<bool> {
     let base = args
         .root
         .as_deref()
@@ -444,7 +444,7 @@ fn run(args: &Args) -> Result<bool> {
         .canonicalize()
         .map_err(anyhow::Error::from)
         .inspect_err(|e| logging::error("workspace", e))?;
-    execute(args, base).inspect_err(|e| {
+    execute(args, base, batch_limit).inspect_err(|e| {
         logging::error(
             match args.mode {
                 Mode::Start => "start",
@@ -462,7 +462,7 @@ fn run(args: &Args) -> Result<bool> {
         )
     })
 }
-fn execute(args: &Args, base: PathBuf) -> Result<bool> {
+fn execute(args: &Args, base: PathBuf, batch_limit: usize) -> Result<bool> {
     ensure!(
         !args.status || args.mode == Mode::Index,
         "--status requires index"
@@ -759,7 +759,7 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
             .collect();
         report.order_by_targets(&order);
     }
-    report.limit(args.max_results as usize);
+    report.limit(batch_limit);
     if args.agent {
         report.evidence(&base)?;
     }
@@ -828,8 +828,10 @@ fn main() -> std::process::ExitCode {
         }
         return 0.into();
     }
-    let mut args =
-        Args::from_arg_matches_mut(&mut command().get_matches()).unwrap_or_else(|e| e.exit());
+    let mut matches = command().get_matches();
+    let default_rows =
+        matches.value_source("max_results") == Some(clap::parser::ValueSource::DefaultValue);
+    let mut args = Args::from_arg_matches_mut(&mut matches).unwrap_or_else(|e| e.exit());
     let compact_default = short
         && !args.json
         && matches!(
@@ -856,7 +858,14 @@ fn main() -> std::process::ExitCode {
             .exit();
     }
     let start = Instant::now();
-    let result = run(&args);
+    // Preserve the per-target guard while allowing small trees to share unused bytes.
+    let mut batch_limit = args.max_results as usize;
+    if default_rows && args.compact && args.max_tokens.is_some() {
+        batch_limit = batch_limit
+            .saturating_mul(args.targets.len())
+            .clamp(batch_limit, 2000);
+    }
+    let result = run(&args, batch_limit);
     args.elapsed("total", start);
     match result {
         Ok(true) => std::process::ExitCode::SUCCESS,

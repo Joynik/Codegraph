@@ -102,7 +102,7 @@ conditional builds may be incomplete.
 
 Use `callers NAME --include-possible` with the `codegraph` command to see possible function
 arguments and JSX handlers in local graph results. A `callback?graph` row records a passed function.
-Traversal stops there. A bare arrow represents a language server result. The `graph` label
+Traversal stops there. In regular output a bare arrow represents a language server result. The `graph` label
 identifies a local edge, which may include a saved semantic resolution. The `lspgraph` label marks a
 call site resolved by the language server. An index cannot prove runtime execution. Use a larger
 depth to follow callers beyond a bridge. Frontend continuation uses known static edges only and
@@ -191,6 +191,10 @@ such as `store.update(_,None)?@42` shows a literal identifier `None` in argument
 Other arguments stay hidden. This notation applies to at most eight arguments without comments.
 It does not prove the meaning of `None` or whether an error occurred. Branches, nested calls, loops and closures can change
 runtime order. Verify the source before inferring execution or durable changes.
+
+When several roles appear, `stages?` groups displayed call lines by candidate checks,
+mutations, writes and errors. The grouping uses syntax and call names. Verify the receiver and
+storage implementation before treating an apparent write as durable.
 
 The indexer streams the header, filters and graph through a 64 KiB buffer into a temporary file and
 patches the checksum before atomic publication. Queries validate the entire snapshot, keep the

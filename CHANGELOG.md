@@ -27,6 +27,9 @@
 
 ### Changed
 
+- Group equivalent method queries and shorten unambiguous owners in compact trees.
+- Align compact LSP and graph layout and share the output budget across batched queries.
+- Surface candidate operation stages and related Rust setup and storage declarations.
 - Reuse saved semantic data across Codex network modes while keeping live servers separate.
 - Show Rust guard calls, early returns, error propagation and explicit `None` positions in
   `impact --effects` source order.

@@ -100,3 +100,30 @@ fn agent_shows_adjacent_lookup_key_without_argument_values() {
     );
     assert!(out.contains("entries.get(id…)@6"), "{out}");
 }
+
+#[test]
+fn compact_batches_reuse_spare_bytes_but_respect_explicit_limits() {
+    let mut src = "fn left(){}\nfn right(){}\n".to_string();
+    for i in 0..34 {
+        src.push_str(&format!("fn f{i}(){{left();right();}}\n"));
+    }
+    let opts = ["left", "right", "--max-tokens", "2000"];
+    let out = impact(&src, &opts);
+    assert!(
+        !out.contains("omitted") && out.matches("f33 ").count() == 2,
+        "{out}"
+    );
+    let out = impact(&src, &[&opts[..], &["--max-results", "4"]].concat());
+    assert!(
+        out.contains("omitted")
+            && out.matches("def ").count() == 2
+            && out.matches("1←").count() == 2
+            && !out.contains("f1 "),
+        "{out}"
+    );
+    let out = impact(&src, &["left", "right", "--max-tokens", "75"]);
+    assert!(
+        out.len() <= 225 && out.contains("omitted") && out.matches("1←").count() == 2,
+        "{out}"
+    );
+}

@@ -201,7 +201,7 @@ modules. Configuration records describe the whole project.
 | `--timeout N` | Server wait in seconds, 1–600, default 45 |
 | `--idle N` | Reuse for 1–300 idle seconds. Start defaults to 30. Live indexed Rust and JS/TS project queries can start the default session. Use 0 for one-shot queries |
 | `--depth N` | Maximum call distance, 1–16, default 4 |
-| `--max-results N` | Row limit across targets, 1–2,000, default 60 |
+| `--max-results N` | Explicit batch limit, 1–2,000. Default 60, per target for token-limited compact trees (2,000 overall) |
 | `--context N` | Surrounding lines per side, 0–20, default 0 |
 | `--focus SYMBOL` | Restrict excerpts to one label. Enables one context line by default |
 | `--tests` | Expand test callers instead of reporting counts |

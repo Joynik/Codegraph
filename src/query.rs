@@ -97,25 +97,40 @@ impl Report {
         let mut counts = HashMap::new();
         let mut order = Vec::new();
         let mut ranked: Vec<_> = self.rows.iter().enumerate().collect();
+        let batch = priority.is_some()
+            && self
+                .rows
+                .first()
+                .is_some_and(|first| self.rows.iter().any(|r| r.target != first.target));
         if let Some(args) = priority {
             ranked.sort_by_key(|(_, r)| {
-                if r.kind == "def" {
+                if matches!(r.kind.as_str(), "def" | "variantgraph") {
                     0
                 } else if args.focus.as_ref() == Some(&r.symbol) {
                     1
-                } else if r.kind.ends_with("ipc") {
+                } else if batch && (r.kind.starts_with("1←") || r.kind.starts_with("1→")) {
                     2
-                } else if r.kind.contains('?') {
-                    4
-                } else {
+                } else if r.kind.ends_with("ipc") {
                     3
+                } else if r.kind.contains('?') {
+                    5
+                } else {
+                    4
                 }
             });
         }
         for (idx, row) in ranked {
-            let slot = counts.entry(&row.target).or_insert(0usize);
-            order.push((*slot, idx));
-            *slot += 1;
+            let (round, bytes) = counts.entry(&row.target).or_insert((0usize, 0usize));
+            // Reserve a definition and a direct edge per root. Then favor roots
+            // that used fewer bytes. The renderer enforces the exact byte cap.
+            let cost = if batch && *round >= 2 {
+                2 + *bytes
+            } else {
+                *round
+            };
+            order.push((cost, idx));
+            *round += 1;
+            *bytes += row.kind.len() + row.symbol.len() + row.detail.len() + row.site.len();
         }
         order.sort_unstable();
         let mut keep = vec![false; self.rows.len()];
