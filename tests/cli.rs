@@ -726,3 +726,33 @@ while line:=stream.readline():
         root.join("closed").exists()
     );
 }
+
+#[test]
+fn worker_accepts_complete_setup_while_another_writer_is_open() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .arg("--session-worker")
+        .env("TMPDIR", dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut writer = child.stdin.take().unwrap();
+    let input = serde_json::json!([{"root":dir.path(),"lang":"python","cmd":["ty","server"],"idle":1,"terminal":null},null]);
+    writeln!(writer, "{input}").unwrap();
+    let (send, recv) = std::sync::mpsc::channel();
+    let stdout = child.stdout.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        let _ = send.send(line);
+    });
+    let ready = recv.recv_timeout(Duration::from_secs(2));
+    drop(writer);
+    let _ = child.kill();
+    child.wait().unwrap();
+    reader.join().unwrap();
+    assert_eq!(ready.unwrap().trim(), "ready");
+}

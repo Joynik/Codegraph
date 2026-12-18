@@ -393,7 +393,11 @@ impl Watch {
 }
 
 pub fn serve() -> Result<()> {
-    let (setup, initial): (Setup, Option<Args>) = serde_json::from_reader(std::io::stdin().lock())?;
+    // A concurrently spawned sibling can inherit a writer. The end of the
+    // setup tuple is the frame boundary, so startup must not wait for EOF.
+    let (setup, initial): (Setup, Option<Args>) = Deserialize::deserialize(
+        &mut serde_json::Deserializer::from_reader(std::io::stdin().lock()),
+    )?;
     ensure!((1..=300).contains(&setup.idle), "invalid idle period");
     let dir = endpoint(&setup)?;
     let owner = File::open(&dir)?;
