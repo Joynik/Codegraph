@@ -5,6 +5,8 @@ fn impact(src: &str, args: &[&str]) -> String {
     fs::write(d.path().join("lib.rs"), src).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_codegraph"))
         .current_dir(d.path())
+        .env("HOME", d.path())
+        .env("TMPDIR", d.path())
         .args(["impact", "--safe", "--compact"])
         .args(args)
         .output()

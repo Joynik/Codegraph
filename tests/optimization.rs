@@ -7,6 +7,17 @@ use std::{
 fn run(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_codegraph"))
         .current_dir(root)
+        .env("HOME", root)
+        // Index checks also call the library in this process. Both sides must use
+        // the same temporary cache, keyed by the unique fixture root.
+        .env(
+            "TMPDIR",
+            if args.contains(&"--no-index") || args.contains(&"--safe") {
+                root.to_owned()
+            } else {
+                std::env::temp_dir()
+            },
+        )
         .args(args)
         .output()
         .unwrap()

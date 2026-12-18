@@ -17,6 +17,8 @@ fn fixture(mode: &str) -> (TempDir, Command) {
     .unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph"));
     cmd.current_dir(dir.path())
+        .env("HOME", dir.path())
+        .env("TMPDIR", dir.path())
         .args(["--config", "config.toml", "--root", ".", "--json"]);
     (dir, cmd)
 }
@@ -267,6 +269,8 @@ fn concurrent_clients_receive_distinct_responses() {
             .args(cmd.get_args())
             .arg(&target)
             .current_dir(d.path())
+            .env("HOME", d.path())
+            .env("TMPDIR", d.path())
             .stdout(std::process::Stdio::piped());
         clients.push((target, client.spawn().unwrap()));
     }
@@ -348,6 +352,8 @@ fn text_budget_preserves_complete_unicode_sites() {
     let (d, _) = fixture("normal");
     let o = Command::new(env!("CARGO_BIN_EXE_codegraph"))
         .current_dir(d.path())
+        .env("HOME", d.path())
+        .env("TMPDIR", d.path())
         .args([
             "--config",
             "config.toml",
@@ -378,6 +384,8 @@ fn warm_session_changes_context_without_restarting() {
         let o = Command::new(cmd.get_program())
             .args(cmd.get_args())
             .current_dir(d.path())
+            .env("HOME", d.path())
+            .env("TMPDIR", d.path())
             .args(["refs", "sample.py:1:2", "--context", radius, "--idle", "1"])
             .output()
             .unwrap();
@@ -400,6 +408,7 @@ fn terminal_hangup_stops_prewarmed_session_before_idle_expiry() {
     let (dir, _) = fixture("normal");
     let output = Command::new("python3")
         .current_dir(dir.path())
+        .env("HOME", dir.path())
         .env("TMPDIR", dir.path())
         .args([
             "-c",
@@ -437,6 +446,7 @@ fn detached_hook_can_exit_before_the_first_query() {
     let (dir, mut query) = fixture("normal");
     let result = Command::new(env!("CARGO_BIN_EXE_codegraph"))
         .current_dir(dir.path())
+        .env("HOME", dir.path())
         .env("TMPDIR", dir.path())
         .args([
             "start",
@@ -487,6 +497,7 @@ fn named_session_reuses_only_matching_scope_and_reports_timings_on_stderr() {
     for (scope, expected) in [("alpha", "reused"), ("beta", "started")] {
         let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
             .current_dir(dir.path())
+            .env("HOME", dir.path())
             .env("TMPDIR", dir.path())
             .env("CODEGRAPH_SESSION", scope)
             .env("CODEX_THREAD_ID", "second")
@@ -628,6 +639,7 @@ stream.read()
     assert!(o.status.success(), "{o:?}");
     let query = Command::new(env!("CARGO_BIN_EXE_codegraph"))
         .current_dir(dir.path())
+        .env("HOME", dir.path())
         .env("TMPDIR", dir.path())
         .args([
             "refs",
@@ -715,6 +727,7 @@ while line:=stream.readline():
     let run = |mode: &str, targets: &[String]| {
         let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
             .current_dir(root)
+            .env("HOME", root)
             .env("TMPDIR", root)
             .args([mode, "--idle", "5", "--config", "config.toml", "--no-index"])
             .args(targets)
@@ -743,6 +756,7 @@ fn worker_accepts_complete_setup_while_another_writer_is_open() {
     let dir = tempfile::tempdir().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_codegraph"))
         .arg("--session-worker")
+        .env("HOME", dir.path())
         .env("TMPDIR", dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

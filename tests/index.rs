@@ -19,7 +19,9 @@ impl Fixture {
     }
     fn cmd(&self, bin: &str) -> Command {
         let mut cmd = Command::new(bin);
-        cmd.current_dir(&self.root).env("TMPDIR", self.dir.path());
+        cmd.current_dir(&self.root)
+            .env("HOME", self.dir.path())
+            .env("TMPDIR", self.dir.path());
         cmd
     }
     fn index(&self) -> String {

@@ -27,6 +27,7 @@ impl App {
         let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
             .env("TMPDIR", self.0.path())
             .current_dir(self.0.path())
+            .env("HOME", self.0.path())
             .args(["ipc", "--json"])
             .args(args)
             .output()
@@ -137,6 +138,7 @@ fn ipc_budget_includes_later_targets() {
     let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
         .env("TMPDIR", app.0.path())
         .current_dir(app.0.path())
+        .env("HOME", app.0.path())
         .args(["ipc", "read_data", "reload", "--max-results", "2", "--json"])
         .output()
         .unwrap();

@@ -48,6 +48,7 @@ while header:=stream.readline():
         let root = self.0.path();
         Command::new(env!("CARGO_BIN_EXE_codegraph"))
             .current_dir(root)
+            .env("HOME", root)
             .env("PATH", root.join("bin"))
             .env("TMPDIR", root)
             .args([
@@ -182,6 +183,8 @@ while header:=stream.readline():
     for target in ["lib.ts:1:17", "app.ts:2:1", "app.ts:1:9"] {
         let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
             .current_dir(w.0.path())
+            .env("HOME", w.0.path())
+            .env("TMPDIR", w.0.path())
             .args([
                 "refs",
                 target,
@@ -213,6 +216,7 @@ fn system_tsc_works_without_a_writable_temp_directory() {
     let root = w.0.path();
     let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
         .current_dir(root)
+        .env("HOME", root)
         .env("PATH", root.join("bin"))
         .env("TMPDIR", root.join("app.ts"))
         .args([

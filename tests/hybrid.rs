@@ -24,6 +24,7 @@ impl Fixture {
     fn run(&self, bin: &str, args: &[&str]) -> Output {
         Command::new(bin)
             .current_dir(self.0.path())
+            .env("HOME", self.0.path())
             .env("TMPDIR", self.0.path())
             .args(args)
             .output()
