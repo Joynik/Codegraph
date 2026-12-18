@@ -1,0 +1,69 @@
+name: Release Codegraph
+
+on:
+  push:
+    tags: ["[0-9]*.[0-9]*.[0-9]*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codegraph-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ github.ref_name }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify tag and package version
+        run: |
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$(uname -m)" = arm64
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup override set stable
+          test "$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')" = "$VERSION"
+      - name: Check and build
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --workspace
+          cargo build --locked --release --bin codegraph
+      - name: Package and test the standalone executable
+        run: |
+          binary=target/release/codegraph
+          test "$(lipo -archs "$binary")" = arm64
+          codesign --force --sign - "$binary"
+          codesign --verify --strict "$binary"
+          archive="codegraph-$VERSION-macos-arm64.tar.gz"
+          tar -czf "$archive" -C target/release codegraph -C "$GITHUB_WORKSPACE" LICENSE README.md
+          staging=$(mktemp -d)
+          tar -xzf "$archive" -C "$staging"
+          test "$("$staging/codegraph" -V)" = "codegraph $VERSION"
+          mkdir "$staging/example"
+          echo 'fn example() {}' > "$staging/example/lib.rs"
+          HOME="$staging" "$staging/codegraph" init --index-only --root "$staging/example"
+          test -s "$staging/example/.codegraph/cache/sources"
+          shasum -a 256 "$archive" > "$archive.sha256"
+      - name: Publish the verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="codegraph-$VERSION-macos-arm64.tar.gz"
+          gh release create "$VERSION" "$archive" "$archive.sha256" --verify-tag --generate-notes --title "Codegraph $VERSION"
+
+  homebrew:
+    needs: release
+    uses: ./.github/workflows/homebrew.yml
+    with:
+      version: ${{ github.ref_name }}
+    secrets:
+      HOMEBREW_TAP_SSH_KEY: ${{ secrets.HOMEBREW_TAP_SSH_KEY }}

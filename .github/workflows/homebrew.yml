@@ -1,0 +1,91 @@
+name: Update Codegraph Homebrew formula
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+    secrets:
+      HOMEBREW_TAP_SSH_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published Codegraph tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codegraph-homebrew
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Verify published archive and latest release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          release=$(gh api "repos/$GH_REPO/releases/latest")
+          if [[ "$(jq -er .tag_name <<< "$release")" != "$VERSION" ]]; then
+            echo "Skipping superseded version $VERSION"
+            exit 0
+          fi
+          archive="codegraph-$VERSION-macos-arm64.tar.gz"
+          checksum=$(jq -er --arg name "$archive" '
+            .assets[] | select(.name == $name and .state == "uploaded")
+            | .digest | select(test("^sha256:[0-9a-f]{64}$")) | split(":")[1]
+          ' <<< "$release")
+          [[ "$checksum" =~ ^[0-9a-f]{64}$ ]]
+          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.release.outputs.checksum != ''
+        with:
+          repository: Joynik/homebrew-tap
+          ref: main
+          ssh-key: ${{ secrets.HOMEBREW_TAP_SSH_KEY }}
+      - name: Update only the Codegraph formula
+        if: steps.release.outputs.checksum != ''
+        env:
+          CHECKSUM: ${{ steps.release.outputs.checksum }}
+        run: |
+          mkdir -p Formula
+          cat > Formula/codegraph.rb <<FORMULA
+          class Codegraph < Formula
+            desc "Trace code dependencies and change impact from the command line"
+            homepage "https://github.com/Joynik/Codegraph"
+            url "https://github.com/Joynik/Codegraph/releases/download/$VERSION/codegraph-$VERSION-macos-arm64.tar.gz"
+            version "$VERSION"
+            sha256 "$CHECKSUM"
+            license "Apache-2.0"
+
+            depends_on arch: :arm64
+            depends_on :macos
+
+            def install
+              bin.install "codegraph"
+            end
+
+            test do
+              assert_match "codegraph #{version}", shell_output("#{bin}/codegraph -V")
+            end
+          end
+          FORMULA
+          ruby -c Formula/codegraph.rb
+          git add Formula/codegraph.rb
+          git diff --cached --check
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "chore(codegraph): update to $VERSION"
+          git pull --rebase origin main
+          git push origin HEAD:main
