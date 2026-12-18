@@ -377,3 +377,32 @@ pub fn method_owner(index: &Index, args: &Args, target: &str) -> Option<String> 
     }
     result
 }
+
+pub fn command_id(root: &Path, cmd: &[String]) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let mut hash = Xxh3::new();
+    cmd.hash(&mut hash);
+    let path = std::env::var_os("PATH")?;
+    path.hash(&mut hash);
+    let program = Path::new(cmd.first()?);
+    let binary = if program.components().count() > 1 {
+        root.join(program)
+    } else {
+        std::env::split_paths(&path)
+            .map(|dir| root.join(dir).join(program))
+            .find(|p| {
+                p.metadata()
+                    .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
+            })?
+    };
+    let scripts = cmd
+        .iter()
+        .skip(1)
+        .map(|arg| root.join(arg))
+        .filter(|p| p.is_file());
+    for file in [binary].into_iter().chain(scripts) {
+        let m = file.metadata().ok()?;
+        (file, m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec()).hash(&mut hash);
+    }
+    Some(hash.finish())
+}

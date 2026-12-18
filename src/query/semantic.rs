@@ -34,7 +34,11 @@ fn path(base: &Path, lang: &str) -> Result<PathBuf> {
 }
 fn settings(base: &Path, root: &Path, lang: &str, args: &Args) -> Result<u64> {
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
-    (root, Config::load(base, args.config.as_deref())?).hash(&mut hash);
+    let config = Config::load(base, args.config.as_deref())?;
+    let identity = config
+        .identity(lang, root)
+        .context("server identity unavailable")?;
+    (root, config, identity).hash(&mut hash);
     workspace::hash_environment(&mut hash);
     use std::os::unix::fs::MetadataExt;
     let inputs: &[&str] = if lang == "rust" {
@@ -108,7 +112,7 @@ pub fn refresh(base: &Path, args: &Args) {
         }
     }
 }
-pub fn warm(project: &mut Project, args: &Args) {
+pub fn warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) {
     if !args.no_index
         && matches!(project.lang.as_str(), "rust" | "typescript")
         && let Some(base) = args.root.as_deref()
@@ -117,7 +121,7 @@ pub fn warm(project: &mut Project, args: &Args) {
             &project.root.clone(),
             &project.lang.clone(),
             args,
-            Some(project),
+            Some((project, stamp)),
         )
     {
         logging::error("semantic_index", &e);
@@ -128,7 +132,7 @@ fn build(
     root: &Path,
     lang: &str,
     args: &Args,
-    existing: Option<&mut Project>,
+    existing: Option<(&mut Project, &workspace::Stamp)>,
 ) -> Result<()> {
     let index = Index::require(base)?;
     let key = index.semantic_key(lang);
@@ -154,7 +158,16 @@ fn build(
     let mut owned;
     let mut config = config;
     let initial_lock = lang == "rust" && !root.join("Cargo.lock").try_exists()?;
-    let p = if let Some(p) = existing {
+    let p = if let Some((p, stamp)) = existing {
+        ensure!(
+            workspace::stamp(root, &[])? == *stamp,
+            "workspace changed before semantic indexing"
+        );
+        ensure!(
+            p.command_id.is_some()
+                && p.command_id == Config::load(base, args.config.as_deref())?.identity(lang, root),
+            "server changed before semantic indexing"
+        );
         p
     } else {
         let cmd = Config::load(base, args.config.as_deref())?.command(lang, root)?;
@@ -283,7 +296,9 @@ fn build(
     ensure!(
         !p.server.indexing()
             && Index::current(base)?.semantic_key(lang) == key
-            && settings(base, root, lang, args)? == config,
+            && settings(base, root, lang, args)? == config
+            && p.command_id.is_some()
+            && p.command_id == Config::load(base, args.config.as_deref())?.identity(lang, root),
         "changed during semantic indexing"
     );
     let bytes = serde_json::to_vec(&layer)?;

@@ -152,19 +152,39 @@ struct Config {
     trusted_projects: Vec<PathBuf>,
 }
 impl Config {
+    fn trusted_tsc(&self, root: &Path) -> bool {
+        self.prefer_project_tsc
+            && self
+                .trusted_projects
+                .iter()
+                .any(|p| p.is_absolute() && p.canonicalize().is_ok_and(|path| path == root))
+    }
+    // Identify the server without executing a version probe on offline queries.
+    fn identity(&self, lang: &str, root: &Path) -> Option<u64> {
+        if lang == "rust" {
+            return workspace::command_id(root, &self.rust);
+        }
+        if let Some(cmd) = &self.typescript {
+            return workspace::command_id(root, cmd);
+        }
+        let binary = self
+            .trusted_tsc(root)
+            .then(|| typescript::project(root))
+            .flatten()
+            .or_else(|| {
+                typescript::system_path(root)?
+                    .into_os_string()
+                    .into_string()
+                    .ok()
+            })?;
+        workspace::command_id(root, &[binary, "--lsp".into(), "--stdio".into()])
+    }
     fn command(self, lang: &str, root: &Path) -> Result<Vec<String>> {
         match lang {
             "rust" => Ok(self.rust),
             "python" => Ok(self.python),
             "swift" => Ok(self.swift),
-            _ => typescript::command(
-                root,
-                self.prefer_project_tsc
-                    && self.trusted_projects.iter().any(|p| {
-                        p.is_absolute() && p.canonicalize().is_ok_and(|path| path == root)
-                    }),
-                self.typescript,
-            ),
+            _ => typescript::command(root, self.trusted_tsc(root), self.typescript),
         }
     }
 }
@@ -179,6 +199,7 @@ struct Project {
     root: PathBuf,
     lang: String,
     server: lsp::Server,
+    command_id: Option<u64>,
     opened: HashSet<String>,
     edges: HashMap<String, Vec<u8>>,
     cache_bytes: usize,
@@ -196,9 +217,11 @@ impl Project {
         timeout: u64,
         client: Option<std::fs::File>,
     ) -> Result<Self> {
+        let command_id = workspace::command_id(root, cmd);
         let server = lsp::Server::start(cmd, root, lang, timeout, client)?;
         Ok(Self {
             retained: None,
+            command_id,
             root: root.to_owned(),
             lang: lang.into(),
             server,

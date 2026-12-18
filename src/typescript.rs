@@ -22,7 +22,7 @@ fn supported(version: &str) -> bool {
     })
 }
 
-fn project(root: &Path) -> Option<String> {
+pub(super) fn project(root: &Path) -> Option<String> {
     let bin = root.join("node_modules/.bin/tsc");
     let meta = bin.metadata().ok()?;
     if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
@@ -34,13 +34,8 @@ fn project(root: &Path) -> Option<String> {
     supported(package["version"].as_str()?).then(|| bin.display().to_string())
 }
 
-// A PATH shim can invoke a version manager. Bound the probe and never let it
-// consume client input or keep the query waiting on an inherited output pipe.
-fn system(root: &Path) -> Option<String> {
-    let (mut output, writer) = UnixStream::pair().ok()?;
-    // A shim may exit while a descendant still holds stdout open.
-    output.set_nonblocking(true).ok()?;
-    let bin = std::env::split_paths(&std::env::var_os("PATH")?)
+pub(super) fn system_path(root: &Path) -> Option<std::path::PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join("tsc"))
         .find(|p| {
@@ -49,7 +44,16 @@ fn system(root: &Path) -> Option<String> {
                 && !p.starts_with(root.join("node_modules"))
                 && p.canonicalize()
                     .is_ok_and(|real| !real.starts_with(root.join("node_modules")))
-        })?;
+        })
+}
+
+// A PATH shim can invoke a version manager. Bound the probe and never let it
+// consume client input or keep the query waiting on an inherited output pipe.
+fn system(root: &Path) -> Option<String> {
+    let (mut output, writer) = UnixStream::pair().ok()?;
+    // A shim may exit while a descendant still holds stdout open.
+    output.set_nonblocking(true).ok()?;
+    let bin = system_path(root)?;
     let mut child = Command::new(&bin)
         .arg("--version")
         .current_dir(root)

@@ -334,3 +334,17 @@ fn cold_rust_project_reuses_live_server_unless_explicitly_disabled() {
     run(root, &["def", "lib.rs:2:12", "--idle", "0"]);
     assert_eq!(starts(), 2);
 }
+
+#[test]
+fn replacing_server_script_invalidates_an_unchanged_project() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["index"]);
+    let peer = p.join("peer.py");
+    let updated = fs::read_to_string(&peer)
+        .unwrap()
+        .replace("loc(2,15)", "loc(2,16)");
+    fs::write(peer, updated).unwrap();
+    run(p, &["index"]);
+    assert!(run(p, &["refs", "emit"]).contains("lib.rs:3:17"));
+}

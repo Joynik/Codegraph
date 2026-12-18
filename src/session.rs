@@ -303,7 +303,9 @@ fn execute(
     let reuse = if let Some((old, project)) = cached {
         project.server.client = Some(client.try_clone()?);
         project.server.reset_deadline(args.timeout);
-        if !project.server.reusable {
+        if !project.server.reusable
+            || project.command_id != workspace::command_id(&setup.root, &setup.cmd)
+        {
             false
         } else if *old == stamp {
             true
@@ -446,9 +448,18 @@ impl Monitor {
         }
         self.generation = Some(current);
         let stamp = workspace::stamp(&setup.root, &[])?;
+        let identity =
+            Config::load(base, self.args.config.as_deref())?.identity(&setup.lang, &setup.root);
+        ensure!(
+            identity.is_some() && identity == workspace::command_id(&setup.root, &setup.cmd),
+            "server configuration changed, restart the session"
+        );
         if let Some((old, p)) = cached {
             p.server.reset_deadline(self.args.timeout);
-            if !p.server.reusable || (*old != stamp && p.synchronize(old, &stamp).is_err()) {
+            if !p.server.reusable
+                || p.command_id != identity
+                || (*old != stamp && p.synchronize(old, &stamp).is_err())
+            {
                 cached.take();
             }
         }
@@ -464,8 +475,8 @@ impl Monitor {
         } else if let Some((old, _)) = cached {
             *old = stamp;
         }
-        if let Some((_, p)) = cached {
-            query::semantic::warm(p, &self.args);
+        if let Some((stamp, p)) = cached {
+            query::semantic::warm(p, stamp, &self.args);
         }
         Ok(true)
     }
@@ -509,7 +520,7 @@ pub fn serve() -> Result<()> {
         }
         let stamp = workspace::stamp(&setup.root, &[])?;
         let mut project = Project::start(&setup.root, &setup.lang, &setup.cmd, args.timeout, None)?;
-        query::semantic::warm(&mut project, &args);
+        query::semantic::warm(&mut project, &stamp, &args);
         cached = Some((stamp, project));
     }
     let mut since = Instant::now();
@@ -622,11 +633,11 @@ pub fn serve() -> Result<()> {
         .map_err(|e| format!("{e:#}"));
         if response.is_ok()
             && args.mode == Mode::Start
-            && let Some((_, p)) = &mut cached
+            && let Some((stamp, p)) = &mut cached
         {
             monitor = Monitor::new(&args, &setup);
             p.server.client = Some(client.try_clone()?);
-            query::semantic::warm(p, &args);
+            query::semantic::warm(p, stamp, &args);
             p.server.client = None;
         }
         if cached

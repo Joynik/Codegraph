@@ -41,30 +41,10 @@ fn revision(
         stamp.hash(&mut hash);
     }
     workspace::hash_environment(&mut hash);
-    let path = std::env::var_os("PATH")?;
-    let program = Path::new(cmd.first()?);
-    let binary = if program.components().count() > 1 {
-        root.join(program)
-    } else {
-        std::env::split_paths(&path)
-            .map(|dir| root.join(dir).join(program))
-            .find(|p| {
-                p.metadata()
-                    .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
-            })?
-    };
-    let scripts = cmd
-        .iter()
-        .skip(1)
-        .map(|arg| root.join(arg))
-        .filter(|p| p.is_file());
-    for file in [std::env::current_exe().ok()?, binary]
-        .into_iter()
-        .chain(scripts)
-    {
-        let m = file.metadata().ok()?;
-        (file, m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec()).hash(&mut hash);
-    }
+    workspace::command_id(root, cmd)?.hash(&mut hash);
+    let exe = std::env::current_exe().ok()?;
+    let m = exe.metadata().ok()?;
+    (exe, m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec()).hash(&mut hash);
     Some(hash.finish())
 }
 
