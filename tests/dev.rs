@@ -1,0 +1,150 @@
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn run(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(dir)
+        .env("HOME", dir)
+        .env("TMPDIR", dir)
+        .args(args)
+        .output()
+        .unwrap()
+}
+fn read(dir: &Path, args: &[&str]) -> Value {
+    let result = run(dir, args);
+    assert!(result.status.success(), "{result:?}");
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+
+#[test]
+fn private_modes_do_not_appear_in_help() {
+    let d = tempfile::tempdir().unwrap();
+    for args in [vec![], vec!["-h"], vec!["--help"], vec!["dev", "--help"]] {
+        let out = run(d.path(), &args);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for word in ["dev", "stats", "diff"] {
+            assert!(
+                !text
+                    .split_whitespace()
+                    .any(|s| s.trim_matches(|c: char| !c.is_alphabetic()) == word),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stats_refreshes_without_graphify_and_counts_callbacks_separately() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("repo");
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("app.ts"),
+        "function one(){two();two(); register(two)} function two(){one()}",
+    )
+    .unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let args = ["dev", "stats", "--root", "repo", "--json"];
+    let v = read(d.path(), &args);
+    assert_eq!(v["codegraph"]["functions"], 2);
+    assert_eq!(v["codegraph"]["call_sites"], 3);
+    assert_eq!(v["codegraph"]["callback_sites"], 1);
+    assert_eq!(v["codegraph"]["directed_pairs"], 2);
+    assert_eq!(v["codegraph"]["pairs"], 1);
+    assert_eq!(v["codegraph"]["configs"], 1);
+    fs::write(root.join("app.ts"), "function alone(){}").unwrap();
+    assert_eq!(read(d.path(), &args)["codegraph"]["functions"], 1);
+}
+
+#[test]
+fn diff_matches_relative_sites_and_excludes_signatures_and_duplicate_edges() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::write(
+        root.join("lib.rs"),
+        "fn a(){b();b();}\nfn b(){}\ntrait T {fn run(&self);}\nfn c(){c()}",
+    )
+    .unwrap();
+    let graph = json!({"nodes":[
+        {"id":"a","label":"a()","source_file":"./lib.rs","source_location":"L1"},
+        {"id":"b","label":".b()","source_file":"lib.rs","source_location":"L2"},
+        {"id":"sig","label":".run()","source_file":"lib.rs","source_location":"L3"},
+        {"id":"extra","label":"other()","source_file":"other.rs","source_location":"L4"}
+    ],"links":[
+        {"source":"b","target":"a","relation":"calls"},
+        {"source":"a","target":"b","relation":"calls"},
+        {"source":"b","target":"extra","relation":"calls"},
+        {"source":"a","target":"extra","relation":"references"}
+    ]});
+    let dir = root.join("graphify-out");
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("graph.json");
+    fs::write(&file, graph.to_string()).unwrap();
+    fs::write(dir.join("needs_update"), "").unwrap();
+    let v = read(root, &["dev", "diff", "difference", "--json"]);
+    assert_eq!(v["graphify"]["functions"], 3);
+    assert_eq!(v["graphify"]["pairs"], 2);
+    assert_eq!(v["shared"]["functions"], 2);
+    assert_eq!(v["shared"]["pairs"], 1);
+    assert_eq!(
+        v["details"]["pairs"]["codegraph_only"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        v["details"]["pairs"]["graphify_only"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(!v["warnings"].as_array().unwrap().is_empty());
+    assert_eq!(fs::read_to_string(file).unwrap(), graph.to_string());
+}
+
+#[test]
+fn absent_or_invalid_graph_is_an_error() {
+    let d = tempfile::tempdir().unwrap();
+    for data in [None, Some("{}"), Some("invalid")] {
+        if let Some(text) = data {
+            fs::write(d.path().join("other.json"), text).unwrap();
+        }
+        let o = run(
+            d.path(),
+            &["dev", "diff", "--graph", "other.json", "--json"],
+        );
+        assert!(!o.status.success());
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert!(v["error"].as_str().unwrap().contains("other.json"));
+    }
+}
+
+#[test]
+fn difference_adds_both_sides_to_the_same_numeric_table() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("app.ts"), "class Local {}\nclass Shared {}").unwrap();
+    fs::write(d.path().join("graph.json"),json!({"nodes":[
+        {"id":"1","label":"Shared","source_file":"app.ts","source_location":"L2","_callable_class":true},
+        {"id":"2","label":"Remote","source_file":"app.ts","source_location":"L3","type":"class"}
+    ],"edges":[]}).to_string()).unwrap();
+    let text = |args: &[&str]| {
+        let o = run(d.path(), args);
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let short = text(&["dev", "diff", "--graph", "graph.json"]);
+    let full = text(&["dev", "diff", "difference", "--graph", "graph.json"]);
+    assert!(full.starts_with(&short));
+    assert!(!short.contains("Local") && !short.contains("Remote"));
+    assert!(full.contains("Local") && full.contains("Remote") && !full.contains("app.ts:2"));
+}

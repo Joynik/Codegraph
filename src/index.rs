@@ -135,6 +135,13 @@ fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 impl Index {
+    pub fn sources(&self) -> impl Iterator<Item = &Path> {
+        self.snapshot.files.keys().map(PathBuf::as_path)
+    }
+    pub fn indexed_commit(&self) -> Option<&str> {
+        self.snapshot.head.as_deref()
+    }
+
     pub fn cache_dir(root: &Path) -> Result<PathBuf> {
         directory(root)
     }

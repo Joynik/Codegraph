@@ -1,5 +1,6 @@
 use codegraph::{Index, language};
 mod callback;
+mod dev;
 mod indexer;
 mod lsp;
 mod query;
@@ -464,6 +465,9 @@ fn main() -> std::process::ExitCode {
             return 1.into();
         }
         return 0.into();
+    }
+    if std::env::args_os().nth(1).is_some_and(|s| s == "dev") {
+        return dev::run();
     }
     if std::env::args_os().len() == 1 {
         println!(

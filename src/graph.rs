@@ -1,5 +1,6 @@
 //! Language-neutral call graph. IDs are valid only within one published snapshot.
 pub(crate) mod config;
+pub use config::supported as is_configuration;
 mod extract;
 mod relations;
 use crate::language;

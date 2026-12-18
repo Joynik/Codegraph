@@ -3,7 +3,7 @@ use super::*;
 use crate::syntax::{parse, raw};
 use tree_sitter::Node;
 
-pub(crate) fn supported(path: &Path) -> bool {
+pub fn supported(path: &Path) -> bool {
     let name = path.file_name().and_then(|p| p.to_str()).unwrap_or("");
     matches!(
         name,
