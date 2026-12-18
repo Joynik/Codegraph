@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Collapse duplicate Python call sites from overloads while preserving separate calls.
+
 ## 0.2.0 — 2026-12-18
 
 ### Added

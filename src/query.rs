@@ -779,6 +779,7 @@ impl Project {
                 "invalid hierarchy response"
             );
             let mut sites = HashSet::new();
+            let mut python_sites = HashSet::new();
             for c in calls.as_array().into_iter().flatten() {
                 if out.omitted > 0 {
                     out.omitted += c["fromRanges"].as_array().map_or(1, Vec::len);
@@ -818,6 +819,12 @@ impl Project {
                         break;
                     }
                     let (site, _) = self.site(source, &r["start"])?;
+                    // ty may return the same source range for every overload.
+                    if self.lang == "python"
+                        && !python_sites.insert((next["uri"].as_str(), child, site.clone()))
+                    {
+                        continue;
+                    }
                     sites.insert(site.clone());
                     out.add(
                         args,
