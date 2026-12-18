@@ -499,3 +499,38 @@ fn compact_impact_separates_sibling_callers_from_repeated_sites() {
         "{text}"
     );
 }
+
+#[test]
+fn rust_attributes_keep_production_callers_visible() {
+    let f = Fixture::new();
+    f.write("lib.rs","fn leaf(){}\n#[cfg(not(test))]\nfn prod(){leaf()}\n#[doc=\"test case\"]\nfn normal(){leaf()}\n#[test]\n#[ignore]\nfn example(){leaf()}\n#[tokio::test]\nasync fn another(){leaf()}");
+    f.build();
+    let result = f.rows(&["callers", "leaf", "--depth", "1"]);
+    let names: Vec<_> = result["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["symbol"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["prod", "normal"]);
+    assert_eq!(result["tests"]["leaf"], 2);
+}
+
+#[test]
+fn rust_lsp_excludes_only_calls_inside_the_test_module() {
+    let f = Fixture::new();
+    f.write(
+        "config.toml",
+        &format!(
+            "rust=['python3','{}/tests/scope_peer.py']",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    );
+    f.write(
+        "lib.rs",
+        "fn leaf(){}\nmod tests {\n fn check(){super::leaf()}\n}\nfn prod(){leaf()}",
+    );
+    let result = f.rows(&["callers", "lib.rs:1:4", "--depth", "1", "--no-index"]);
+    assert_eq!(result["rows"][0]["symbol"], "prod");
+    assert_eq!(result["tests"]["lib.rs:1:4"], 1);
+}

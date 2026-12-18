@@ -39,6 +39,7 @@ pub fn visit(dir: &Path, f: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> 
 }
 pub mod graph;
 mod syntax;
+pub use syntax::RustTestScopes;
 pub mod tauri;
 
 pub fn is_test_file(path: &Path) -> bool {

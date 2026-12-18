@@ -54,6 +54,8 @@
 
 ### Fixed
 
+- Avoid blocking parallel language startup when a sibling inherits a setup pipe.
+- Keep production Rust callers visible after test modules and under negative test conditions.
 - Distribute limited IPC and relation results across targets. Use consistent test file detection in
   indexed and language server queries.
 - Share one file watcher across language sessions using the same project cache.

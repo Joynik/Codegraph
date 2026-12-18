@@ -250,6 +250,7 @@ impl Project {
             let Some(uri) = self.file_order.pop_front() else {
                 break;
             };
+            self.test_scopes.remove(&uri);
             if let Some(buffer) = self.files.remove(&uri) {
                 self.file_bytes -= buffer.capacity();
             }
@@ -306,19 +307,19 @@ impl Project {
             .to_string();
         let row = pos["line"].as_u64().context("missing line")? as usize;
         let ch = pos["character"].as_u64().context("missing column")? as usize;
-        let source = self.source(uri)?;
+        self.source(uri)?;
+        let source = &self.files[uri];
         let line = source.lines().nth(row).context("line outside file")?;
-        let col = String::from_utf16(&line.encode_utf16().take(ch).collect::<Vec<_>>())?
-            .chars()
-            .count()
-            + 1;
-        let test = codegraph::is_test_file(Path::new(&path))
-            || source
-                .lines()
-                .take(row)
-                .filter(|s| s.starts_with("mod ") || s.starts_with("pub mod "))
-                .last()
-                .is_some_and(|s| s.starts_with("mod tests "));
+        let prefix = String::from_utf16(&line.encode_utf16().take(ch).collect::<Vec<_>>())?;
+        let col = prefix.chars().count() + 1;
+        let mut test = codegraph::is_test_file(Path::new(&path));
+        if !test && language(&file) == Some("rust") {
+            if !self.test_scopes.contains_key(uri) {
+                self.test_scopes
+                    .insert(uri.into(), codegraph::RustTestScopes::parse(source)?);
+            }
+            test = self.test_scopes[uri].contains(row, prefix.len());
+        }
         Ok((
             format!(
                 "{}{}:{}:{}",

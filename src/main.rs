@@ -152,6 +152,7 @@ struct Project {
     files: HashMap<String, String>,
     file_order: std::collections::VecDeque<String>,
     file_bytes: usize,
+    test_scopes: HashMap<String, codegraph::RustTestScopes>,
 }
 impl Project {
     fn start(
@@ -172,6 +173,7 @@ impl Project {
             files: HashMap::new(),
             file_order: Default::default(),
             file_bytes: 0,
+            test_scopes: HashMap::new(),
         })
     }
     fn batch(&mut self, args: &Args) -> query::Report {

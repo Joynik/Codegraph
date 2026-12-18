@@ -436,10 +436,10 @@ pub(crate) fn extract(
                 .map(|i: usize| module.functions[i].label())
                 .unwrap_or_else(|| class(text, n).unwrap_or("").into());
             let test = file_test
-                || ancestors(n)
-                    .any(|a| a.kind() == "mod_item" && field(text, a, "name") == Some("tests"))
-                || n.prev_named_sibling()
-                    .is_some_and(|a| a.kind() == "attribute_item" && raw(text, a).contains("test"));
+                || (language(path) == Some("rust")
+                    && std::iter::once(n)
+                        .chain(ancestors(n))
+                        .any(|item| crate::syntax::rust_test_item(text, item)));
             let scope = n
                 .child_by_field_name("value")
                 .filter(|v| v.kind() == "call_expression")

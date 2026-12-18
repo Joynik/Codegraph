@@ -47,3 +47,59 @@ pub fn field<'a>(text: &'a str, n: Node, key: &str) -> Option<&'a str> {
 pub fn ancestors(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     std::iter::successors(n.parent(), |v| v.parent())
 }
+
+// Inspect the attribute path rather than searching arbitrary arguments and doc strings.
+pub(crate) fn rust_test_item(text: &str, item: Node) -> bool {
+    if item.kind() == "mod_item" && field(text, item, "name") == Some("tests") {
+        return true;
+    }
+    if !matches!(item.kind(), "mod_item" | "function_item" | "impl_item") {
+        return false;
+    }
+    std::iter::successors(item.prev_named_sibling(), |n| n.prev_named_sibling())
+        .take_while(|n| {
+            matches!(
+                n.kind(),
+                "attribute_item" | "line_comment" | "block_comment"
+            )
+        })
+        .filter(|n| n.kind() == "attribute_item")
+        .filter_map(|n| n.named_child(0))
+        .any(|attr| {
+            let Some(path) = attr.named_child(0) else {
+                return false;
+            };
+            match raw(text, path).rsplit("::").next() {
+                Some("test") => true,
+                Some("cfg") => attr.child_by_field_name("arguments").is_some_and(|args| {
+                    raw(text, args)
+                        .chars()
+                        .filter(|c| !c.is_whitespace())
+                        .eq("(test)".chars())
+                }),
+                _ => false,
+            }
+        })
+}
+
+#[derive(Default)]
+pub struct RustTestScopes(Vec<std::ops::Range<tree_sitter::Point>>);
+impl RustTestScopes {
+    pub fn parse(text: &str) -> Result<Self> {
+        let mut ranges = Self::default();
+        if text.contains("test")
+            && let Some(tree) = parse(Path::new("source.rs"), text)?
+        {
+            walk(tree.root_node(), |n| {
+                if rust_test_item(text, n) {
+                    ranges.0.push(n.start_position()..n.end_position());
+                }
+            });
+        }
+        Ok(ranges)
+    }
+    pub fn contains(&self, row: usize, byte_column: usize) -> bool {
+        let point = tree_sitter::Point::new(row, byte_column);
+        self.0.iter().any(|range| range.contains(&point))
+    }
+}
