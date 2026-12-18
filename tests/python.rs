@@ -378,3 +378,52 @@ fn lambda_body_is_distinct_from_argument_and_default() {
         .collect();
     assert_eq!(found, [(true, false), (false, false), (true, true)]);
 }
+
+#[test]
+fn callback_candidates_work_in_both_directions() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(
+        p.join("a.py"),
+        "def target(): pass\ndef main():\n    send(target)\n    send(lambda: target())\n",
+    )
+    .unwrap();
+    for (mode, name, other) in [
+        ("callers", "target", "main"),
+        ("impact", "target", "main"),
+        ("callees", "main", "target"),
+    ] {
+        let v = static_rows(p, &[mode, name, "--include-possible"]);
+        let rows: Vec<_> = v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["symbol"] == other)
+            .collect();
+        assert_eq!(rows.len(), 2, "{v}");
+        assert!(rows.iter().any(|r| r["detail"] == "passes target"));
+        assert!(rows.iter().any(|r| r["detail"] == "lambda calls target"));
+    }
+}
+
+fn static_rows(root: &Path, args: &[&str]) -> Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("TMPDIR", root)
+        .args(args)
+        .args(["--safe", "--json"])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        out.status.success()
+            || (out.status.code() == Some(2)
+                && v["errors"][0]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("static analysis incomplete, LSP disabled")),
+        "{v}"
+    );
+    v
+}

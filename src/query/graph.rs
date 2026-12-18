@@ -108,28 +108,42 @@ pub(super) fn route(
     }
     .walk(&mut report, vec![(id, 0)], strict, project)?;
     follow(&mut report, index, args, target);
-    if args.include_possible && args.mode != Mode::Callees {
-        for (caller, func) in graph.definitions() {
-            for call in func.calls.iter().filter(|c| c.callback && c.to == Some(id)) {
-                let site = format!(
-                    "{}{}:{}:{}",
-                    if func.test { "[test] " } else { "" },
-                    graph.files[caller.0].path.display(),
-                    call.line,
-                    call.col
-                );
-                report.add(
-                    args,
-                    target,
-                    "callback?graph",
-                    &func.label(),
-                    site,
-                    if call.lambda_body {
-                        format!("lambda calls {}", f.label())
-                    } else {
-                        format!("passes {}", f.label())
-                    },
-                );
+    if args.include_possible {
+        let outgoing = args.mode == Mode::Callees;
+        let mut emit = |caller: Id, call: &Call, to: Id| {
+            let func = graph.function(caller);
+            let f = graph.function(to);
+            let site = format!(
+                "{}{}:{}:{}",
+                if func.test { "[test] " } else { "" },
+                graph.files[caller.0].path.display(),
+                call.line,
+                call.col
+            );
+            report.add(
+                args,
+                target,
+                "callback?graph",
+                &if outgoing { f.label() } else { func.label() },
+                site,
+                if call.lambda_body {
+                    format!("lambda calls {}", f.label())
+                } else {
+                    format!("passes {}", f.label())
+                },
+            );
+        };
+        if outgoing {
+            for call in f.calls.iter().filter(|c| c.callback) {
+                if let Some(to) = call.to {
+                    emit(id, call, to);
+                }
+            }
+        } else {
+            for (caller, func) in graph.definitions() {
+                for call in func.calls.iter().filter(|c| c.callback && c.to == Some(id)) {
+                    emit(caller, call, id);
+                }
             }
         }
     }

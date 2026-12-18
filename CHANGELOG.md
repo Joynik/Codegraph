@@ -4,6 +4,8 @@
 
 ### Added
 
+- Show callback candidates in outgoing calls with `callees --include-possible`.
+
 - Distinguish calls inside Python lambdas from passed functions and eager default arguments.
 
 - Index JavaScript functions exported through CommonJS assignments.

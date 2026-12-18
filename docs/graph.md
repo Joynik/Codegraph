@@ -108,8 +108,8 @@ class field arrows, same-file inheritance and arrow functions wrapped in an impo
 useCallback. Cyclic re-exports stop resolution. Dynamic dispatch, macros, wildcard exports and
 conditional builds may be incomplete.
 
-Use `callers NAME --include-possible` with the `codegraph` command to see possible function
-arguments and JSX handlers in local graph results. A `callback?graph` row records a passed function.
+Use `--include-possible` with `callers`, `callees` or `impact` to see callback candidates.
+A `callback?graph` row distinguishes passed functions from calls inside anonymous Python lambdas.
 Traversal stops there. In regular output a bare arrow represents a language server result. The
 `graph` label identifies a local edge, which may include a saved semantic resolution. The `lspgraph`
 label marks a call site resolved by the language server. An index cannot prove runtime execution.
