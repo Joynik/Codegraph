@@ -337,6 +337,15 @@ fn bindings(m: &mut Module, text: &str, n: Node) {
                     .insert("default".into(), (String::new(), name.into()));
             }
         }
+        "class_definition" => {
+            if let Some(owner) = field(text, n, "name")
+                && let Some(bases) = n.child_by_field_name("superclasses")
+                && bases.named_child_count() == 1
+                && let Some(base) = bases.named_child(0).filter(|b| b.kind() == "identifier")
+            {
+                m.bases.insert(owner.into(), raw(text, base).into());
+            }
+        }
         "extends_clause" => {
             if let Some(owner) = ancestors(n)
                 .find(|a| a.kind() == "class_declaration")
@@ -728,6 +737,7 @@ pub(crate) fn extract(
         incomplete: tree.has_error(),
         indirect: vec![],
     };
+    let python = (language(path) == Some("python")).then(|| python::Bindings::collect(text, tree));
     let local_imports = LocalImports::collect(path, text, tree);
     let file_test = crate::is_test_file(path);
     let rust = language(path) == Some("rust");
@@ -819,6 +829,9 @@ pub(crate) fn extract(
             && let Some(from) = parent
         {
             let name = raw(text, id);
+            if let Some(found) = python.as_ref().and_then(|b| b.receiver(text, n)) {
+                receiver = found;
+            }
             if qualified_macro {
                 receiver = Receiver::Unknown;
             }

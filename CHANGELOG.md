@@ -4,6 +4,8 @@
 
 ### Added
 
+- Trace Python class methods, single inheritance, super calls and simple local instances.
+
 - Follow Python module aliases and explicit package re-exports across local files.
 
 - Save Python function references and calls during indexing for offline queries.

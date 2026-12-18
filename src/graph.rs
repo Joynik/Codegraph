@@ -2,6 +2,7 @@
 pub(crate) mod config;
 pub use config::supported as is_configuration;
 mod extract;
+mod python;
 mod relations;
 use crate::language;
 pub(crate) use extract::extract;

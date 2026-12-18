@@ -143,3 +143,42 @@ fn module_aliases_package_exports_and_cycles() {
     );
     assert_eq!(targets(p, "shadow"), [None]);
 }
+
+#[test]
+fn class_and_instance_receivers_respect_reassignments() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(
+        p.join("app.py"),
+        r#"class Parent:
+    def save(self): pass
+class Child(Parent):
+    def invoke(self):
+        self.save()
+        super().save()
+    @classmethod
+    def build(cls): cls.save()
+def dispatch():
+    instance = Child()
+    instance.save()
+    Child().save()
+    Child.build()
+def ambiguous():
+    obj = Child()
+    obj = other
+    obj.save()
+"#,
+    )
+    .unwrap();
+    let saved = Some("Parent.save".to_owned());
+    assert_eq!(targets(p, "Child.build"), [saved.clone()]);
+    assert_eq!(targets(p, "Child.invoke").into_iter().flatten().count(), 2);
+    assert_eq!(
+        targets(p, "dispatch")
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>(),
+        ["Parent.save", "Parent.save", "Child.build"]
+    );
+    assert!(targets(p, "ambiguous").iter().all(Option::is_none));
+}
