@@ -57,7 +57,7 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
 }
 
 // The user settings file lives outside the watched workspace. Check metadata only.
-fn settings_stamp() -> Option<(u64, i64, i64)> {
+pub(crate) fn settings_stamp() -> Option<(u64, i64, i64)> {
     use std::os::unix::fs::MetadataExt;
     let m = codegraph::global_settings()?.symlink_metadata().ok()?;
     Some((m.ino(), m.ctime(), m.ctime_nsec()))

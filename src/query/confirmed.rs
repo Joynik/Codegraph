@@ -46,6 +46,9 @@ fn revision(
         workspace::python_dependencies(root, &workspace::python_modules(index.graph().ok()?))
             .hash(&mut hash);
     }
+    // Live results may include callers outside discovery (e.g. ignored builds).
+    codegraph::global_settings().hash(&mut hash);
+    crate::indexer::settings_stamp().hash(&mut hash);
     workspace::hash_environment(&mut hash);
     workspace::command_id(root, cmd)?.hash(&mut hash);
     let exe = std::env::current_exe().ok()?;

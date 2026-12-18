@@ -201,3 +201,88 @@ fn language_defaults_ignore_nested_packages_and_custom_virtualenvs() {
         );
     }
 }
+
+#[test]
+fn global_rule_invalidates_saved_callers_of_an_already_ignored_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    fs::write(p.join("entry.py"), "  a\n").unwrap();
+    fs::write(p.join("sample.py"), "  a\n  b\n  c\n  d\n").unwrap();
+    fs::write(p.join(".gitignore"), "sample.py\n").unwrap();
+    assert!(
+        run(p, &["init", "--index-only", "--no-skill"])
+            .status
+            .success()
+    );
+    fs::write(
+        p.join(".codegraph/config.toml"),
+        format!(
+            "python=['python3','{}/tests/server.py','normal']",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    let query = || {
+        let out = run(p, &["callers", "entry.py:1:3", "--idle", "0", "--timings"]);
+        assert!(out.status.success(), "{out:?}");
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    assert!(query().0.contains("sample.py"));
+    assert!(query().1.contains("cached_trees=1"));
+    fs::write(
+        p.join(".config/codegraph/config.toml"),
+        "[exclude]\npaths=['sample.py']",
+    )
+    .unwrap();
+    assert!(!query().0.contains("sample.py"));
+}
+
+#[test]
+fn callback_destinations_respect_exclusions() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    fs::create_dir(p.join("legacy")).unwrap();
+    fs::write(p.join("entry.py"), "def work(): pass\nregister(work)\n").unwrap();
+    fs::write(p.join("legacy/api.py"), "def register(cb):\n    cb()\n").unwrap();
+    assert!(
+        run(p, &["init", "--index-only", "--no-skill"])
+            .status
+            .success()
+    );
+    fs::write(p.join("peer.py"),r#"import sys,json
+from pathlib import Path
+def loc(file,line,col):
+ p={'line':line,'character':col}
+ return {'uri':Path(file).resolve().as_uri(),'range':{'start':p,'end':p}}
+while h:=sys.stdin.buffer.readline():
+ n=int(h.split(b':')[1]);sys.stdin.buffer.readline();q=json.loads(sys.stdin.buffer.read(n))
+ if 'id' not in q:continue
+ m=q['method']; r=[]
+ if m=='initialize': r={'capabilities':{'callHierarchyProvider':True,'referencesProvider':True,'definitionProvider':True}}
+ elif m.endswith('prepareCallHierarchy'):
+  l=loc('entry.py',0,4)
+  r=[dict(l,name='work',selectionRange=l['range'],kind=12)]
+ elif m.endswith('references'):
+  r=[loc('legacy/api.py',1,4) if 'api.py' in q['params']['textDocument']['uri'] else loc('entry.py',1,9)]
+ elif m.endswith('definition'):
+  l=loc('legacy/api.py',0,4)
+  r=[dict(targetUri=l['uri'],targetRange=l['range'],targetSelectionRange=l['range']) if len(sys.argv)>1 else l]
+ b=json.dumps(dict(jsonrpc='2.0',id=q['id'],result=r)).encode()
+ sys.stdout.buffer.write(f'Content-Length: {len(b)}\r\n\r\n'.encode()+b);sys.stdout.buffer.flush()
+"#).unwrap();
+    let query = |extra: &str, exclude: &str| {
+        fs::write(
+            p.join(".codegraph/config.toml"),
+            format!("python=['python3','peer.py'{extra}]\n{exclude}"),
+        )
+        .unwrap();
+        let out = run(p, &["impact", "entry.py:1:5", "--no-index", "--idle", "0"]);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(query("", "").contains("legacy/api.py"));
+    assert!(!query("", "[exclude]\npaths=['legacy/']").contains("legacy/api.py"));
+}

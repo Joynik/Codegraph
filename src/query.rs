@@ -420,7 +420,7 @@ impl Project {
         }
         Ok(uri)
     }
-    fn excluded_uri(&self, uri: &str) -> bool {
+    pub(crate) fn excluded_uri(&self, uri: &str) -> bool {
         self.excluded.active()
             && Url::parse(uri)
                 .ok()

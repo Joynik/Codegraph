@@ -109,9 +109,10 @@ impl Project {
         let Some(dest) = def["uri"].as_str() else {
             return Ok(vec![]);
         };
-        if !Url::parse(dest)?
-            .to_file_path()
-            .is_ok_and(|p| p.starts_with(&self.root))
+        if self.excluded_uri(dest)
+            || !Url::parse(dest)?
+                .to_file_path()
+                .is_ok_and(|p| p.starts_with(&self.root))
         {
             return Ok(vec![]);
         }
