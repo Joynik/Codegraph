@@ -197,7 +197,11 @@ impl Report {
             return;
         }
         let mut wanted = BTreeMap::<&str, Vec<usize>>::new();
-        for row in self.rows.iter().filter(|r| !r.is_indexed()) {
+        for row in self
+            .rows
+            .iter()
+            .filter(|r| r.focused(args) && !r.is_indexed())
+        {
             if let Some((file, n)) = source_site(row) {
                 wanted.entry(file).or_default().push(n);
             }
@@ -334,11 +338,7 @@ fn excerpts<'a>(
     for distance in 0..=args.context as usize {
         for (path, center) in rows
             .iter()
-            .filter(|r| {
-                args.focus.as_deref().is_none_or(|name| {
-                    r.symbol == name || (r.symbol.is_empty() && r.target == name)
-                })
-            })
+            .filter(|r| r.focused(args))
             .filter_map(source_site)
         {
             let Some(file) = source.get(path) else {
@@ -583,12 +583,12 @@ fn saved_ipc_rows_render_independently_of_initial_format() {
 }
 
 impl Report {
-    pub(crate) fn evidence(&mut self, base: &Path) -> Result<()> {
+    pub(crate) fn evidence(&mut self, base: &Path, args: &Args) -> Result<()> {
         let mut files = BTreeMap::<&str, Vec<_>>::new();
         for row in self
             .rows
             .iter()
-            .filter(|r| !r.kind.ends_with("?effectgraph"))
+            .filter(|r| r.focused(args) && !r.kind.ends_with("?effectgraph"))
         {
             let Some((path, line)) = source_site(row) else {
                 continue;

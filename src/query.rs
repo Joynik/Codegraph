@@ -47,6 +47,11 @@ struct Row {
     tauri: Option<IpcDestination>,
 }
 impl Row {
+    fn focused(&self, args: &Args) -> bool {
+        args.focus.as_deref().is_none_or(|name| {
+            self.symbol == name || (self.symbol.is_empty() && self.target == name)
+        })
+    }
     fn is_indexed(&self) -> bool {
         self.kind.ends_with("ipc") || self.kind.ends_with("graph")
     }

@@ -65,6 +65,9 @@ struct Args {
     #[arg(skip)]
     #[serde(default)]
     operation: u64,
+    #[arg(skip)]
+    #[serde(default)]
+    expand_batch: bool,
     #[arg(value_enum)]
     mode: Mode,
     /// Names, qualified names or file positions.
@@ -316,7 +319,7 @@ impl Project {
         {
             self.retained = Some((index.publication(), index));
         }
-        report.limit(args.max_results as usize);
+        report.limit(args.batch_limit());
         report.capture(self, args);
         if let Err(e) = self.trim_files(0) {
             report.errors.push(e.to_string());
@@ -347,6 +350,16 @@ fn parallel<T: Sync, U: Send>(jobs: &[T], work: impl Fn(&T) -> Result<U> + Sync)
     output
 }
 impl Args {
+    // Each symbol keeps its own limit, including in a remote worker.
+    fn batch_limit(&self) -> usize {
+        let limit = self.max_results as usize;
+        if self.expand_batch {
+            limit.saturating_mul(self.targets.len()).clamp(limit, 2000)
+        } else {
+            limit
+        }
+    }
+
     fn elapsed(&self, stage: &str, start: Instant) {
         if self.timings {
             eprintln!(
@@ -497,15 +510,9 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         args.compact = true;
         args.max_tokens.get_or_insert(2000);
     }
-    // Preserve the per-target guard while allowing small trees to share unused bytes.
-    let mut batch_limit = args.max_results as usize;
-    if default_rows && args.compact && args.max_tokens.is_some() {
-        batch_limit = batch_limit
-            .saturating_mul(args.targets.len())
-            .clamp(batch_limit, 2000);
-    }
+    args.expand_batch = default_rows && args.compact && args.max_tokens.is_some();
     let mut entry = journal::Entry::begin(&base, args, &options);
-    let result = execute(args, base, batch_limit, entry.as_mut());
+    let result = execute(args, base, entry.as_mut());
     if let Some(entry) = entry {
         let _ = entry
             .finish(&result)
@@ -531,12 +538,7 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         )
     })
 }
-fn execute(
-    args: &Args,
-    base: PathBuf,
-    batch_limit: usize,
-    mut entry: Option<&mut journal::Entry>,
-) -> Result<bool> {
+fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -> Result<bool> {
     ensure!(
         !args.status || args.mode == Mode::Index,
         "--status requires index"
@@ -892,9 +894,9 @@ fn execute(
         // Capture traversal boundaries before result and token budgets trim rows.
         e.data["depth_limit_reached"] = json!(report.depth_limit_reached());
     }
-    report.limit(batch_limit);
+    report.limit(args.batch_limit());
     if args.agent {
-        report.evidence(&base)?;
+        report.evidence(&base, args)?;
     }
     report.capture_index(&base, args)?;
     if let Some(e) = entry.as_deref_mut() {

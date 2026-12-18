@@ -142,11 +142,9 @@ impl Report {
             return Ok(());
         }
         let mut wanted = std::collections::BTreeMap::<&str, Vec<usize>>::new();
-        for row in self
-            .rows
-            .iter()
-            .filter(|r| r.is_indexed() || matches!(r.kind.as_str(), "def" | "ref"))
-        {
+        for row in self.rows.iter().filter(|r| {
+            r.focused(args) && (r.is_indexed() || matches!(r.kind.as_str(), "def" | "ref"))
+        }) {
             let Some((file, position)) = split_site(&row.site) else {
                 continue;
             };
