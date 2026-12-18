@@ -43,6 +43,7 @@ SKILLS.md
 TEST.md
 ARCHITECTURE.md
 .deps-check
+.codegraph
 
 # Rust
 target/
