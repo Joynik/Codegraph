@@ -7,8 +7,8 @@ The short entry point `cg` uses the same commands and settings. In text mode,
 `cg impact exampleFunction` is equivalent to
 `codegraph impact exampleFunction --compact --max-tokens 2000`. The same defaults apply to
 `callers`, `callees` and `refs`. The estimate uses three UTF-8 bytes per token. Explicit
-`--max-tokens` values take precedence. Use `--agent` for additional evidence in call trees. JSON and
-other commands keep their usual defaults. Use `codegraph` for full text output.
+`--max-tokens` values take precedence. For AI agents, prefer `--agent` to include source evidence.
+JSON and other commands keep their usual defaults. Use `codegraph` for full text output.
 
 | Command | Purpose | What stays running |
 | --- | --- | --- |

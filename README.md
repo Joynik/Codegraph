@@ -31,7 +31,7 @@ One executable includes the indexer. Run `codegraph` for a short menu, `codegrap
 
 ```sh
 cg init
-cg impact ExampleClass.exampleMethod
+cg impact ExampleClass.exampleMethod --agent
 cg refs exampleFunction
 ```
 

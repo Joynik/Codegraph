@@ -5,7 +5,7 @@ description: Trace callers before changing or removing symbols.
 
 # Codegraph
 
-Batch targets from the repository root with
-`codegraph impact Owner.name other_name --max-tokens 2000`.
+Batch targets from the repository root with `codegraph impact Owner.name other_name --agent`.
 
-Trace each caller chain. Verify side effects, UI links and tests in source. Report gaps and cycles.
+Add `--effects` for state changes. Verify gaps, UI links and tests at the cited lines. Report
+cycles.
