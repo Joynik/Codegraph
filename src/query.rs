@@ -6,10 +6,12 @@ pub use graph::indexed;
 mod ipc;
 mod output;
 mod relations;
+mod variants;
 pub use ipc::ipc;
 pub use relations::relations;
 use serde::Serialize;
 use std::collections::VecDeque;
+pub use variants::variant;
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Report {

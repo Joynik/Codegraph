@@ -90,3 +90,44 @@ fn unknown_owner_can_only_redirect_to_a_unique_method() {
     assert!(!ambiguous.status.success());
     assert!(parse(ambiguous).get("corrections").is_none());
 }
+
+#[test]
+fn enum_variant_tracks_only_its_match_arms() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::write(
+        root.join("lib.rs"),
+        r#"
+enum Action { Remove {key:String}, Other, New(u8) }
+struct Workspace;
+impl Workspace {
+ fn change(&self,a:Action){
+  match a {
+   Action::Remove{key}=> self.delete(key),
+   Action::Other => self.ignore(),
+   Action::New(n) => self.insert(n)
+  }
+ }
+ fn delete(&self,k:String){std::fs::remove_file(k).unwrap();}
+ fn ignore(&self){}
+ fn insert(&self,n:u8){}
+}
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("ui.ts"), "const Remove = 'Remove';").unwrap();
+    for (variant, method) in [("Remove", "delete"), ("Other", "ignore"), ("New", "insert")] {
+        let name = format!("Action.{variant}");
+        let out = ok(run(
+            root,
+            &["impact", &name, "--effects", "--safe", "--json"],
+        ));
+        let json: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let rows = json["rows"].as_array().unwrap();
+        for expected in [&name, "Workspace.change", &format!("Workspace.{method}")] {
+            assert!(rows.iter().any(|row| row["symbol"] == *expected), "{out}");
+        }
+        assert_eq!(out.contains("delete?"), variant == "Remove", "{out}");
+        assert_eq!(out.contains("Workspace.ignore"), variant == "Other");
+    }
+}

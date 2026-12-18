@@ -22,8 +22,17 @@ impl Report {
             ));
             return;
         };
-        let mut seen = HashSet::from([start]);
-        let mut queue = VecDeque::from([(start, 0)]);
+        self.effect_paths(g, target, args, vec![(start, 0)]);
+    }
+    pub(super) fn effect_paths(
+        &mut self,
+        g: &Graph,
+        target: &str,
+        args: &Args,
+        starts: Vec<(codegraph::graph::Id, u64)>,
+    ) {
+        let mut seen = HashSet::new();
+        let mut queue = VecDeque::from_iter(starts.into_iter().filter(|(id, _)| seen.insert(*id)));
         while let Some((id, d)) = queue.pop_front() {
             let f = g.function(id);
             if f.test && !args.tests {

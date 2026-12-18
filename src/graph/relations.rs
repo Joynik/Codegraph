@@ -46,6 +46,14 @@ pub(super) fn record(m: &mut Module, text: &str, n: Node) {
         add(kind, raw(text, id), "", id);
     }
     match n.kind() {
+        "enum_variant"
+            if let Some(id) = n.child_by_field_name("name")
+                && let Some(owner) = ancestors(n)
+                    .find(|p| p.kind() == "enum_item")
+                    .and_then(|e| field(text, e, "name")) =>
+        {
+            add("variant", &format!("{owner}.{}", raw(text, id)), "", id);
+        }
         "property_signature"
             if n.child_by_field_name("type").is_some_and(|v| {
                 v.named_child(0)

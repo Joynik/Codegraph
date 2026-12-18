@@ -490,6 +490,12 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     args.elapsed("index", clock);
     let clock = Instant::now();
     for requested in &args.targets {
+        if let Some(i) = &index
+            && let Some(dispatch) = query::variant(i, args, requested)
+        {
+            report.merge(dispatch, Path::new(""));
+            continue;
+        }
         let corrected = index
             .as_ref()
             .and_then(|i| workspace::method_owner(i, args, requested));

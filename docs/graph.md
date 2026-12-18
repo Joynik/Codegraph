@@ -17,7 +17,7 @@ as ordinary scans. Use `codegraph index --watch` for standalone monitoring until
 changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
 writer lock. After initialization, `.codegraph/cache/` holds paths, metadata, call graphs, Tauri
 edges and binary filters. Treat these as sensitive project data. Without initialization, the OS can
-evict the temporary `codegraph-index-v15-*` cache.
+evict the temporary `codegraph-index-v16-*` cache.
 
 ## Reading the index summary
 
@@ -157,3 +157,12 @@ The indexer streams the header, filters and graph through a 64 KiB buffer into a
 patches the checksum before atomic publication. Queries validate the entire snapshot, keep the
 original bytes and decode the graph on demand. The reader rejects symlinks and files over 1 GiB.
 Version 15 rebuilds older snapshots on demand.
+
+## Rust variant dispatch
+
+For a unique indexed Rust variant, `impact Action.Variant` reports the declaration, functions with
+matching arms and calls inside those arms. `callers` shows dispatchers and `callees` includes arm
+calls. `def` shows the declaration. A question mark denotes an unresolved site. With `--effects`,
+resolved branch callees seed the effect search. This is syntactic evidence. It covers qualified
+unit, tuple and struct patterns with one owner, including alternatives. Aliases, unqualified
+patterns, guards and nested patterns can require source inspection.

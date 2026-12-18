@@ -554,6 +554,37 @@ fn shadowed(m: &Module, text: &str, n: Node, name: &str) -> bool {
     })
 }
 
+// Match only top-level qualified patterns. Guards and nested patterns are
+// not dispatchers for the outer enum.
+fn variants(text: &str, pattern: Node, output: &mut Vec<String>) {
+    match pattern.kind() {
+        "match_pattern" => {
+            if let Some(inner) = pattern.named_child(0) {
+                variants(text, inner, output);
+            }
+        }
+        "or_pattern" => {
+            let mut cursor = pattern.walk();
+            for child in pattern.named_children(&mut cursor) {
+                variants(text, child, output);
+            }
+        }
+        "struct_pattern" | "tuple_struct_pattern" => {
+            if let Some(ty) = pattern.child_by_field_name("type") {
+                variants(text, ty, output);
+            }
+        }
+        "scoped_identifier" | "scoped_type_identifier" => {
+            if let Some((owner, name)) = raw(text, pattern).split_once("::")
+                && !name.contains("::")
+            {
+                output.push(format!("{owner}.{name}"));
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn extract(
     path: &Path,
     text: &str,
@@ -575,11 +606,32 @@ pub(crate) fn extract(
     let local_imports = LocalImports::collect(path, text, tree);
     let file_test = crate::is_test_file(path);
     let mut scopes = HashMap::new();
+    let mut arms = HashMap::new();
     let mut handled = BTreeSet::new();
     let mut indirect = BTreeSet::new();
     walk(tree, |n| {
         bindings(&mut module, text, n);
         relations::record(&mut module, text, n);
+        if n.kind() == "match_arm"
+            && let Some(pattern) = n.child_by_field_name("pattern")
+            && let Some(value) = n.child_by_field_name("value")
+            && let Some(from) = ancestors(n).find_map(|a| scopes.get(&a.id()).copied())
+        {
+            let mut names = Vec::new();
+            variants(text, pattern, &mut names);
+            let (line, column) = coordinates(text, pattern);
+            for symbol in &names {
+                let f: &Function = &module.functions[from];
+                module.relations.push(Relation {
+                    kind: "match".into(),
+                    symbol: symbol.clone(),
+                    detail: f.label(),
+                    line,
+                    column,
+                });
+            }
+            arms.insert(value.id(), (from, names));
+        }
         let callback = n.kind() == "identifier"
             && n.parent()
                 .is_some_and(|p| matches!(p.kind(), "arguments" | "jsx_expression"))
@@ -640,6 +692,24 @@ pub(crate) fn extract(
             let (line, col) = coordinates(text, id);
             if !callback {
                 handled.insert(id.id());
+            }
+            if !arms.is_empty()
+                && !callback
+                && !in_macro
+                && let Some((scope, names)) = std::iter::once(n)
+                    .chain(ancestors(n))
+                    .find_map(|a| arms.get(&a.id()))
+                && *scope == from
+            {
+                for symbol in names {
+                    module.relations.push(Relation {
+                        kind: "arm-call".into(),
+                        symbol: symbol.clone(),
+                        detail: name.into(),
+                        line,
+                        column: col,
+                    });
+                }
             }
             module.functions[from].calls.push(Call {
                 effect: effect(path, text, n),

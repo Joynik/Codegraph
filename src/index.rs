@@ -13,7 +13,7 @@ use std::{
 };
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 15;
+const VERSION: u32 = 16;
 
 // Stream serialization into the atomic temporary file. Hash only bytes
 // successfully written, outside the serializer's small writes.
