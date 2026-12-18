@@ -258,23 +258,58 @@ fn query_group(
     args: &Args,
     ws: &workspace::Workspace,
     targets: &[String],
+    indexed: bool,
 ) -> Result<query::Report> {
     let (root, lang) = ws;
     let start = Instant::now();
     let cmd = Config::load(args.config.as_deref())?.command(lang, root)?;
     let mut request = args.clone();
-    request.targets = targets.to_vec();
     request.root = Some(base.to_owned());
-    let idle = args
-        .idle
-        .unwrap_or_else(|| session::active_idle(root, lang, &cmd));
-    let result = if idle == 0 {
-        session::once(root, lang, &cmd, &request)
+    let unique = targets.iter().collect::<HashSet<_>>().len() == targets.len();
+    let trees = if indexed && unique {
+        query::confirmed::Trees::open(base, ws, args, &cmd)
     } else {
-        session::request(root, lang, &cmd, &request, idle)
+        None
     };
+    let mut hits = Vec::new();
+    request.targets.clear();
+    for target in targets {
+        if let Some(tree) = trees.as_ref().and_then(|t| t.read(target)) {
+            hits.push(tree);
+        } else {
+            request.targets.push(target.clone());
+        }
+    }
+    if args.timings {
+        eprintln!(
+            "codegraph lang={lang} cached_trees={} live_targets={}",
+            hits.len(),
+            request.targets.len()
+        );
+    }
+    let mut result = query::Report::default();
+    if !request.targets.is_empty() {
+        let idle = args
+            .idle
+            .unwrap_or_else(|| session::active_idle(root, lang, &cmd));
+        let live = if idle == 0 {
+            session::once(root, lang, &cmd, &request)
+        } else {
+            session::request(root, lang, &cmd, &request, idle)
+        }?;
+        if let Some(store) = trees {
+            store.publish(base, root, &cmd, &request.targets, &live);
+        }
+        result = live;
+    }
+    if !hits.is_empty() {
+        for tree in hits {
+            result.merge(tree, Path::new(""));
+        }
+        result.order_by_targets(targets);
+    }
     args.elapsed(&format!("{lang}_group"), start);
-    result
+    Ok(result)
 }
 fn run(args: &Args) -> Result<bool> {
     let base = args
@@ -326,11 +361,12 @@ fn run(args: &Args) -> Result<bool> {
     }
 
     // LSP startup can take seconds. Revalidate in the executing process before resolution.
+    let indexed = index.is_some();
     drop(index);
     args.elapsed("route_graph", clock);
     let groups: Vec<_> = groups.into_iter().collect();
     let results = parallel(&groups, |(ws, targets)| {
-        query_group(&base, args, ws, targets)
+        query_group(&base, args, ws, targets, indexed)
     });
     for (((root, lang), _), result) in groups.into_iter().zip(results) {
         match result {

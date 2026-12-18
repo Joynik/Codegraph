@@ -28,9 +28,25 @@ pub use codegraph::{skip, visit};
 pub fn stamp(root: &Path) -> Result<u64> {
     let mut files = Vec::new();
     visit(root, &mut |p| {
-        if language(p).is_some()
-            || p.extension()
-                .is_some_and(|x| matches!(x.to_str(), Some("toml" | "lock" | "json" | "yml")))
+        if p.file_name()
+            .is_some_and(|n| n == "rust-toolchain" || n == "requirements.txt")
+            || language(p).is_some()
+            || p.extension().is_some_and(|x| {
+                matches!(
+                    x.to_str(),
+                    Some(
+                        "toml"
+                            | "lock"
+                            | "json"
+                            | "jsonc"
+                            | "yml"
+                            | "yaml"
+                            | "cfg"
+                            | "ini"
+                            | "lockb"
+                    )
+                )
+            })
         {
             let meta = p.metadata()?;
             use std::os::unix::fs::MetadataExt;
@@ -45,6 +61,28 @@ pub fn stamp(root: &Path) -> Result<u64> {
         }
         Ok(())
     })?;
+    // These inputs are under directories deliberately excluded from source traversal.
+    for name in [
+        ".cargo/config.toml",
+        ".cargo/config",
+        "node_modules/.package-lock.json",
+        "node_modules/.modules.yaml",
+        "node_modules/typescript/package.json",
+        ".venv/pyvenv.cfg",
+    ] {
+        let p = root.join(name);
+        if let Ok(meta) = p.metadata() {
+            use std::os::unix::fs::MetadataExt;
+            files.push((
+                p,
+                meta.len(),
+                meta.modified()?,
+                meta.ino(),
+                meta.ctime(),
+                meta.ctime_nsec(),
+            ));
+        }
+    }
     files.sort_unstable();
     let mut hash = DefaultHasher::new();
     files.hash(&mut hash);

@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) mod confirmed;
 mod graph;
 pub use graph::indexed;
 mod ipc;
@@ -43,6 +44,10 @@ fn split_site(site: &str) -> Option<(&str, &str)> {
     site.rsplit_once(':')?.0.rsplit_once(':')
 }
 impl Report {
+    pub fn order_by_targets(&mut self, targets: &[String]) {
+        let order: HashMap<_, _> = targets.iter().enumerate().map(|(n, t)| (t, n)).collect();
+        self.rows.sort_by_key(|r| order.get(&r.target).copied());
+    }
     pub fn merge(&mut self, other: Self, prefix: &Path) {
         self.errors.extend(other.errors);
         self.tests.extend(other.tests);

@@ -97,6 +97,10 @@ fn directory(root: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 impl Index {
+    pub fn cache_dir(root: &Path) -> Result<PathBuf> {
+        directory(root)
+    }
+
     fn load(root: &Path) -> Result<Self> {
         let mut data = fs::read(directory(root)?.join("sources"))?;
         let (checksum, body) = data.split_at_checked(8).context("missing checksum")?;
