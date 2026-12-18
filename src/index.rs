@@ -69,12 +69,20 @@ impl Snapshot {
         Ok(files)
     }
 }
+#[derive(Serialize, Deserialize)]
+struct Header {
+    snapshot: Snapshot,
+    facts: Vec<tauri::Fact>,
+    edges: Vec<tauri::Edge>,
+}
 pub struct Index {
+    facts: Vec<tauri::Fact>,
+    pub edges: Vec<tauri::Edge>,
     snapshot: Snapshot,
     data: Vec<u8>,
 }
 fn directory(root: &Path) -> Result<PathBuf> {
-    let path = std::env::temp_dir().join(format!("codegraph-index-v1-{:016x}", digest(root)));
+    let path = std::env::temp_dir().join(format!("codegraph-index-v2-{:016x}", digest(root)));
     match fs::DirBuilder::new().mode(0o700).create(&path) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
         _ => {}
@@ -99,13 +107,22 @@ impl Index {
             .iter()
             .position(|&x| x == b'\n')
             .context("missing header")?;
-        let snapshot: Snapshot = serde_json::from_slice(&body[..end])?;
+        let Header {
+            snapshot,
+            facts,
+            edges,
+        } = serde_json::from_slice(&body[..end])?;
         ensure!(
             snapshot.root == root && body.len() - end - 1 == snapshot.files.len() * WIDTH,
             "invalid index layout"
         );
         data.drain(..end + 9);
-        Ok(Self { snapshot, data })
+        Ok(Self {
+            snapshot,
+            data,
+            facts,
+            edges,
+        })
     }
     pub fn current(root: &Path) -> Result<Self> {
         let index = Self::load(root)?;
@@ -114,6 +131,23 @@ impl Index {
             "outdated index"
         );
         Ok(index)
+    }
+    pub fn require(root: &Path) -> Result<Self> {
+        if let Ok(index) = Self::current(root) {
+            return Ok(index);
+        }
+        let worker = std::env::current_exe()?.with_file_name("codegraph-index");
+        let result = Command::new(worker)
+            .arg("--root")
+            .arg(root)
+            .output()
+            .context("start codegraph-index")?;
+        ensure!(
+            result.status.success(),
+            "index failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        Self::current(root)
     }
     pub fn automatic(root: &Path) -> Option<Self> {
         if let Ok(index) = Self::current(root) {
@@ -182,28 +216,47 @@ impl Index {
                 previous.insert(path, (stamp, filter));
             }
         }
-        let mut body = serde_json::to_vec(&snapshot)?;
-        body.push(b'\n');
+        let mut facts = Vec::new();
+        if let Some(index) = &old {
+            for fact in &index.facts {
+                let file = &fact.file_site.file;
+                if snapshot.files.get(file) == index.snapshot.files.get(file) {
+                    facts.push(fact.clone())
+                }
+            }
+        }
+        let mut filters = Vec::with_capacity(snapshot.files.len() * WIDTH);
         let mut updated = 0;
         for (path, stamp) in &snapshot.files {
             if let Some((_, filter)) = previous.get(path).filter(|(s, _)| *s == stamp) {
-                body.extend_from_slice(*filter);
+                filters.extend_from_slice(*filter);
                 continue;
             }
             let mut filter = [0u8; WIDTH];
             if language(path) != Some("swift") {
                 let text = fs::read_to_string(root.join(path))?;
+                tauri::extract(path, &text, &mut facts)?;
                 for bit in bits(text.as_bytes()) {
                     filter[bit / 8] |= 1 << (bit % 8);
                 }
                 updated += 1;
             }
-            body.extend_from_slice(&filter);
+            filters.extend_from_slice(&filter);
         }
         ensure!(
             snapshot == Snapshot::read(root)?,
             "sources changed during indexing"
         );
+        let edges = tauri::link(&facts);
+        let header = Header {
+            snapshot,
+            facts,
+            edges,
+        };
+        let mut body = serde_json::to_vec(&header)?;
+        body.push(b'\n');
+        body.extend_from_slice(&filters);
+        let snapshot = &header.snapshot;
         let mut file = tempfile::NamedTempFile::new_in(&dir)?;
         file.write_all(&digest(body.as_slice()).to_le_bytes())?;
         file.write_all(&body)?;

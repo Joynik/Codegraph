@@ -19,6 +19,8 @@ use url::Url;
 enum Mode {
     /// Prewarm the selected language server and watch the source tree.
     Start,
+    /// List registered Tauri calls, optionally filtered by command or frontend function.
+    Ipc,
     Def,
     Refs,
     Callers,
@@ -147,12 +149,19 @@ impl Project {
     fn batch(&mut self, args: &Args) -> query::Report {
         let index = if !args.no_index
             && self.lang != "swift"
-            && args.targets.iter().any(|t| position(t).is_none())
+            && !args.targets.is_empty()
+            && (self.lang == "rust" || args.targets.iter().any(|t| position(t).is_none()))
         {
             args.root
                 .as_deref()
                 .filter(|base| self.root.starts_with(base))
-                .and_then(|base| Index::current(base).ok())
+                .and_then(|base| {
+                    if self.lang == "rust" && base.join("src-tauri").is_dir() {
+                        Index::require(base).ok()
+                    } else {
+                        Index::current(base).ok()
+                    }
+                })
         } else {
             None
         };
@@ -206,6 +215,10 @@ fn run(args: &Args) -> Result<bool> {
         return Ok(true);
     }
     ensure!(!args.detach, "--detach requires start");
+    if args.mode == Mode::Ipc {
+        ensure!(!args.no_index, "ipc requires the local index");
+        return query::ipc(&base, args)?.print(args);
+    }
     let mut groups = std::collections::BTreeMap::<workspace::Workspace, Vec<String>>::new();
     let mut report = query::Report::default();
     let swift_only = args.lang.as_deref() == Some("swift")
@@ -256,6 +269,7 @@ fn run(args: &Args) -> Result<bool> {
         }
     }
     report.limit(args.max_results as usize);
+    report.capture_ipc(&base, args.context as usize)?;
     report.print(args)
 }
 fn main() -> std::process::ExitCode {
@@ -270,7 +284,7 @@ fn main() -> std::process::ExitCode {
         return 0.into();
     }
     let args = Args::parse();
-    if args.mode != Mode::Start && args.targets.is_empty() {
+    if !matches!(args.mode, Mode::Start | Mode::Ipc) && args.targets.is_empty() {
         use clap::CommandFactory;
         Args::command()
             .error(

@@ -1,0 +1,131 @@
+use serde_json::Value;
+use std::{fs, process::Command};
+use tempfile::TempDir;
+
+const REGISTRY: &str =
+    "fn main() { app.invoke_handler(tauri::generate_handler![commands::read_data]); }";
+const HANDLER: &str = "#[tauri::command]\npub async fn read_data() {}";
+const UI: &str = r#"import { invoke as call } from '@tauri-apps/api/core';
+export const load = () =>
+    call<string>("read_data");
+"#;
+struct App(TempDir);
+impl App {
+    fn new() -> Self {
+        let app = Self(tempfile::tempdir().unwrap());
+        app.write("src-tauri/src/main.rs", REGISTRY);
+        app.write("src-tauri/src/commands/mod.rs", HANDLER);
+        app.write("src/api.ts", UI);
+        app
+    }
+    fn write(&self, name: &str, text: &str) {
+        let p = self.0.path().join(name);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    }
+    fn ipc(&self, args: &[&str]) -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .env("TMPDIR", self.0.path())
+            .current_dir(self.0.path())
+            .args(["ipc", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+}
+
+#[test]
+fn ipc_resolves_alias_and_reports_all_three_sites_with_context() {
+    let app = App::new();
+    let result = app.ipc(&["load", "--context", "1"]);
+    let row = &result["rows"][0];
+    assert_eq!(row["site"], "src/api.ts:3:5");
+    assert_eq!(row["tauri"]["command"], "read_data");
+    assert_eq!(
+        row["tauri"]["definition"],
+        "src-tauri/src/commands/mod.rs:2:14"
+    );
+    assert!(
+        row["tauri"]["registration"]
+            .as_str()
+            .unwrap()
+            .starts_with("src-tauri/src/main.rs:1:")
+    );
+    assert_eq!(
+        result["context"]["src/api.ts"]["2"],
+        "export const load = () =>"
+    );
+    assert_eq!(app.ipc(&["read_data"])["rows"][0]["symbol"], "load");
+}
+
+#[test]
+fn editing_or_removing_any_endpoint_invalidates_old_edges() {
+    let app = App::new();
+    assert_eq!(app.ipc(&[])["rows"][0]["kind"], "ipc");
+    for (file, old, new) in [
+        ("src-tauri/src/main.rs", REGISTRY, "fn main() {}"),
+        (
+            "src-tauri/src/commands/mod.rs",
+            HANDLER,
+            "pub fn read_data() {}",
+        ),
+        ("src/api.ts", UI, "export const load = () => {};"),
+    ] {
+        app.write(file, new);
+        assert_eq!(app.ipc(&[])["rows"][0]["kind"], "none");
+        app.write(file, old);
+        assert_eq!(app.ipc(&[])["rows"][0]["kind"], "ipc");
+    }
+    fs::remove_file(app.0.path().join("src/api.ts")).unwrap();
+    assert_eq!(app.ipc(&[])["rows"][0]["kind"], "none");
+}
+#[test]
+fn unrelated_dynamic_and_shadowed_calls_are_excluded() {
+    let app = App::new();
+    app.write(
+        "src/api.ts",
+        r#"import {invoke} from "@tauri-apps/api/core";
+    // invoke('read_data')
+    const stray = "invoke('read_data')";
+    invoke(command);
+    invoke('read_' + 'data');
+    invoke('unregistered');
+    function shadow(invoke: Function){invoke("read_data");}
+    function local(){ const invoke = console.log; invoke("read_data"); }
+    "#,
+    );
+    app.write(
+        "src/unrelated.ts",
+        "import {invoke} from 'other';invoke('read_data');",
+    );
+    app.write(
+        "src-tauri/src/more.rs",
+        "#[tauri::command] fn unregistered() {}",
+    );
+    assert_eq!(app.ipc(&[])["rows"][0]["kind"], "none");
+}
+
+#[test]
+fn nested_app_commands_and_ambiguous_definitions_do_not_cross() {
+    let app = App::new();
+    app.write("nested/src/api.ts", UI);
+    app.write("nested/src-tauri/src/main.rs", REGISTRY);
+    app.write("nested/src-tauri/src/commands.rs", HANDLER);
+    let rows = app.ipc(&[])["rows"].as_array().unwrap().clone();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(
+            row["site"].as_str().unwrap().starts_with("nested/"),
+            row["tauri"]["definition"]
+                .as_str()
+                .unwrap()
+                .starts_with("nested/")
+        );
+    }
+    app.write("src-tauri/src/commands.rs", HANDLER);
+    let result = app.ipc(&[]);
+    assert_eq!(result["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(result["rows"][0]["site"], "nested/src/api.ts:3:5");
+}

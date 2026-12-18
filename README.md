@@ -75,9 +75,35 @@ Each query checks source paths and metadata including size, inode, modification 
 Only the indexer checks Git HEAD. Untracked and ignored source files follow the same directory rules
 as ordinary scans. Use `codegraph-index --watch` for standalone monitoring until Ctrl+C. Only
 changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
-writer lock. The private `codegraph-index-v1-*` directory under the system temporary directory holds
-paths, metadata and binary filters. Treat these as sensitive project data. The OS can evict the
-cache.
+writer lock. The private `codegraph-index-v2-*` directory under the system temporary directory holds
+paths, metadata, Tauri edges and binary filters. Treat these as sensitive project data. The OS can
+evict the cache.
+
+## Tauri command graph
+
+Run from the application directory that contains both frontend sources and `src-tauri`. The
+standalone query waits for a current index, including on first use. It needs the companion indexer
+for refreshes and does not start a language server.
+
+```sh
+codegraph ipc
+codegraph ipc change read_hooks --json
+codegraph ipc readHooks --context 1
+codegraph impact Workspace.save_projects pi_hooks_installed --depth 4
+```
+
+`ipc` lists static links by command or frontend function name. Each link includes the call, Rust
+function and registration sites. JSON rows carry the destination in `tauri`. The indexer uses
+Tree-sitter to parse literal calls through named Tauri imports, including aliases, and to join them
+with registered Rust commands. Ambiguous definitions are skipped. Dynamic names, indirect wrappers,
+renamed commands, conditional builds and complex module aliases can escape detection. These are
+static candidates, not proof of runtime execution.
+
+Indexed Rust `impact` and `callers` append incoming IPC edges at the next depth when LSP reaches a
+command definition. Each edge ends at the frontend invocation. Rust `refs` includes IPC sites when
+queried at a command definition. Use a file position or `--lang rust` to disambiguate names.
+`--no-index` keeps the original language-server-only behavior. Use `ipc` to check coverage
+explicitly if the index is unavailable or a workspace is nested.
 
 ## Optional reuse
 

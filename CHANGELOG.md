@@ -4,6 +4,8 @@
 
 ### Added
 
+- Trace registered Tauri commands across TypeScript and Rust with `codegraph ipc`. Indexed Rust
+  impact, callers and definition-site references include matching frontend calls.
 - Fall back to background metadata checks when native notifications are unavailable.
 - Prewarm a reusable language server with `codegraph start`. Watch saved files during indexed
   sessions or with `codegraph-index --watch`. Only the indexer launches Git.

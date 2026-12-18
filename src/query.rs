@@ -1,5 +1,7 @@
 use super::*;
+mod ipc;
 mod output;
+pub use ipc::ipc;
 use serde::Serialize;
 use std::collections::VecDeque;
 
@@ -15,12 +17,20 @@ pub struct Report {
     tests: std::collections::BTreeMap<String, usize>,
 }
 #[derive(Serialize, Deserialize, Clone)]
+struct IpcDestination {
+    command: String,
+    definition: String,
+    registration: String,
+}
+#[derive(Serialize, Deserialize, Clone)]
 struct Row {
     target: String,
     kind: String,
     symbol: String,
     site: String,
     detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tauri: Option<IpcDestination>,
 }
 fn split_site(site: &str) -> Option<(&str, &str)> {
     site.rsplit_once(':')?.0.rsplit_once(':')
@@ -37,7 +47,8 @@ impl Report {
                 .extend(lines);
         }
         for mut row in other.rows {
-            if !prefix.as_os_str().is_empty() && !row.site.is_empty() {
+            if !row.kind.ends_with("ipc") && !prefix.as_os_str().is_empty() && !row.site.is_empty()
+            {
                 let test = row.site.starts_with("[test] ");
                 let path = prefix.join(row.site.trim_start_matches("[test] "));
                 row.site = format!("{}{}", if test { "[test] " } else { "" }, path.display());
@@ -93,6 +104,7 @@ impl Report {
             symbol: symbol.into(),
             site,
             detail,
+            tauri: None,
         })
     }
 }
@@ -366,11 +378,23 @@ impl Project {
                 }
             }
             Mode::Refs => {
+                if let Some(index) = index
+                    && self.lang == "rust"
+                {
+                    out.incoming_ipc(
+                        index,
+                        args,
+                        target,
+                        &loc["textDocument"]["uri"],
+                        &loc["position"],
+                        None,
+                    );
+                }
                 for (site, text, _, _) in self.references(loc)? {
                     out.add(args, target, "ref", "", site, text)
                 }
             }
-            _ => self.walk(target, args, out, loc)?,
+            _ => self.walk(target, args, out, loc, index)?,
         }
         ensure!(!self.server.indexing(), "indexing incomplete");
         ensure!(
@@ -382,7 +406,14 @@ impl Project {
         }
         Ok(())
     }
-    fn walk(&mut self, target: &str, args: &Args, out: &mut Report, loc: Value) -> Result<()> {
+    fn walk(
+        &mut self,
+        target: &str,
+        args: &Args,
+        out: &mut Report,
+        loc: Value,
+        index: Option<&Index>,
+    ) -> Result<()> {
         let impact = args.mode == Mode::Impact;
         let outgoing = args.mode == Mode::Callees;
         let cap = &self.server.caps["callHierarchyProvider"];
@@ -408,6 +439,12 @@ impl Project {
             if depth == 0 && impact {
                 let (site, line) = self.site(uri, pos)?;
                 out.add(args, target, "def", name, site, line)
+            }
+            if let Some(index) = index
+                && !outgoing
+                && self.lang == "rust"
+            {
+                out.incoming_ipc(index, args, target, &item["uri"], pos, Some(depth + 1));
             }
             let method = if outgoing {
                 "callHierarchy/outgoingCalls"
