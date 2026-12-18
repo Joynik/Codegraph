@@ -1,8 +1,8 @@
 # Reusable sessions
 
 Run the following in a trusted workspace to pay server startup time before the first query. An
-optional agent session-start hook can invoke the first command in the project directory. Codegraph
-does not detect an editor opening or install hooks.
+optional agent session-start hook can run `codegraph start --detach` in the project directory.
+Codegraph does not detect an editor opening or install hooks.
 
 ```sh
 codegraph start
@@ -26,8 +26,9 @@ for the session queue. A prepared index can still serve read-only queries.
 
 Current Rust, Python and JS/TS semantic layers answer local function queries without contacting the
 session. The watcher refreshes syntax. Started language workers check new publications and refresh
-their own semantic layer. After 15 idle seconds a worker can release the language server and keep
-watching until the session expires. A later edit can start it again.
+their own semantic layer. Terminal `start` keeps watching even when idle. The worker normally
+releases the server after 15 seconds or a shorter `--idle` interval. A later edit or live query can
+start it again. For continuous editor output, see [editor events](commands.md#editor-events).
 
 Live queries without `--idle` join an active default 30-second session when available. With indexing
 enabled, a cold live query in a Rust or JS/TS project with a recognized manifest starts a reusable
@@ -40,8 +41,9 @@ events arrive late. Open documents can synchronize on the next query.
 
 A private temporary directory carries requests and responses using atomic file renames. No socket or
 network permission is required. Only the initiating command supplies the server executable. Sessions
-are isolated by workspace, tool environment and Codex thread when available. The worker stops after
-1–300 idle seconds, a failed query or a client disconnect during a request. If the session is
+are isolated by workspace, tool environment and Codex thread when available. Detached sessions,
+sessions without a controlling terminal and query-only workers expire after 1–300 idle seconds.
+Indexed terminal starts retain their watcher until the terminal closes. If the session is
 unavailable, Codegraph warns and runs once. The worker sends full text via didChange for edited open
 files when supported, using a UTF-16 replacement range for incremental servers. New, removed or
 unopened inputs, manifest changes and unsupported synchronization restart the server. External

@@ -672,3 +672,141 @@ fn incremental_refresh_keeps_unrelated_links_and_rechecks_binding_changes() {
         9
     );
 }
+
+#[test]
+fn lifecycle_terminal_keeps_watch_after_lsp_idle() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["init", "--index-only", "--no-skill"]);
+    let out=Command::new("python3").current_dir(p).env("HOME",p).env("TMPDIR",p).args(["-c",r#"
+import os,pty,subprocess,sys,time,select,fcntl
+from pathlib import Path
+def until(predicate):
+    end=time.monotonic()+8
+    while not predicate():
+        if time.monotonic()>end: raise AssertionError(Path('events').read_text())
+        time.sleep(.03)
+pid,master=pty.fork()
+if not pid:
+    subprocess.run([sys.argv[1],'start','--config','server.toml','--idle','1','--lang','rust'],check=True)
+    print('prompt-returned',flush=True)
+    os.read(0,1)
+    os._exit(0)
+try:
+    data=b''
+    while b'prompt-returned' not in data:
+        assert select.select([master],[],[],8)[0],data
+        data+=os.read(master,4096)
+    until(lambda:'exit False' in Path('events').read_text())
+    Path('lib.rs').write_text('fn wake_up() {}\n')
+    until(lambda:Path('events').read_text().count('initialize True')>=2)
+    until(lambda:b'wake_up' in Path('.codegraph/cache/sources').read_bytes() or b'wake_up' in Path('.codegraph/cache/changes').read_bytes())
+    assert b'Watch mode active' in data,data
+finally:
+    os.close(master)
+    os.waitpid(pid,0)
+def stopped():
+    with open('.codegraph/cache/watch-owner') as f:
+        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:return False
+        return True
+until(stopped)
+"#,env!("CARGO_BIN_EXE_codegraph")]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn lifecycle_editor_receives_progress_updates_and_stop() {
+    let d = fixture();
+    let p = d.path();
+    let out=Command::new("python3").current_dir(p).env("HOME",p).env("TMPDIR",p).args(["-c",r#"
+import json,signal,sys,subprocess,select
+from pathlib import Path
+p=subprocess.Popen([sys.argv[1],'index','--watch','--config','server.toml','--lang','rust','--events'],stdout=subprocess.PIPE,bufsize=0)
+def event():
+    assert select.select([p.stdout],[],[],10)[0]
+    e=json.loads(p.stdout.readline())
+    assert e['version']==1
+    return e['event']
+try:
+    assert event()=='index.started'
+    assert event()=='index.completed'
+    assert event()=='watch.started'
+    Path('lib.rs').write_text('fn changed() {}\n')
+    assert event()=='index.updated'
+    p.send_signal(signal.SIGTERM)
+    assert event()=='watch.stopped'
+    assert p.wait(timeout=5)==0
+finally:
+    if p.poll() is None:
+        p.kill()
+        p.wait()
+"#,env!("CARGO_BIN_EXE_codegraph")]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn lifecycle_events_separate_startup_from_live_observation() {
+    let d = fixture();
+    let p = d.path();
+    let events = |args: &[&str]| {
+        run(p, args)
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let index = events(&["index", "--syntax-only", "--events"]);
+    assert_eq!(index.len(), 2);
+    assert_eq!(index[0]["event"], "index.started");
+    assert_eq!(index[0]["syntax_only"], true);
+    assert_eq!(index[1]["event"], "index.completed");
+    assert!(!p.join("events").exists());
+    let startup = events(&[
+        "start",
+        "--lang",
+        "rust",
+        "--no-index",
+        "--idle",
+        "1",
+        "--events",
+    ]);
+    assert_eq!(startup.len(), 2);
+    assert_eq!(startup[0]["event"], "start.started");
+    assert_eq!(startup[1]["event"], "server.ready");
+    assert_eq!(startup[1]["language"], "rust");
+}
+
+#[test]
+fn lifecycle_failed_server_keeps_index_events_machine_readable() {
+    let d = fixture();
+    let p = d.path();
+    fs::write(p.join("server.toml"), "rust=['/missing/example-server']").unwrap();
+    let index = run(p, &["index", "--lang", "rust", "--events"]);
+    let last: serde_json::Value = serde_json::from_str(index.lines().last().unwrap()).unwrap();
+    assert_eq!(last["event"], "index.partial");
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args([
+            "start",
+            "--lang",
+            "rust",
+            "--config",
+            "server.toml",
+            "--events",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let rows = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap()["event"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(rows, ["start.started", "server.failed", "command.failed"]);
+}

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Stream versioned JSON Lines for editors with `index --watch --events` or `start --events`.
+- Report indexing progress and watch readiness in the terminal.
 - Show Python guards, shared helpers and recovery paths in `impact --effects`.
 - Surface indirect Python lambda paths when a local function or constructor invokes its first
   argument.
@@ -22,6 +24,8 @@
 
 ### Changed
 
+- Keep watching after `start` until the terminal closes. Release idle language servers
+  independently.
 - Bundle the revised Codegraph skill for checking conditions, state changes and recovery.
 - Group repeated evidence and Python effects in agent output. Reuse identical flows across targets.
 - Enable agent mode in newly created global settings. Projects inherit it unless overridden.

@@ -6,6 +6,7 @@ mod indexer;
 mod journal;
 mod logging;
 mod lsp;
+mod progress;
 mod query;
 mod session;
 mod settings;
@@ -88,6 +89,10 @@ struct Args {
     /// Keep refreshing on file changes (index).
     #[arg(long)]
     watch: bool,
+    /// Stream versioned JSON Lines events for index or foreground start.
+    #[arg(long, conflicts_with_all=["json","status","detach","follow_session"])]
+    #[serde(default)]
+    events: bool,
     #[arg(long, hide = true, requires = "watch")]
     follow_session: bool,
     /// Project directory (default is the current directory).
@@ -114,7 +119,7 @@ struct Args {
     /// Individual LSP request deadline after startup, in seconds.
     #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u64).range(1..=600))]
     rpc_timeout: u64,
-    /// Keep a private language server for subsequent queries (seconds).
+    /// Idle timeout in seconds. Terminal start keeps watching after server release.
     #[arg(long,value_parser=clap::value_parser!(u64).range(0..=300))]
     idle: Option<u64>,
     /// Print elapsed milliseconds and server reuse to stderr.
@@ -384,6 +389,14 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
         args.elapsed(&format!("{lang}_warm"), start);
         Ok(lease)
     });
+    let watching = !args.no_index && !args.detach && results.iter().any(Result::is_ok);
+    if watching {
+        args.indexed(
+            false,
+            None,
+            results.iter().any(|r| !matches!(r, Ok((_, false)))),
+        );
+    }
     let mut rows = Vec::new();
     let mut ok = true;
     for ((root, lang), result) in roots.iter().zip(&results) {
@@ -392,13 +405,29 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
             Ok(_) => {
                 let state = if args.detach { "requested" } else { "ready" };
                 row[state] = json!(true);
-                if !args.json {
+                if args.events {
+                    args.progress("server.ready", "", json!({"language":lang,"idle":idle}));
+                } else if !args.json {
                     println!("{state} {lang} {} idle={idle}s", root.display());
                 }
             }
-            Err(e) if roots.len() == 1 => bail!("{e:#}"),
+            Err(e) if roots.len() == 1 => {
+                args.progress(
+                    "server.failed",
+                    &format!("Language server unavailable ({lang})"),
+                    json!({"language":lang}),
+                );
+                bail!("{e:#}")
+            }
             Err(e) => {
                 logging::error("warmup", e);
+                if args.events {
+                    args.progress(
+                        "server.failed",
+                        "",
+                        json!({"language":lang,"error":format!("{e:#}")}),
+                    );
+                }
                 ok = false;
                 row["error"] = json!(format!("{e:#}"));
                 if !args.json {
@@ -407,6 +436,9 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
             }
         }
         rows.push(row);
+    }
+    if watching {
+        args.watching();
     }
     if args.json {
         if let [row] = rows.as_slice() {
@@ -487,6 +519,31 @@ fn query_group(
     Ok(result)
 }
 fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
+    ensure!(
+        !args.events || matches!(args.mode, Mode::Start | Mode::Index),
+        "--events requires index or start"
+    );
+    match args.mode {
+        Mode::Index if !args.status => args.progress(
+            "index.started",
+            if args.syntax_only {
+                "Indexing started (syntax only)"
+            } else {
+                "Indexing started (language servers as needed)"
+            },
+            json!({"syntax_only":args.syntax_only}),
+        ),
+        Mode::Start => args.progress(
+            "start.started",
+            if args.no_index {
+                "Starting language servers"
+            } else {
+                "Starting indexing and language servers"
+            },
+            json!({}),
+        ),
+        _ => {}
+    }
     let base = args
         .root
         .as_deref()
@@ -1010,6 +1067,13 @@ fn main() -> std::process::ExitCode {
         Ok(true) => std::process::ExitCode::SUCCESS,
         Ok(false) => 2.into(),
         Err(e) => {
+            if args.events {
+                args.progress(
+                    "command.failed",
+                    "Command failed",
+                    json!({"error":format!("{e:#}")}),
+                );
+            }
             if args.json {
                 let error = json!({"error":format!("{e:#}")}).to_string();
                 if args

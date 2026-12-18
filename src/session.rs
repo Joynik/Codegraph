@@ -34,6 +34,8 @@ fn poll_delay(elapsed: Duration) -> Duration {
 struct Batch {
     report: query::Report,
     reused: bool,
+    #[serde(default)]
+    partial: bool,
     startup_ms: f64,
     query_ms: f64,
 }
@@ -45,6 +47,7 @@ impl Batch {
         Self {
             report,
             reused: started.is_none(),
+            partial: false,
             startup_ms,
             query_ms: start.elapsed().as_secs_f64() * 1000.0,
         }
@@ -200,7 +203,7 @@ fn submit(setup: &Setup, args: &Args) -> Result<(Reply, File)> {
 }
 // The controlling terminal survives redirected stdio. Its session leader
 // distinguishes terminal tabs without tying an agent to a short-lived shell.
-fn terminal_session() -> Option<libc::pid_t> {
+pub(crate) fn terminal_session() -> Option<libc::pid_t> {
     let _tty = File::open("/dev/tty").ok()?;
     // SAFETY: zero requests the calling process's session ID.
     let id = unsafe { libc::getsid(0) };
@@ -250,16 +253,18 @@ pub fn prewarm(
     cmd: &[String],
     args: &Args,
     idle: u64,
-) -> Result<Option<File>> {
+) -> Result<(Option<File>, bool)> {
     let mut target = setup(root, lang, cmd, idle);
     if args.detach {
         target.terminal = None;
         start(&target, Some(args))?;
-        return Ok(None);
+        return Ok((None, false));
     }
     let (reply, lease) = submit(&target, args)?;
-    reply.map_err(anyhow::Error::msg)?.finish(args, lang);
-    Ok(Some(lease))
+    let batch = reply.map_err(anyhow::Error::msg)?;
+    let partial = batch.partial;
+    batch.finish(args, lang);
+    Ok((Some(lease), partial))
 }
 pub fn once(root: &Path, lang: &str, cmd: &[String], args: &Args) -> Result<query::Report> {
     let start = Instant::now();
@@ -559,6 +564,7 @@ pub fn serve() -> Result<()> {
         cached = Some((stamp, project));
     }
     let mut since = Instant::now();
+    let mut terminal_watch = false;
     let mut expiry_failures = 0;
     let mut retry_at = Instant::now();
     let mut warming: Vec<File> = Vec::new();
@@ -567,7 +573,7 @@ pub fn serve() -> Result<()> {
         warming.retain(|file| locked(file).unwrap_or(false));
         if !warming.is_empty() {
             since = Instant::now();
-        } else if since.elapsed() < idle {
+        } else if terminal_watch || since.elapsed() < idle {
             expiry_failures = 0;
         } else if Instant::now() >= retry_at {
             // A native event or the polling fallback can arrive after a short idle
@@ -622,7 +628,15 @@ pub fn serve() -> Result<()> {
                     _ => {}
                 }
                 // Release heavy language processes earlier than long-lived watchers.
-                if plan.is_none() && since.elapsed() >= Duration::from_secs(15) {
+                let release_after = if terminal_watch {
+                    idle.min(Duration::from_secs(15))
+                } else {
+                    Duration::from_secs(15)
+                };
+                if (plan.is_none() || terminal_watch && since.elapsed() >= idle)
+                    && since.elapsed() >= release_after
+                {
+                    plan = None;
                     cached.take();
                 }
             }
@@ -669,7 +683,7 @@ pub fn serve() -> Result<()> {
             args.config.as_deref(),
             args.operation,
         );
-        let response = (|| -> Result<_> {
+        let mut response = (|| -> Result<_> {
             if !args.no_index
                 && (args.mode == Mode::Start || args.idle.is_some())
                 && setup.lang != "swift"
@@ -699,13 +713,18 @@ pub fn serve() -> Result<()> {
         })()
         .inspect_err(|e| logging::error("worker_request", e))
         .map_err(|e| format!("{e:#}"));
-        if response.is_ok()
+        if let Ok(batch) = &mut response
             && args.mode == Mode::Start
             && let Some((stamp, p)) = &mut cached
         {
             monitor = Monitor::new(&args, &setup);
+            // Only an explicit indexed foreground start owns a terminal-length lease.
+            terminal_watch = setup.terminal.is_some() && monitor.is_some() && watch.is_some();
             p.server.client = Some(client.try_clone()?);
-            query::semantic::warm(p, stamp, &args);
+            if let Err(e) = query::semantic::try_warm(p, stamp, &args) {
+                logging::error("semantic_index", &e);
+                batch.partial = true;
+            }
             p.server.client = None;
         }
         if cached

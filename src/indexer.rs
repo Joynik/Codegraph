@@ -2,6 +2,7 @@
 
 use codegraph::Index;
 use notify::{RecursiveMode, Watcher};
+use serde_json::json;
 use std::{path::Path, sync::mpsc, thread, time::Duration};
 
 fn relevant(root: &Path, path: &Path) -> bool {
@@ -51,8 +52,9 @@ fn poll(root: &Path, options: &super::Args, previous: &mut Option<u64>) -> bool 
 
 pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     if !options.watch {
-        Index::refresh(root)?;
-        super::query::semantic::refresh(root, options, None);
+        let changed = Index::refresh_count(root, !options.events)?;
+        let complete = super::query::semantic::refresh(root, options, None);
+        options.indexed(false, Some(changed.unwrap_or_default()), !complete);
         return Ok(());
     }
     let (tx, rx) = mpsc::sync_channel(1);
@@ -101,13 +103,15 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
         crate::logging::error("watch_fallback", &anyhow::anyhow!("watcher unavailable"));
         eprintln!("Native notifications unavailable ({e}), checking source metadata every 2s");
     }
-    Index::refresh(root)?;
+    let changed = Index::refresh_count(root, !options.events)?;
     let mut last_poll = None;
     if watcher.is_err() {
         poll(root, options, &mut last_poll);
     }
     let mut servers = super::query::semantic::WatchServers::default();
-    super::query::semantic::refresh(root, options, Some(&servers));
+    let mut complete = super::query::semantic::refresh(root, options, Some(&servers));
+    options.indexed(false, Some(changed.unwrap_or_default()), !complete);
+    options.watching();
     loop {
         let wait = servers.expire();
         if watcher.is_ok() {
@@ -130,13 +134,28 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
                 _ => {}
             }
         }
-        if let Err(e) = Index::refresh_with_output(root, !options.follow_session) {
-            crate::logging::error("index_refresh", &e);
-            eprintln!("refresh: {e:#}");
-        } else {
-            super::query::semantic::refresh(root, options, Some(&servers));
+        match Index::refresh_count(root, !options.follow_session && !options.events) {
+            Err(e) => {
+                complete = false;
+                crate::logging::error("index_refresh", &e);
+                options.progress(
+                    "index.failed",
+                    &format!("Refresh failed: {e:#}"),
+                    json!({"error":format!("{e:#}")}),
+                );
+            }
+            Ok(changed) => {
+                let previous = complete;
+                complete = super::query::semantic::refresh(root, options, Some(&servers));
+                if changed.is_some() || previous != complete {
+                    options.indexed(true, changed, !complete);
+                }
+            }
         }
     }
+    drop(servers);
+    drop(watcher);
+    options.progress("watch.stopped", "Watch mode stopped", json!({}));
     drop(_session);
     drop(shutdown);
     Ok(())

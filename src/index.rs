@@ -634,6 +634,10 @@ impl Index {
         Self::refresh_with_output(root, true)
     }
     pub fn refresh_with_output(root: &Path, verbose: bool) -> Result<()> {
+        Self::refresh_count(root, verbose).map(|_| ())
+    }
+    /// None indicates no new publication. Deletion-only changes may reparse zero files.
+    pub fn refresh_count(root: &Path, verbose: bool) -> Result<Option<usize>> {
         let dir = directory(root)?;
         let lock = fs::File::open(&dir)?;
         lock.lock()?;
@@ -648,7 +652,7 @@ impl Index {
             if verbose {
                 println!("current files={} updated=0", snapshot.files.len());
             }
-            return Ok(());
+            return Ok(None);
         }
         let (header, filters, graph, updated) =
             match Self::build(root, snapshot, old.as_ref(), false) {
@@ -698,7 +702,7 @@ impl Index {
             bytes
         };
         if !verbose {
-            return Ok(());
+            return Ok(Some(updated));
         }
         let configs = snapshot.configs.len();
         let mut pairs = std::collections::HashSet::new();
@@ -725,6 +729,6 @@ impl Index {
             graph.definitions().count(),
             pairs.len()
         );
-        Ok(())
+        Ok(Some(updated))
     }
 }

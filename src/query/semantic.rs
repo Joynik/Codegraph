@@ -96,13 +96,14 @@ impl WatchServers {
             .remove(lang)
     }
 }
-pub fn refresh(base: &Path, args: &Args, watch: Option<&WatchServers>) {
+pub fn refresh(base: &Path, args: &Args, watch: Option<&WatchServers>) -> bool {
     if args.syntax_only || args.follow_session {
-        return;
+        return true;
     }
     let Ok(roots) = workspace::for_start(base, args) else {
-        return;
+        return true;
     };
+    let mut complete = true;
     for result in parallel(&roots, |(root, lang)| {
         if !matches!(lang.as_str(), "rust" | "typescript" | "python")
             || !(workspace::marker(root, lang)
@@ -115,9 +116,11 @@ pub fn refresh(base: &Path, args: &Args, watch: Option<&WatchServers>) {
     }) {
         if let Err(e) = result {
             logging::error("semantic_index", &e);
+            complete = false;
             eprintln!("semantic index unavailable: {e:#}");
         }
     }
+    complete
 }
 pub fn warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) {
     if let Err(e) = try_warm(project, stamp, args) {

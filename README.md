@@ -59,9 +59,11 @@ cg impact exampleFunction --effects
 the function and `callers` to see direct calls. The last command traces affected callers and tests
 and highlights possible changes to files, state or external systems.
 
-On later visits, use `codegraph start` to warm servers or `codegraph index` for a one-time refresh.
-Check coverage with `codegraph index --status`. For static analysis without running project tools,
-use `codegraph impact exampleFunction --safe`.
+Run `codegraph start` in a terminal to keep the graph current until you close that terminal. Idle
+language servers can stop and restart on edits. Use `codegraph index` for a one-time refresh. Editor
+plugins can run [`codegraph index --watch --events`](docs/commands.md#editor-events). Check coverage
+with `codegraph index --status`. For static analysis without running project tools, use
+`codegraph impact exampleFunction --safe`.
 
 ## For agents
 
