@@ -17,10 +17,11 @@ Replace the example path with the path to your executable.
 python = ["/path/to/ty", "server"]
 ```
 
-Both [templates](../config.toml) are inactive until you uncomment an option. Set `agent = true`
-above all sections to request compact source evidence for impact, callers and callees. Use
-`agent = false` locally to override a global default. Explicit `--agent`, `--no-agent`, `--json` or
-`--context` takes precedence. Safe mode skips user settings.
+New [global settings](../config.toml) enable `agent = true` for impact, callers and callees. Local
+files inherit this setting. To disable it for one project, set `agent = false` above all sections in
+`.codegraph/config.toml`. Existing and migrated settings keep their previous behavior. Without a
+setting, agent mode is off. Explicit `--agent`, `--no-agent`, `--json` or `--context` takes
+precedence. Safe mode skips user settings.
 
 If `config.toml` is missing, Codegraph still reads `servers.toml` at that level. Run
 `codegraph init --index-only` to copy existing values into the new file. The original remains

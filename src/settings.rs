@@ -215,6 +215,13 @@ fn template(local: bool, mut entries: toml::Table) -> Result<String> {
     // Migrated top-level commands must precede every TOML table.
     text.push_str(&toml::to_string(&entries)?);
     for line in sections.lines() {
+        // Local files inherit the global value. Migration keeps the previous behavior.
+        if line == "agent = true" {
+            if entries.contains_key("agent") {
+                continue;
+            }
+            text.push_str("# ");
+        }
         text.push_str(line);
         text.push('\n');
         if let Some((_, Some(values))) = blocks.iter().find(|(header, _)| *header == line) {
@@ -270,6 +277,8 @@ fn initialize_file(dir: &Path, local: bool) -> Result<()> {
     let legacy = dir.join("servers.toml");
     let entries = if legacy.try_exists()? {
         read(&legacy, local)?
+    } else if !local {
+        return create(&path, TEMPLATE);
     } else {
         toml::Table::new()
     };

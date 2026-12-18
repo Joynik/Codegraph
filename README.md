@@ -66,9 +66,9 @@ use `codegraph impact exampleFunction --safe`.
 ## For agents
 
 `cg` groups text results for impact, callers, callees and refs with an estimated 2,000-token budget.
-Set `agent = true` in `.codegraph/config.toml` to include source excerpts in call trees. Use
-`~/.config/codegraph/config.toml` for global defaults. You can also
-[exclude old code](docs/servers.md#project-exclusions) or enable a
+New global settings enable `agent = true` in `~/.config/codegraph/config.toml` to include source
+excerpts in call trees. Set `agent = false` in `.codegraph/config.toml` to opt out per project. You
+can also [exclude old code](docs/servers.md#project-exclusions) or enable a
 [local journal](docs/servers.md#query-journal).
 
 By default, `init` installs the [agent skill](skills/codegraph/SKILL.md) in

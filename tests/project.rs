@@ -757,7 +757,7 @@ fn repeated_names_respect_rust_binding_positions() {
 }
 
 #[test]
-fn templates_are_inactive_and_agent_overrides_are_per_project() {
+fn fresh_global_config_enables_agent_and_local_config_inherits() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
     fs::write(p.join("lib.rs"), "fn leaf(){}\nfn run(){leaf();}").unwrap();
@@ -779,7 +779,16 @@ fn templates_are_inactive_and_agent_overrides_are_per_project() {
             vec!["logging", "journal"]
         };
         assert!(contents.contains("agent ="));
-        assert_eq!(table.len(), sections.len());
+        if file == &global {
+            assert_eq!(
+                table.get("agent").and_then(toml::Value::as_bool),
+                Some(true)
+            );
+            assert_eq!(table.len(), sections.len() + 1);
+        } else {
+            assert!(contents.lines().any(|line| line == "# agent = true"));
+            assert_eq!(table.len(), sections.len());
+        }
         for section in sections {
             assert!(table[section].as_table().unwrap().is_empty());
         }
@@ -789,6 +798,8 @@ fn templates_are_inactive_and_agent_overrides_are_per_project() {
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
+    assert!(query(&[]).contains("1 fn leaf()"));
+    assert!(!query(&["--no-agent"]).contains("1 fn leaf()"));
     fs::write(&global, "agent = true").unwrap();
     assert!(query(&[]).contains("1 fn leaf()"));
     assert!(query(&["--json"]).starts_with('{'));

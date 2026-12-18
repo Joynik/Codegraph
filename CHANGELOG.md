@@ -14,6 +14,10 @@
 - Follow Python module aliases and explicit package re-exports across local files.
 - Save Python function references and calls during indexing for offline queries.
 
+### Changed
+
+- Enable agent mode in newly created global settings. Projects inherit it unless overridden.
+
 ### Fixed
 
 - Count summarized test callers as matches in the query journal.

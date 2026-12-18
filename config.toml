@@ -1,7 +1,7 @@
 # Codegraph settings. Uncomment only the values you want to change.
 # Keep top-level keys above all [sections]. Leave section headers active.
-# Off by default. Uncomment for compact impact, callers and callees with source evidence.
-# agent = true
+# Compact impact, callers and callees with source evidence. Set false to disable.
+agent = true
 #
 # Server commands are arrays. The first item is the executable.
 # rust = ["rust-analyzer"]
