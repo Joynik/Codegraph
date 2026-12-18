@@ -215,3 +215,68 @@ def caller():
         "{out}"
     );
 }
+
+#[test]
+fn immutable_graph_survives_atomic_replacement_and_recovers_from_damage() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    let file = root.join("lib.rs");
+    fs::write(&file, "fn before(){}").unwrap();
+    ok(run(&root, &["index"]));
+    let before = codegraph::Index::current(&root).unwrap();
+    fs::write(file, "fn after(){}").unwrap();
+    ok(run(&root, &["index"]));
+    assert_eq!(
+        before.graph().unwrap().definitions().next().unwrap().1.name,
+        "before"
+    );
+    let path = codegraph::Index::cache_dir(&root).unwrap().join("sources");
+    let mut data = fs::read(&path).unwrap();
+    *data.last_mut().unwrap() ^= 1;
+    fs::write(&path, data).unwrap();
+    assert!(codegraph::Index::current(&root).is_err());
+    ok(run(&root, &["index"]));
+    assert_eq!(
+        codegraph::Index::current(&root)
+            .unwrap()
+            .graph()
+            .unwrap()
+            .definitions()
+            .next()
+            .unwrap()
+            .1
+            .name,
+        "after"
+    );
+}
+
+#[test]
+fn index_does_not_trust_a_symlink_to_another_cache_file() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    fs::write(root.join("lib.rs"), "fn example(){}").unwrap();
+    ok(run(&root, &["index"]));
+    let path = codegraph::Index::cache_dir(&root).unwrap().join("sources");
+    let copy = d.path().join("copy");
+    fs::rename(&path, &copy).unwrap();
+    std::os::unix::fs::symlink(copy, &path).unwrap();
+    assert!(codegraph::Index::current(&root).is_err());
+    ok(run(&root, &["index"]));
+    assert!(!path.is_symlink());
+}
+
+#[test]
+fn index_checksum_covers_multiple_writer_buffers() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    for i in 0..40 {
+        fs::write(
+            root.join(format!("file{i}.py")),
+            format!("def function{i}(): pass"),
+        )
+        .unwrap();
+    }
+    ok(run(&root, &["index"]));
+    let index = codegraph::Index::current(&root).unwrap();
+    assert_eq!(index.graph().unwrap().definitions().count(), 40);
+}

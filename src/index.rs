@@ -4,16 +4,33 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     hash::{DefaultHasher, Hash, Hasher},
-    io::Write,
+    io::{BufWriter, Seek, Write},
     os::unix::{
-        fs::{DirBuilderExt, MetadataExt},
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
         process::CommandExt,
     },
     process::{Command, Stdio},
 };
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 14;
+const VERSION: u32 = 15;
+
+// Stream serialization into the atomic temporary file. Hash only bytes
+// successfully written, outside the serializer's small writes.
+struct CheckedWriter<'a> {
+    file: &'a mut fs::File,
+    hash: DefaultHasher,
+}
+impl Write for CheckedWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.file.write(bytes)?;
+        self.hash.write(&bytes[..written]);
+        Ok(written)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
 fn digest(value: impl Hash) -> u64 {
     let mut hash = DefaultHasher::new();
     value.hash(&mut hash);
@@ -140,6 +157,7 @@ pub struct Index {
     pub edges: Vec<tauri::Edge>,
     snapshot: Snapshot,
     data: Vec<u8>,
+    offset: usize,
     graph: std::sync::OnceLock<graph::Graph>,
 }
 fn directory(root: &Path) -> Result<PathBuf> {
@@ -179,10 +197,25 @@ impl Index {
     }
 
     fn load(root: &Path) -> Result<Self> {
-        let mut data = fs::read(directory(root)?.join("sources"))?;
-        let (checksum, body) = data.split_at_checked(8).context("missing checksum")?;
+        use std::io::Read;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(directory(root)?.join("sources"))?;
+        let meta = file.metadata()?;
         ensure!(
-            checksum == digest(body).to_le_bytes(),
+            meta.is_file() && meta.len() <= 1024 * 1024 * 1024,
+            "invalid index file"
+        );
+        let mut data = Vec::new();
+        data.try_reserve_exact(meta.len() as usize)?;
+        file.take(meta.len()).read_to_end(&mut data)?;
+        ensure!(data.len() == meta.len() as usize, "short index");
+        let (checksum, body) = data.split_at_checked(8).context("missing checksum")?;
+        let mut hash = DefaultHasher::new();
+        hash.write(body);
+        ensure!(
+            checksum == hash.finish().to_le_bytes(),
             "index checksum mismatch"
         );
         let end = body
@@ -201,8 +234,8 @@ impl Index {
                 && body.len() - end - 1 > snapshot.files.len() * WIDTH,
             "invalid index layout"
         );
-        data.drain(..end + 9);
         Ok(Self {
+            offset: end + 9,
             snapshot,
             graph: std::sync::OnceLock::new(),
             data,
@@ -215,7 +248,8 @@ impl Index {
         if let Some(g) = self.graph.get() {
             return Ok(g);
         }
-        let g = serde_json::from_slice(&self.data[self.snapshot.files.len() * WIDTH..])?;
+        let g =
+            serde_json::from_slice(&self.data[self.offset + self.snapshot.files.len() * WIDTH..])?;
         Ok(self.graph.get_or_init(|| g))
     }
     // A registration with no linked frontend still needs a reference check.
@@ -283,7 +317,7 @@ impl Index {
             .snapshot
             .files
             .keys()
-            .zip(self.data.as_chunks::<WIDTH>().0)
+            .zip(self.data[self.offset..].as_chunks::<WIDTH>().0)
         {
             if language(path) != Some("swift")
                 && !mask.iter().all(|&b| filter[b / 8] & (1 << (b % 8)) != 0)
@@ -305,6 +339,7 @@ impl Index {
             facts: header.facts,
             edges: header.edges,
             data,
+            offset: 0,
             graph: graph.into(),
         })
     }
@@ -320,7 +355,7 @@ impl Index {
                 .snapshot
                 .files
                 .iter()
-                .zip(index.data.as_chunks::<WIDTH>().0)
+                .zip(index.data[index.offset..].as_chunks::<WIDTH>().0)
             {
                 previous.insert(path, (stamp, filter));
             }
@@ -328,8 +363,9 @@ impl Index {
         let mut graph = graph::Graph::default();
         let mut facts = Vec::new();
         if let Some(index) = old {
-            let modules: graph::Graph =
-                serde_json::from_slice(&index.data[index.snapshot.files.len() * WIDTH..])?;
+            let modules: graph::Graph = serde_json::from_slice(
+                &index.data[index.offset + index.snapshot.files.len() * WIDTH..],
+            )?;
             for module in modules.files {
                 if snapshot.files.get(&module.path) == index.snapshot.files.get(&module.path) {
                     graph.files.push(module);
@@ -427,15 +463,29 @@ impl Index {
         }
         let (header, filters, graph, updated) = Self::build(root, snapshot, old.as_ref(), false)?;
         drop(old);
-        let mut body = serde_json::to_vec(&header)?;
-        body.push(b'\n');
-        body.extend_from_slice(&filters);
-        drop(filters);
-        serde_json::to_writer(&mut body, &graph)?;
         let snapshot = &header.snapshot;
         let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-        file.write_all(&digest(body.as_slice()).to_le_bytes())?;
-        file.write_all(&body)?;
+        file.write_all(&[0; 8])?;
+        let checksum = {
+            let mut writer = BufWriter::with_capacity(
+                65536,
+                CheckedWriter {
+                    file: file.as_file_mut(),
+                    hash: DefaultHasher::new(),
+                },
+            );
+            serde_json::to_writer(&mut writer, &header)?;
+            writer.write_all(b"\n")?;
+            writer.write_all(&filters)?;
+            drop(filters);
+            serde_json::to_writer(&mut writer, &graph)?;
+            writer.flush()?;
+            writer.get_ref().hash.finish()
+        };
+        let bytes = file.stream_position()?;
+        ensure!(bytes <= 1024 * 1024 * 1024, "index exceeds 1 GiB");
+        file.rewind()?;
+        file.write_all(&checksum.to_le_bytes())?;
         file.persist(dir.join("sources"))?;
         if !verbose {
             return Ok(());
@@ -460,7 +510,7 @@ impl Index {
             "ready files={} updated={} bytes={} git={} symbols={} calls={calls} pairs={} callbacks={callbacks} configs={configs}",
             snapshot.files.len(),
             updated,
-            body.len() + 8,
+            bytes,
             snapshot.head.as_deref().unwrap_or("none"),
             graph.definitions().count(),
             pairs.len()

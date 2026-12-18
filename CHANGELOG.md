@@ -17,6 +17,10 @@
 
 - Analyze named static relationships in memory with `--safe` without launching external tools.
 
+### Changed
+
+- Stream index publication and reject symlinked, non-regular and oversized snapshots (over 1 GiB).
+
 ## 0.1.0 — 2026-12-18
 
 ### Added
