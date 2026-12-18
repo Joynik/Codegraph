@@ -262,8 +262,30 @@ impl Graph {
             let lang = language(path)?;
             file = if lang == "rust" {
                 rust_module(path, source, paths)?
+            } else if lang == "python" {
+                let mut roots = Vec::new();
+                if source.starts_with('.') {
+                    roots.push(import_path(path, source)?);
+                } else {
+                    let root = path
+                        .ancestors()
+                        .skip(1)
+                        .find(|dir| {
+                            self.configs.contains_key(&dir.join("pyproject.toml"))
+                                || paths.contains_key(&dir.join("setup.py"))
+                        })
+                        .unwrap_or(Path::new(""));
+                    roots.push(root.join(source));
+                    roots.push(root.join("src").join(source));
+                }
+                single(
+                    roots
+                        .into_iter()
+                        .flat_map(|p| [p.with_added_extension("py"), p.join("__init__.py")])
+                        .filter_map(|p| paths.get(&p).copied()),
+                )?
             } else {
-                let path = if lang == "typescript" && !source.starts_with('.') {
+                let path = if !source.starts_with('.') {
                     self.mapped(path, source)?
                 } else {
                     import_path(path, source)?
@@ -271,22 +293,17 @@ impl Graph {
                 if let Some(&i) = paths.get(&path) {
                     i
                 } else {
-                    let extensions: &[&str] = match lang {
-                        "typescript" => &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"],
-                        "python" => &["py"],
-                        _ => return None,
-                    };
                     let stem = if path.extension().is_some_and(|v| v == "js") {
                         path.with_extension("")
                     } else {
                         path
                     };
                     single(
-                        extensions
-                            .iter()
+                        ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"]
+                            .into_iter()
                             .flat_map(|ext| {
                                 [
-                                    stem.with_extension(ext),
+                                    stem.with_added_extension(ext),
                                     stem.join("index").with_extension(ext),
                                 ]
                             })
@@ -416,15 +433,19 @@ impl Graph {
                 };
                 let mut seen = std::collections::HashSet::new();
                 while !owner.is_empty() && seen.insert(owner) {
+                    // Accept a method only in the receiver's module. Foreign types,
+                    // re-exports and split implementations require a server check.
+                    let (file, ty) = if lang == "rust"
+                        && let Some((source, original)) = module.imports.get(owner)
+                    {
+                        (rust_module(&module.path, source, paths)?, original)
+                    } else {
+                        (from.0, owner)
+                    };
                     let mut hits = names.get(&call.name)?.iter().copied().filter(|&id| {
-                        let same_module = id.0 == from.0
-                            || (lang == "rust"
-                                && crate_dir(&module.path).is_some_and(|root| {
-                                    crate_dir(&self.files[id.0].path) == Some(root)
-                                }));
-                        same_module
+                        id.0 == file
                             && language(&self.files[id.0].path) == Some(lang)
-                            && local(id).owner == *owner
+                            && local(id).owner == *ty
                     });
                     if let Some(hit) = hits.next() {
                         return hits.next().is_none().then_some(hit);

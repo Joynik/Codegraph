@@ -38,22 +38,9 @@ impl Report {
             kind,
             &edge.caller,
             edge.frontend.location(),
-            format!(
-                "→ {} {} via {}",
-                edge.command,
-                edge.backend.location(),
-                edge.registration.location()
-            ),
+            String::new(),
         );
-        if args.compact
-            && let Some(row) = self.rows.get_mut(before)
-        {
-            row.detail = edge.command.clone();
-        }
-        if args.json
-            && let Some(row) = self.rows.get_mut(before)
-        {
-            row.detail.clear();
+        if let Some(row) = self.rows.get_mut(before) {
             row.tauri = Some(IpcDestination {
                 command: edge.command.clone(),
                 definition: edge.backend.location(),

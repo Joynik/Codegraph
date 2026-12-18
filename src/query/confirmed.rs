@@ -22,17 +22,7 @@ fn revision(base: &Path, root: &Path, cmd: &[String]) -> Option<u64> {
     if root != base {
         workspace::stamp(root).ok()?.hash(&mut hash);
     }
-    for key in [
-        "VIRTUAL_ENV",
-        "RUSTUP_TOOLCHAIN",
-        "RUSTFLAGS",
-        "CARGO_HOME",
-        "NODE_PATH",
-        "PYTHONPATH",
-        "CODEX_SANDBOX_NETWORK_DISABLED",
-    ] {
-        std::env::var_os(key).hash(&mut hash);
-    }
+    workspace::hash_environment(&mut hash);
     let path = std::env::var_os("PATH")?;
     let program = Path::new(cmd.first()?);
     let binary = if program.components().count() > 1 {

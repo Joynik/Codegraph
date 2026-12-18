@@ -199,3 +199,17 @@ pub fn for_start(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
     }
     Ok(roots)
 }
+
+pub fn hash_environment(hash: &mut impl Hasher) {
+    for key in [
+        "VIRTUAL_ENV",
+        "RUSTUP_TOOLCHAIN",
+        "RUSTFLAGS",
+        "CARGO_HOME",
+        "NODE_PATH",
+        "PYTHONPATH",
+        "CODEX_SANDBOX_NETWORK_DISABLED",
+    ] {
+        std::env::var_os(key).hash(hash);
+    }
+}

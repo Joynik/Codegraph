@@ -447,3 +447,73 @@ fn index_separates_repeated_calls_from_callback_candidates() {
         );
     }
 }
+
+#[test]
+fn dotted_typescript_module_does_not_bind_to_its_prefix() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    for path in ["storage.utils.ts", "storage.ts"] {
+        fs::write(root.join(path), "export function save(){}").unwrap();
+    }
+    fs::write(
+        root.join("app.ts"),
+        "import {save} from './storage.utils'; function run(){save()}",
+    )
+    .unwrap();
+    let i = index(root);
+    let g = i.graph().unwrap();
+    let f = g.definitions().find(|(_, f)| f.name == "run").unwrap().1;
+    assert_eq!(
+        g.files[f.calls[0].to.unwrap().0].path,
+        std::path::Path::new("storage.utils.ts")
+    );
+}
+
+#[test]
+fn python_imports_distinguish_package_and_absolute_names() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::create_dir(root.join("pkg")).unwrap();
+    fs::write(root.join("pkg/__init__.py"), "def init(): pass").unwrap();
+    fs::write(
+        root.join("pkg/utils.py"),
+        "def save(): pass\ndef local(): pass",
+    )
+    .unwrap();
+    fs::write(root.join("utils.py"), "def save(): pass\ndef load(): pass").unwrap();
+    fs::write(root.join("pkg/app.py"),"from utils import save, load as read\nfrom .utils import local\nfrom pkg import init\ndef run():\n save()\n read()\n local()\n init()").unwrap();
+    let i = index(root);
+    let g = i.graph().unwrap();
+    let f = g.definitions().find(|(_, f)| f.name == "run").unwrap().1;
+    let paths: Vec<_> = f
+        .calls
+        .iter()
+        .map(|c| c.to.map(|id| g.files[id.0].path.to_str().unwrap()))
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            Some("utils.py"),
+            Some("utils.py"),
+            Some("pkg/utils.py"),
+            Some("pkg/__init__.py")
+        ]
+    );
+}
+
+#[test]
+fn imported_rust_type_does_not_bind_to_unrelated_impl() {
+    let d = tempfile::tempdir().unwrap();
+    fs::create_dir(d.path().join("src")).unwrap();
+    fs::write(
+        d.path().join("src/lib.rs"),
+        "mod other; use external::Store; fn run(){Store::save()}",
+    )
+    .unwrap();
+    fs::write(
+        d.path().join("src/other.rs"),
+        "struct Store; impl Store {fn save(){}}",
+    )
+    .unwrap();
+    assert!(pairs(d.path()).is_empty());
+}

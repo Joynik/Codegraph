@@ -645,3 +645,20 @@ stream.read()
         1
     );
 }
+
+#[test]
+fn changed_pythonpath_never_reuses_an_old_server() {
+    let (dir, mut cmd) = fixture("normal");
+    cmd.args(["callers", "sample.py:1:2", "--idle", "2", "--no-index"]);
+    for path in ["alpha", "beta"] {
+        let output = cmd.env("PYTHONPATH", path).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    assert_eq!(
+        fs::read_to_string(dir.path().join("starts"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}

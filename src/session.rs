@@ -87,13 +87,7 @@ fn address(setup: &Setup) -> Result<PathBuf> {
     named
         .or_else(|| std::env::var_os("CODEX_THREAD_ID"))
         .hash(&mut hash);
-    for key in [
-        "CODEX_SANDBOX_NETWORK_DISABLED",
-        "VIRTUAL_ENV",
-        "RUSTUP_TOOLCHAIN",
-    ] {
-        std::env::var_os(key).hash(&mut hash);
-    }
+    workspace::hash_environment(&mut hash);
     Ok(std::env::temp_dir().join(format!(".codegraph-{:016x}", hash.finish())))
 }
 fn endpoint(setup: &Setup) -> Result<PathBuf> {

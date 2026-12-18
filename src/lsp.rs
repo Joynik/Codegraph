@@ -67,10 +67,20 @@ impl Server {
         seconds: u64,
         client: Option<std::fs::File>,
     ) -> Result<Self> {
-        let cancel = Arc::new(AtomicBool::new(false));
-        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            signal_hook::flag::register(signal, cancel.clone())?;
-        }
+        // Signal handlers belong to the process, including across workspace restarts.
+        static CANCEL: std::sync::LazyLock<std::io::Result<Arc<AtomicBool>>> =
+            std::sync::LazyLock::new(|| {
+                let flag = Arc::new(AtomicBool::new(false));
+                for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                    signal_hook::flag::register(signal, Arc::clone(&flag))?;
+                }
+                Ok(flag)
+            });
+        let cancel = Arc::clone(
+            CANCEL
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("install signal handlers: {e}"))?,
+        );
         let program = cmd.first().context("empty server command")?;
         let mut child = Command::new(program)
             .args(&cmd[1..])

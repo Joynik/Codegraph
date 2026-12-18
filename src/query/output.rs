@@ -68,11 +68,17 @@ impl Report {
                 {
                     sites.replace_range(..path.len(), alias);
                 }
-                let detail = r
-                    .detail
-                    .strip_prefix("calls ")
-                    .map(|n| format!("→{n}"))
-                    .unwrap_or_else(|| r.detail.clone());
+                let detail = if let Some(ipc) = &r.tauri {
+                    format!(
+                        "→ {} {} via {}",
+                        ipc.command, ipc.definition, ipc.registration
+                    )
+                } else {
+                    r.detail
+                        .strip_prefix("calls ")
+                        .map(|n| format!("→{n}"))
+                        .unwrap_or_else(|| r.detail.clone())
+                };
                 writeln!(
                     text,
                     "{}",
@@ -266,7 +272,10 @@ fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> 
                 continue;
             }
             if r.kind.ends_with("ipc") {
-                let k = format!("{kind} {}", r.detail);
+                let k = format!(
+                    "{kind} {}",
+                    r.tauri.as_ref().map_or(&r.detail, |t| &t.command)
+                );
                 groups.push((k, vec![(&r.symbol, format!("{file}:{coords}"))]));
                 continue;
             }
@@ -320,4 +329,36 @@ fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> 
         }
     }
     Ok(())
+}
+
+#[test]
+fn saved_ipc_rows_render_independently_of_initial_format() {
+    use codegraph::tauri::{Edge, Site};
+    let site = |s: &str| Site {
+        file: s.into(),
+        line: 1,
+        column: 1,
+        utf16_offset: 0,
+    };
+    let edge = Edge {
+        frontend: site("ui.ts"),
+        caller: "load".into(),
+        command: "fetch".into(),
+        backend: site("lib.rs"),
+        registration: site("main.rs"),
+    };
+    let mut report = Report::default();
+    let mut args = Args::parse_from(["codegraph", "impact", "fetch", "--compact"]);
+    report.edge(&args, "fetch", "1←ipc", &edge);
+    let saved: Report = serde_json::from_slice(&serde_json::to_vec(&report).unwrap()).unwrap();
+    args.compact = false;
+    assert!(
+        saved
+            .render(&args)
+            .unwrap()
+            .contains("lib.rs:1:1 via main.rs:1:1")
+    );
+    args.json = true;
+    let json: Value = serde_json::from_str(&saved.render(&args).unwrap()).unwrap();
+    assert_eq!(json["rows"][0]["tauri"]["command"], "fetch");
 }

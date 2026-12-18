@@ -76,21 +76,23 @@ pub(super) fn import(text: &str, n: Node) -> Option<(String, (String, String))> 
             };
             Some((raw(text, id).into(), (src.into(), name.into())))
         }
-        "import_from_statement" if n.parent()?.kind() == "module" => {
-            let module = field(text, n, "module_name")?;
-            let item = n.child_by_field_name("name")?;
+        "aliased_import" | "dotted_name" if n.parent()?.kind() == "import_from_statement" => {
+            let statement = n.parent()?;
+            if statement.parent()?.kind() != "module"
+                || statement.child_by_field_name("module_name") == Some(n)
+            {
+                return None;
+            }
+            let module = field(text, statement, "module_name")?;
+            let item = n;
             let name = field(text, item, "name").unwrap_or(raw(text, item));
-            let rel = if module.starts_with('.') {
-                module.to_string()
+            let dots = module.bytes().take_while(|&x| x == b'.').count();
+            let path = module[dots..].replace('.', "/");
+            let source = if dots == 0 {
+                path
             } else {
-                format!(".{module}")
+                format!("./{}{path}", "../".repeat(dots - 1))
             };
-            let dots = rel.bytes().take_while(|&x| x == b'.').count();
-            let source = format!(
-                "./{}{}",
-                "../".repeat(dots - 1),
-                rel[dots..].replace('.', "/")
-            );
             Some((
                 field(text, item, "alias").unwrap_or(name).into(),
                 (source, name.into()),

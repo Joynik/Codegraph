@@ -54,6 +54,9 @@
 
 ### Fixed
 
+- Resolve dotted TypeScript modules, Python package imports and Rust receivers more accurately.
+- Preserve IPC details across cached output formats. Isolate server sessions by tool environment and
+  avoid accumulating signal handlers after edits.
 - Resolve additional Rust module, trait and macro calls. Distinguish a local binding from the
   function in its initializer. Keep TypeScript parameter types separate from value bindings.
 - Report unique directed pairs and callback candidates separately in the index summary.
