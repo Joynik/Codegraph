@@ -195,3 +195,28 @@ fn agent_spends_the_excerpt_limit_on_arguments_instead_of_indentation() {
     let out = impact(&src, &["save", "--agent"]);
     assert!(out.contains("first, \"two  words\", last"), "{out}");
 }
+
+#[test]
+fn agent_batch_shares_upstream_calls_but_keeps_both_roots_and_depths() {
+    let src = "fn a(){}\nfn b(){}\nfn step(){b();}\nfn join(){a(); step();}\nfn entry(){join();}";
+    let out = impact(src, &["a", "b", "--agent"]);
+    assert_eq!(out.matches("entry 5:").count(), 1, "{out}");
+    assert!(out.contains("2←g") && out.contains("3←g #1"), "{out}");
+    assert!(
+        out.contains("def lib.rs:1:4") && out.contains("def lib.rs:2:4"),
+        "{out}"
+    );
+    let single = impact(src, &["b", "--agent"]);
+    assert!(!single.contains("#1"), "{single}");
+    let plain = impact(src, &["a", "b"]);
+    assert_eq!(plain.matches("entry 5:").count(), 2, "{plain}");
+}
+
+#[test]
+fn agent_groups_equal_excerpts_per_file_with_all_line_numbers() {
+    let out = impact(
+        "fn a(){}\nfn b(){}\nfn run(){\n a();\n a();\n b();\n}",
+        &["a", "b", "--agent"],
+    );
+    assert!(out.contains("4,5 a()"), "{out}");
+}

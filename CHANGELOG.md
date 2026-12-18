@@ -4,6 +4,7 @@
 
 ### Added
 
+- Share repeated edges and excerpts across targets in agent output.
 - Find Rust free functions with file-based names such as `example.save`.
 - Show Rust match fields in agent excerpts and reduce repeated paths, locations and indentation.
 - Resolve ambiguous method names in compact batches using a unique direct call to or from a named

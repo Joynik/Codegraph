@@ -131,3 +131,7 @@ or an adjacent map lookup. Hints cover selected syntax only. Verify control flow
 Agent excerpts show simple Rust match patterns and their lines for calls inside a branch. The
 pattern names the branch and its fields. Check guards in source. An effect summary under a matching
 definition shares its location. Excerpts fold multiline indentation before clipping.
+
+In an agent batch, `#1` labels a shared edge on its first occurrence. Later targets reuse
+`#1` with their own depth and traversal markers. Identical excerpts from one file share
+a comma-separated list of line numbers.

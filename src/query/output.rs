@@ -101,8 +101,26 @@ impl Report {
         for (path, lines) in &self.context {
             let label = aliases.get(path.as_str()).unwrap_or(path);
             writeln!(text, "[{label}]")?;
-            for (n, line) in lines {
-                writeln!(text, "{n} {line}")?;
+            if args.agent && args.targets.len() > 1 {
+                let mut sites = HashMap::<&str, Vec<usize>>::new();
+                for (&n, line) in lines {
+                    sites.entry(line).or_default().push(n);
+                }
+                for line in lines.values() {
+                    if let Some(numbers) = sites.remove(line.as_str()) {
+                        for (i, n) in numbers.iter().enumerate() {
+                            if i > 0 {
+                                text.push(',');
+                            }
+                            write!(text, "{n}")?;
+                        }
+                        writeln!(text, " {line}")?;
+                    }
+                }
+            } else {
+                for (n, line) in lines {
+                    writeln!(text, "{n} {line}")?;
+                }
             }
         }
         if self.omitted_context_lines > 0 {
@@ -307,6 +325,26 @@ fn largest_prefix(mut high: usize, fits: impl Fn(usize) -> Result<bool>) -> Resu
     Ok(low)
 }
 
+fn edge_detail(r: &Row) -> (&str, &str) {
+    [" shared", " recursive", " depth-limit"]
+        .into_iter()
+        .zip(["*", "↻", "!"])
+        .find_map(|(suffix, mark)| r.detail.strip_suffix(suffix).map(|d| (d, mark)))
+        .unwrap_or((&r.detail, ""))
+}
+
+// Depth and traversal marks belong to each route. A shared edge must still
+// match the parent, symbol, source position, direction and evidence origin.
+fn edge_key(r: &Row) -> (&str, &str, &str, &str, Option<&IpcDestination>) {
+    let kind = r.kind.trim_start_matches(|c: char| c.is_ascii_digit());
+    let detail = if kind.ends_with("?effectgraph") && r.detail.starts_with("depth=") {
+        ""
+    } else {
+        edge_detail(r).0
+    };
+    (kind, &r.site, &r.symbol, detail, r.tauri.as_ref())
+}
+
 // Preserve each coordinate and its traversal marker. Group by actual source
 // path, direction and parent so identical names in other files stay separate.
 fn compact(
@@ -315,6 +353,19 @@ fn compact(
     aliases: &HashMap<&str, String>,
     agent: bool,
 ) -> std::fmt::Result {
+    let mut shared = HashMap::new();
+    if agent && rows.first().map(|r| &r.target) != rows.last().map(|r| &r.target) {
+        for r in rows {
+            if r.kind.contains(['←', '→'])
+                || r.kind.ends_with("ipc")
+                || (r.kind.ends_with("?effectgraph") && r.detail.starts_with("depth="))
+            {
+                let entry = shared.entry(edge_key(r)).or_insert((&r.target, false, 0));
+                entry.1 |= entry.0 != &r.target;
+            }
+        }
+    }
+    let mut next_id = 1;
     for batch in rows.chunk_by(|a, b| a.target == b.target) {
         let target = &batch[0].target;
         writeln!(text, "{target}")?;
@@ -374,6 +425,23 @@ fn compact(
                 writeln!(text, "def {file}:{coords}")?;
                 continue;
             }
+            if !shared.is_empty()
+                && let Some((_, true, id)) = shared.get_mut(&edge_key(r))
+            {
+                let (relation, mark) = edge_detail(r);
+                let header = if *id == 0 {
+                    *id = next_id;
+                    next_id += 1;
+                    let parent = r.tauri.as_ref().map_or(relation, |t| &t.command);
+                    format!("{kind} #{id} {parent} {file} {} {coords}{mark}", r.symbol)
+                } else if r.kind.ends_with("?effectgraph") {
+                    format!("{kind} {relation} #{id}")
+                } else {
+                    format!("{kind} #{id}{mark}")
+                };
+                groups.push((header, Vec::new()));
+                continue;
+            }
             if r.kind.ends_with("ipc") {
                 let k = format!(
                     "{kind} {}",
@@ -382,11 +450,7 @@ fn compact(
                 groups.push((k, vec![(&r.symbol, format!("{file}:{coords}"))]));
                 continue;
             }
-            let (detail, mark) = [" shared", " recursive", " depth-limit"]
-                .into_iter()
-                .zip(["*", "↻", "!"])
-                .find_map(|(suffix, mark)| r.detail.strip_suffix(suffix).map(|d| (d, mark)))
-                .unwrap_or((&r.detail, ""));
+            let (detail, mark) = edge_detail(r);
             let parent = detail
                 .strip_prefix("calls ")
                 .or_else(|| detail.strip_prefix("from "));

@@ -30,7 +30,7 @@ pub struct Report {
     omitted_context_lines: usize,
     tests: std::collections::BTreeMap<String, usize>,
 }
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
 struct IpcDestination {
     command: String,
     definition: String,
