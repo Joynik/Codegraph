@@ -1,6 +1,9 @@
 //! IPC sites are relative to the search root, even for a nested Rust workspace.
 use super::*;
-use codegraph::tauri::Edge;
+use codegraph::{
+    graph::{Graph, Id},
+    tauri::Edge,
+};
 
 pub fn ipc(base: &Path, args: &Args) -> Result<Report> {
     let index = Index::require(base)?;
@@ -22,12 +25,12 @@ pub fn ipc(base: &Path, args: &Args) -> Result<Report> {
         }
     }
     report.limit(args.max_results as usize);
-    report.capture_ipc(base, args.context as usize)?;
+    report.capture_index(base, args.context as usize)?;
     Ok(report)
 }
 
 impl Report {
-    fn edge(&mut self, args: &Args, target: &str, kind: &str, edge: &Edge) {
+    pub(super) fn edge(&mut self, args: &Args, target: &str, kind: &str, edge: &Edge) {
         let before = self.rows.len();
         self.add(
             args,
@@ -91,28 +94,88 @@ impl Report {
             }
         }
     }
-    pub(crate) fn capture_ipc(&mut self, base: &Path, radius: usize) -> Result<()> {
+    pub(super) fn bridge_sources(&self, index: &Index, g: &Graph, limit: u64) -> Vec<(Id, u64)> {
+        self.rows
+            .iter()
+            .filter_map(|row| {
+                let depth = row.kind.strip_suffix("←ipc")?.parse::<u64>().ok()?;
+                if depth >= limit {
+                    return None;
+                }
+                let edge = index
+                    .edges
+                    .iter()
+                    .find(|edge| edge.frontend.location() == row.site)?;
+                Some((
+                    g.containing(&edge.frontend.file, &edge.caller, edge.frontend.line)?,
+                    depth,
+                ))
+            })
+            .collect()
+    }
+    pub(super) fn bridge_step(
+        &mut self,
+        index: &Index,
+        g: &Graph,
+        id: Id,
+        target: &str,
+        args: &Args,
+        depth: u64,
+    ) -> Option<Vec<Id>> {
+        let mut next = vec![];
+        let f = g.function(id);
+        for edge in &index.edges {
+            if edge.backend.file == g.files[id.0].path
+                && edge.backend.line == f.line
+                && edge.command == f.name
+            {
+                self.edge(args, target, &format!("{depth}←ipc"), edge);
+                if depth < args.depth {
+                    next.push(g.containing(
+                        &edge.frontend.file,
+                        &edge.caller,
+                        edge.frontend.line,
+                    )?);
+                }
+            }
+        }
+        Some(next)
+    }
+    pub(crate) fn capture_index(&mut self, base: &Path, radius: usize) -> Result<()> {
         if radius == 0 {
             return Ok(());
         }
-        for row in self.rows.iter().filter(|r| r.kind.ends_with("ipc")) {
+        let mut wanted = HashMap::<&str, Vec<usize>>::new();
+        for row in self
+            .rows
+            .iter()
+            .filter(|r| r.is_indexed() || r.kind == "def")
+        {
             let Some((file, position)) = split_site(&row.site) else {
                 continue;
             };
             let center = position
                 .split(':')
                 .next()
-                .context("missing IPC row")?
+                .context("missing source row")?
                 .parse::<usize>()?;
-            let source = fs::read_to_string(base.join(file))?;
-            let lines = self.context.entry(file.to_owned()).or_default();
-            for (i, line) in source
-                .lines()
-                .enumerate()
-                .take(center + radius)
-                .skip(center.saturating_sub(radius + 1))
+            let file = file.strip_prefix("[test] ").unwrap_or(file);
+            if !self
+                .context
+                .get(file)
+                .is_some_and(|lines| lines.contains_key(&center))
             {
-                lines.entry(i + 1).or_insert_with(|| line.to_owned());
+                wanted.entry(file).or_default().push(center);
+            }
+        }
+        for (file, centers) in wanted {
+            let source = fs::read_to_string(base.join(file))?;
+            let lines = self.context.entry(file.into()).or_default();
+            let all: Vec<_> = source.lines().collect();
+            for center in centers {
+                for n in center.saturating_sub(radius).max(1)..=(center + radius).min(all.len()) {
+                    lines.entry(n).or_insert_with(|| all[n - 1].to_owned());
+                }
             }
         }
         Ok(())

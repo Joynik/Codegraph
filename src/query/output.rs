@@ -105,7 +105,7 @@ impl Report {
             return;
         }
         let mut wanted = BTreeMap::<&str, Vec<usize>>::new();
-        for row in self.rows.iter().filter(|r| !r.kind.ends_with("ipc")) {
+        for row in self.rows.iter().filter(|r| !r.is_indexed()) {
             if let Some((file, n)) = source_site(row) {
                 wanted.entry(file).or_default().push(n);
             }

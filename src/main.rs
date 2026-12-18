@@ -233,7 +233,16 @@ fn run(args: &Args) -> Result<bool> {
     };
     for target in &args.targets {
         match workspace::choose(&base, target, args, index.as_ref()) {
-            Ok(ws) => groups.entry(ws).or_default().push(target.clone()),
+            Ok(ws) => {
+                if let Some(local) = index
+                    .as_ref()
+                    .and_then(|i| query::indexed(i, &base, &ws, target, args))
+                {
+                    report.merge(local, Path::new(""));
+                } else {
+                    groups.entry(ws).or_default().push(target.clone())
+                }
+            }
             Err(e) => report.errors.push(format!("{target}: {e:#}")),
         }
     }
@@ -269,7 +278,7 @@ fn run(args: &Args) -> Result<bool> {
         }
     }
     report.limit(args.max_results as usize);
-    report.capture_ipc(&base, args.context as usize)?;
+    report.capture_index(&base, args.context as usize)?;
     report.print(args)
 }
 fn main() -> std::process::ExitCode {

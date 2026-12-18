@@ -37,4 +37,6 @@ pub fn visit(dir: &Path, f: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> 
     }
     Ok(())
 }
+pub mod graph;
+mod syntax;
 pub mod tauri;

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Resolve named Rust, TypeScript/JavaScript and Python calls from a shared graph when possible.
+  Follow IPC into frontend callers and JSX components within the requested depth.
 - Trace registered Tauri commands across TypeScript and Rust with `codegraph ipc`. Indexed Rust
   impact, callers and definition-site references include matching frontend calls.
 - Fall back to background metadata checks when native notifications are unavailable.

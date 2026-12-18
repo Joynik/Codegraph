@@ -1,4 +1,6 @@
 use super::*;
+mod graph;
+pub use graph::indexed;
 mod ipc;
 mod output;
 pub use ipc::ipc;
@@ -32,6 +34,11 @@ struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tauri: Option<IpcDestination>,
 }
+impl Row {
+    fn is_indexed(&self) -> bool {
+        self.kind.ends_with("ipc") || self.kind.ends_with("graph")
+    }
+}
 fn split_site(site: &str) -> Option<(&str, &str)> {
     site.rsplit_once(':')?.0.rsplit_once(':')
 }
@@ -47,8 +54,7 @@ impl Report {
                 .extend(lines);
         }
         for mut row in other.rows {
-            if !row.kind.ends_with("ipc") && !prefix.as_os_str().is_empty() && !row.site.is_empty()
-            {
+            if !row.is_indexed() && !prefix.as_os_str().is_empty() && !row.site.is_empty() {
                 let test = row.site.starts_with("[test] ");
                 let path = prefix.join(row.site.trim_start_matches("[test] "));
                 row.site = format!("{}{}", if test { "[test] " } else { "" }, path.display());
@@ -527,6 +533,11 @@ impl Project {
                     }
                 }
             }
+        }
+        if let Some(index) = index
+            && !outgoing
+        {
+            graph::follow(out, index, args, target);
         }
         Ok(())
     }

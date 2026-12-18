@@ -1,12 +1,12 @@
 //! Static Tauri edges require evidence at all three sites. No global name joins.
 use crate::language;
-use anyhow::{Context, Result};
+use crate::syntax::*;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Site {
@@ -57,28 +57,6 @@ pub struct Edge {
     pub registration: Site,
 }
 
-fn walk(root: Node, mut f: impl FnMut(Node)) {
-    let mut cursor = root.walk();
-    loop {
-        if cursor.node().is_named() {
-            f(cursor.node())
-        }
-        if cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return;
-            }
-        }
-    }
-}
-fn raw<'a>(text: &'a str, n: Node) -> &'a str {
-    &text[n.byte_range()]
-}
-fn field<'a>(text: &'a str, n: Node, key: &str) -> Option<&'a str> {
-    n.child_by_field_name(key).map(|v| raw(text, v))
-}
 fn literal(s: &str) -> Option<&str> {
     let quote = s.chars().next()?;
     if !matches!(quote, '\'' | '"' | '`') {
@@ -86,9 +64,6 @@ fn literal(s: &str) -> Option<&str> {
     }
     let value = s.strip_prefix(quote)?.strip_suffix(quote)?;
     (!value.is_empty() && value.chars().all(|c| c == '_' || c.is_alphanumeric())).then_some(value)
-}
-fn ancestors(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    std::iter::successors(n.parent(), |v| v.parent())
 }
 fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
     let mut imports = HashSet::new();
@@ -277,33 +252,16 @@ fn rust(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
     });
 }
 
-pub(crate) fn extract(path: &Path, text: &str, out: &mut Vec<Fact>) -> Result<()> {
-    let is_rust = language(path) == Some("rust");
-    let grammar = if is_rust && (text.contains("command") || text.contains("generate_handler")) {
-        tree_sitter_rust::LANGUAGE
-    } else if language(path) == Some("typescript")
-        && text.contains("@tauri-apps/api/")
-        && text.contains("invoke")
-    {
-        if path.extension().is_some_and(|v| v == "tsx" || v == "jsx") {
-            tree_sitter_typescript::LANGUAGE_TSX
-        } else {
-            tree_sitter_typescript::LANGUAGE_TYPESCRIPT
+pub(crate) fn extract(path: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
+    match language(path) {
+        Some("rust") if text.contains("command") || text.contains("generate_handler") => {
+            rust(path, text, root, out)
         }
-    } else {
-        return Ok(());
-    };
-    let mut parser = Parser::new();
-    parser.set_language(&grammar.into())?;
-    let tree = parser
-        .parse(text, None)
-        .context("source parse interrupted")?;
-    if is_rust {
-        rust(path, text, tree.root_node(), out)
-    } else {
-        frontend(path, text, tree.root_node(), out)
+        Some("typescript") if text.contains("@tauri-apps/api/") && text.contains("invoke") => {
+            frontend(path, text, root, out)
+        }
+        _ => {}
     }
-    Ok(())
 }
 
 fn app(file: &Path) -> Option<&Path> {
@@ -379,7 +337,9 @@ function Preview({id}: { id:string }) {
  } void load() }, [id]);
  return <div/>;
 }"#;
-        extract(Path::new("ui.tsx"), source, &mut facts).unwrap();
+        let path = Path::new("ui.tsx");
+        let tree = parse(path, source).unwrap().unwrap();
+        extract(path, source, tree.root_node(), &mut facts);
         assert_eq!(facts.len(), 1);
         assert_eq!(facts[0].name, "preview");
     }

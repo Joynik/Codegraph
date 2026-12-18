@@ -80,9 +80,10 @@ pub struct Index {
     pub edges: Vec<tauri::Edge>,
     snapshot: Snapshot,
     data: Vec<u8>,
+    graph: std::sync::OnceLock<graph::Graph>,
 }
 fn directory(root: &Path) -> Result<PathBuf> {
-    let path = std::env::temp_dir().join(format!("codegraph-index-v2-{:016x}", digest(root)));
+    let path = std::env::temp_dir().join(format!("codegraph-index-v3-{:016x}", digest(root)));
     match fs::DirBuilder::new().mode(0o700).create(&path) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
         _ => {}
@@ -113,16 +114,25 @@ impl Index {
             edges,
         } = serde_json::from_slice(&body[..end])?;
         ensure!(
-            snapshot.root == root && body.len() - end - 1 == snapshot.files.len() * WIDTH,
+            snapshot.root == root && body.len() - end - 1 > snapshot.files.len() * WIDTH,
             "invalid index layout"
         );
         data.drain(..end + 9);
         Ok(Self {
             snapshot,
+            graph: std::sync::OnceLock::new(),
             data,
             facts,
             edges,
         })
+    }
+    // Queries that only need file filters or IPC skip decoding the call graph.
+    pub fn graph(&self) -> Result<&graph::Graph> {
+        if let Some(g) = self.graph.get() {
+            return Ok(g);
+        }
+        let g = serde_json::from_slice(&self.data[self.snapshot.files.len() * WIDTH..])?;
+        Ok(self.graph.get_or_init(|| g))
     }
     pub fn current(root: &Path) -> Result<Self> {
         let index = Self::load(root)?;
@@ -216,8 +226,14 @@ impl Index {
                 previous.insert(path, (stamp, filter));
             }
         }
+        let mut graph = graph::Graph::default();
         let mut facts = Vec::new();
         if let Some(index) = &old {
+            for module in &index.graph()?.files {
+                if snapshot.files.get(&module.path) == index.snapshot.files.get(&module.path) {
+                    graph.files.push(module.clone());
+                }
+            }
             for fact in &index.facts {
                 let file = &fact.file_site.file;
                 if snapshot.files.get(file) == index.snapshot.files.get(file) {
@@ -235,7 +251,12 @@ impl Index {
             let mut filter = [0u8; WIDTH];
             if language(path) != Some("swift") {
                 let text = fs::read_to_string(root.join(path))?;
-                tauri::extract(path, &text, &mut facts)?;
+                if let Some(tree) = syntax::parse(path, &text)? {
+                    tauri::extract(path, &text, tree.root_node(), &mut facts);
+                    graph
+                        .files
+                        .push(graph::extract(path, &text, tree.root_node()));
+                }
                 for bit in bits(text.as_bytes()) {
                     filter[bit / 8] |= 1 << (bit % 8);
                 }
@@ -247,6 +268,7 @@ impl Index {
             snapshot == Snapshot::read(root)?,
             "sources changed during indexing"
         );
+        graph.link();
         let edges = tauri::link(&facts);
         let header = Header {
             snapshot,
@@ -256,17 +278,23 @@ impl Index {
         let mut body = serde_json::to_vec(&header)?;
         body.push(b'\n');
         body.extend_from_slice(&filters);
+        serde_json::to_writer(&mut body, &graph)?;
         let snapshot = &header.snapshot;
         let mut file = tempfile::NamedTempFile::new_in(&dir)?;
         file.write_all(&digest(body.as_slice()).to_le_bytes())?;
         file.write_all(&body)?;
         file.persist(dir.join("sources"))?;
         println!(
-            "ready files={} updated={} bytes={} git={}",
+            "ready files={} updated={} bytes={} git={} symbols={} calls={}",
             snapshot.files.len(),
             updated,
             body.len() + 8,
-            snapshot.head.as_deref().unwrap_or("none")
+            snapshot.head.as_deref().unwrap_or("none"),
+            graph.definitions().count(),
+            graph
+                .definitions()
+                .map(|(_, f)| f.calls.iter().filter(|c| c.to.is_some()).count())
+                .sum::<usize>()
         );
         Ok(())
     }

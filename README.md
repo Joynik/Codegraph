@@ -67,17 +67,42 @@ ordinary scans when necessary. Use `--no-index` to bypass both reading and refre
 Installing just the query binary also allows ordinary scans.
 
 The index filters candidate files for Rust, Python, JavaScript and TypeScript name lookups.
-Codegraph verifies matches in source and asks the language server for relationships. Swift files
-bypass the filter. JavaScript uses the TypeScript server and `--lang typescript`. Use a project with
-a compatible TypeScript installation and JS support enabled.
+Codegraph verifies matches in source and routes calls through the graph or language server. Swift
+files bypass the filter. JavaScript uses the TypeScript server and `--lang typescript`. Use a
+project with a compatible TypeScript installation and JS support enabled.
 
 Each query checks source paths and metadata including size, inode, modification and change times.
 Only the indexer checks Git HEAD. Untracked and ignored source files follow the same directory rules
 as ordinary scans. Use `codegraph-index --watch` for standalone monitoring until Ctrl+C. Only
 changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
-writer lock. The private `codegraph-index-v2-*` directory under the system temporary directory holds
-paths, metadata, Tauri edges and binary filters. Treat these as sensitive project data. The OS can
-evict the cache.
+writer lock. The private `codegraph-index-v3-*` directory under the system temporary directory holds
+paths, metadata, call graphs, Tauri edges and binary filters. Treat these as sensitive project data.
+The OS can evict the cache.
+
+## Hybrid call graph
+
+The indexer parses changed Rust, TypeScript/JavaScript and Python files with Tree-sitter. A shared
+graph records functions, methods, named components, calls and JSX renders. It relinks unchanged
+callers after a file moves or changes. Languages stay separate unless a bridge supplies explicit
+evidence. Swift continues to use its language server.
+
+```sh
+codegraph-index
+codegraph callers Workspace.save_projects --depth 1
+codegraph callers readHooks --depth 2
+codegraph impact Workspace.save_projects pi_hooks_installed --depth 6 --max-results 100
+```
+
+With a current index, named callers, callees and impact requests try local traversal first. Graph
+rows carry a `graph` suffix. JSX rendering is labeled separately. Missing or ambiguous definitions,
+unresolved candidate calls and potentially indirect impact references can send the entire target to
+LSP. Other targets in the same batch can still use the graph. File positions, definitions and
+references use LSP. Use `--no-index` for a direct LSP check.
+
+The static graph covers direct functions, simple methods, named relative imports and simple Rust
+crate paths. Dynamic dispatch, callbacks, macros, re-exports, complex imports and conditional builds
+may be incomplete. An index cannot prove runtime execution. Use a larger depth to follow callers
+beyond a bridge. Frontend continuation uses known static edges only and skips unparsed modules.
 
 ## Tauri command graph
 
@@ -100,10 +125,10 @@ renamed commands, conditional builds and complex module aliases can escape detec
 static candidates, not proof of runtime execution.
 
 Indexed Rust `impact` and `callers` append incoming IPC edges at the next depth when LSP reaches a
-command definition. Each edge ends at the frontend invocation. Rust `refs` includes IPC sites when
-queried at a command definition. Use a file position or `--lang rust` to disambiguate names.
-`--no-index` keeps the original language-server-only behavior. Use `ipc` to check coverage
-explicitly if the index is unavailable or a workspace is nested.
+command definition. Remaining depth follows frontend callers through the shared graph. Rust `refs`
+includes IPC sites when queried at a command definition. Use a file position or `--lang rust` to
+disambiguate names. `--no-index` keeps the original language-server-only behavior. Use `ipc` to
+check coverage explicitly if the index is unavailable or a workspace is nested.
 
 ## Optional reuse
 
