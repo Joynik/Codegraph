@@ -1,0 +1,230 @@
+use super::*;
+use std::{collections::BTreeMap, fmt::Write};
+
+pub(super) type ContextLines = BTreeMap<String, BTreeMap<usize, String>>;
+pub(super) fn zero(n: &usize) -> bool {
+    *n == 0
+}
+
+impl Report {
+    fn render(&self, json: bool) -> Result<String> {
+        if json {
+            return Ok(serde_json::to_string(self)? + "\n");
+        }
+        let mut text = String::new();
+        let mut counts = std::collections::BTreeMap::new();
+        for r in &self.rows {
+            if let Some((path, _)) = split_site(&r.site) {
+                *counts.entry(path).or_insert(0usize) += 1;
+            }
+        }
+        let mut aliases = HashMap::new();
+        for (path, n) in counts {
+            if n >= 3 && path.len() > 12 {
+                let alias = format!("@{}", aliases.len() + 1);
+                writeln!(text, "{alias} {path}")?;
+                aliases.insert(path, alias);
+            }
+        }
+        let mut rows = self.rows.iter().peekable();
+        let mut last = "";
+        while let Some(r) = rows.next() {
+            if last != r.target {
+                writeln!(text, "{}", r.target)?;
+                last = &r.target;
+            }
+            let mut sites = r.site.clone();
+            if (r.kind.contains('←') || r.kind.contains('→'))
+                && let Some((path, _)) = r
+                    .site
+                    .rsplit_once(':')
+                    .and_then(|(s, _)| s.rsplit_once(':'))
+            {
+                while let Some(next) = rows.peek() {
+                    if next.target != r.target
+                        || next.kind != r.kind
+                        || next.symbol != r.symbol
+                        || next.detail != r.detail
+                    {
+                        break;
+                    }
+                    let Some(tail) = next
+                        .site
+                        .strip_prefix(path)
+                        .and_then(|s| s.strip_prefix(':'))
+                    else {
+                        break;
+                    };
+                    sites.push(',');
+                    sites.push_str(tail);
+                    rows.next();
+                }
+            }
+            if let Some((path, _)) = split_site(&r.site)
+                && let Some(alias) = aliases.get(path)
+            {
+                sites.replace_range(..path.len(), alias);
+            }
+            let detail = r
+                .detail
+                .strip_prefix("calls ")
+                .map(|n| format!("→{n}"))
+                .unwrap_or_else(|| r.detail.clone());
+            writeln!(
+                text,
+                "{}",
+                format!("{} {} {} {}", r.kind, r.symbol, sites, detail).trim_end()
+            )?;
+        }
+        for (name, count) in &self.tests {
+            writeln!(text, "{name}: {count} test sites (--tests)")?;
+        }
+        if self.omitted > 0 {
+            writeln!(text, "+{} rows omitted; traversal incomplete", self.omitted)?;
+        }
+        for (path, lines) in &self.context {
+            let label = aliases.get(path.as_str()).unwrap_or(path);
+            writeln!(text, "[{label}]")?;
+            for (n, line) in lines {
+                writeln!(text, "{n} {line}")?;
+            }
+        }
+        if self.omitted_context_lines > 0 {
+            writeln!(
+                text,
+                "+{} context lines omitted",
+                self.omitted_context_lines
+            )?;
+        }
+        Ok(text)
+    }
+
+    // Capture the same buffers used to convert LSP coordinates, before workspace prefixes change.
+    pub(crate) fn capture(&mut self, project: &Project, radius: usize) {
+        if radius == 0 {
+            return;
+        }
+        let mut wanted = BTreeMap::<&str, Vec<usize>>::new();
+        for row in &self.rows {
+            if let Some((file, n)) = source_site(row) {
+                wanted.entry(file).or_default().push(n);
+            }
+        }
+        for (file, centers) in wanted {
+            let Ok(uri) = uri_of(&project.root.join(file)) else {
+                continue;
+            };
+            let Some(buffer) = project.files.get(&uri) else {
+                self.errors.push(format!("context unavailable: {file}"));
+                continue;
+            };
+            let lines: Vec<_> = buffer.lines().collect();
+            let output = self.context.entry(file.into()).or_default();
+            for center in centers {
+                for n in center.saturating_sub(radius).max(1)..=(center + radius).min(lines.len()) {
+                    output.entry(n).or_insert_with(|| lines[n - 1].to_owned());
+                }
+            }
+        }
+    }
+
+    pub(crate) fn print(mut self, args: &Args) -> Result<bool> {
+        let source = std::mem::take(&mut self.context);
+        let cap = args.max_tokens.map_or(usize::MAX, |n| n as usize * 3);
+        // Prefer whole relationships over excerpts. Keep balanced coverage across roots.
+        // Reserve space for the omission notice before choosing rows. Otherwise
+        // even one extra byte for the notice could discard every selected row.
+        self.omitted_context_lines = source.values().map(BTreeMap::len).sum();
+        let mut selected = self.clone();
+        if selected.render(args.json)?.len() > cap {
+            let count = largest_prefix(self.rows.len(), |n| {
+                let mut candidate = self.clone();
+                candidate.limit(n);
+                Ok(candidate.render(args.json)?.len() <= cap)
+            })?;
+            selected.limit(count);
+        }
+        let lines = excerpts(&selected.rows, &source, args.context as usize);
+        let with_lines = |n: usize| {
+            let mut report = selected.clone();
+            for (file, line, content) in lines.iter().take(n) {
+                report
+                    .context
+                    .entry((*file).into())
+                    .or_default()
+                    .insert(*line, (*content).to_owned());
+            }
+            report.omitted_context_lines = lines.len() - n;
+            report.render(args.json)
+        };
+        let mut rendered = with_lines(lines.len())?;
+        let mut complete = selected.errors.is_empty() && selected.omitted == 0;
+        if rendered.len() > cap {
+            complete = false;
+            let n = largest_prefix(lines.len(), |count| Ok(with_lines(count)?.len() <= cap))?;
+            rendered = with_lines(n)?;
+            if rendered.len() > cap {
+                rendered = if args.json {
+                    json!({"rows":[],"truncated":true,"omitted":self.rows.len()+self.omitted,"error_count":self.errors.len()}).to_string()+"\n"
+                } else {
+                    format!(
+                        "budget exhausted; {} rows omitted\n",
+                        self.rows.len() + self.omitted
+                    )
+                };
+            }
+        }
+        print!("{rendered}");
+        if !args.json {
+            for error in self.errors {
+                eprintln!("{error}")
+            }
+        }
+        Ok(complete)
+    }
+}
+fn source_site(row: &Row) -> Option<(&str, usize)> {
+    let (path, n) = split_site(&row.site)?;
+    Some((
+        path.strip_prefix("[test] ").unwrap_or(path),
+        n.parse().ok()?,
+    ))
+}
+
+// Rank matching lines first, then neighbors by distance. Merge overlapping windows.
+fn excerpts<'a>(
+    rows: &'a [Row],
+    source: &'a ContextLines,
+    radius: usize,
+) -> Vec<(&'a str, usize, &'a str)> {
+    let mut seen = HashSet::new();
+    let mut result = Vec::new();
+    for distance in 0..=radius {
+        for (path, center) in rows.iter().filter_map(source_site) {
+            let Some(file) = source.get(path) else {
+                continue;
+            };
+            for n in [center.saturating_sub(distance), center + distance] {
+                if let Some(line) = file.get(&n)
+                    && seen.insert((path, n))
+                {
+                    result.push((path, n, line.as_str()));
+                }
+            }
+        }
+    }
+    result
+}
+
+fn largest_prefix(mut high: usize, fits: impl Fn(usize) -> Result<bool>) -> Result<usize> {
+    let mut low = 0;
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if fits(mid)? {
+            low = mid
+        } else {
+            high = mid - 1
+        }
+    }
+    Ok(low)
+}

@@ -9,7 +9,7 @@ See the [agent guide](AGENT-GUIDE.md). Run inside a trusted project or pass the 
 directory.
 
 ```sh
-codegraph impact Workspace.save_projects pi_hooks_installed --root src-tauri
+codegraph impact Workspace.save_projects pi_hooks_installed --context 1 --max-tokens 2000
 codegraph callers ApplicationProfile._copy_file --depth 2
 codegraph refs src/pages/Hooks.tsx:109:14 --json
 codegraph def readHooks
@@ -40,6 +40,23 @@ and indirect calls can be missed. Check IPC, dynamic dispatch and other language
 - `--timeout 45` bounds server waits in seconds per workspace.
 - Exit 0 indicates a completed query within requested depth. Exit 1 indicates startup failure. Exit
   2 covers invalid arguments, query errors and partial output.
+
+## Source context and output budget
+
+Use `--context N` to show each site and up to N surrounding lines on both sides (1–20). By default,
+0 disables snippets. Overlapping ranges share one numbered excerpt per file. Text headers such as
+`[@1]` refer to the path aliases above the results. JSON adds a `context` object keyed by path and
+one-based line number.
+
+`--max-tokens N` limits the whole standard output to 3 × N UTF-8 bytes (32–1,000,000). This
+approximation includes formatting and the final newline. Model token counts vary. The default is
+unlimited. The cap does not cover diagnostics on stderr, other tools or agent context.
+
+Rows take priority over snippets. Matching lines take priority over their neighbors. When rows must
+be dropped, targets share the budget in rounds. Text and JSON keep complete rows and lines. Exit 2
+indicates a partial result. Check `omitted` for missing rows and `omitted_context_lines` for omitted
+lines around retained sites. If even metadata exceeds the budget, JSON returns a minimal truncated
+result with an error count.
 
 ## Optional reuse
 

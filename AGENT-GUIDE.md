@@ -1,6 +1,7 @@
 # Codegraph for agents
 
-For impact analysis, start with one `codegraph impact Owner.name other_name --idle 30` from the
-repository root. Batch all targets. Depth 4 already includes direct callers. Skip duplicate queries.
-Group independent source checks in one round. Verify shared paths, cycles and boundary references.
-For missing evidence only, reuse `--idle 30`. Report truncation.
+Start at the repository root with one
+`codegraph impact Owner.name other_name --context 1 --max-tokens 2000 --idle 30`. Batch all targets.
+Depth 4 includes direct callers. Read the numbered snippets first. Verify shared paths, cycles and
+side effects with small source ranges in one round. For missing links and UI boundaries, search
+exact symbols in relevant directories. Avoid broad patterns and repeated reads. Report truncation.

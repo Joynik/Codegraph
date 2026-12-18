@@ -1,15 +1,20 @@
 use super::*;
+mod output;
 use serde::Serialize;
 use std::collections::VecDeque;
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Report {
     rows: Vec<Row>,
     pub errors: Vec<String>,
     pub omitted: usize,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    context: output::ContextLines,
+    #[serde(default, skip_serializing_if = "output::zero")]
+    omitted_context_lines: usize,
     tests: std::collections::BTreeMap<String, usize>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Row {
     target: String,
     kind: String,
@@ -25,6 +30,12 @@ impl Report {
         self.errors.extend(other.errors);
         self.tests.extend(other.tests);
         self.omitted += other.omitted;
+        for (path, lines) in other.context {
+            self.context
+                .entry(prefix.join(path).display().to_string())
+                .or_default()
+                .extend(lines);
+        }
         for mut row in other.rows {
             if !prefix.as_os_str().is_empty() && !row.site.is_empty() {
                 let test = row.site.starts_with("[test] ");
@@ -83,84 +94,6 @@ impl Report {
             site,
             detail,
         })
-    }
-    pub fn print(&self, json: bool) {
-        if json {
-            println!("{}", json!(self));
-            return;
-        }
-        let mut counts = std::collections::BTreeMap::new();
-        for r in &self.rows {
-            if let Some((path, _)) = split_site(&r.site) {
-                *counts.entry(path).or_insert(0usize) += 1;
-            }
-        }
-        let mut aliases = HashMap::new();
-        for (path, n) in counts {
-            if n >= 3 && path.len() > 12 {
-                let alias = format!("@{}", aliases.len() + 1);
-                println!("{alias} {path}");
-                aliases.insert(path, alias);
-            }
-        }
-        let mut rows = self.rows.iter().peekable();
-        let mut last = "";
-        while let Some(r) = rows.next() {
-            if last != r.target {
-                println!("{}", r.target);
-                last = &r.target;
-            }
-            let mut sites = r.site.clone();
-            if (r.kind.contains('←') || r.kind.contains('→'))
-                && let Some((path, _)) = r
-                    .site
-                    .rsplit_once(':')
-                    .and_then(|(s, _)| s.rsplit_once(':'))
-            {
-                while let Some(next) = rows.peek() {
-                    if next.target != r.target
-                        || next.kind != r.kind
-                        || next.symbol != r.symbol
-                        || next.detail != r.detail
-                    {
-                        break;
-                    }
-                    let Some(tail) = next
-                        .site
-                        .strip_prefix(path)
-                        .and_then(|s| s.strip_prefix(':'))
-                    else {
-                        break;
-                    };
-                    sites.push(',');
-                    sites.push_str(tail);
-                    rows.next();
-                }
-            }
-            if let Some((path, _)) = split_site(&r.site)
-                && let Some(alias) = aliases.get(path)
-            {
-                sites.replace_range(..path.len(), alias);
-            }
-            let detail = r
-                .detail
-                .strip_prefix("calls ")
-                .map(|n| format!("→{n}"))
-                .unwrap_or_else(|| r.detail.clone());
-            println!(
-                "{}",
-                format!("{} {} {} {}", r.kind, r.symbol, sites, detail).trim_end()
-            )
-        }
-        for (name, count) in &self.tests {
-            println!("{name}: {count} test sites (--tests)")
-        }
-        if self.omitted > 0 {
-            println!("+{} rows omitted; traversal incomplete", self.omitted)
-        }
-        for e in &self.errors {
-            eprintln!("{e}")
-        }
     }
 }
 fn scan(

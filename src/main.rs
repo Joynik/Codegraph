@@ -40,6 +40,12 @@ struct Args {
     depth: u64,
     #[arg(long,default_value_t=60,value_parser=clap::value_parser!(u64).range(1..=2000))]
     max_results: u64,
+    /// Source lines before and after each result (0 disables snippets).
+    #[arg(long,default_value_t=0,value_parser=clap::value_parser!(u64).range(0..=20))]
+    context: u64,
+    /// Approximate response cap, one token per three UTF-8 bytes.
+    #[arg(long,value_parser=clap::value_parser!(u64).range(32..=1_000_000))]
+    max_tokens: Option<u64>,
     #[arg(long,default_value_t=45,value_parser=clap::value_parser!(u64).range(1..=600))]
     timeout: u64,
     /// Keep a private language server for subsequent queries (seconds).
@@ -148,6 +154,7 @@ impl Project {
             }
             report.merge(per_target, Path::new(""));
         }
+        report.capture(self, args.context as usize);
         report
     }
 }
@@ -192,8 +199,7 @@ fn run(args: &Args) -> Result<bool> {
         }
     }
     report.limit(args.max_results as usize);
-    report.print(args.json);
-    Ok(report.errors.is_empty() && report.omitted == 0)
+    report.print(args)
 }
 fn main() -> std::process::ExitCode {
     if std::env::args_os()
@@ -212,7 +218,18 @@ fn main() -> std::process::ExitCode {
         Ok(false) => 2.into(),
         Err(e) => {
             if args.json {
-                println!("{}", json!({"error":format!("{e:#}")}))
+                let error = json!({"error":format!("{e:#}")}).to_string();
+                if args
+                    .max_tokens
+                    .is_some_and(|n| error.len() >= 3 * n as usize)
+                {
+                    println!(
+                        "{}",
+                        json!({"error":"startup failure; increase --max-tokens"})
+                    )
+                } else {
+                    println!("{error}")
+                }
             } else {
                 eprintln!("{e:#}")
             }

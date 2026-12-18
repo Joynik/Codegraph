@@ -269,3 +269,119 @@ fn concurrent_clients_receive_distinct_responses() {
     }
     check_exit(&d);
 }
+
+#[test]
+fn context_merges_overlaps_and_clamps_unicode_file_edges() {
+    let (_d, mut cmd) = fixture("normal");
+    let o = cmd
+        .args(["callers", "sample.py:1:2", "--context", "1"])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(
+        v["context"]["sample.py"],
+        serde_json::json!({"1":"😀a","2":"😀b","3":"😀c","4":"😀d"})
+    );
+}
+
+#[test]
+fn json_budget_keeps_complete_rows_and_valid_json() {
+    let (_d, mut cmd) = fixture("normal");
+    let o = cmd
+        .args([
+            "callers",
+            "sample.py:1:2",
+            "--context",
+            "2",
+            "--max-tokens",
+            "100",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert!(o.stdout.len() <= 300);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let n = v["rows"].as_array().unwrap().len();
+    assert!(n > 0);
+    assert_eq!(n + v["omitted"].as_u64().unwrap() as usize, 5);
+}
+
+#[test]
+fn budget_discards_context_before_relations() {
+    let (d, mut cmd) = fixture("normal");
+    fs::write(
+        d.path().join("sample.py"),
+        format!("😀a\n😀b\n😀{}\n😀d\n", "c".repeat(1000)),
+    )
+    .unwrap();
+    let o = cmd
+        .args([
+            "refs",
+            "sample.py:1:2",
+            "--context",
+            "1",
+            "--max-tokens",
+            "128",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert!(o.stdout.len() <= 384);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["rows"][0]["site"], "sample.py:4:2");
+    assert_eq!(v["omitted"], 0);
+    assert_eq!(v["omitted_context_lines"], 1);
+}
+
+#[test]
+fn text_budget_preserves_complete_unicode_sites() {
+    let (d, _) = fixture("normal");
+    let o = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(d.path())
+        .args([
+            "--config",
+            "config.toml",
+            "--root",
+            ".",
+            "callers",
+            "sample.py:1:2",
+            "--context",
+            "1",
+            "--max-tokens",
+            "50",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert!(o.stdout.len() <= 150);
+    let s = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        s.contains("sample.py:1:2") && s.contains("recursive") && s.contains("omitted"),
+        "{s}"
+    );
+}
+
+#[test]
+fn warm_session_changes_context_without_restarting() {
+    let (d, cmd) = fixture("normal");
+    for radius in ["0", "1"] {
+        let o = Command::new(cmd.get_program())
+            .args(cmd.get_args())
+            .current_dir(d.path())
+            .args(["refs", "sample.py:1:2", "--context", radius, "--idle", "1"])
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        if radius == "0" {
+            assert!(v.get("context").is_none());
+        } else {
+            assert_eq!(
+                v["context"]["sample.py"],
+                serde_json::json!({"3":"😀c","4":"😀d"})
+            );
+        }
+    }
+    check_exit(&d);
+}
