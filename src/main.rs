@@ -617,6 +617,13 @@ fn execute(args: &Args, base: PathBuf, batch_limit: usize) -> Result<bool> {
         && targets.iter().any(|t| t.contains('.'))
         && let Some(graph) = index.as_ref().and_then(|i| i.graph().ok())
     {
+        let methods = workspace::batch_methods(graph, args, &targets);
+        for target in &mut targets {
+            if let Some(method) = methods.get(target) {
+                report.corrections.insert(target.clone(), method.clone());
+                *target = method.clone();
+            }
+        }
         let names: HashSet<_> = targets.iter().collect();
         for (id, f) in graph.definitions().filter(|(_, f)| names.contains(&f.name)) {
             let qualified = (!graph.files[id.0].incomplete && !f.test && !f.owner.is_empty())

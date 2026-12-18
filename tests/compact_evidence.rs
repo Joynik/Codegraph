@@ -127,3 +127,22 @@ fn compact_batches_reuse_spare_bytes_but_respect_explicit_limits() {
         "{out}"
     );
 }
+
+#[test]
+fn ambiguous_batch_name_uses_a_unique_connected_owner_in_either_order() {
+    let src = "struct Store; impl Store {fn save(&self){} fn change(&self){ self.save(); }}\nfn change(){}";
+    for args in [["Store.save", "change"], ["change", "Store.save"]] {
+        let out = impact(src, &args);
+        assert!(out.contains("change → Store.change"), "{out}");
+        assert_eq!(out.matches("def ").count(), 2, "{out}");
+    }
+}
+
+#[test]
+fn ambiguous_batch_does_not_guess_between_unrelated_or_competing_methods() {
+    let src = "struct A; impl A {fn save(&self){} fn change(&self){ self.save(); }}\nstruct B; impl B {fn save(&self){} fn change(&self){ self.save(); }}\nfn other(){}";
+    for args in [vec!["A.save", "B.save", "change"], vec!["other", "change"]] {
+        let out = impact(src, &args);
+        assert!(!out.contains("change →"), "{out}");
+    }
+}

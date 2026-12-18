@@ -421,3 +421,81 @@ pub fn command_id(root: &Path, cmd: &[String]) -> Option<u64> {
     }
     Some(hash.finish())
 }
+
+// A qualified target can disambiguate a neighboring method in the same batch.
+// Use only original anchors so the result does not depend on request order.
+pub fn batch_methods(
+    graph: &codegraph::graph::Graph,
+    args: &Args,
+    targets: &[String],
+) -> HashMap<String, String> {
+    use codegraph::graph::Id;
+    let names: HashSet<_> = targets.iter().map(String::as_str).collect();
+    let mut by_name: HashMap<&str, Vec<Id>> = HashMap::new();
+    let anchor_names: HashSet<_> = targets
+        .iter()
+        .filter_map(|t| t.rsplit_once('.').map(|(_, name)| name))
+        .collect();
+    let mut labels = HashMap::new();
+    for (id, f) in graph.definitions() {
+        if args
+            .lang
+            .as_deref()
+            .is_some_and(|l| language(&graph.files[id.0].path) != Some(l))
+        {
+            continue;
+        }
+        if names.contains(f.name.as_str()) {
+            by_name.entry(&f.name).or_default().push(id);
+        }
+        if !f.owner.is_empty()
+            && anchor_names.contains(f.name.as_str())
+            && names.contains(f.label().as_str())
+        {
+            labels
+                .entry(f.label())
+                .and_modify(|v| *v = None)
+                .or_insert(Some(id));
+        }
+    }
+    if !by_name.values().any(|ids| ids.len() > 1) {
+        return HashMap::new();
+    }
+    let usable = |id: Id| !graph.files[id.0].incomplete && !graph.function(id).test;
+    let mut neighbors = HashSet::new();
+    for id in labels.values().copied().flatten().filter(|id| usable(*id)) {
+        neighbors.extend(
+            graph
+                .incoming(id)
+                .filter(|(_, c)| !c.callback && !c.render)
+                .map(|(from, _)| from),
+        );
+        neighbors.extend(
+            graph
+                .function(id)
+                .calls
+                .iter()
+                .filter(|c| !c.callback && !c.render)
+                .filter_map(|call| call.to),
+        );
+    }
+    let mut resolved = HashMap::new();
+    for (name, ids) in by_name {
+        if ids.len() < 2 {
+            continue;
+        }
+        let mut linked = ids.iter().copied().filter(|id| neighbors.contains(id));
+        let Some(id) = linked.next() else { continue };
+        let f = graph.function(id);
+        if linked.next().is_none()
+            && usable(id)
+            && !f.owner.is_empty()
+            && ids
+                .iter()
+                .all(|&other| other == id || graph.function(other).owner != f.owner)
+        {
+            resolved.insert(name.to_owned(), f.label());
+        }
+    }
+    resolved
+}
