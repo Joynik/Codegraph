@@ -21,6 +21,8 @@ impl Point {
 pub(crate) struct Layer {
     key: u64,
     settings: u64,
+    definitions: Vec<Point>,
+    references: Option<Vec<(Point, Point, bool)>>,
     calls: Vec<(Point, Point)>,
 }
 fn path(base: &Path, lang: &str) -> Result<PathBuf> {
@@ -137,6 +139,11 @@ fn build(
         ..Default::default()
     };
     let mut defs = HashMap::new();
+    let references = &p.server.caps["referencesProvider"];
+    if references == true || references.is_object() {
+        layer.references = Some(Vec::new());
+    }
+    let files: HashSet<_> = g.files.iter().map(|m| m.path.as_path()).collect();
     for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
         let uri = p.open(&base.join(&g.files[id.0].path))?;
         let line = p
@@ -144,11 +151,33 @@ fn build(
             .lines()
             .nth(f.line - 1)
             .context("missing definition")?;
-        defs.insert((uri, f.line - 1, utf16(line, f.col)?), Point::of(g, id));
+        let ch = utf16(line, f.col)?;
+        let target = Point::of(g, id);
+        layer.definitions.push(target.clone());
+        if let Some(refs) = &mut layer.references {
+            let loc = location(&uri, &json!({"line":f.line-1,"character":ch}));
+            for (site, _, _, _) in p.references(loc)? {
+                let test = site.starts_with("[test] ");
+                let Some((file, line, col)) = position(site.trim_start_matches("[test] ")) else {
+                    continue;
+                };
+                let path = root.join(file);
+                let Ok(path) = path.strip_prefix(base) else {
+                    continue;
+                };
+                if files.contains(path) {
+                    let source = Point(path.to_owned(), line, col);
+                    if source != target {
+                        refs.push((source, target.clone(), test));
+                    }
+                }
+            }
+        }
+        defs.insert((uri, f.line - 1, ch), target);
     }
     for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
         let path = &g.files[id.0].path;
-        let uri = uri_of(&base.join(path))?;
+        let uri = p.open(&base.join(path))?;
         for c in f
             .calls
             .iter()

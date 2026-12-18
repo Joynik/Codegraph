@@ -55,3 +55,13 @@ fn index_probes_calls_and_omits_shutdown_params() {
     assert!(events.contains("textDocument/definition"));
     assert!(events.contains("shutdown False\nexit False"));
 }
+
+#[test]
+fn references_are_collected_once_per_function() {
+    let d = fixture();
+    run(d.path(), &["index"]);
+    run(d.path(), &["index"]);
+    let events = fs::read_to_string(d.path().join("events")).unwrap();
+    assert_eq!(events.matches("textDocument/references").count(), 2);
+    assert_eq!(events.matches("initialize ").count(), 1);
+}
