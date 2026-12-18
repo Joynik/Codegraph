@@ -608,3 +608,58 @@ fn python_permission_steps_identify_the_receiver_without_assuming_its_type() {
     );
     assert!(!v.to_string().contains("write?effectgraph"));
 }
+
+#[test]
+fn agent_report_distinguishes_shared_lock_from_nested_work_and_locates_permissions() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::write(
+        root.join("actions.py"),
+        r#"def guard():
+    try:
+        yield
+    finally:
+        unlock()
+def publish():
+    with guard():
+        store()
+def store():
+    if folder.is_symlink():
+        raise ValueError()
+    folder.mkdir(mode=0o700)
+    folder.chmod(0o700)
+def recover():
+    with guard():
+        revert()
+"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("TMPDIR", root)
+        .args([
+            "impact",
+            "actions.publish",
+            "--effects",
+            "--agent",
+            "--safe",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("shared? ") && l.contains("recover also calls guard")),
+        "{text}"
+    );
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("peer-flow? ") && l.contains("recover with@15-16 guard@15")),
+        "{text}"
+    );
+    assert!(
+        text.contains("folder.mkdir@12") && text.contains("folder.chmod@13"),
+        "{text}"
+    );
+}
