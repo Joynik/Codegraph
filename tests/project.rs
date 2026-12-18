@@ -776,7 +776,7 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
         let sections = if file == &local {
             vec!["logging", "journal", "session", "index", "exclude"]
         } else {
-            vec!["logging", "journal", "session"]
+            vec!["logging", "journal", "session", "exclude"]
         };
         assert!(contents.contains("agent ="));
         if file == &global {

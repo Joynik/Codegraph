@@ -34,15 +34,67 @@ struct Local {
     exclude: Exclude,
     index: IndexSettings,
 }
+pub fn global_settings() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(|h| PathBuf::from(h).join(".config/codegraph/config.toml"))
+}
+
+fn global_paths() -> Result<Vec<String>> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let Some(path) = global_settings() else {
+        return Ok(vec![]);
+    };
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+    {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        other => other?,
+    };
+    ensure!(file.metadata()?.is_file(), "invalid global settings file");
+    let mut text = String::new();
+    file.take(1048577).read_to_string(&mut text)?;
+    ensure!(text.len() <= 1048576, "settings too large");
+    #[derive(serde::Deserialize)]
+    struct Global {
+        #[serde(default)]
+        exclude: Exclude,
+    }
+    Ok(toml::from_str::<Global>(&text)
+        .map_err(|_| anyhow::anyhow!("invalid settings in {}", path.display()))?
+        .exclude
+        .paths)
+}
+
 impl Local {
     fn read(root: &Path) -> Result<Self> {
         let file = root.join(".codegraph/config.toml");
-        if !file.try_exists()? {
-            return Ok(Self::default());
-        }
-        toml::from_str(&source::read(root, &file)?)
-            .context("invalid index or exclude settings in config.toml")
+        let mut rules: Self = if file.try_exists()? {
+            toml::from_str(&source::read(root, &file)?)
+                .context("invalid index or exclude settings in config.toml")?
+        } else {
+            Self::default()
+        };
+        rules.exclude.paths.extend(global_paths()?);
+        rules.exclude.paths.sort_unstable();
+        rules.exclude.paths.dedup();
+        Ok(rules)
     }
+}
+
+// Match known generated directories at any depth. A plain env/ can contain source.
+pub(crate) fn generated(name: &str) -> bool {
+    matches!(
+        name,
+        "node_modules" | "target" | "__pycache__" | "venv" | ".venv" | ".env" | ".tox" | ".nox"
+    ) || (name.starts_with('.') && name.ends_with("_cache"))
+}
+fn virtualenv(dir: &Path) -> bool {
+    dir.join("pyvenv.cfg")
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file())
 }
 
 #[derive(Default)]
@@ -51,9 +103,9 @@ impl Exclusions {
     pub fn load(root: &Path) -> Result<Self> {
         Self::from_paths(root, Local::read(root)?.exclude.paths)
     }
-    fn from_paths(root: &Path, paths: Vec<String>) -> Result<Self> {
+    pub fn from_paths(root: &Path, paths: Vec<String>) -> Result<Self> {
         if paths.is_empty() {
-            return Ok(Self::default());
+            return Ok(Self(Some((root.to_owned(), Gitignore::empty()))));
         }
         for pattern in &paths {
             ensure!(
@@ -69,9 +121,29 @@ impl Exclusions {
         Ok(Self(Some((root.to_owned(), matcher))))
     }
     pub fn matches(&self, path: &Path, is_dir: bool) -> bool {
+        let Some((root, _)) = &self.0 else {
+            return false;
+        };
+        if !path.starts_with(root) || path == root {
+            return false;
+        }
+        self.configured(path, is_dir)
+            || path
+                .ancestors()
+                .skip(usize::from(!is_dir))
+                .take_while(|p| *p != root)
+                .any(|dir| {
+                    dir.file_name()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(generated)
+                        || virtualenv(dir)
+                })
+    }
+    fn configured(&self, path: &Path, is_dir: bool) -> bool {
         self.0.as_ref().is_some_and(|(root, m)| {
             path.starts_with(root)
                 && path != root
+                && !m.is_empty()
                 && m.matched_path_or_any_parents(path, is_dir).is_ignore()
         })
     }
@@ -122,7 +194,10 @@ impl Rules {
                 continue;
             };
             let p = e.path();
-            if kind.is_symlink() || self.project.matches(&p, kind.is_dir()) {
+            if kind.is_symlink()
+                || self.project.configured(&p, kind.is_dir())
+                || (kind.is_dir() && virtualenv(&p))
+            {
                 continue;
             }
             let git = self

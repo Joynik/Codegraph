@@ -56,7 +56,16 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     Ok(())
 }
 
+// The user settings file lives outside the watched workspace. Check metadata only.
+fn settings_stamp() -> Option<(u64, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = codegraph::global_settings()?.symlink_metadata().ok()?;
+    Some((m.ino(), m.ctime(), m.ctime_nsec()))
+}
+
 pub(crate) struct Changes {
+    settings: Option<(u64, i64, i64)>,
+    settings_at: std::time::Instant,
     watcher: Option<notify::RecommendedWatcher>,
     events: mpsc::Receiver<()>,
     last: Option<u64>,
@@ -88,6 +97,8 @@ impl Changes {
         })
         .ok();
         Self {
+            settings: settings_stamp(),
+            settings_at: std::time::Instant::now() + Duration::from_secs(2),
             watcher,
             events,
             last: None,
@@ -103,6 +114,14 @@ impl Changes {
         if self.due.is_some_and(|t| t <= now) {
             self.due = None;
             return true;
+        }
+        if now >= self.settings_at {
+            self.settings_at = now + Duration::from_secs(2);
+            let settings = settings_stamp();
+            if self.settings != settings {
+                self.settings = settings;
+                return true;
+            }
         }
         if now >= self.poll_at {
             self.poll_at = now + Duration::from_secs(if self.watcher.is_none() { 2 } else { 60 });

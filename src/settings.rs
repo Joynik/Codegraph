@@ -16,9 +16,7 @@ prefer_project_tsc = true
 "#;
 
 fn global_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(|h| PathBuf::from(h).join(".config/codegraph"))
+    codegraph::global_settings()?.parent().map(Path::to_owned)
 }
 fn create(path: &Path, content: &str) -> Result<()> {
     let dir = path.parent().context("missing settings directory")?;
@@ -142,7 +140,7 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
             ),
             "session" | "logging" | "journal" | "index" | "exclude" => {
                 ensure!(
-                    local || !matches!(key.as_str(), "index" | "exclude"),
+                    local || key != "index",
                     "[{key}] belongs in .codegraph/config.toml"
                 );
                 for (field, v) in value
@@ -187,11 +185,6 @@ const LOCAL: &str = r#"
 # respect_gitignore = true
 # include = ["/build/keep.rs"]
 
-# Project only. Uncomment paths. These rules win over include.
-# /legacy/ skips a root folder. generated/ skips folders at any depth.
-# /src/old.rs skips one file. Use [] to clear the list.
-[exclude]
-# paths = ["/legacy/", "/src/old.rs", "generated/", "*.generated.ts"]
 "#;
 
 fn initialize_file(dir: &Path, local: bool) -> Result<()> {
@@ -210,6 +203,9 @@ fn initialize_file(dir: &Path, local: bool) -> Result<()> {
         let mut updated = old.clone();
         if !entries.contains_key("session") {
             updated.push_str("\n[session]\n# hook_timeout_minutes = 30\n");
+        }
+        if !local && !entries.contains_key("exclude") {
+            updated.push_str("\n[exclude]\n# paths = [\"legacy/\", \"*.generated.ts\"]\n");
         }
         for section in ["logging", "journal", "index", "exclude"] {
             updated = updated.replace(&format!("\n# [{section}]\n"), &format!("\n[{section}]\n"));
@@ -241,7 +237,9 @@ fn initialize_file(dir: &Path, local: bool) -> Result<()> {
     let inherited = TEMPLATE.replacen("agent = true", "# agent = true", 1);
     create(
         &path,
-        &format!("# Local values override global settings one key at a time.\n{inherited}{LOCAL}"),
+        &format!(
+            "# Local settings override global keys. Exclusions add to global rules.\n{inherited}{LOCAL}"
+        ),
     )
 }
 pub fn initialize(base: &Path) -> Result<()> {
@@ -278,6 +276,7 @@ pub struct Options {
 fn load(base: &Path, explicit: Option<&Path>) -> Result<(toml::Table, Options)> {
     let mut options = Options::default();
     let mut table = toml::Table::new();
+    let mut paths = Vec::new();
     let mut merge = |file: &Path, local: bool| -> Result<()> {
         let mut entries = read(file, local)?;
         ensure!(
@@ -304,10 +303,15 @@ fn load(base: &Path, explicit: Option<&Path>) -> Result<(toml::Table, Options)> 
             options.journal = cfg.enabled.unwrap_or(options.journal);
             options.include_responses = cfg.include_responses.unwrap_or(options.include_responses);
         }
-        let exclude = entries.remove("exclude");
-        if entries.remove("index").is_some() || exclude.is_some() {
-            ensure!(local, "index and exclude belong in .codegraph/config.toml");
-            codegraph::Exclusions::load(base)?;
+        entries.remove("index");
+        if let Some(exclude) = entries.remove("exclude")
+            && let Some(list) = exclude.get("paths")
+        {
+            ensure!(
+                local || codegraph::global_settings().as_deref() == Some(file),
+                "put exclude paths in global or project config.toml"
+            );
+            paths.extend(list.clone().try_into::<Vec<String>>()?);
         }
         table.extend(entries);
         Ok(())
@@ -322,6 +326,9 @@ fn load(base: &Path, explicit: Option<&Path>) -> Result<(toml::Table, Options)> 
                 merge(&file, local)?;
             }
         }
+    }
+    if !paths.is_empty() {
+        codegraph::Exclusions::from_paths(base, paths)?;
     }
     Ok((table, options))
 }

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Combine global and project exclusions. Skip Python virtual environments and generated caches.
 - Share one watcher across terminals, editors and hooks. Add `status` and `stop`.
 - Replace `index --watch` with `start --foreground`. Configure hook inactivity in minutes.
 - Stream versioned JSON Lines for editors with `start --foreground --events` or `start --events`.

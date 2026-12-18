@@ -27,3 +27,10 @@ agent = true
 # Detached hook inactivity in minutes. Queries renew this lease.
 [session]
 # hook_timeout_minutes = 30
+
+# Built-in directory exclusions include node_modules/, target/, .venv/, venv/,
+# __pycache__/, .*_cache/ and virtual environments containing pyvenv.cfg.
+# Project paths add to global paths. [] clears only this file's additions.
+# /legacy/ matches the root folder, generated/ matches at any depth.
+[exclude]
+# paths = ["/legacy/", "generated/", "/src/old.rs", "*.generated.ts"]

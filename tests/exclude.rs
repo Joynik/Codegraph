@@ -114,3 +114,90 @@ fn project_index_includes_cannot_override_hard_exclusions() {
         [Path::new("build/keep.rs")]
     );
 }
+
+#[test]
+fn global_exclusions_survive_local_changes_and_filter_existing_indexes() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    for file in [
+        "legacy/a.py",
+        "archive/b.py",
+        "env/keep.py",
+        "tools/sub/drop.py",
+    ] {
+        let path = p.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "def sample(): pass").unwrap();
+    }
+    assert!(run(p, &["init", "--index-only"]).status.success());
+    let global = p.join(".config/codegraph/config.toml");
+    let local = p.join(".codegraph/config.toml");
+    let files = || {
+        let out = run(p, &["index", "--syntax-only"]);
+        assert!(out.status.success(), "{out:?}");
+        let out = run(p, &["index", "--status", "--json"]);
+        let status: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        status["languages"]["python"]["files"].as_u64().unwrap()
+    };
+    assert_eq!(files(), 4);
+    fs::write(&global, "[exclude]\npaths=['legacy/', '*.bak', 'drop.py']").unwrap();
+    fs::write(&local, "[exclude]\npaths=['archive/', 'drop.py']").unwrap();
+    assert_eq!(files(), 1);
+    for file in ["archive/b.py", "legacy/a.py", "tools/sub/drop.py"] {
+        let out = run(p, &["def", &format!("{file}:1:5"), "--no-index"]);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("excluded"),
+            "{out:?}"
+        );
+    }
+    fs::write(local, "[exclude]\npaths=[]").unwrap();
+    assert_eq!(files(), 2);
+    fs::write(global, "[exclude]\npaths=[]").unwrap();
+    assert_eq!(files(), 4);
+}
+
+#[test]
+fn language_defaults_ignore_nested_packages_and_custom_virtualenvs() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().canonicalize().unwrap();
+    for dir in [
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".pytest_cache",
+        ".custom_cache",
+        "target",
+        "custom-env",
+        "env",
+    ] {
+        let sub = p.join("pkg").join(dir);
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("sample.py"), "def sample(): pass").unwrap();
+    }
+    fs::write(p.join("pkg/custom-env/pyvenv.cfg"), "version=3.13").unwrap();
+    assert!(run(&p, &["init", "--index-only"]).status.success());
+    let i = codegraph::Index::current(&p).unwrap();
+    assert_eq!(
+        i.sources().collect::<Vec<_>>(),
+        [Path::new("pkg/env/sample.py")]
+    );
+    for dir in [
+        "node_modules",
+        ".custom_cache",
+        "custom-env",
+        "__pycache__",
+        "venv",
+    ] {
+        let out = run(
+            &p,
+            &["def", &format!("pkg/{dir}/sample.py:1:5"), "--no-index"],
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("excluded"),
+            "{out:?}"
+        );
+    }
+}

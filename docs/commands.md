@@ -50,8 +50,9 @@ codegraph init --root ./example --lang rust --idle 120
 
 Run once to create `.codegraph/cache/`, a local `.codegraph/config.toml` and a private
 `.codegraph/.gitignore`. The first initialization also creates `~/.config/codegraph/config.toml`
-when HOME is available. Existing files are preserved. Local settings override global keys. An
-explicit `--config FILE` selects that file over the built-in defaults and skips both user files.
+when HOME is available. Existing files are preserved. Local settings override global keys except for
+[exclusion lists](servers.md#project-exclusions), which add up. An explicit `--config FILE` replaces
+server settings. Discovery still uses both exclusion lists.
 
 The default builds the graph and starts a session. If a language server fails, the index remains
 available. Use `--index-only` for an empty project, CI or a machine without servers. Supports

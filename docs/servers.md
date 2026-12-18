@@ -31,8 +31,13 @@ files. Existing `servers.toml` files are ignored and left untouched.
 
 ## Project exclusions
 
-Put file rules in `.codegraph/config.toml` at the project root. Uncomment `paths` under `[exclude]`.
-For example, this excludes a previous version and two kinds of files.
+Codegraph skips `node_modules/`, `target/`, `__pycache__/`, `venv/` and directories containing
+`pyvenv.cfg`. Hidden directories include `.venv/` and caches such as `.mypy_cache/`, `.ruff_cache/`
+and `.pytest_cache/`. A normal `env/` directory stays visible.
+
+Add rules under `[exclude]` in `~/.config/codegraph/config.toml` for all projects. Use
+`.codegraph/config.toml` for additional project rules. For example, set `paths = ["generated/"]`
+globally and add these project rules. Both lists apply.
 
 ```toml
 [exclude]
@@ -41,18 +46,19 @@ paths = ["/legacy/", "/src/old.rs", "*.generated.ts"]
 
 A leading slash anchors a rule to the project root. A trailing slash selects a directory and all its
 contents. Use `legacy/` to match directories with that name at any depth. Use `old.rs` for a file
-name at any depth. Patterns use gitignore syntax with forward slashes. Use `paths = []` to remove
-these exclusions. Negation and parent traversal are unsupported.
+name at any depth. Patterns use gitignore syntax with forward slashes. Use `paths = []` to clear
+only the additions in that file. Negation and parent traversal are unsupported.
 
-Run `codegraph index` to refresh immediately. Watch mode detects changes to the local file. These
-rules apply to discovery, graph construction and live query results, including explicit positions.
-Language servers can still read dependencies independently. Safe mode ignores project configuration,
-including exclusions. Use the normal CLI for a filtered project.
+Run `codegraph index` to refresh immediately. Watch mode detects both files. It checks global
+settings every two seconds. These rules apply to discovery, graph construction and live query
+results, including explicit positions. Language servers can still read dependencies independently.
+Safe mode ignores both settings files but retains built-in filters. Use the normal CLI for a
+filtered project.
 
 The optional local `[index]` section accepts `respect_gitignore = true` and
 `include = ["/build/keep.rs"]`. These keys override the corresponding legacy `.codegraph/index.toml`
-keys. Project exclusions always take precedence over includes. The discovery rules still apply when
-`--config` selects a separate server file.
+keys. Global and project exclusions always take precedence over includes. The discovery rules still
+apply when `--config` selects a separate server file.
 
 ## JavaScript and TypeScript
 

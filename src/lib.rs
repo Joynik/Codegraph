@@ -17,14 +17,14 @@ pub fn language(file: &Path) -> Option<&'static str> {
     }
 }
 pub fn skip(name: &str) -> bool {
-    name.starts_with('.') || matches!(name, "node_modules" | "target" | "__pycache__")
+    name.starts_with('.') || discovery::generated(name)
 }
 pub fn visit(dir: &Path, f: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> {
     visit_with_apps(dir, f, &mut Default::default())
 }
 
 mod discovery;
-pub use discovery::{Exclusions, visit_with_apps};
+pub use discovery::{Exclusions, global_settings, visit_with_apps};
 pub mod graph;
 mod syntax;
 pub use syntax::{RustTestScopes, evidence, parse as parse_source};
