@@ -15,7 +15,7 @@ Each query checks source paths and metadata including size, inode, modification 
 Only the indexer checks Git HEAD. Untracked and ignored source files follow the same directory rules
 as ordinary scans. Use `codegraph-index --watch` for standalone monitoring until Ctrl+C. Only
 changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
-writer lock. The private `codegraph-index-v3-*` directory under the system temporary directory holds
+writer lock. The private `codegraph-index-v4-*` directory under the system temporary directory holds
 paths, metadata, call graphs, Tauri edges and binary filters. Treat these as sensitive project data.
 The OS can evict the cache.
 
@@ -39,9 +39,15 @@ unresolved candidate calls and potentially indirect impact references can send t
 LSP. Other targets in the same batch can still use the graph. File positions, definitions and
 references use LSP. Use `--no-index` for a direct LSP check.
 
-The static graph covers direct functions, simple methods, named relative imports and simple Rust
-crate paths. Dynamic dispatch, callbacks, macros, re-exports, complex imports and conditional builds
-may be incomplete. An index cannot prove runtime execution. Use a larger depth to follow callers
+Rust supports grouped crate imports and explicit public renames. TypeScript supports relative named
+re-exports, named default functions, namespace calls, class field arrows, same-file inheritance and
+arrow functions wrapped in an imported React useCallback. Cyclic re-exports stop resolution. Dynamic
+dispatch, macros, wildcard exports and conditional builds may be incomplete.
+
+Use `callers NAME --include-possible` with the `codegraph` command to see possible function
+arguments and JSX handlers in local graph results. A `callback?graph` row records a passed function.
+Traversal stops there. A bare arrow represents a language server result. A `graph` suffix identifies
+static analysis. An index cannot prove runtime execution. Use a larger depth to follow callers
 beyond a bridge. Frontend continuation uses known static edges only and skips unparsed modules.
 
 ## Tauri command graph

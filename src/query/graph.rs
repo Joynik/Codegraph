@@ -55,6 +55,27 @@ pub fn indexed(
         target,
     }
     .walk(&mut report, vec![(id, 0)], true)?;
+    if args.include_possible && args.mode != Mode::Callees {
+        for (caller, func) in graph.definitions() {
+            for call in func.calls.iter().filter(|c| c.callback && c.to == Some(id)) {
+                let site = format!(
+                    "{}{}:{}:{}",
+                    if func.test { "[test] " } else { "" },
+                    graph.files[caller.0].path.display(),
+                    call.line,
+                    call.col
+                );
+                report.add(
+                    args,
+                    target,
+                    "callback?graph",
+                    &func.label(),
+                    site,
+                    format!("passes {}", f.label()),
+                );
+            }
+        }
+    }
     if report.rows.len() == before && report.omitted == 0 && report.tests.is_empty() {
         return None;
     }
@@ -101,7 +122,7 @@ impl Traversal<'_> {
                     other
                         .calls
                         .iter()
-                        .any(|c| c.name == f.name && c.to.is_none())
+                        .any(|c| !c.callback && c.name == f.name && c.to.is_none())
                 })
         })
     }
@@ -140,6 +161,7 @@ impl Traversal<'_> {
             let edges: Vec<_> = if outgoing {
                 node.calls
                     .iter()
+                    .filter(|call| !call.callback)
                     .map(|call| call.to.map(|to| (to, call)))
                     .collect::<Option<Vec<_>>>()?
             } else {

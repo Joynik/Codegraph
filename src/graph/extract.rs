@@ -12,18 +12,33 @@ fn coordinates(text: &str, n: Node) -> (usize, usize) {
             .count(),
     )
 }
-fn definition(n: Node) -> Option<Node> {
+fn definition<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<Node<'a>> {
     match n.kind() {
         "function_item"
         | "function_declaration"
         | "function_definition"
         | "method_definition"
         | "generator_function_declaration" => n.child_by_field_name("name"),
-        "variable_declarator"
+        "variable_declarator" | "public_field_definition" | "field_definition"
             if n.child_by_field_name("value")
                 .is_some_and(|v| matches!(v.kind(), "arrow_function" | "function_expression")) =>
         {
             n.child_by_field_name("name")
+                .or_else(|| n.child_by_field_name("property"))
+        }
+        "variable_declarator" => {
+            let value = n.child_by_field_name("value")?;
+            let fun = field(text, value, "function")?;
+            let (source, original) = m.imports.get(fun)?;
+            let callback = value.child_by_field_name("arguments")?.named_child(0)?;
+            if source == "react"
+                && original == "useCallback"
+                && matches!(callback.kind(), "arrow_function" | "function_expression")
+            {
+                n.child_by_field_name("name")
+            } else {
+                None
+            }
         }
         _ => None,
     }
@@ -46,19 +61,19 @@ fn import(text: &str, n: Node) -> Option<(String, (String, String))> {
                 (src.into(), name.into()),
             ))
         }
-        "use_declaration" if n.parent()?.kind() == "source_file" => {
-            let item = n.child_by_field_name("argument")?;
-            let full = field(text, item, "path")
-                .filter(|_| item.kind() == "use_as_clause")
-                .unwrap_or(raw(text, item));
-            if full.contains(['{', '*']) {
+        "namespace_import" | "import_clause" => {
+            let stmt = ancestors(n).find(|a| a.kind() == "import_statement")?;
+            let src = field(text, stmt, "source")?.trim_matches(['\'', '"']);
+            let id = n.named_child(0)?;
+            if id.kind() != "identifier" {
                 return None;
             }
-            let (module, item_name) = full.rsplit_once("::")?;
-            Some((
-                field(text, item, "alias").unwrap_or(item_name).into(),
-                (module.into(), item_name.into()),
-            ))
+            let name = if n.kind() == "namespace_import" {
+                "*"
+            } else {
+                "default"
+            };
+            Some((raw(text, id).into(), (src.into(), name.into())))
         }
         "import_from_statement" if n.parent()?.kind() == "module" => {
             let module = field(text, n, "module_name")?;
@@ -84,7 +99,88 @@ fn import(text: &str, n: Node) -> Option<(String, (String, String))> {
     }
 }
 
-fn call_target<'a>(text: &str, n: Node<'a>) -> Option<(Node<'a>, Receiver, bool)> {
+fn rust_use(m: &mut Module, text: &str, node: Node, prefix: &str, public: bool) {
+    match node.kind() {
+        "scoped_use_list" => {
+            if let (Some(path), Some(list)) =
+                (field(text, node, "path"), node.child_by_field_name("list"))
+            {
+                rust_use(m, text, list, &format!("{prefix}{path}::"), public);
+            }
+        }
+        "use_list" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                rust_use(m, text, child, prefix, public);
+            }
+        }
+        "identifier" | "scoped_identifier" | "use_as_clause" => {
+            let path = if node.kind() == "use_as_clause" {
+                field(text, node, "path").unwrap_or("")
+            } else {
+                raw(text, node)
+            };
+            let full = format!("{prefix}{path}");
+            if let Some((module, name)) = full.rsplit_once("::") {
+                let key = field(text, node, "alias").unwrap_or(name);
+                let binding = (module.to_owned(), name.to_owned());
+                if public {
+                    m.exports.insert(key.into(), binding.clone());
+                }
+                m.imports.insert(key.into(), binding);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn bindings(m: &mut Module, text: &str, n: Node) {
+    if let Some((binding, source)) = import(text, n) {
+        m.imports.insert(binding, source);
+    }
+    match n.kind() {
+        "use_declaration" if n.parent().is_some_and(|p| p.kind() == "source_file") => {
+            if let Some(item) = n.child_by_field_name("argument") {
+                rust_use(m, text, item, "", raw(text, n).starts_with("pub"));
+            }
+        }
+        "export_specifier" => {
+            if let Some(stmt) = ancestors(n).find(|a| a.kind() == "export_statement")
+                && let Some(name) = field(text, n, "name")
+            {
+                let source = field(text, stmt, "source")
+                    .unwrap_or("")
+                    .trim_matches(['\'', '"']);
+                m.exports.insert(
+                    field(text, n, "alias").unwrap_or(name).into(),
+                    (source.into(), name.into()),
+                );
+            }
+        }
+        "export_statement" if raw(text, n).starts_with("export default ") => {
+            if let Some(name) = n
+                .child_by_field_name("declaration")
+                .and_then(|d| field(text, d, "name"))
+                .or_else(|| field(text, n, "value"))
+            {
+                m.exports
+                    .insert("default".into(), (String::new(), name.into()));
+            }
+        }
+        "extends_clause" => {
+            if let Some(owner) = ancestors(n)
+                .find(|a| a.kind() == "class_declaration")
+                .and_then(|c| field(text, c, "name"))
+                && let Some(base) = n.named_child(0).filter(|c| c.kind() == "identifier")
+            {
+                m.bases.insert(owner.into(), raw(text, base).into());
+            }
+        }
+        _ => {}
+    }
+}
+
+fn call_target<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<(Node<'a>, Receiver, bool)> {
     let render = matches!(n.kind(), "jsx_opening_element" | "jsx_self_closing_element");
     let mut fun = if render {
         n.child_by_field_name("name")?
@@ -124,6 +220,12 @@ fn call_target<'a>(text: &str, n: Node<'a>) -> Option<(Node<'a>, Receiver, bool)
                 id,
                 if matches!(receiver, Some("self" | "this")) {
                     Receiver::This
+                } else if receiver == Some("super") {
+                    Receiver::Super
+                } else if let Some(obj) = receiver.filter(|s| {
+                    m.imports.get(*s).is_some_and(|(_, v)| v == "*") && !shadowed(m, text, n, s)
+                }) {
+                    Receiver::Namespace(obj.into())
                 } else {
                     Receiver::Unknown
                 },
@@ -134,7 +236,7 @@ fn call_target<'a>(text: &str, n: Node<'a>) -> Option<(Node<'a>, Receiver, bool)
     Some((id, receiver, render))
 }
 
-fn shadowed(text: &str, n: Node, name: &str) -> bool {
+fn shadowed(m: &Module, text: &str, n: Node, name: &str) -> bool {
     ancestors(n).any(|a| {
         if let Some(params) = a
             .child_by_field_name("parameters")
@@ -165,7 +267,7 @@ fn shadowed(text: &str, n: Node, name: &str) -> bool {
             }
             let mut cursor = s.walk();
             s.named_children(&mut cursor)
-                .any(|v| field(text, v, "name") == Some(name) && definition(v).is_none())
+                .any(|v| field(text, v, "name") == Some(name) && definition(m, text, v).is_none())
         })
     })
 }
@@ -175,6 +277,8 @@ pub(crate) fn extract(path: &Path, text: &str, tree: Node) -> Module {
         path: path.into(),
         functions: vec![],
         imports: BTreeMap::new(),
+        exports: BTreeMap::new(),
+        bases: BTreeMap::new(),
         incomplete: tree.has_error(),
         indirect: vec![],
     };
@@ -189,19 +293,22 @@ pub(crate) fn extract(path: &Path, text: &str, tree: Node) -> Module {
     let mut handled = BTreeSet::new();
     let mut indirect = BTreeSet::new();
     walk(tree, |n| {
-        if let Some((binding, source)) = import(text, n) {
-            module.imports.insert(binding, source);
-        }
+        bindings(&mut module, text, n);
+        let callback = n.kind() == "identifier"
+            && n.parent()
+                .is_some_and(|p| matches!(p.kind(), "arguments" | "jsx_expression"))
+            && matches!(language(path), Some("rust" | "typescript"));
         let parent = if matches!(
             n.kind(),
             "call_expression" | "call" | "jsx_opening_element" | "jsx_self_closing_element"
-        ) || definition(n).is_some()
+        ) || definition(&module, text, n).is_some()
+            || callback
         {
             ancestors(n).find_map(|a| scopes.get(&a.id()).copied())
         } else {
             None
         };
-        if let Some(id) = definition(n) {
+        if let Some(id) = definition(&module, text, n) {
             let (line, col) = coordinates(text, id);
             let owner = parent
                 .map(|i: usize| module.functions[i].label())
@@ -211,7 +318,12 @@ pub(crate) fn extract(path: &Path, text: &str, tree: Node) -> Module {
                     .any(|a| a.kind() == "mod_item" && field(text, a, "name") == Some("tests"))
                 || n.prev_named_sibling()
                     .is_some_and(|a| a.kind() == "attribute_item" && raw(text, a).contains("test"));
-            scopes.insert(n.id(), module.functions.len());
+            let scope = n
+                .child_by_field_name("value")
+                .filter(|v| v.kind() == "call_expression")
+                .and_then(|v| v.child_by_field_name("arguments")?.named_child(0))
+                .unwrap_or(n);
+            scopes.insert(scope.id(), module.functions.len());
             handled.insert(id.id());
             module.functions.push(Function {
                 name: raw(text, id).into(),
@@ -224,20 +336,24 @@ pub(crate) fn extract(path: &Path, text: &str, tree: Node) -> Module {
                 calls: vec![],
             });
         }
-        if let Some((id, mut receiver, render)) = call_target(text, n)
+        if let Some((id, mut receiver, render)) = call_target(&module, text, n)
+            .or_else(|| callback.then_some((n, Receiver::Local, false)))
             && let Some(from) = parent
         {
             let name = raw(text, id);
-            if receiver == Receiver::Local && shadowed(text, n, name) {
+            if receiver == Receiver::Local && shadowed(&module, text, n, name) {
                 receiver = Receiver::Unknown
             }
             let (line, col) = coordinates(text, id);
-            handled.insert(id.id());
+            if !callback {
+                handled.insert(id.id());
+            }
             module.functions[from].calls.push(Call {
                 name: name.into(),
                 line,
                 col,
                 render,
+                callback,
                 receiver,
                 to: None,
             });

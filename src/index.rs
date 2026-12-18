@@ -83,7 +83,7 @@ pub struct Index {
     graph: std::sync::OnceLock<graph::Graph>,
 }
 fn directory(root: &Path) -> Result<PathBuf> {
-    let path = std::env::temp_dir().join(format!("codegraph-index-v3-{:016x}", digest(root)));
+    let path = std::env::temp_dir().join(format!("codegraph-index-v4-{:016x}", digest(root)));
     match fs::DirBuilder::new().mode(0o700).create(&path) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
         _ => {}

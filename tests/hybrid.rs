@@ -190,3 +190,81 @@ fn rust_module_import_and_qualified_calls_are_crate_local() {
     assert_eq!(calls.len(), 2);
     assert!(calls.iter().all(|r| r["symbol"] == "write"));
 }
+
+#[test]
+fn grouped_rust_imports_follow_public_renames_and_async_methods() {
+    let f = Fixture::new();
+    f.write("src/data.rs", "pub async fn save(){} pub fn load(){}");
+    f.write("src/api.rs", "pub use crate::data::{save as store, load};");
+    f.write("src/lib.rs", "use crate::api::{store as persist, load}; struct App; impl App { async fn run(&self){ persist().await; load(); }}");
+    f.build();
+    let r = f.rows(&["callees", "App.run"]);
+    assert_eq!(r["rows"][0]["symbol"], "save");
+    assert_eq!(r["rows"][1]["symbol"], "load");
+}
+
+#[test]
+fn typescript_barrels_default_exports_and_namespace_calls_relink() {
+    let f = Fixture::new();
+    f.write(
+        "data.ts",
+        "export function save(){} export default function read(){}",
+    );
+    f.write("api.ts", "export { save as store } from './data';");
+    f.write("ui.ts","import * as api from './api'; import load from './data'; export async function run(){await api.store(); load()}");
+    f.build();
+    let r = f.rows(&["callees", "run"]);
+    assert_eq!(r["rows"][0]["symbol"], "save");
+    assert_eq!(r["rows"][1]["symbol"], "read");
+    f.write("api.ts", "export { store } from './loop';");
+    f.write("loop.ts", "export { store } from './api';");
+    f.build();
+    assert!(!f.query(&["callees", "run"]).status.success());
+}
+
+#[test]
+fn inherited_methods_prefer_overrides_and_explicit_super() {
+    let f = Fixture::new();
+    f.write("ui.ts","class Base { save(){} } class Panel extends Base { save(){super.save()} run(){this.save()} } class Other extends Base { apply(){this.save()} }");
+    f.build();
+    let r = f.rows(&["callees", "Panel.run"]);
+    assert_eq!(r["rows"][0]["symbol"], "Panel.save");
+    assert_eq!(r["rows"][1]["symbol"], "Base.save");
+    assert_eq!(
+        f.rows(&["callees", "Other.apply"])["rows"][0]["symbol"],
+        "Base.save"
+    );
+}
+
+#[test]
+fn callback_candidates_require_opt_in_and_never_expand() {
+    let f = Fixture::new();
+    f.write("ui.tsx","function save(){} function run(){save()} function Panel(){return <button onClick={save}/>} function Screen(){return <Panel/>}");
+    f.build();
+    assert_eq!(
+        f.rows(&["callers", "save"])["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let r = f.rows(&["callers", "save", "--include-possible"]);
+    assert_eq!(r["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(r["rows"][1]["kind"], "callback?graph");
+    assert_eq!(r["rows"][1]["symbol"], "Panel");
+}
+
+#[test]
+fn named_hook_and_field_arrows_keep_their_owners() {
+    let f = Fixture::new();
+    f.write("ui.ts","import {useCallback as memo} from 'react'; function save(){} class Panel { click = () => save() } function View(){const submit = memo(() => save(), []); submit()}");
+    f.build();
+    let r = f.rows(&["callers", "save"]);
+    let names: Vec<_> = r["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["symbol"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Panel.click", "View.submit", "View"]);
+}

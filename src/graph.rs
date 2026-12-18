@@ -18,6 +18,8 @@ pub struct Module {
     pub path: PathBuf,
     pub functions: Vec<Function>,
     imports: BTreeMap<String, (String, String)>,
+    exports: BTreeMap<String, (String, String)>,
+    bases: BTreeMap<String, String>,
     pub incomplete: bool,
     pub indirect: Vec<String>,
 }
@@ -47,6 +49,7 @@ pub struct Call {
     pub line: usize,
     pub col: usize,
     pub render: bool,
+    pub callback: bool,
     receiver: Receiver,
     pub to: Option<Id>,
 }
@@ -54,6 +57,8 @@ pub struct Call {
 enum Receiver {
     Local,
     This,
+    Super,
+    Namespace(String),
     Named(String),
     Unknown,
 }
@@ -127,7 +132,7 @@ impl Graph {
         self.definitions().flat_map(move |(id, f)| {
             f.calls
                 .iter()
-                .filter(move |c| c.to == Some(to))
+                .filter(move |c| !c.callback && c.to == Some(to))
                 .map(move |c| (id, c))
         })
     }
@@ -160,6 +165,81 @@ impl Graph {
         }
     }
 
+    // Only follow explicit renames. A cycle or a competing binding needs LSP.
+    fn imported<'a>(
+        &'a self,
+        mut file: usize,
+        mut source: &'a str,
+        mut name: &'a str,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<Id> {
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let path = &self.files[file].path;
+            let lang = language(path)?;
+            file = if lang == "rust" {
+                rust_module(path, source, paths)?
+            } else {
+                let path = import_path(path, source)?;
+                if let Some(&i) = paths.get(&path) {
+                    i
+                } else {
+                    let extensions: &[&str] = match lang {
+                        "typescript" => &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"],
+                        "python" => &["py"],
+                        _ => return None,
+                    };
+                    let stem = if path.extension().is_some_and(|v| v == "js") {
+                        path.with_extension("")
+                    } else {
+                        path
+                    };
+                    single(
+                        extensions
+                            .iter()
+                            .flat_map(|ext| {
+                                [
+                                    stem.with_extension(ext),
+                                    stem.join("index").with_extension(ext),
+                                ]
+                            })
+                            .filter_map(|p| paths.get(&p).copied()),
+                    )?
+                }
+            };
+            let m = &self.files[file];
+            if m.incomplete || language(&m.path) != Some(lang) || !seen.insert((file, name)) {
+                return None;
+            }
+            if let Some((src, original)) = m.exports.get(name) {
+                if !src.is_empty() {
+                    if m.functions
+                        .iter()
+                        .any(|f| f.name == name && f.owner.is_empty())
+                    {
+                        return None;
+                    }
+                    source = src;
+                    name = original;
+                    continue;
+                }
+                name = original;
+                if let Some((src, original)) = m.imports.get(name) {
+                    source = src;
+                    name = original;
+                    continue;
+                }
+            }
+            return single(
+                m.functions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.name == name && f.owner.is_empty())
+                    .map(|(i, _)| (file, i)),
+            );
+        }
+    }
+
     fn resolve(
         &self,
         from: Id,
@@ -172,83 +252,47 @@ impl Graph {
         let local = |id: Id| self.function(id);
         match &call.receiver {
             Receiver::Unknown => None,
-            Receiver::Named(source) if source.starts_with("crate::") => {
-                let file = rust_module(&module.path, source, paths)?;
-                single(
-                    names
-                        .get(&call.name)?
-                        .iter()
-                        .copied()
-                        .filter(|&id| id.0 == file && local(id).owner.is_empty()),
-                )
-            }
-            Receiver::This | Receiver::Named(_) => {
-                let owner = if let Receiver::Named(s) = &call.receiver {
-                    s
-                } else {
-                    &local(from).owner
-                };
-                if owner.is_empty() {
+            Receiver::Namespace(alias) => {
+                let (src, key) = module.imports.get(alias)?;
+                if key != "*" {
                     return None;
                 }
-                single(names.get(&call.name)?.iter().copied().filter(|&id| {
-                    let same_module = id.0 == from.0
-                        || (lang == "rust"
-                            && crate_dir(&module.path).is_some_and(|root| {
-                                crate_dir(&self.files[id.0].path) == Some(root)
-                            }));
-                    same_module
-                        && language(&self.files[id.0].path) == Some(lang)
-                        && local(id).owner == *owner
-                }))
+                self.imported(from.0, src, &call.name, paths)
+            }
+            Receiver::Named(source) if source.starts_with("crate::") => {
+                self.imported(from.0, source, &call.name, paths)
+            }
+            Receiver::This | Receiver::Super | Receiver::Named(_) => {
+                let mut owner = match &call.receiver {
+                    Receiver::Named(s) => s,
+                    Receiver::Super => module.bases.get(&local(from).owner)?,
+                    _ => &local(from).owner,
+                };
+                let mut seen = std::collections::HashSet::new();
+                while !owner.is_empty() && seen.insert(owner) {
+                    let mut hits = names.get(&call.name)?.iter().copied().filter(|&id| {
+                        let same_module = id.0 == from.0
+                            || (lang == "rust"
+                                && crate_dir(&module.path).is_some_and(|root| {
+                                    crate_dir(&self.files[id.0].path) == Some(root)
+                                }));
+                        same_module
+                            && language(&self.files[id.0].path) == Some(lang)
+                            && local(id).owner == *owner
+                    });
+                    if let Some(hit) = hits.next() {
+                        return hits.next().is_none().then_some(hit);
+                    }
+                    owner = module.bases.get(owner)?;
+                }
+                None
             }
             Receiver::Local => {
                 if let Some((source, original)) = module.imports.get(&call.name) {
                     if module.functions.iter().any(|f| f.name == call.name) {
                         return None;
                     }
-                    if lang == "rust" {
-                        let file = rust_module(&module.path, source, paths)?;
-                        return single(
-                            names
-                                .get(original)?
-                                .iter()
-                                .copied()
-                                .filter(|&id| id.0 == file && local(id).owner.is_empty()),
-                        );
-                    }
-                    let path = import_path(&module.path, source)?;
-                    let file = if let Some(i) = paths.get(&path) {
-                        *i
-                    } else {
-                        let extensions: &[&str] = match lang {
-                            "typescript" => &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"],
-                            "python" => &["py"],
-                            _ => return None,
-                        };
-                        let stem = if path.extension().is_some_and(|v| v == "js") {
-                            path.with_extension("")
-                        } else {
-                            path
-                        };
-                        let mut candidates = vec![];
-                        for ext in extensions {
-                            for candidate in [
-                                stem.with_extension(ext),
-                                stem.join("index").with_extension(ext),
-                            ] {
-                                if let Some(i) = paths.get(&candidate) {
-                                    candidates.push(*i)
-                                }
-                            }
-                        }
-                        single(candidates.into_iter())?
-                    };
-                    return single(names.get(original)?.iter().copied().filter(|&id| {
-                        id.0 == file
-                            && local(id).owner.is_empty()
-                            && language(&self.files[file].path) == Some(lang)
-                    }));
+                    return self.imported(from.0, source, original, paths);
                 }
                 let options = names.get(&call.name)?;
                 let mut scope = Some(from.1);
