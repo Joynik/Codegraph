@@ -212,20 +212,54 @@ fn indexed_lookup_does_not_run_git() {
     assert!(!f.root.join("invoked").exists());
 }
 #[test]
-fn start_requires_disambiguation_for_mixed_workspaces() {
+fn start_detects_mixed_languages_and_honors_explicit_selection() {
     let f = Fixture::new();
-    fs::write(f.root.join("lib.rs"), "fn example() {}").unwrap();
+    fs::write(f.root.join("app.ts"), "function example(){}").unwrap();
+    fs::write(f.root.join("util.js"), "function util(){}").unwrap();
     fs::write(f.root.join("example.py"), "def example(): pass").unwrap();
-    let result = f
+    fs::write(f.root.join("app.swift"), "func example(){}").unwrap();
+    let peer = format!(
+        "['python3','{}/tests/server.py','normal']",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    fs::write(
+        f.root.join("config.toml"),
+        format!("python={peer}\ntypescript={peer}"),
+    )
+    .unwrap();
+    let start = |args: &[&str]| {
+        let o = f
+            .cmd(env!("CARGO_BIN_EXE_codegraph"))
+            .args(["start", "--config", "config.toml", "--idle", "1", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+        serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap()
+    };
+    assert_eq!(start(&["--lang", "python"])["lang"], "python");
+    let all = start(&[]);
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    assert_eq!(all[0]["lang"], "python");
+    assert_eq!(all[1]["lang"], "typescript");
+    assert!(f.cache().is_some());
+}
+
+#[test]
+fn start_rejects_ambiguous_roots_for_the_same_language() {
+    let f = Fixture::new();
+    for dir in ["one", "two"] {
+        let root = f.root.join(dir);
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("Cargo.toml"), "").unwrap();
+        fs::write(root.join("lib.rs"), "fn example() {}").unwrap();
+    }
+    let o = f
         .cmd(env!("CARGO_BIN_EXE_codegraph"))
         .arg("start")
         .output()
         .unwrap();
-    assert!(!result.status.success());
-    assert!(
-        String::from_utf8(result.stderr)
-            .unwrap()
-            .contains("multiple workspaces")
-    );
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("multiple workspaces"));
     assert!(f.cache().is_none());
 }

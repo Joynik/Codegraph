@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, ValueEnum};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::time::Instant;
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -18,7 +19,7 @@ use url::Url;
 
 #[derive(Clone, Copy, serde::Serialize, Deserialize, ValueEnum, PartialEq)]
 enum Mode {
-    /// Prewarm the selected language server and watch the source tree.
+    /// Prewarm detected language servers and watch the source tree.
     Start,
     /// List registered Tauri calls, optionally filtered by command or frontend function.
     Ipc,
@@ -56,6 +57,9 @@ struct Args {
     /// Keep a private language server for subsequent queries (seconds).
     #[arg(long,value_parser=clap::value_parser!(u64).range(0..=300))]
     idle: Option<u64>,
+    /// Print elapsed milliseconds and server reuse to stderr.
+    #[arg(long)]
+    timings: bool,
     #[arg(long)]
     json: bool,
     /// Group relationships by file and shorten repeated paths (text only).
@@ -172,6 +176,106 @@ impl Project {
         report
     }
 }
+// Limit simultaneous LSP startups even for position queries spanning many roots.
+// Join in input order to keep results and budget allocation deterministic.
+fn parallel<T: Sync, U: Send>(jobs: &[T], work: impl Fn(&T) -> Result<U> + Sync) -> Vec<Result<U>> {
+    let mut output = Vec::new();
+    for batch in jobs.chunks(3) {
+        if let [job] = batch {
+            output.push(work(job));
+            continue;
+        }
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = batch.iter().map(|job| scope.spawn(|| work(job))).collect();
+            for handle in handles {
+                output.push(
+                    handle
+                        .join()
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("workspace worker panicked"))),
+                );
+            }
+        });
+    }
+    output
+}
+impl Args {
+    fn elapsed(&self, stage: &str, start: Instant) {
+        if self.timings {
+            eprintln!(
+                "codegraph {stage}_ms={:.3}",
+                start.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+    }
+}
+fn warm(base: &Path, args: &Args) -> Result<bool> {
+    let roots = workspace::for_start(base, args)?;
+    let mut request = args.clone();
+    request.root = Some(base.to_owned());
+    let idle = args.idle.unwrap_or(session::DEFAULT_IDLE);
+    ensure!(idle > 0, "start requires a nonzero idle timeout");
+    let results = parallel(&roots, |(root, lang)| {
+        let start = Instant::now();
+        let cmd = Config::load(args.config.as_deref())?.command(lang, root)?;
+        session::prewarm(root, lang, &cmd, &request, idle)?;
+        args.elapsed(&format!("{lang}_warm"), start);
+        Ok(())
+    });
+    let mut rows = Vec::new();
+    let mut ok = true;
+    for ((root, lang), result) in roots.iter().zip(results) {
+        let mut row = json!({"root":root,"lang":lang,"idle":idle});
+        match result {
+            Ok(()) => {
+                let state = if args.detach { "requested" } else { "ready" };
+                row[state] = json!(true);
+                if !args.json {
+                    println!("{state} {lang} {} idle={idle}s", root.display());
+                }
+            }
+            Err(e) if roots.len() == 1 => return Err(e),
+            Err(e) => {
+                ok = false;
+                row["error"] = json!(format!("{e:#}"));
+                if !args.json {
+                    eprintln!("{lang} {}: {e:#}", root.display());
+                }
+            }
+        }
+        rows.push(row);
+    }
+    if args.json {
+        if let [row] = rows.as_slice() {
+            println!("{row}");
+        } else {
+            println!("{}", json!(rows));
+        }
+    }
+    Ok(ok)
+}
+fn query_group(
+    base: &Path,
+    args: &Args,
+    ws: &workspace::Workspace,
+    targets: &[String],
+) -> Result<query::Report> {
+    let (root, lang) = ws;
+    let start = Instant::now();
+    let cmd = Config::load(args.config.as_deref())?.command(lang, root)?;
+    let mut request = args.clone();
+    request.targets = targets.to_vec();
+    request.root = Some(base.to_owned());
+    let idle = args
+        .idle
+        .unwrap_or_else(|| session::active_idle(root, lang, &cmd));
+    let result = if idle == 0 {
+        session::once(root, lang, &cmd, &request)
+    } else {
+        session::request(root, lang, &cmd, &request, idle)
+    };
+    args.elapsed(&format!("{lang}_group"), start);
+    result
+}
 fn run(args: &Args) -> Result<bool> {
     let base = args
         .root
@@ -183,31 +287,7 @@ fn run(args: &Args) -> Result<bool> {
             args.targets.is_empty(),
             "start takes --lang and --root, not symbols"
         );
-        let (root, lang) = workspace::for_start(&base, args)?;
-        let cmd = Config::load(args.config.as_deref())?.command(&lang, &root)?;
-        let mut request = args.clone();
-        request.root = Some(base);
-        let idle = args.idle.unwrap_or(session::DEFAULT_IDLE);
-        ensure!(idle > 0, "start requires a nonzero idle timeout");
-        session::prewarm(&root, &lang, &cmd, &request, idle)?;
-        if args.detach {
-            if args.json {
-                println!(
-                    "{}",
-                    json!({"requested":true,"root":root,"lang":lang,"idle":idle})
-                );
-            } else {
-                println!("requested {lang} {} idle={idle}s", root.display());
-            }
-        } else if args.json {
-            println!(
-                "{}",
-                json!({"ready":true,"root":root,"lang":lang,"idle":idle})
-            );
-        } else {
-            println!("ready {lang} {} idle={idle}s", root.display())
-        }
-        return Ok(true);
+        return warm(&base, args);
     }
     ensure!(!args.detach, "--detach requires start");
     if args.mode == Mode::Ipc {
@@ -221,11 +301,14 @@ fn run(args: &Args) -> Result<bool> {
             .targets
             .iter()
             .all(|t| position(t).is_some_and(|(p, _, _)| language(p) == Some("swift")));
+    let clock = Instant::now();
     let index = if !args.no_index && !swift_only {
         Index::automatic(&base)
     } else {
         None
     };
+    args.elapsed("index", clock);
+    let clock = Instant::now();
     for target in &args.targets {
         match workspace::choose(&base, target, args, index.as_ref()) {
             Ok(ws) => {
@@ -244,26 +327,12 @@ fn run(args: &Args) -> Result<bool> {
 
     // LSP startup can take seconds. Revalidate in the executing process before resolution.
     drop(index);
-    for ((root, lang), targets) in groups {
-        let cmd = match Config::load(args.config.as_deref())?.command(&lang, &root) {
-            Ok(cmd) => cmd,
-            Err(e) if args.targets.len() > 1 => {
-                report.errors.push(format!("{lang}: {e:#}"));
-                continue;
-            }
-            Err(e) => return Err(e),
-        };
-        let mut request = args.clone();
-        request.targets = targets;
-        request.root = Some(base.clone());
-        let idle = args
-            .idle
-            .unwrap_or_else(|| session::active_idle(&root, &lang, &cmd));
-        let result = if idle == 0 {
-            Project::start(&root, &lang, &cmd, args.timeout, None).map(|mut p| p.batch(&request))
-        } else {
-            session::request(&root, &lang, &cmd, &request, idle)
-        };
+    args.elapsed("route_graph", clock);
+    let groups: Vec<_> = groups.into_iter().collect();
+    let results = parallel(&groups, |(ws, targets)| {
+        query_group(&base, args, ws, targets)
+    });
+    for (((root, lang), _), result) in groups.into_iter().zip(results) {
         match result {
             Ok(r) => report.merge(
                 r,
@@ -279,9 +348,12 @@ fn run(args: &Args) -> Result<bool> {
             Err(e) => return Err(e),
         }
     }
+    let clock = Instant::now();
     report.limit(args.max_results as usize);
     report.capture_index(&base, args.context as usize)?;
-    report.print(args)
+    let status = report.print(args);
+    args.elapsed("output", clock);
+    status
 }
 fn main() -> std::process::ExitCode {
     if std::env::args_os()
@@ -307,7 +379,10 @@ fn main() -> std::process::ExitCode {
             )
             .exit();
     }
-    match run(&args) {
+    let start = Instant::now();
+    let result = run(&args);
+    args.elapsed("total", start);
+    match result {
         Ok(true) => std::process::ExitCode::SUCCESS,
         Ok(false) => 2.into(),
         Err(e) => {

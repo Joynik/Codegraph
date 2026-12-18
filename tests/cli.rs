@@ -465,3 +465,88 @@ fn detached_hook_can_exit_before_the_first_query() {
     );
     check_exit(&dir);
 }
+
+#[test]
+fn named_session_reuses_only_matching_scope_and_reports_timings_on_stderr() {
+    let (dir, mut cmd) = fixture("normal");
+    cmd.env("TMPDIR", dir.path())
+        .env("CODEGRAPH_SESSION", "alpha")
+        .env("CODEX_THREAD_ID", "first")
+        .args(["start", "--no-index", "--idle", "2"]);
+    let start = cmd.output().unwrap();
+    assert!(start.status.success(), "{start:?}");
+    for (scope, expected) in [("alpha", "reused"), ("beta", "started")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(dir.path())
+            .env("TMPDIR", dir.path())
+            .env("CODEGRAPH_SESSION", scope)
+            .env("CODEX_THREAD_ID", "second")
+            .args([
+                "refs",
+                "sample.py:1:2",
+                "--config",
+                "config.toml",
+                "--no-index",
+                "--json",
+                "--idle",
+                "2",
+                "--timings",
+            ])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && log.contains(expected) && log.contains("total_ms="),
+            "{out:?}"
+        );
+        assert!(
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["rows"].is_array()
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(dir.path().join("starts"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn start_initializes_languages_concurrently_and_preserves_output_order() {
+    let (dir, mut cmd) = fixture("normal");
+    fs::write(dir.path().join("other.ts"), "function save(){}").unwrap();
+    fs::write(
+        dir.path().join("config.toml"),
+        "python=['python3','pair.py','py','ts']\ntypescript=['python3','pair.py','ts','py']",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("pair.py"),
+        r#"import sys,time,json,pathlib
+inp=sys.stdin.buffer
+while h:=inp.readline():
+    n=int(h.split(b':')[1]);inp.readline()
+    req=json.loads(inp.read(n))
+    if 'id' not in req: continue
+    pathlib.Path(sys.argv[1]).touch()
+    deadline=time.monotonic()+3
+    while not pathlib.Path(sys.argv[2]).exists():
+        if time.monotonic()>deadline: sys.exit(1)
+        time.sleep(.01)
+    msg=json.dumps(dict(jsonrpc="2.0",id=req['id'],result=dict(capabilities={}))).encode()
+    sys.stdout.buffer.write(f"Content-Length: {len(msg)}\r\n\r\n".encode()+msg)
+    sys.stdout.buffer.flush()
+"#,
+    )
+    .unwrap();
+    let o = cmd
+        .env("TMPDIR", dir.path())
+        .args(["start", "--no-index", "--idle", "1"])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v[0]["lang"], "python");
+    assert_eq!(v[1]["lang"], "typescript");
+}

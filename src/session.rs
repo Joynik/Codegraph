@@ -30,7 +30,38 @@ fn poll_delay(elapsed: Duration) -> Duration {
         20
     })
 }
-type Reply = std::result::Result<query::Report, String>;
+#[derive(serde::Serialize, Deserialize)]
+struct Batch {
+    report: query::Report,
+    reused: bool,
+    startup_ms: f64,
+    query_ms: f64,
+}
+impl Batch {
+    fn run(project: &mut Project, args: &Args, started: Option<Instant>) -> Self {
+        let startup_ms = started.map_or(0.0, |s| s.elapsed().as_secs_f64() * 1000.0);
+        let start = Instant::now();
+        let report = project.batch(args);
+        Self {
+            report,
+            reused: started.is_none(),
+            startup_ms,
+            query_ms: start.elapsed().as_secs_f64() * 1000.0,
+        }
+    }
+    fn finish(self, args: &Args, lang: &str) -> query::Report {
+        if args.timings {
+            eprintln!(
+                "codegraph lang={lang} server={} startup_ms={:.3} query_ms={:.3}",
+                if self.reused { "reused" } else { "started" },
+                self.startup_ms,
+                self.query_ms
+            );
+        }
+        self.report
+    }
+}
+type Reply = std::result::Result<Batch, String>;
 
 fn address(setup: &Setup) -> Result<PathBuf> {
     let mut hash = DefaultHasher::new();
@@ -50,8 +81,13 @@ fn address(setup: &Setup) -> Result<PathBuf> {
         }
         path.hash(&mut hash);
     }
+    // Explicit sharing is scoped to a trusted project and the same sandbox environment.
+    let named = std::env::var_os("CODEGRAPH_SESSION").filter(|v| !v.is_empty());
+    named.is_some().hash(&mut hash);
+    named
+        .or_else(|| std::env::var_os("CODEX_THREAD_ID"))
+        .hash(&mut hash);
     for key in [
-        "CODEX_THREAD_ID",
         "CODEX_SANDBOX_NETWORK_DISABLED",
         "VIRTUAL_ENV",
         "RUSTUP_TOOLCHAIN",
@@ -222,8 +258,15 @@ pub fn prewarm(root: &Path, lang: &str, cmd: &[String], args: &Args, idle: u64) 
         target.terminal = None;
         return start(&target, Some(args));
     }
-    submit(&target, args)?.map_err(anyhow::Error::msg)?;
+    submit(&target, args)?
+        .map_err(anyhow::Error::msg)?
+        .finish(args, lang);
     Ok(())
+}
+pub fn once(root: &Path, lang: &str, cmd: &[String], args: &Args) -> Result<query::Report> {
+    let start = Instant::now();
+    let mut project = Project::start(root, lang, cmd, args.timeout, None)?;
+    Ok(Batch::run(&mut project, args, Some(start)).finish(args, lang))
 }
 pub fn request(
     root: &Path,
@@ -235,10 +278,10 @@ pub fn request(
     let setup =
         available(setup(root, lang, cmd, idle)).unwrap_or_else(|| setup(root, lang, cmd, idle));
     match submit(&setup, args) {
-        Ok(response) => response.map_err(anyhow::Error::msg),
+        Ok(response) => Ok(response.map_err(anyhow::Error::msg)?.finish(args, lang)),
         Err(e) => {
             eprintln!("session unavailable ({e:#}); using one-shot server");
-            Ok(Project::start(root, lang, cmd, args.timeout, None)?.batch(args))
+            once(root, lang, cmd, args)
         }
     }
 }
@@ -248,11 +291,13 @@ fn execute(
     cached: &mut Option<(u64, Project)>,
     client: &File,
     args: &Args,
-) -> Result<query::Report> {
+) -> Result<Batch> {
     ensure!((1..=600).contains(&args.timeout), "invalid timeout");
     let stamp = workspace::stamp(&setup.root)?;
+    let mut start = None;
     if cached.as_ref().is_none_or(|(old, _)| *old != stamp) {
         drop(cached.take());
+        start = Some(Instant::now());
         *cached = Some((
             stamp,
             Project::start(
@@ -268,7 +313,7 @@ fn execute(
         project.server.reset_deadline(args.timeout);
     }
     let project = &mut cached.as_mut().context("no server")?.1;
-    let result = project.batch(args);
+    let result = Batch::run(project, args, start);
     project.server.client = None;
     Ok(result)
 }
@@ -398,7 +443,7 @@ pub fn serve() -> Result<()> {
         let pending = job.join("output");
         fs::write(&pending, serde_json::to_vec(&response)?)?;
         fs::rename(pending, job.join("reply"))?;
-        if !response.as_ref().is_ok_and(|r| r.errors.is_empty()) {
+        if !response.as_ref().is_ok_and(|r| r.report.errors.is_empty()) {
             break;
         }
         since = Instant::now();
