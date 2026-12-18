@@ -497,8 +497,9 @@ fn call_target<'a>(
                 } else if receiver == Some("super") {
                     Receiver::Super
                 } else if let Some(obj) = receiver.filter(|s| {
-                    m.imports.get(*s).is_some_and(|(_, v)| v == "*")
-                        && !shadowed(m, text, n, s.split('.').next().unwrap_or(s), bindings)
+                    m.imports.get(*s).is_some_and(|(src, v)| {
+                        v == "*" || fun.kind() == "attribute" && !src.is_empty()
+                    }) && !shadowed(m, text, n, s.split('.').next().unwrap_or(s), bindings)
                 }) {
                     Receiver::Namespace(obj.into())
                 } else {
@@ -746,6 +747,11 @@ pub(crate) fn extract(
         children: vec![],
         exports: BTreeMap::new(),
         bases: BTreeMap::new(),
+        python_mro: if language(path) == Some("python") {
+            python::orders(text, tree)
+        } else {
+            BTreeMap::new()
+        },
         incomplete: tree.has_error(),
         indirect: vec![],
     };

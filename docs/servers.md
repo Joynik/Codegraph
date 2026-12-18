@@ -1,14 +1,14 @@
 # Language servers
 
-[Initialization](commands.md#init) writes a commented template to `~/.config/codegraph/config.toml`
-and a local override template to `.codegraph/config.toml`. It preserves existing files. Codegraph
-loads built-in defaults, then global settings, then local keys from the query root. Keep the project
-directory `.codegraph/` private (0700) and its settings file private (0600). Use `--config PATH` to
-apply one file directly over embedded defaults. Commands are argument arrays. Set
-`prefer_project_tsc = false` to skip project-local TypeScript discovery. Use only trusted
-configurations and repositories. The CLI runs installed tools and can execute the local TypeScript
-binary. Servers can write caches or run build tools. Rust build scripts and procedural macros are
-disabled in initialization options, which can reduce coverage.
+[Initialization](commands.md#init) writes a settings template to `~/.config/codegraph/config.toml`
+and a local override template to `.codegraph/config.toml`. Keep section headers active. Uncomment
+only the settings you need. Codegraph loads built-in defaults, then global settings, then local keys
+from the query root. Keep the project directory `.codegraph/` private (0700) and its settings file
+private (0600). Use `--config PATH` to apply one file directly over embedded defaults. Commands are
+argument arrays. Set `prefer_project_tsc = false` to skip project-local TypeScript discovery. Use
+only trusted configurations and repositories. The CLI runs installed tools and can execute the local
+TypeScript binary. Servers can write caches or run build tools. Rust build scripts and procedural
+macros are disabled in initialization options, which can reduce coverage.
 
 For example, to use a specific Python server, add this entry to `~/.config/codegraph/config.toml`.
 Replace the example path with the path to your executable.
@@ -28,8 +28,8 @@ unchanged. Old log directory overrides are discarded.
 
 ## Project exclusions
 
-Put file rules in `.codegraph/config.toml` at the project root. Uncomment the section header and the
-paths line. For example, this excludes a previous version and two kinds of files.
+Put file rules in `.codegraph/config.toml` at the project root. Uncomment `paths` under `[exclude]`.
+For example, this excludes a previous version and two kinds of files.
 
 ```toml
 [exclude]
@@ -89,6 +89,10 @@ project setup is required.
 | SourceKit-LSP | [Swift toolchains](https://www.swift.org/install/macos/) | [Swiftly](https://formulae.brew.sh/formula/swiftly) |
 
 ## Error logs
+
+Group related failures by `operation_id`. For server errors, check the numeric RPC code and attempt.
+Read requests retry content changes (-32801) and server cancellations (-32802) up to twice within
+the original deadline.
 
 Enable errors in the global or private project configuration. Set the local value to false to
 override a global opt-in. Each project writes only to its own `.codegraph/logs/`. Directories use

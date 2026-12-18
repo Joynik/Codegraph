@@ -283,7 +283,7 @@ pub fn for_start(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
     let mut candidates = HashSet::new();
     visit(base, &mut |p| {
         if let Some(lang) = language(p)
-            && lang != "swift"
+            && (lang != "swift" || args.mode == Mode::Doctor)
             && args.lang.as_deref().is_none_or(|l| l == lang)
         {
             candidates.insert(nearest(
@@ -318,6 +318,7 @@ pub fn hash_environment(hash: &mut impl Hasher) {
         "CODEGRAPH_INDEX_INPUT_MIB",
         "VIRTUAL_ENV",
         "PYTHONHOME",
+        "XDG_CACHE_HOME",
         "CONDA_PREFIX",
         "UV_PROJECT_ENVIRONMENT",
         "TY_PYTHON",
@@ -352,6 +353,9 @@ pub fn method_owner(index: &Index, args: &Args, target: &str) -> Option<String> 
             .is_some_and(|l| language(&file.path) != Some(l))
         {
             continue;
+        }
+        if codegraph::graph::file_module(&file.path) == Some(owner) {
+            return None;
         }
         if file.relations.iter().any(|r| {
             r.symbol == owner
@@ -422,6 +426,10 @@ pub fn command_id(root: &Path, cmd: &[String]) -> Option<u64> {
                     .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
             })?
     };
+    let metadata = binary.metadata().ok()?;
+    if !metadata.is_file() || metadata.mode() & 0o111 == 0 {
+        return None;
+    }
     let scripts = cmd
         .iter()
         .skip(1)
@@ -515,6 +523,45 @@ pub fn batch_methods(
 // Dependency changes can affect definitions without touching a source file.
 // Inspect only environment markers and package directories, never package trees.
 pub fn python_inputs(root: &Path) -> u64 {
+    python_dependencies(root, &[])
+}
+pub fn python_modules(graph: &codegraph::graph::Graph) -> Vec<PathBuf> {
+    // Check imports and their package initializers, without scanning entire environments.
+    let mut modules = std::collections::BTreeSet::new();
+    for file in graph
+        .files
+        .iter()
+        .filter(|f| language(&f.path) == Some("python"))
+    {
+        for relation in file.relations.iter().filter(|r| r.kind == "import") {
+            let Some((name, source)) = relation.detail.split_once(" from ") else {
+                continue;
+            };
+            if source.len() > 512
+                || source.starts_with('/')
+                || !source.split('/').all(|part| {
+                    !part.is_empty() && part.chars().all(|c| c == '_' || c.is_alphanumeric())
+                })
+            {
+                continue;
+            }
+            let mut path = PathBuf::new();
+            for part in source.split('/') {
+                path.push(part);
+                modules.insert(path.clone());
+            }
+            if name != "*"
+                && !name.is_empty()
+                && name.chars().all(|c| c == '_' || c.is_alphanumeric())
+            {
+                modules.insert(path.join(name));
+            }
+        }
+    }
+    modules.into_iter().collect()
+}
+
+pub fn python_dependencies(root: &Path, modules: &[PathBuf]) -> u64 {
     use std::os::unix::fs::MetadataExt;
     let mut hash = Xxh3::new();
     let mut record = |path: PathBuf| {
@@ -546,11 +593,15 @@ pub fn python_inputs(root: &Path) -> u64 {
             envs.insert(root.join(value));
         }
     }
+    let mut search = Vec::new();
+    if let Some(value) = std::env::var_os("PYTHONPATH") {
+        search.extend(std::env::split_paths(&value).filter(|p| p.is_absolute()));
+    }
     for env in envs {
         record(env.join("pyvenv.cfg"));
         record(env.join("bin/python"));
         record(env.join("conda-meta/history"));
-        record(env.join("Lib/site-packages"));
+        search.push(env.join("Lib/site-packages"));
         let lib = env.join("lib");
         if let Ok(entries) = fs::read_dir(&lib) {
             let mut versions = entries
@@ -564,7 +615,20 @@ pub fn python_inputs(root: &Path) -> u64 {
                 .collect::<Vec<_>>();
             versions.sort_unstable();
             for path in versions {
-                record(path.join("site-packages"));
+                search.push(path.join("site-packages"));
+            }
+        }
+    }
+    for site in search {
+        record(site.clone());
+        if !site.is_dir() {
+            continue;
+        }
+        for module in modules {
+            let path = site.join(module);
+            for ext in ["py", "pyi"] {
+                record(path.with_extension(ext));
+                record(path.join("__init__").with_extension(ext));
             }
         }
     }

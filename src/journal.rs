@@ -16,7 +16,12 @@ pub struct Entry {
 }
 impl Entry {
     pub fn begin(base: &Path, args: &Args, opts: &settings::Options) -> Option<Self> {
-        if !opts.journal || matches!(args.mode, Mode::Index | Mode::Init | Mode::Start) {
+        if !opts.journal
+            || matches!(
+                args.mode,
+                Mode::Index | Mode::Init | Mode::Start | Mode::Doctor | Mode::Skill
+            )
+        {
             return None;
         }
         let mode = args.mode.to_possible_value()?;
@@ -49,7 +54,7 @@ impl Entry {
             retention_days: opts.retention_days.map_or(7, |n| n.get()),
             data: json!({
                 "session_hash":session,"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"command":mode.get_name(),"targets":targets,
-                "agent":args.agent,"effects":args.effects,"compact":args.compact,"json":args.json,
+                "operation_id":args.operation,"agent":args.agent,"effects":args.effects,"compact":args.compact,"json":args.json,
                 "lang":args.lang,"depth":args.depth,"max_tokens":args.max_tokens,"max_results":args.max_results,
                 "context":args.context,"tests":args.tests,"include_possible":args.include_possible,
                 "task_success":null,"assessment":"failed"

@@ -71,7 +71,9 @@ Set `agent = true` in `.codegraph/config.toml` to include source excerpts in cal
 [exclude old code](docs/servers.md#project-exclusions) or enable a
 [local journal](docs/servers.md#query-journal).
 
-Import [skills/codegraph](skills/codegraph/SKILL.md) in Skills Manager. Keep `codegraph` on PATH.
+By default, `init` installs the [agent skill](skills/codegraph/SKILL.md) in
+`.agents/skills/codegraph/`. Use `init --no-skill` to skip installation. Codegraph preserves Skills
+Manager links. Keep `codegraph` on PATH.
 
 Run `codegraph` for the menu, `codegraph -h` for help or `codegraph -V` for the version. See the
 [command reference](docs/commands.md) and [user guide](docs/README.md).

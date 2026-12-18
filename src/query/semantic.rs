@@ -32,7 +32,7 @@ fn path(base: &Path, lang: &str) -> Result<PathBuf> {
     );
     Ok(Index::cache_dir(base)?.join(format!("semantic-1-{lang}")))
 }
-fn settings(base: &Path, root: &Path, lang: &str, args: &Args) -> Result<u64> {
+fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) -> Result<u64> {
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
     let config = Config::load(base, args.config.as_deref())?;
     let identity = config
@@ -49,7 +49,8 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args) -> Result<u64> {
             ".cargo/config.toml",
         ]
     } else if lang == "python" {
-        workspace::python_inputs(root).hash(&mut hash);
+        workspace::python_dependencies(root, &workspace::python_modules(index.graph()?))
+            .hash(&mut hash);
         &[]
     } else {
         &[
@@ -139,7 +140,7 @@ fn build(
 ) -> Result<()> {
     let index = Index::require(base)?;
     let key = index.semantic_key(lang);
-    let config = settings(base, root, lang, args)?;
+    let config = settings(base, root, lang, args, &index)?;
     let file = path(base, lang)?;
     let previous = read(&file).ok().filter(|l| l.settings == config);
     if previous.as_ref().is_some_and(|l| l.key == key) {
@@ -188,7 +189,7 @@ fn build(
                 Config::load(base, args.config.as_deref())?.command(lang, root)? == cmd,
                 "server changed during startup"
             );
-            config = settings(base, root, lang, args)?;
+            config = settings(base, root, lang, args, &index)?;
         }
         &mut owned
     };
@@ -311,7 +312,7 @@ fn build(
     ensure!(
         !p.server.indexing()
             && Index::current(base)?.semantic_key(lang) == key
-            && settings(base, root, lang, args)? == config
+            && settings(base, root, lang, args, &index)? == config
             && p.command_id.is_some()
             && p.command_id == Config::load(base, args.config.as_deref())?.identity(lang, root),
         "changed during semantic indexing"
@@ -346,7 +347,7 @@ pub fn load(
 ) -> Option<Layer> {
     let layer = read(&path(base, lang).ok()?).ok()?;
     if layer.key != index.semantic_key(lang)
-        || layer.settings != settings(base, root, lang, args).ok()?
+        || layer.settings != settings(base, root, lang, args, index).ok()?
     {
         return None;
     }
@@ -568,7 +569,7 @@ impl Layer {
     }
 }
 
-pub fn status(base: &Path, args: &Args) -> Result<bool> {
+pub fn summary(base: &Path, args: &Args) -> Result<Value> {
     let snapshot = Index::current(base);
     let state = if snapshot.is_ok() {
         "current"
@@ -602,7 +603,7 @@ pub fn status(base: &Path, args: &Args) -> Result<bool> {
                         let root = workspaces.iter().find(|(_, l)| l == lang);
                         if layer.key == i.semantic_key(lang)
                             && root.is_some_and(|(r, _)| {
-                                settings(base, r, lang, args).ok() == Some(layer.settings)
+                                settings(base, r, lang, args, &i).ok() == Some(layer.settings)
                             })
                         {
                             let targets: HashMap<_, _> =
@@ -638,6 +639,11 @@ pub fn status(base: &Path, args: &Args) -> Result<bool> {
             result["languages"][lang] = row;
         }
     }
+    Ok(result)
+}
+pub fn status(base: &Path, args: &Args) -> Result<bool> {
+    let result = summary(base, args)?;
+    let state = result["index"].as_str().unwrap_or("unknown");
     if args.json {
         println!("{result}");
     } else {

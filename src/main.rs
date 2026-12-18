@@ -1,6 +1,7 @@
 use codegraph::{Index, language};
 mod callback;
 mod dev;
+mod doctor;
 mod indexer;
 mod journal;
 mod logging;
@@ -8,6 +9,7 @@ mod lsp;
 mod query;
 mod session;
 mod settings;
+mod skill;
 mod typescript;
 mod workspace;
 use anyhow::{Context, Result, bail, ensure};
@@ -26,6 +28,10 @@ use url::Url;
 enum Mode {
     /// Create project files, index sources and warm the servers.
     Init,
+    /// Check settings, server executables and local index coverage.
+    Doctor,
+    /// Install or update the bundled project skill (skill install|update).
+    Skill,
     /// Build the graph once and exit. Use --watch to keep it updated.
     Index,
     /// Reuse or build the graph, watch changes and warm language servers.
@@ -56,6 +62,9 @@ struct Args {
     #[arg(short='V',visible_short_alias='v',long="version",action=clap::ArgAction::Version)]
     #[serde(skip)]
     version: Option<bool>,
+    #[arg(skip)]
+    #[serde(default)]
+    operation: u64,
     #[arg(value_enum)]
     mode: Mode,
     /// Names, qualified names or file positions.
@@ -63,6 +72,10 @@ struct Args {
     /// Initialize storage without launching servers (init).
     #[arg(long, conflicts_with = "detach")]
     index_only: bool,
+    /// Skip project skill installation during init.
+    #[arg(long)]
+    #[serde(default)]
+    no_skill: bool,
     /// Build only syntax and IPC facts without launching language servers.
     #[arg(long)]
     syntax_only: bool,
@@ -168,6 +181,9 @@ impl Config {
     fn identity(&self, lang: &str, root: &Path) -> Option<u64> {
         if lang == "rust" {
             return workspace::command_id(root, &self.rust);
+        }
+        if lang == "swift" {
+            return workspace::command_id(root, &self.swift);
         }
         if lang == "python" {
             return workspace::command_id(root, &self.python);
@@ -463,10 +479,11 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         .canonicalize()
         .map_err(anyhow::Error::from)
         .inspect_err(|e| logging::error("workspace", e))?;
+    args.operation = logging::new_operation();
     let options = if args.safe {
         settings::Options::default()
     } else {
-        logging::configure(&base, args.config.as_deref());
+        logging::configure(&base, args.config.as_deref(), args.operation);
         settings::options(&base, args.config.as_deref())?
     };
     if options.agent
@@ -499,6 +516,8 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
             match args.mode {
                 Mode::Start => "start",
                 Mode::Init => "init",
+                Mode::Doctor => "doctor",
+                Mode::Skill => "skill",
                 Mode::Index => "index",
                 Mode::Ipc => "ipc",
                 Mode::Relations => "relations",
@@ -556,6 +575,16 @@ fn execute(
             "--safe supports only named static queries, relations and ipc"
         );
     }
+    ensure!(
+        !args.no_skill || args.mode == Mode::Init,
+        "--no-skill requires init"
+    );
+    if args.mode == Mode::Doctor {
+        return doctor::run(&base, args);
+    }
+    if args.mode == Mode::Skill {
+        return skill::run(&base, args);
+    }
     if matches!(args.mode, Mode::Index | Mode::Init) {
         ensure!(
             args.targets.is_empty() && !args.no_index,
@@ -573,6 +602,10 @@ fn execute(
             return Ok(true);
         }
         settings::initialize(&base)?;
+        if !args.no_skill {
+            skill::install(&base, false)
+                .context("install project skill (use init --no-skill to skip)")?;
+        }
         Index::require(&base)?;
         if args.index_only {
             if args.json {
@@ -950,7 +983,13 @@ fn main() -> std::process::ExitCode {
     }
     if !matches!(
         args.mode,
-        Mode::Start | Mode::Init | Mode::Index | Mode::Ipc | Mode::Relations
+        Mode::Start
+            | Mode::Init
+            | Mode::Index
+            | Mode::Skill
+            | Mode::Doctor
+            | Mode::Ipc
+            | Mode::Relations
     ) && args.targets.is_empty()
     {
         command()

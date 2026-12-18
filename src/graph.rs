@@ -39,6 +39,8 @@ pub struct Module {
     imports: BTreeMap<String, (String, String)>,
     exports: BTreeMap<String, (String, String)>,
     bases: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    python_mro: BTreeMap<String, Vec<String>>,
     pub incomplete: bool,
     pub indirect: Vec<String>,
 }
@@ -78,6 +80,16 @@ pub fn rust_file_module(path: &Path) -> Option<&str> {
     }
 }
 
+pub fn file_module(path: &Path) -> Option<&str> {
+    if language(path) != Some("python") {
+        return rust_file_module(path);
+    }
+    match path.file_stem()?.to_str()? {
+        "__init__" => path.parent()?.file_name()?.to_str(),
+        name => Some(name),
+    }
+}
+
 impl Function {
     pub fn matches_target(&self, path: &Path, target: &str) -> bool {
         if self.name == target {
@@ -88,8 +100,7 @@ impl Function {
         };
         !owner.is_empty()
             && name == self.name
-            && (self.owner == owner
-                || (self.owner.is_empty() && rust_file_module(path) == Some(owner)))
+            && (self.owner == owner || (self.owner.is_empty() && file_module(path) == Some(owner)))
     }
 
     pub fn label(&self) -> String {
@@ -514,7 +525,12 @@ impl Graph {
             Receiver::Namespace(alias) => {
                 let (src, key) = module.imports.get(alias)?;
                 if key != "*" {
-                    return None;
+                    if lang != "python" || src.is_empty() || key.is_empty() {
+                        return None;
+                    }
+                    // from pkg import submodule [as alias]
+                    let submodule = format!("{}/{}", src.trim_end_matches('/'), key);
+                    return self.imported(from.0, &submodule, &call.name, paths);
                 }
                 self.imported(from.0, src, &call.name, paths)
             }
@@ -528,6 +544,26 @@ impl Graph {
                 self.rust_binding(from.0, Some(source), &call.name, paths)
             }
             Receiver::This | Receiver::Super | Receiver::Named(_) => {
+                if lang == "python" {
+                    let owner = match &call.receiver {
+                        Receiver::Named(s) => s,
+                        _ => &local(from).owner,
+                    };
+                    let skip = usize::from(call.receiver == Receiver::Super);
+                    if let Some(order) = module.python_mro.get(owner) {
+                        for class in order.iter().skip(skip) {
+                            let mut hits = names
+                                .get(&call.name)?
+                                .iter()
+                                .copied()
+                                .filter(|&id| id.0 == from.0 && local(id).owner == *class);
+                            if let Some(hit) = hits.next() {
+                                return hits.next().is_none().then_some(hit);
+                            }
+                        }
+                        return None;
+                    }
+                }
                 let mut owner = match &call.receiver {
                     Receiver::Named(s) => s,
                     Receiver::Super => module.bases.get(&local(from).owner)?,

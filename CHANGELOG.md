@@ -4,6 +4,9 @@
 
 ### Added
 
+- Check local setup with `doctor` and manage the bundled project skill with `skill install|update`.
+  Use `init --no-skill` to skip it.
+- Resolve module-qualified Python functions and local multiple inheritance.
 - Invalidate Python semantic data on dependency and virtual environment changes.
 - Identify more Python file, network, database and subprocess operations with `--effects`.
 - Inspect Python decorators and awaited calls, trace named lambdas and flag callback candidates.
@@ -13,6 +16,8 @@
 
 ### Fixed
 
+- Keep settings sections active and explain duplicate options without printing private values.
+- Correlate LSP errors by operation and retry transient read failures within the request deadline.
 - Include Python call sites omitted by reference lookup when the server confirms the definition.
 - Collapse duplicate Python call sites from overloads while preserving separate calls.
 

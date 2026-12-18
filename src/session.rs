@@ -427,6 +427,7 @@ struct Monitor {
     args: Args,
     generation: Option<codegraph::Generation>,
     python_inputs: Option<u64>,
+    modules: Vec<PathBuf>,
     next: Instant,
 }
 impl Monitor {
@@ -438,7 +439,8 @@ impl Monitor {
         Some(Self {
             args: args.clone(),
             generation: Index::generation(base).ok(),
-            python_inputs: (setup.lang == "python").then(|| workspace::python_inputs(&setup.root)),
+            modules: Vec::new(),
+            python_inputs: None,
             next: Instant::now(),
         })
     }
@@ -450,15 +452,29 @@ impl Monitor {
         if Instant::now() < self.next {
             return Ok(false);
         }
-        self.next = Instant::now() + Duration::from_millis(200);
+        self.next =
+            Instant::now() + Duration::from_millis(if setup.lang == "python" { 750 } else { 200 });
         let base = self.args.root.as_deref().context("missing index root")?;
         let current = Index::generation(base)?;
-        let python_inputs = self
-            .python_inputs
-            .map(|_| workspace::python_inputs(&setup.root));
+        let python_inputs = if setup.lang == "python" {
+            if self.python_inputs.is_none() || self.generation != Some(current) {
+                self.modules = workspace::python_modules(Index::current(base)?.graph()?);
+            }
+            Some(workspace::python_dependencies(&setup.root, &self.modules))
+        } else {
+            None
+        };
+        // The first observation establishes a baseline for the already warm server.
+        if self.python_inputs.is_none() && self.generation == Some(current) {
+            self.python_inputs = python_inputs;
+        }
+        if self.python_inputs.is_some() && self.python_inputs != python_inputs {
+            cached.take();
+        }
         if self.generation == Some(current) && self.python_inputs == python_inputs {
             return Ok(false);
         }
+        logging::new_operation();
         self.generation = Some(current);
         self.python_inputs = python_inputs;
         let stamp = workspace::stamp(&setup.root, &[], &setup.lang)?;
@@ -530,6 +546,7 @@ pub fn serve() -> Result<()> {
         logging::configure(
             args.root.as_deref().unwrap_or(&setup.root),
             args.config.as_deref(),
+            args.operation,
         );
         if !args.no_index
             && let Some(base) = args.root.as_deref()
@@ -626,6 +643,7 @@ pub fn serve() -> Result<()> {
         logging::configure(
             args.root.as_deref().unwrap_or(&setup.root),
             args.config.as_deref(),
+            args.operation,
         );
         let response = (|| -> Result<_> {
             if !args.no_index

@@ -33,7 +33,7 @@ fn exclusions_prune_both_search_and_a_preexisting_index() {
     assert!(run(&p, &["init", "--index-only"]).status.success());
     let config = p.join(".codegraph/config.toml");
     let local = fs::read_to_string(&config).unwrap();
-    assert!(local.contains("# [exclude]"));
+    assert!(local.lines().any(|line| line == "[exclude]"));
     fs::write(
         &config,
         "[exclude]\npaths=['/old/', 'skip.rs', '*.generated.rs']",

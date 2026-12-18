@@ -772,9 +772,17 @@ fn templates_are_inactive_and_agent_overrides_are_per_project() {
     let local = p.join(".codegraph/config.toml");
     for file in [&global, &local] {
         let contents = fs::read_to_string(file).unwrap();
-        assert!(
-            contents.contains("agent =") && contents.parse::<toml::Table>().unwrap().is_empty()
-        );
+        let table = contents.parse::<toml::Table>().unwrap();
+        let sections = if file == &local {
+            vec!["logging", "journal", "index", "exclude"]
+        } else {
+            vec!["logging", "journal"]
+        };
+        assert!(contents.contains("agent ="));
+        assert_eq!(table.len(), sections.len());
+        for section in sections {
+            assert!(table[section].as_table().unwrap().is_empty());
+        }
     }
     let query = |args: &[&str]| {
         let out = cli(p).args(["impact", "leaf"]).args(args).output().unwrap();

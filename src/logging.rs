@@ -11,7 +11,19 @@ use std::{
 const LIMIT: u64 = 1024 * 1024;
 static PROJECT: std::sync::Mutex<Option<(PathBuf, Option<PathBuf>)>> = std::sync::Mutex::new(None);
 
-pub fn configure(base: &Path, explicit: Option<&Path>) {
+use std::sync::atomic::{AtomicU64, Ordering};
+static OPERATION: AtomicU64 = AtomicU64::new(0);
+pub fn new_operation() -> u64 {
+    let id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64
+        ^ ((std::process::id() as u64) << 32);
+    OPERATION.store(id, Ordering::Relaxed);
+    id
+}
+pub fn configure(base: &Path, explicit: Option<&Path>, operation: u64) {
+    OPERATION.store(operation, Ordering::Relaxed);
     if let Ok(mut project) = PROJECT.lock() {
         *project = Some((base.to_owned(), explicit.map(Path::to_owned)));
     }
@@ -43,10 +55,21 @@ pub(crate) fn kind(error: &anyhow::Error) -> &'static str {
     if error.downcast_ref::<toml::de::Error>().is_some() {
         return "configuration";
     }
+    if let Some(rpc) = error.downcast_ref::<crate::lsp::RpcError>() {
+        return rpc.kind();
+    }
     if let Some(failure) = error.downcast_ref::<crate::lsp::Failure>() {
         return failure.kind();
     }
     match error.root_cause().to_string().as_str() {
+        "workspace changed before semantic indexing" | "changed during semantic indexing" => {
+            "workspace_changed"
+        }
+        "server changed before semantic indexing" | "server changed during startup" => {
+            "server_changed"
+        }
+        "no definition provider" => "missing_definition_provider",
+        "indexing incomplete" => "indexing_incomplete",
         "session timeout" => "timeout",
         "multiple candidate workspaces: use --lang, --root or FILE:LINE:COLUMN" => {
             "ambiguous_workspace"
@@ -71,6 +94,8 @@ pub(crate) struct Rpc {
     pub limit_ms: u128,
     pub remaining_ms: u128,
     pub request_id: u64,
+    pub rpc_code: Option<i64>,
+    pub attempt: u8,
     pub indexing: bool,
 }
 pub(crate) fn rpc(details: Rpc, e: &anyhow::Error) {
@@ -112,7 +137,7 @@ fn append(dir: &Path, stage: &str, kind: &str, rpc: Option<Rpc>) -> Result<()> {
     );
     let mut event = json!({
         "timestamp_ms":SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
-        "pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"stage":stage,"kind":kind
+        "operation_id":OPERATION.load(Ordering::Relaxed),"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"stage":stage,"kind":kind
     });
     if let Some(details) = rpc
         && let Value::Object(fields) = serde_json::to_value(details)?

@@ -14,6 +14,8 @@ defaults. Use `codegraph` for full text output.
 | Command | Purpose | What stays running |
 | --- | --- | --- |
 | [init](#init) | Set up the project, build the graph and run start | Watcher and language servers |
+| [doctor](#doctor) | Check settings, server availability and index coverage | Nothing |
+| [skill](#skill) | Install or update the bundled project skill | Nothing |
 | [index](#index) | Create or refresh the local graph | Nothing unless you use `--watch` |
 | [start](#start) | Reuse or refresh the graph and warm detected servers | Watcher and language servers |
 | [def](#def) | Find definitions | Uses the session if available |
@@ -53,6 +55,18 @@ The default builds the graph and starts a session. If a language server fails, t
 available. Use `--index-only` for an empty project, CI or a machine without servers. Supports
 `--root`, `--json`, `--timings` and the server options of `start`. Do not combine `--index-only`
 with `--detach`.
+
+### doctor
+
+Run `codegraph doctor` or `codegraph doctor --json` to inspect configuration, detected server
+executables, index coverage and suggested fixes. This checks discovery only. It does not start
+servers or verify that they can answer queries.
+
+### skill
+
+`init` installs the bundled skill in `.agents/skills/codegraph/` unless you pass `--no-skill`. Use
+`codegraph skill install` to add it later. Use `codegraph skill update` after upgrading Codegraph.
+Both commands preserve external links, unmanaged copies and local edits.
 
 ### index
 
@@ -194,6 +208,7 @@ modules. Configuration records describe the whole project.
 | `--root DIR` | Search from DIR, default current directory |
 | `--lang LANG` | Choose `rust`, `python`, `typescript` (includes JS) or experimental `swift` for queries |
 | `--config FILE` | Select a trusted TOML server configuration |
+| `--no-skill` | Skip skill installation during `init` |
 | `--index-only` | Initialize without launching servers |
 | `--syntax-only` | Build syntax and IPC without launching language servers |
 | `--status` | Inspect index freshness and semantic coverage without refreshing |

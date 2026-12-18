@@ -40,6 +40,12 @@ fn revision(
         });
         stamp.hash(&mut hash);
     }
+    if lang == "python"
+        && let Ok(index) = Index::current(base)
+    {
+        workspace::python_dependencies(root, &workspace::python_modules(index.graph().ok()?))
+            .hash(&mut hash);
+    }
     workspace::hash_environment(&mut hash);
     workspace::command_id(root, cmd)?.hash(&mut hash);
     let exe = std::env::current_exe().ok()?;

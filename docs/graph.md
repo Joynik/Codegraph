@@ -48,13 +48,13 @@ method implementations and `impact ExampleTrait.example_method --include-possibl
 implementations.
 
 For Python, use `relations decorator await` to inspect decorators and awaited calls. The graph
-follows explicit package re-exports, local instances and single inheritance. Use
-`--include-possible` for callback candidates. Dynamic dispatch can require a live `--no-index`
-check.
+follows explicit package re-exports, local instances and multiple inheritance when the base classes
+are known in the same file. Use `--include-possible` for callback candidates. Dynamic dispatch can
+require a live `--no-index` check.
 
 Codegraph checks Python lock files and virtual environment metadata, including changes to the
-site-packages directory. In-place dependency edits can go unnoticed. For those, use a fresh
-`--no-index --idle 0` query.
+site-packages directory and directly imported Python modules in known search paths. For dynamic
+imports or dependencies outside those paths, use a fresh `--no-index --idle 0` query.
 
 ## Reading the index summary
 

@@ -85,52 +85,195 @@ fn read(path: &Path, local: bool) -> Result<toml::Table> {
     let mut text = String::new();
     file.take(1048577).read_to_string(&mut text)?;
     ensure!(text.len() <= 1048576, "settings too large");
-    let mut entries = toml::from_str::<toml::Table>(&text)
-        .with_context(|| format!("parse {}", path.display()))?;
+    let mut entries = parse_config(path, &text)?;
     if path.ends_with("servers.toml")
         && let Some(log) = entries.get_mut("logging").and_then(|v| v.as_table_mut())
     {
         log.remove("directory");
     }
+    validate(&entries, local)
+        .with_context(|| format!("Configuration error in {}", path.display()))?;
     Ok(entries)
 }
-fn initialize_file(dir: &Path, local: bool) -> Result<()> {
-    let new = dir.join("config.toml");
-    if new.try_exists()? {
-        read(&new, local)?;
-        return Ok(());
+fn parse_config(path: &Path, text: &str) -> Result<toml::Table> {
+    toml::from_str(text).map_err(|e: toml::de::Error| {
+        let offset = e.span().map_or(0, |span| span.start);
+        let line = 1 + text.bytes().take(offset).filter(|&b| b == b'\n').count();
+        let key = text
+            .lines()
+            .nth(line - 1)
+            .and_then(|row| row.split_once('='))
+            .map(|(key, _)| key.trim());
+        let hint = match (e.message().contains("duplicate key"), key) {
+            (true, Some("enabled")) => concat!(
+                "Duplicate key 'enabled'. Put each enabled setting once under ",
+                "its own active [logging] or [journal] header."
+            ),
+            (true, _) => "Duplicate key or section. Keep only one definition per section.",
+            _ => "Invalid TOML. Check the section header, quotes, brackets and key = value syntax.",
+        };
+        anyhow::anyhow!("Configuration error at {}:{line}. {hint}", path.display())
+    })
+}
+
+fn validate(entries: &toml::Table, local: bool) -> Result<()> {
+    for (key, value) in entries {
+        let strings = || value.as_array().filter(|a| a.iter().all(|v| v.is_str()));
+        match key.as_str() {
+            "agent" | "prefer_project_tsc" => {
+                ensure!(value.is_bool(), "{key} expects true or false")
+            }
+            "rust" | "python" | "swift" | "typescript" => ensure!(
+                strings()
+                    .and_then(|a| a.first())
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.trim().is_empty()),
+                "{key} expects an array starting with an executable name"
+            ),
+            "trusted_projects" => {
+                ensure!(
+                    !local,
+                    "trusted_projects requires global settings or explicit --config"
+                );
+                ensure!(
+                    strings().is_some_and(|a| a
+                        .iter()
+                        .all(|v| v.as_str().is_some_and(|s| Path::new(s).is_absolute()))),
+                    "trusted_projects expects absolute paths in an array"
+                );
+            }
+            "enabled" => anyhow::bail!(
+                "Put enabled under [logging] or [journal]. Leave the section header active."
+            ),
+            "logging" | "journal" | "index" | "exclude" => {
+                ensure!(
+                    local || !matches!(key.as_str(), "index" | "exclude"),
+                    "[{key}] belongs in .codegraph/config.toml"
+                );
+                for (field, v) in value
+                    .as_table()
+                    .with_context(|| format!("Use a [{key}] section"))?
+                {
+                    match (key.as_str(), field.as_str()) {
+                        ("logging" | "journal", "enabled")
+                        | ("journal", "include_responses")
+                        | ("index", "respect_gitignore") => {
+                            ensure!(v.is_bool(), "{key}.{field} expects true or false")
+                        }
+                        ("journal", "retention_days") => ensure!(
+                            v.as_integer().is_some_and(|n| n > 0),
+                            "journal.retention_days expects a positive integer"
+                        ),
+                        ("exclude", "paths") | ("index", "include") => ensure!(
+                            v.as_array().is_some_and(|a| a.iter().all(|e| e.is_str())),
+                            "{key}.{field} expects a list of strings"
+                        ),
+                        _ => anyhow::bail!(
+                            "Unknown setting '{field}' in [{key}]. Check section headers and put server commands before all sections."
+                        ),
+                    }
+                }
+            }
+            _ => anyhow::bail!(
+                "Unknown configuration key or section '{key}'. Check spelling against the config.toml template."
+            ),
+        }
     }
-    let mut template = String::new();
-    if local {
-        template.push_str(
-            "# Local values override ~/.config/codegraph/config.toml one key at a time.\n",
-        );
-    }
-    template.push_str(TEMPLATE);
-    if local {
-        template.push_str(
-            r#"
+    Ok(())
+}
+
+const LOCAL: &str = r#"
 # Project only. Re-include selected files skipped by normal discovery.
-# [index]
+[index]
 # respect_gitignore = true
 # include = ["/build/keep.rs"]
-#
-# Project only. Uncomment [exclude] and paths. These rules win over include.
-# Use / separators and gitignore patterns.
-# /legacy/ skips the root folder and everything inside it.
-# /src/old.rs skips one file. generated/ skips folders at any depth.
-# *.generated.ts matches file names at any depth. Use [] to clear the list.
-# [exclude]
+
+# Project only. Uncomment paths. These rules win over include.
+# /legacy/ skips a root folder. generated/ skips folders at any depth.
+# /src/old.rs skips one file. Use [] to clear the list.
+[exclude]
 # paths = ["/legacy/", "/src/old.rs", "generated/", "*.generated.ts"]
-"#,
+"#;
+
+fn template(local: bool, mut entries: toml::Table) -> Result<String> {
+    let mut text = String::new();
+    if local {
+        text.push_str("# Local values override global settings one key at a time.\n");
+    }
+    let sections = if local {
+        format!("{TEMPLATE}{LOCAL}")
+    } else {
+        TEMPLATE.to_owned()
+    };
+    let mut blocks = Vec::new();
+    for line in sections.lines() {
+        if let Some(key) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let vals = entries.remove(key);
+            blocks.push((line, vals));
+        }
+    }
+    // Migrated top-level commands must precede every TOML table.
+    text.push_str(&toml::to_string(&entries)?);
+    for line in sections.lines() {
+        text.push_str(line);
+        text.push('\n');
+        if let Some((_, Some(values))) = blocks.iter().find(|(header, _)| *header == line) {
+            text.push_str(&toml::to_string(values)?);
+        }
+    }
+    Ok(text)
+}
+
+fn initialize_file(dir: &Path, local: bool) -> Result<()> {
+    let path = dir.join("config.toml");
+    if path.try_exists()? {
+        let entries = read(&path, local)?;
+        let meta = path.symlink_metadata()?;
+        if !private(&meta) || meta.nlink() != 1 {
+            return Ok(());
+        }
+        let old = fs::read_to_string(&path)?;
+        // Upgrade only generated templates. Never discard hand-written files.
+        if !old.contains("# Codegraph settings. Uncomment only the values you want to change.") {
+            return Ok(());
+        }
+        let mut updated = old.clone();
+        if let Some((body, tail)) =
+            old.split_once("# Migrated from servers.toml. The original file is unchanged.")
+        {
+            updated = format!("{}\n{}", tail.trim(), body);
+        }
+        for section in ["logging", "journal", "index", "exclude"] {
+            updated = updated.replace(&format!("\n# [{section}]\n"), &format!("\n[{section}]\n"));
+        }
+        if updated == old {
+            return Ok(());
+        }
+        let Ok(mut after) = toml::from_str::<toml::Table>(&updated) else {
+            return Ok(());
+        };
+        after.retain(|key, v| {
+            entries.contains_key(key) || !v.as_table().is_some_and(toml::Table::is_empty)
+        });
+        if after != entries {
+            return Ok(());
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(updated.as_bytes())?;
+        ensure!(
+            fs::read(&path)? == old.as_bytes(),
+            "settings changed during initialization"
         );
+        tmp.persist(path)?;
+        return Ok(());
     }
     let legacy = dir.join("servers.toml");
-    if legacy.try_exists()? {
-        template.push_str("\n# Migrated from servers.toml. The original file is unchanged.\n");
-        template.push_str(&toml::to_string(&read(&legacy, local)?)?);
-    }
-    create(&new, &template)
+    let entries = if legacy.try_exists()? {
+        read(&legacy, local)?
+    } else {
+        toml::Table::new()
+    };
+    create(&path, &template(local, entries)?)
 }
 pub fn initialize(base: &Path) -> Result<()> {
     let dir = state(base)?;

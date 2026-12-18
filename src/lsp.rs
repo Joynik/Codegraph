@@ -42,10 +42,26 @@ impl std::fmt::Display for Failure {
 }
 impl std::error::Error for Failure {}
 #[derive(Debug)]
-struct RpcError(String);
+pub(crate) struct RpcError(Option<i64>);
+impl RpcError {
+    pub(crate) fn kind(&self) -> &'static str {
+        match self.0 {
+            Some(-32800) => "request_cancelled",
+            Some(-32801) => "content_modified",
+            Some(-32802) => "server_cancelled",
+            Some(-32603) => "internal_error",
+            Some(-32601) => "unsupported_method",
+            _ => "rpc_error",
+        }
+    }
+}
 impl std::fmt::Display for RpcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        write!(f, "{}", self.kind())?;
+        if let Some(code) = self.0 {
+            write!(f, " ({code})")?;
+        }
+        Ok(())
     }
 }
 impl std::error::Error for RpcError {}
@@ -79,6 +95,7 @@ fn frame(input: &mut impl BufRead) -> Result<Value> {
 pub struct Server {
     pub client: Option<std::fs::File>,
     child: Child,
+    _ty_cache: Option<tempfile::TempDir>,
     pub reusable: bool,
     input: SyncSender<Value>,
     output: Receiver<Result<Value>>,
@@ -96,7 +113,7 @@ impl Drop for Server {
         self.client = None;
         if self.reusable && !self.cancelled() {
             self.deadline = Instant::now() + Duration::from_millis(200);
-            if self.exchange("shutdown", Value::Null).is_ok()
+            if self.exchange("shutdown", &Value::Null).is_ok()
                 && self.send(json!({"method":"exit"})).is_ok()
             {
                 // EOF acknowledges exit. Keep the leader unreaped until group cleanup.
@@ -148,7 +165,25 @@ impl Server {
                 .map_err(|e| anyhow::anyhow!("install signal handlers: {e}"))?,
         );
         let program = cmd.first().context("empty server command")?;
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        // ty extracts vendored stubs to its cache. Sandboxes may allow reads
+        // but silently lose external definitions when extraction fails.
+        let mut ty_cache = None;
+        if language == "python" && Path::new(program).file_name().is_some_and(|s| s == "ty") {
+            let normal = std::env::var_os("XDG_CACHE_HOME")
+                .map(std::path::PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache")));
+            if normal.is_none_or(|dir| {
+                let path = dir.join("ty/vendored");
+                let parent = path.ancestors().find(|p| p.is_dir()).unwrap_or(&dir);
+                tempfile::tempfile_in(parent).is_err()
+            }) {
+                let tmp = tempfile::Builder::new().prefix("codegraph-ty-").tempdir()?;
+                command.env("XDG_CACHE_HOME", tmp.path());
+                ty_cache = Some(tmp);
+            }
+        }
+        let mut child = command
             .args(&cmd[1..])
             .current_dir(root)
             .process_group(0)
@@ -165,6 +200,7 @@ impl Server {
             language,
             client,
             child,
+            _ty_cache: ty_cache,
             reusable: false,
             input,
             output,
@@ -260,7 +296,9 @@ impl Server {
         let waiting = Instant::now();
         while s.indexing() {
             if s.receive()
-                .inspect_err(|e| s.log_rpc("workspaceReady", waiting, s.deadline, s.deadline, e))?
+                .inspect_err(|e| {
+                    s.log_rpc("workspaceReady", waiting, s.deadline, s.deadline, 1, e)
+                })?
                 .is_some()
             {
                 bail!("unexpected response during initialization");
@@ -324,6 +362,7 @@ impl Server {
         start: Instant,
         deadline: Instant,
         overall: Instant,
+        attempt: u8,
         e: &anyhow::Error,
     ) {
         crate::logging::rpc(
@@ -331,6 +370,8 @@ impl Server {
                 method,
                 language: self.language,
                 request_id: self.id,
+                attempt,
+                rpc_code: e.downcast_ref::<RpcError>().and_then(|r| r.0),
                 indexing: self.indexing(),
                 elapsed_ms: start.elapsed().as_millis(),
                 limit_ms: deadline.saturating_duration_since(start).as_millis(),
@@ -347,11 +388,41 @@ impl Server {
         if let Some(limit) = self.request_limit {
             self.deadline = overall.min(start + limit);
         }
-        let result = self.exchange(m, p);
+        // Only repeat read-only lookups explicitly invalidated by the server.
+        // Each attempt shares the original request and project deadlines.
+        let retryable = matches!(
+            m,
+            "textDocument/references"
+                | "textDocument/definition"
+                | "textDocument/documentSymbol"
+                | "textDocument/prepareCallHierarchy"
+                | "callHierarchy/incomingCalls"
+                | "callHierarchy/outgoingCalls"
+        );
+        let mut attempt = 1;
+        let result = loop {
+            let reply = self.exchange(m, &p);
+            let Err(e) = &reply else { break reply };
+            self.log_rpc(m, start, self.deadline, overall, attempt, e);
+            let delay = Duration::from_millis(30 * attempt as u64);
+            if !retryable
+                || attempt >= 3
+                || !matches!(
+                    e.downcast_ref::<RpcError>().and_then(|r| r.0),
+                    Some(-32801 | -32802)
+                )
+                || Instant::now() + delay >= self.deadline
+                || self.cancelled()
+            {
+                break reply;
+            }
+            thread::sleep(delay);
+            if let Err(e) = self.check() {
+                break Err(e);
+            }
+            attempt += 1;
+        };
         let expired = Instant::now() >= self.deadline;
-        if let Err(e) = &result {
-            self.log_rpc(m, start, self.deadline, overall, e);
-        }
         self.deadline = overall;
         if let Err(error) = &result
             && (expired || self.cancelled() || !error.is::<RpcError>())
@@ -364,23 +435,20 @@ impl Server {
         }
         result.with_context(|| format!("LSP {m}"))
     }
-    fn exchange(&mut self, m: &str, p: Value) -> Result<Value> {
+    fn exchange(&mut self, m: &str, p: &Value) -> Result<Value> {
         self.id += 1;
         let mut request = json!({"id":self.id,"method":m});
         if !p.is_null() {
-            request["params"] = p;
+            request["params"] = p.clone();
         }
         self.send(request)?;
         loop {
             if let Some(mut msg) = self.receive()?
                 && msg["id"] == self.id
             {
-                if msg["error"]["code"] == -32601 {
-                    bail!(RpcError(format!("unsupported {m}")))
-                }
                 ensure!(
                     msg["error"].is_null(),
-                    RpcError(format!("{m}: {}", msg["error"]))
+                    RpcError(msg["error"]["code"].as_i64())
                 );
                 return Ok(msg
                     .get_mut("result")

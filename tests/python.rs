@@ -328,3 +328,21 @@ fn missing_references_are_completed_from_confirmed_definitions() {
     assert_eq!(rows.len(), 3, "{a}");
     assert!(rows.iter().any(|r| r["site"] == "app.py:5:5"));
 }
+
+#[test]
+fn diamond_prefers_override_before_shared_ancestor() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("app.py"),
+        r#"class A:
+    def pick(self): pass
+class B(A): pass
+class C(A):
+    def pick(self): pass
+class D(B, C):
+    def run(self): self.pick()
+"#,
+    )
+    .unwrap();
+    assert_eq!(targets(d.path(), "D.run"), [Some("C.pick".into())]);
+}
