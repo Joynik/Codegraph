@@ -294,7 +294,10 @@ fn execute(
     args: &Args,
 ) -> Result<Batch> {
     ensure!((1..=600).contains(&args.timeout), "invalid timeout");
-    let stamp = workspace::stamp(&setup.root)?;
+    let stamp = workspace::stamp(
+        &setup.root,
+        &workspace::explicit_files(args.root.as_deref().unwrap_or(&setup.root), &args.targets),
+    )?;
     let mut start = None;
     if cached.as_ref().is_none_or(|(old, _)| *old != stamp) {
         drop(cached.take());
@@ -423,7 +426,7 @@ pub fn serve() -> Result<()> {
         {
             watch = Watch::start(base, false).ok();
         }
-        let stamp = workspace::stamp(&setup.root)?;
+        let stamp = workspace::stamp(&setup.root, &[])?;
         let project = Project::start(&setup.root, &setup.lang, &setup.cmd, args.timeout, None)?;
         cached = Some((stamp, project));
     }

@@ -363,3 +363,68 @@ fn cached_and_live_callers_merge_in_order_and_ignore_corruption() {
     assert_eq!(rows.first().unwrap()["target"], a);
     assert_eq!(rows.last().unwrap()["target"], b);
 }
+
+fn excluded_position_after_edit(path: &str, warm: bool) {
+    let f = Fixture::new();
+    let source = f.root.join(path);
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(
+        f.root.join("config.toml"),
+        format!(
+            "python=['python3','{}/tests/scope_peer.py']",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    let edit =
+        |name: &str| fs::write(&source, format!("def leaf(): pass\ndef {name}(): leaf()")).unwrap();
+    edit("first");
+    f.index();
+    let query = || {
+        let mut cmd = f.cmd(env!("CARGO_BIN_EXE_codegraph"));
+        cmd.args([
+            "callers",
+            &format!("{path}:1:5"),
+            "--config",
+            "config.toml",
+            "--depth",
+            "1",
+            "--json",
+            "--timings",
+        ]);
+        if warm {
+            cmd.args(["--no-index", "--idle", "3"]);
+        } else {
+            cmd.args(["--idle", "0"]);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        (
+            data["rows"][0]["symbol"].clone(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    assert_eq!(query().0, "first");
+    let (_, log) = query();
+    assert!(
+        log.contains(if warm {
+            "server=reused"
+        } else {
+            "cached_trees=1"
+        }),
+        "{log}"
+    );
+    edit("second");
+    assert_eq!(query().0, "second");
+}
+
+#[test]
+fn hidden_position_refreshes_saved_tree() {
+    excluded_position_after_edit(".hidden.py", false)
+}
+
+#[test]
+fn excluded_position_refreshes_warm_server() {
+    excluded_position_after_edit("build/sample.py", true)
+}

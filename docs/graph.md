@@ -17,7 +17,7 @@ as ordinary scans. Use `codegraph index --watch` for standalone monitoring until
 changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
 writer lock. After initialization, `.codegraph/cache/` holds paths, metadata, call graphs, Tauri
 edges and binary filters. Treat these as sensitive project data. Without initialization, the OS can
-evict the temporary `codegraph-index-v11-*` cache.
+evict the temporary `codegraph-index-v12-*` cache.
 
 ## Reading the index summary
 
@@ -107,8 +107,9 @@ text. Requests with snippets, possible implementations, duplicate targets in a g
 
 The private index directory holds up to 256 tree files of 256 KiB each. Each write uses atomic
 replacement. Metadata changes to sources, manifests, tracked settings or server executables
-invalidate old entries. The checksum detects incomplete or mismatched records. External
-dependencies, ignored directories and changes behind toolchain shims may escape detection. Use
+invalidate old entries. The checksum detects incomplete or mismatched records. Queries by position
+also track the selected file under hidden or excluded paths. External dependencies, other files in
+ignored directories and changes behind toolchain shims may escape detection. Use
 `--idle 0 --no-index` for a fresh LSP check.
 
 The session caches nonempty definition arrays and call hierarchy edges in memory, up to 1,024
@@ -133,9 +134,10 @@ codegraph impact ExampleClass.exampleMethod exampleFunction --depth 4
 `ipc` lists static links by command or frontend function name. Each link includes the call, Rust
 function and registration sites. JSON rows carry the destination in `tauri`. The indexer uses
 Tree-sitter to parse literal calls through named Tauri imports, including aliases, and to join them
-with registered Rust commands. Ambiguous definitions are skipped. Dynamic names, indirect wrappers,
-renamed commands, conditional builds and complex module aliases can escape detection. These are
-static candidates, not proof of runtime execution.
+with registered Rust commands. A nested src-tauri directory establishes its own application boundary
+even without registered commands. Ambiguous definitions are skipped. Dynamic names, indirect
+wrappers, renamed commands, conditional builds and complex module aliases can escape detection.
+These are static candidates, not proof of runtime execution.
 
 Indexed Rust `impact` and `callers` append incoming IPC edges at the next depth when LSP reaches a
 command definition. Remaining depth follows frontend callers through the shared graph. Rust `refs`

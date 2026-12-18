@@ -25,42 +25,65 @@ fn nearest(start: &Path, base: &Path, lang: &str, explicit: bool) -> Workspace {
 }
 pub use codegraph::{skip, visit};
 // Use metadata only to invalidate a warm session, never to infer code relationships.
-pub fn stamp(root: &Path) -> Result<u64> {
+pub fn explicit_files(base: &Path, targets: &[String]) -> Vec<PathBuf> {
+    targets
+        .iter()
+        .filter_map(|s| position(s).map(|(path, _, _)| base.join(path)))
+        .collect()
+}
+pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<u64> {
     let mut files = Vec::new();
-    visit(root, &mut |p| {
-        if p.file_name()
-            .is_some_and(|n| n == "rust-toolchain" || n == "requirements.txt")
-            || language(p).is_some()
-            || p.extension().is_some_and(|x| {
-                matches!(
-                    x.to_str(),
-                    Some(
-                        "toml"
-                            | "lock"
-                            | "json"
-                            | "jsonc"
-                            | "yml"
-                            | "yaml"
-                            | "cfg"
-                            | "ini"
-                            | "lockb"
-                    )
-                )
-            })
-        {
-            let meta = p.metadata()?;
-            use std::os::unix::fs::MetadataExt;
-            files.push((
-                p.to_owned(),
-                meta.len(),
-                meta.modified()?,
-                meta.ino(),
-                meta.ctime(),
-                meta.ctime_nsec(),
-            ));
-        }
+    let mut record = |path: &Path, meta: fs::Metadata| -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        files.push((
+            path.to_owned(),
+            meta.len(),
+            meta.modified()?,
+            meta.ino(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+        ));
         Ok(())
-    })?;
+    };
+    let mut apps = std::collections::BTreeSet::new();
+    codegraph::visit_with_apps(
+        root,
+        &mut |p| {
+            if p.file_name()
+                .is_some_and(|n| n == "rust-toolchain" || n == "requirements.txt")
+                || language(p).is_some()
+                || p.extension().is_some_and(|x| {
+                    matches!(
+                        x.to_str(),
+                        Some(
+                            "toml"
+                                | "lock"
+                                | "json"
+                                | "jsonc"
+                                | "yml"
+                                | "yaml"
+                                | "cfg"
+                                | "ini"
+                                | "lockb"
+                        )
+                    )
+                })
+            {
+                record(p, p.metadata()?)?;
+            }
+            Ok(())
+        },
+        &mut apps,
+    )?;
+    // A position can name a file deliberately excluded from discovery.
+    // Track that file only, without recursively indexing the excluded tree.
+    for path in explicit {
+        let p = path.canonicalize()?;
+        if !p.starts_with(root) {
+            continue;
+        }
+        record(&p, p.metadata()?)?;
+    }
     // These inputs are under directories deliberately excluded from source traversal.
     for name in [
         ".cargo/config.toml",
@@ -72,19 +95,13 @@ pub fn stamp(root: &Path) -> Result<u64> {
     ] {
         let p = root.join(name);
         if let Ok(meta) = p.metadata() {
-            use std::os::unix::fs::MetadataExt;
-            files.push((
-                p,
-                meta.len(),
-                meta.modified()?,
-                meta.ino(),
-                meta.ctime(),
-                meta.ctime_nsec(),
-            ));
+            record(&p, meta)?;
         }
     }
     files.sort_unstable();
     let mut hash = DefaultHasher::new();
+    files.dedup();
+    apps.hash(&mut hash);
     files.hash(&mut hash);
     Ok(hash.finish())
 }

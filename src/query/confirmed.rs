@@ -16,11 +16,11 @@ fn digest(key: impl Hash) -> u64 {
     h.finish()
 }
 
-fn revision(base: &Path, root: &Path, cmd: &[String]) -> Option<u64> {
+fn revision(base: &Path, root: &Path, cmd: &[String], explicit: &[PathBuf]) -> Option<u64> {
     let mut hash = DefaultHasher::new();
-    workspace::stamp(base).ok()?.hash(&mut hash);
+    workspace::stamp(base, explicit).ok()?.hash(&mut hash);
     if root != base {
-        workspace::stamp(root).ok()?.hash(&mut hash);
+        workspace::stamp(root, explicit).ok()?.hash(&mut hash);
     }
     workspace::hash_environment(&mut hash);
     let path = std::env::var_os("PATH")?;
@@ -54,6 +54,7 @@ pub(crate) struct Trees {
     dir: PathBuf,
     signature: u64,
     revision: u64,
+    explicit: Vec<PathBuf>,
 }
 impl Trees {
     pub fn open(
@@ -61,6 +62,7 @@ impl Trees {
         ws: &workspace::Workspace,
         args: &Args,
         cmd: &[String],
+        targets: &[String],
     ) -> Option<Self> {
         if args.no_index
             || args.context > 0
@@ -72,7 +74,8 @@ impl Trees {
             return None;
         }
         let dir = Index::cache_dir(base).ok()?;
-        let revision = revision(base, &ws.0, cmd)?;
+        let explicit = workspace::explicit_files(base, targets);
+        let revision = revision(base, &ws.0, cmd, &explicit)?;
         let signature = digest((
             ws,
             cmd,
@@ -85,6 +88,7 @@ impl Trees {
             dir,
             signature,
             revision,
+            explicit,
         })
     }
     fn slot(&self, target: &str) -> (PathBuf, u64) {
@@ -121,7 +125,7 @@ impl Trees {
     ) {
         if report.omitted != 0
             || !report.errors.is_empty()
-            || revision(base, root, cmd) != Some(self.revision)
+            || revision(base, root, cmd, &self.explicit) != Some(self.revision)
         {
             return;
         }

@@ -286,12 +286,8 @@ fn matches_module(file: &Path, module: &str) -> bool {
     };
     path.ends_with(module)
 }
-pub(crate) fn link(facts: &[Fact]) -> Vec<Edge> {
+pub(crate) fn link(facts: &[Fact], scopes: &std::collections::BTreeSet<PathBuf>) -> Vec<Edge> {
     let mut edges = Vec::new();
-    let scopes: HashSet<_> = facts
-        .iter()
-        .filter_map(|f| app(&f.file_site.file))
-        .collect();
     for reg in facts {
         let Kind::Register(module) = &reg.kind else {
             continue;
@@ -311,7 +307,12 @@ pub(crate) fn link(facts: &[Fact]) -> Vec<Edge> {
         for call in facts {
             if let Kind::Invoke(caller) = &call.kind
                 && call.name == reg.name
-                && call.file_site.file.ancestors().find(|p| scopes.contains(p)) == Some(scope)
+                && call
+                    .file_site
+                    .file
+                    .ancestors()
+                    .find(|p| scopes.contains(*p))
+                    == Some(scope)
             {
                 edges.push(Edge {
                     frontend: call.file_site.clone(),

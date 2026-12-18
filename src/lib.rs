@@ -23,6 +23,15 @@ pub fn skip(name: &str) -> bool {
         )
 }
 pub fn visit(dir: &Path, f: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> {
+    visit_with_apps(dir, f, &mut Default::default())
+}
+
+// App boundaries exist even before the first command or source is added.
+pub fn visit_with_apps(
+    dir: &Path,
+    f: &mut impl FnMut(&Path) -> Result<()>,
+    apps: &mut std::collections::BTreeSet<PathBuf>,
+) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         if skip(&entry.file_name().to_string_lossy()) {
@@ -30,7 +39,10 @@ pub fn visit(dir: &Path, f: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> 
         }
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            visit(&entry.path(), f)?
+            if entry.file_name() == "src-tauri" {
+                apps.insert(dir.to_owned());
+            }
+            visit_with_apps(&entry.path(), f, apps)?
         } else if kind.is_file() {
             f(&entry.path())?
         }

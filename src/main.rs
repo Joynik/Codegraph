@@ -301,7 +301,7 @@ fn query_group(
     request.root = Some(base.to_owned());
     let unique = targets.iter().collect::<HashSet<_>>().len() == targets.len();
     let trees = if indexed && unique {
-        query::confirmed::Trees::open(base, ws, args, &cmd)
+        query::confirmed::Trees::open(base, ws, args, &cmd, targets)
     } else {
         None
     };

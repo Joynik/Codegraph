@@ -54,6 +54,9 @@
 
 ### Fixed
 
+- Keep nested Tauri apps separate even when no commands are registered.
+- Refresh cached results and language servers after edits to explicitly queried hidden or excluded
+  files.
 - Respect local Python imports and destructured JavaScript bindings when linking calls.
 - Avoid blocking parallel language startup when a sibling inherits a setup pipe.
 - Keep production Rust callers visible after test modules and under negative test conditions.

@@ -151,3 +151,18 @@ fn destructured_invoke_is_not_a_tauri_call() {
     app.write("src/api.ts","import {invoke} from '@tauri-apps/api/core'; function load(obj){const {invoke}=obj;invoke('read_data')}");
     assert_eq!(app.ipc(&[])["rows"][0]["kind"], "none");
 }
+
+#[test]
+fn empty_nested_app_blocks_parent_commands_and_relinks_on_removal() {
+    let app = App::new();
+    app.write("nested/src/api.ts", UI);
+    assert_eq!(app.ipc(&[])["rows"].as_array().unwrap().len(), 2);
+    let nested = app.0.path().join("nested/src-tauri");
+    fs::create_dir(&nested).unwrap();
+    assert_eq!(app.ipc(&[])["rows"].as_array().unwrap().len(), 1);
+    app.write("nested/src-tauri/main.rs", "fn main(){}");
+    assert_eq!(app.ipc(&[])["rows"].as_array().unwrap().len(), 1);
+    fs::remove_file(nested.join("main.rs")).unwrap();
+    fs::remove_dir(nested).unwrap();
+    assert_eq!(app.ipc(&[])["rows"].as_array().unwrap().len(), 2);
+}

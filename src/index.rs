@@ -2,7 +2,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     hash::{DefaultHasher, Hash, Hasher},
     io::Write,
     os::unix::{
@@ -13,7 +13,7 @@ use std::{
 };
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 fn digest(value: impl Hash) -> u64 {
     let mut hash = DefaultHasher::new();
     value.hash(&mut hash);
@@ -32,7 +32,8 @@ struct Snapshot {
     root: PathBuf,
     head: Option<String>,
     files: BTreeMap<PathBuf, u64>,
-    configs: BTreeMap<PathBuf, u64>,
+    configs: Stamps,
+    apps: BTreeSet<PathBuf>,
 }
 type Stamps = BTreeMap<PathBuf, u64>;
 impl Snapshot {
@@ -51,15 +52,16 @@ impl Snapshot {
                     .map(|s| s.trim().to_owned())
             })
             .flatten();
-        let (files, configs) = Self::sources(root)?;
+        let (files, configs, apps) = Self::sources(root)?;
         Ok(Self {
             root: root.to_owned(),
             head,
             files,
             configs,
+            apps,
         })
     }
-    fn sources(root: &Path) -> Result<(Stamps, Stamps)> {
+    fn sources(root: &Path) -> Result<(Stamps, Stamps, BTreeSet<PathBuf>)> {
         let mut files = BTreeMap::new();
         let mut configs = Stamps::new();
         let mut collect = |p: &Path| -> Result<()> {
@@ -78,7 +80,12 @@ impl Snapshot {
             );
             Ok(())
         };
-        visit(root, &mut collect)?;
+        let mut apps = BTreeSet::new();
+        visit_with_apps(root, &mut collect, &mut apps)?;
+        let apps = apps
+            .iter()
+            .map(|p| p.strip_prefix(root).map(Path::to_owned))
+            .collect::<Result<_, _>>()?;
         let github = root.join(".github");
         let workflows = github.join("workflows");
         if github.symlink_metadata().is_ok_and(|m| m.is_dir())
@@ -93,7 +100,7 @@ impl Snapshot {
                 }
             }
         }
-        Ok((files, configs))
+        Ok((files, configs, apps))
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -195,9 +202,11 @@ impl Index {
     }
     pub fn current(root: &Path) -> Result<Self> {
         let index = Self::load(root)?;
-        let (files, configs) = Snapshot::sources(root)?;
+        let (files, configs, apps) = Snapshot::sources(root)?;
         ensure!(
-            index.snapshot.files == files && index.snapshot.configs == configs,
+            index.snapshot.files == files
+                && index.snapshot.configs == configs
+                && index.snapshot.apps == apps,
             "outdated index"
         );
         Ok(index)
@@ -352,7 +361,7 @@ impl Index {
             "sources changed during indexing"
         );
         graph.link();
-        let edges = tauri::link(&facts);
+        let edges = tauri::link(&facts, &snapshot.apps);
         let header = Header {
             version: VERSION,
             snapshot,
