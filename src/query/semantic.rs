@@ -90,19 +90,24 @@ pub fn refresh(base: &Path, args: &Args) {
     }
 }
 pub fn warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) {
+    if let Err(e) = try_warm(project, stamp, args) {
+        logging::error("semantic_index", &e);
+    }
+}
+pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) -> Result<()> {
     if !args.no_index
         && matches!(project.lang.as_str(), "rust" | "typescript" | "python")
         && let Some(base) = args.root.as_deref()
-        && let Err(e) = build(
+    {
+        build(
             base,
             &project.root.clone(),
             &project.lang.clone(),
             args,
             Some((project, stamp)),
-        )
-    {
-        logging::error("semantic_index", &e);
+        )?;
     }
+    Ok(())
 }
 fn build(
     base: &Path,

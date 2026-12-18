@@ -32,6 +32,7 @@
 
 ### Fixed
 
+- Retry failed index updates before closing idle sessions and preserve pending changes.
 - Point incomplete coverage warnings to skipped file examples in `codegraph index --status`.
 - Keep reference coordinates and readable snippets when another source becomes unavailable.
 - Distinguish failed graph lookups from empty results. JSON reports include a status.

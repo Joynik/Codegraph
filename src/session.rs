@@ -475,8 +475,6 @@ impl Monitor {
             return Ok(false);
         }
         logging::new_operation();
-        self.generation = Some(current);
-        self.dependency_key = dependency_key;
         let stamp = workspace::stamp(&setup.root, &[], &setup.lang)?;
         let identity =
             Config::load(base, self.args.config.as_deref())?.identity(&setup.lang, &setup.root);
@@ -506,8 +504,10 @@ impl Monitor {
             *old = stamp;
         }
         if let Some((stamp, p)) = cached {
-            query::semantic::warm(p, stamp, &self.args);
+            query::semantic::try_warm(p, stamp, &self.args)?;
         }
+        self.generation = Some(current);
+        self.dependency_key = dependency_key;
         Ok(true)
     }
 }
@@ -559,25 +559,46 @@ pub fn serve() -> Result<()> {
         cached = Some((stamp, project));
     }
     let mut since = Instant::now();
+    let mut expiry_failures = 0;
+    let mut retry_at = Instant::now();
     let mut warming: Vec<File> = Vec::new();
     while !setup.terminal.is_some_and(terminal_closed) {
         // Fast servers must not expire while sibling servers are still starting.
         warming.retain(|file| locked(file).unwrap_or(false));
         if !warming.is_empty() {
             since = Instant::now();
-        } else if since.elapsed() >= idle {
+        } else if since.elapsed() < idle {
+            expiry_failures = 0;
+        } else if Instant::now() >= retry_at {
             // A native event or the polling fallback can arrive after a short idle
             // lease. Check the publication once before releasing the last watcher.
             if let Some(m) = &mut monitor
-                && let Some(base) = m.args.root.as_deref()
+                && let Some(base) = m.args.root.clone()
             {
-                if Index::current(base).is_err() {
-                    Index::refresh_with_output(base, false)?;
-                }
-                m.next = Instant::now();
-                if m.update(&setup, &mut cached)? {
-                    since = Instant::now();
-                    continue;
+                let refreshed = (|| {
+                    if Index::current(&base).is_err() {
+                        Index::refresh_with_output(&base, false)?;
+                    }
+                    m.next = Instant::now();
+                    m.update(&setup, &mut cached)
+                })();
+                match refreshed {
+                    Ok(true) => {
+                        since = Instant::now();
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        logging::error("semantic_refresh", &e);
+                        if expiry_failures >= 2 {
+                            return Err(e);
+                        }
+                        expiry_failures += 1;
+                        // Keep polling for jobs during a short grace period, even on long leases.
+                        retry_at = Instant::now() + Duration::from_millis(200 * expiry_failures);
+                        m.next = retry_at;
+                        continue;
+                    }
                 }
             }
             break;
@@ -593,7 +614,10 @@ pub fn serve() -> Result<()> {
                     Ok(true) => since = Instant::now(),
                     Err(e) => {
                         logging::error("semantic_refresh", &e);
-                        cached.take();
+                        m.next = Instant::now() + Duration::from_secs(1);
+                        if cached.as_ref().is_some_and(|(_, p)| !p.server.reusable) {
+                            cached.take();
+                        }
                     }
                     _ => {}
                 }
@@ -732,4 +756,35 @@ fn abandoned_replies_are_removed_only_after_client_unlocks() {
     drop(lock);
     assert!(next_job(d.path()).unwrap().is_none());
     assert!(!job.exists());
+}
+
+#[test]
+fn failed_refresh_does_not_consume_the_publication() {
+    use clap::Parser;
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    fs::write(root.join("lib.rs"), "fn first(){}").unwrap();
+    let config = root.join("test.toml");
+    fs::write(&config, "rust = [").unwrap();
+    Index::refresh(&root).unwrap();
+    let mut args = Args::parse_from(["cg", "start"]);
+    args.root = Some(root.clone());
+    args.config = Some(config);
+    let setup = Setup {
+        root: root.clone(),
+        lang: "rust".into(),
+        cmd: vec!["unused".into()],
+        idle: 1,
+        terminal: None,
+    };
+    let mut m = Monitor::new(&args, &setup).unwrap();
+    fs::write(root.join("lib.rs"), "fn second(){}").unwrap();
+    Index::refresh(&root).unwrap();
+    for _ in 0..2 {
+        m.next = Instant::now();
+        assert!(
+            m.update(&setup, &mut None).is_err(),
+            "failed publication must remain retryable"
+        );
+    }
 }
