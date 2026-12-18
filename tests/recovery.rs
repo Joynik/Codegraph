@@ -222,3 +222,26 @@ fn timeout_log_identifies_the_method_without_disclosing_query_or_path() {
     assert!(e["elapsed_ms"].as_u64().unwrap() >= 1000);
     assert!(e["remaining_ms"].as_u64().unwrap() > 0);
 }
+
+#[test]
+fn suggest_compound_names_without_matching_single_words_or_reordering() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(p.join("lib.rs"), "struct Store; impl Store { fn remove_item(&self){} fn remove(&self){} fn item_remove(&self){} }").unwrap();
+    for name in [
+        "removeItem",
+        "remove_cached_item",
+        "remove_item_entry",
+        "cachedRemoveItem",
+    ] {
+        let out = run(p, &["impact", name, "--safe", "--json"]);
+        assert_eq!(out.status.code(), Some(2));
+        let data = parse(out);
+        let hints = data["suggestions"][name]
+            .as_array()
+            .unwrap_or_else(|| panic!("{data}"));
+        assert_eq!(hints.len(), 1);
+        assert!(hints[0].as_str().unwrap().starts_with("Store.remove_item "));
+        assert_eq!(data["rows"], serde_json::json!([]));
+    }
+}

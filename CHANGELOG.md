@@ -4,6 +4,7 @@
 
 ### Added
 
+- Suggest compound names across naming styles and tolerate one extra or missing word.
 - Exclude files and directory trees from project search, graph building and live results.
 - Inspect query coverage and timing with an optional journal with configurable retention and
   separate answer capture.

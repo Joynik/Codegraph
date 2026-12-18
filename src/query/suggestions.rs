@@ -1,4 +1,4 @@
-//! Rank exact, case-insensitive and one-edit neighbors. Never run a suggested query.
+//! Rank nearby identifiers. Never run a suggested query.
 use super::*;
 
 fn near(a: &str, b: &str) -> bool {
@@ -20,6 +20,61 @@ fn near(a: &str, b: &str) -> bool {
         }
     }
 }
+// Only compare whole components, with at most one extra word on either side.
+fn words(name: &str) -> Vec<String> {
+    if name.len() > 128 || !name.is_ascii() {
+        return Vec::new();
+    }
+    let mut parts = Vec::new();
+    for part in name.split(['_', '-']).filter(|s| !s.is_empty()) {
+        let bytes = part.as_bytes();
+        let mut start = 0;
+        for i in 1..bytes.len() {
+            if bytes[i].is_ascii_uppercase()
+                && (bytes[i - 1].is_ascii_lowercase()
+                    || bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase))
+            {
+                parts.push(part[start..i].to_ascii_lowercase());
+                start = i;
+            }
+        }
+        parts.push(part[start..].to_ascii_lowercase());
+    }
+    parts
+}
+
+fn rank(name: &str, parts: &[String], candidate: &str) -> Option<u8> {
+    if name == candidate {
+        return Some(0);
+    }
+    if name.eq_ignore_ascii_case(candidate) {
+        return Some(1);
+    }
+    if near(name, candidate) {
+        return Some(2);
+    }
+    if parts.len() < 2 {
+        return None;
+    }
+    let other = words(candidate);
+    let (short, long) = if parts.len() <= other.len() {
+        (parts, other.as_slice())
+    } else {
+        (other.as_slice(), parts)
+    };
+    if short.len() < 2 {
+        return None;
+    }
+    if short == long {
+        return Some(3);
+    }
+    if long.len() != short.len() + 1 || short.iter().filter(|s| s.len() > 1).count() < 2 {
+        return None;
+    }
+    let same = short.iter().zip(long).take_while(|(a, b)| a == b).count();
+    (short[same..] == long[same + 1..]).then_some(4)
+}
+
 impl Report {
     pub(crate) fn suggest(&mut self, index: &Index, args: &Args, target: &str) {
         if position(target).is_some()
@@ -32,6 +87,7 @@ impl Report {
         }
         let Ok(graph) = index.graph() else { return };
         let (owner, name) = target.rsplit_once('.').unwrap_or(("", target));
+        let parts = words(name);
         let mut ranked = std::collections::BTreeSet::new();
         for module in &graph.files {
             if args
@@ -41,16 +97,7 @@ impl Report {
             {
                 continue;
             }
-            let mut add = |candidate: &str, label: &str, line: usize, col: usize| {
-                let distance = if name == candidate {
-                    0
-                } else if name.eq_ignore_ascii_case(candidate) {
-                    1
-                } else if near(name, candidate) {
-                    2
-                } else {
-                    return;
-                };
+            let mut add = |distance: u8, label: &str, line: usize, col: usize| {
                 let mismatch =
                     !owner.is_empty() && label.rsplit_once('.').is_none_or(|(o, _)| o != owner);
                 ranked.insert((
@@ -64,14 +111,16 @@ impl Report {
             };
             for f in &module.functions {
                 if (args.tests || !f.test)
-                    && (name.eq_ignore_ascii_case(&f.name) || near(name, &f.name))
+                    && let Some(distance) = rank(name, &parts, &f.name)
                 {
-                    add(&f.name, &f.label(), f.line, f.col);
+                    add(distance, &f.label(), f.line, f.col);
                 }
             }
             for r in module.relations.iter().filter(|r| r.kind == "variant") {
-                if let Some((_, variant)) = r.symbol.rsplit_once('.') {
-                    add(variant, &r.symbol, r.line, r.column);
+                if let Some((_, variant)) = r.symbol.rsplit_once('.')
+                    && let Some(distance) = rank(name, &parts, variant)
+                {
+                    add(distance, &r.symbol, r.line, r.column);
                 }
             }
         }
