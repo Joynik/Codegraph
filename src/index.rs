@@ -13,7 +13,7 @@ use std::{
 };
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 17;
+const VERSION: u32 = 18;
 
 // Stream serialization into the atomic temporary file. Hash only bytes
 // successfully written, outside the serializer's small writes.
@@ -455,7 +455,7 @@ impl Index {
         }
 
         for file in snapshot.configs.keys() {
-            let info = if file.ends_with("tsconfig.json") || file.ends_with("jsconfig.json") {
+            let info = if graph::config::is_ts(file) {
                 graph::config::ConfigFile::read(&root.join(file)).unwrap_or_default()
             } else {
                 Default::default()

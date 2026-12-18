@@ -83,3 +83,32 @@ fn explicit_rules_reinclude_a_file_in_an_excluded_directory() {
     let i = codegraph::Index::current(&p.canonicalize().unwrap()).unwrap();
     assert!(i.sources().any(|f| f.ends_with("a.py")));
 }
+#[test]
+fn nested_tsconfig_inherits_aliases() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::create_dir(p.join("pkg")).unwrap();
+    fs::write(p.join("lib.ts"), "export function save(){}").unwrap();
+    fs::write(
+        p.join("pkg/app.ts"),
+        "import {save} from '@/lib'; function useIt(){save()}",
+    )
+    .unwrap();
+    fs::write(
+        p.join("tsconfig.base.json"),
+        r#"{"compilerOptions":{"paths":{"@/*":["./*"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        p.join("pkg/tsconfig.json"),
+        r#"{"extends":["../tsconfig.base"]}"#,
+    )
+    .unwrap();
+    assert!(index(p).contains("pairs=1"));
+    fs::write(
+        p.join("tsconfig.base.json"),
+        r#"{"extends":"./pkg/tsconfig.json"}"#,
+    )
+    .unwrap();
+    assert!(index(p).contains("pairs=0"));
+}

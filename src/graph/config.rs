@@ -30,10 +30,17 @@ pub fn supported(path: &Path) -> bool {
         || path.starts_with(".github/workflows")
             && (name.ends_with(".yml") || name.ends_with(".yaml"))
 }
+pub(crate) fn is_ts(file: &Path) -> bool {
+    file.file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s == "jsconfig.json" || s.starts_with("tsconfig.") && s.ends_with(".json"))
+}
 #[derive(Serialize, Deserialize, Default)]
 pub struct ConfigFile {
     aliases: BTreeMap<String, Vec<String>>,
-    base: String,
+    base: Option<String>,
+    parents: Vec<String>,
+    has_paths: bool,
     sites: BTreeMap<String, (usize, usize)>,
 }
 fn string(n: Node, text: &str) -> Option<String> {
@@ -75,12 +82,31 @@ impl ConfigFile {
                     .filter(|n| n.kind() != "comment"),
             )?;
         }
-        let options = property(object, &text, "compilerOptions")?;
-        let base = match property(options, &text, "baseUrl") {
-            Some(v) => string(v, &text)?,
-            None => String::from("."),
+        let parents = match property(object, &text, "extends") {
+            None => vec![],
+            Some(v) if v.kind() == "array" => {
+                let mut cursor = v.walk();
+                v.named_children(&mut cursor)
+                    .filter(|n| n.kind() != "comment")
+                    .map(|n| string(n, &text))
+                    .collect::<Option<Vec<_>>>()?
+            }
+            Some(v) => vec![string(v, &text)?],
         };
-        let paths = property(options, &text, "paths")?;
+        let options = property(object, &text, "compilerOptions");
+        let base = options
+            .and_then(|o| property(o, &text, "baseUrl"))
+            .and_then(|v| string(v, &text));
+        let Some(paths) = options.and_then(|o| property(o, &text, "paths")) else {
+            return Some(Self {
+                parents,
+                base,
+                ..Self::default()
+            });
+        };
+        if paths.kind() != "object" {
+            return None;
+        }
         let mut aliases = BTreeMap::new();
         let mut sites = BTreeMap::new();
         for (key, array) in properties(paths, &text) {
@@ -100,6 +126,8 @@ impl ConfigFile {
         }
         Some(Self {
             aliases,
+            parents,
+            has_paths: true,
             base,
             sites,
         })
@@ -107,7 +135,7 @@ impl ConfigFile {
     pub fn mappings(&self) -> impl Iterator<Item = (&str, usize, usize)> {
         self.sites.iter().map(|(k, &(l, c))| (k.as_str(), l, c))
     }
-    fn expand(&self, config: &Path, source: &str) -> Option<PathBuf> {
+    fn expand(&self, config: &Path, base: &str, source: &str) -> Option<PathBuf> {
         let (targets, capture) = if let Some(exact) = self.aliases.get(source) {
             (exact, None)
         } else {
@@ -130,20 +158,60 @@ impl ConfigFile {
         let [target] = targets.as_slice() else {
             return None;
         };
-        if self.base.starts_with('/') || target.starts_with('/') {
+        if base.starts_with('/') || target.starts_with('/') {
             return None;
         }
         let mapped = target.replacen('*', capture.unwrap_or_default(), 1);
-        import_path(config, &format!("./{}/{mapped}", self.base))
+        import_path(config, &format!("./{base}/{mapped}"))
     }
 }
+
+#[derive(Default)]
+struct Inherited<'a> {
+    paths: Option<(&'a Path, &'a ConfigFile)>,
+    base: Option<(&'a Path, &'a str)>,
+}
 impl Graph {
+    fn inherit<'a>(
+        &'a self,
+        file: &Path,
+        stack: &mut Vec<PathBuf>,
+        budget: &mut usize,
+    ) -> Option<Inherited<'a>> {
+        *budget = budget.checked_sub(1)?;
+        if stack.len() >= 32 || stack.iter().any(|p| p == file) {
+            return None;
+        }
+        let (file, entry) = self.configs.get_key_value(file)?;
+        let mut result = Inherited::default();
+        stack.push(file.clone());
+        for parent in &entry.parents {
+            let mut path = import_path(file, parent)?;
+            if !path.ends_with("tsconfig.json") && path.extension().is_none_or(|e| e != "json") {
+                path.set_file_name(format!("{}.json", path.file_name()?.to_str()?));
+            }
+            let inherited = self.inherit(&path, stack, budget)?;
+            result.base = inherited.base.or(result.base);
+            result.paths = inherited.paths.or(result.paths);
+        }
+        stack.pop();
+        if let Some(base) = &entry.base {
+            result.base = Some((file, base))
+        }
+        if entry.has_paths {
+            result.paths = Some((file, entry))
+        }
+        Some(result)
+    }
     pub(super) fn mapped(&self, file: &Path, source: &str) -> Option<PathBuf> {
         for dir in file.parent()?.ancestors() {
-            for name in ["tsconfig.json", "jsconfig.json"] {
+            for name in ["tsconfig.json", "jsconfig.json", "tsconfig.app.json"] {
                 let config = dir.join(name);
-                if let Some(entry) = self.configs.get(&config) {
-                    return entry.expand(&config, source);
+                if self.configs.contains_key(&config) {
+                    let options = self.inherit(&config, &mut Vec::new(), &mut 128)?;
+                    let (origin, paths) = options.paths?;
+                    let (base_file, base) = options.base.unwrap_or((origin, "."));
+                    return paths.expand(base_file, base, source);
                 }
             }
         }
