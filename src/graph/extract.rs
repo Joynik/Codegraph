@@ -19,6 +19,15 @@ fn definition<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<Node<'a>> {
         | "function_definition"
         | "method_definition"
         | "generator_function_declaration" => n.child_by_field_name("name"),
+        "lambda"
+            if n.parent().is_some_and(|a| {
+                a.kind() == "assignment" && a.child_by_field_name("right") == Some(n)
+            }) =>
+        {
+            n.parent()?
+                .child_by_field_name("left")
+                .filter(|id| id.kind() == "identifier")
+        }
         "variable_declarator" | "public_field_definition" | "field_definition"
             if n.child_by_field_name("value")
                 .is_some_and(|v| matches!(v.kind(), "arrow_function" | "function_expression")) =>
@@ -775,7 +784,21 @@ pub(crate) fn extract(
                     && p.child_by_field_name("name") == Some(n)
                     && p.parent().is_some_and(|a| a.kind() == "arguments")
             });
-        let callback = qualified_callback
+        let py_callback = python.is_some()
+            && match n.kind() {
+                "identifier" => n.parent().is_some_and(|p| {
+                    p.kind() == "argument_list"
+                        && p.parent().is_some_and(|call| call.kind() == "call")
+                        || p.kind() == "keyword_argument"
+                            && p.child_by_field_name("value") == Some(n)
+                }),
+                "call" => ancestors(n)
+                    .find(|a| matches!(a.kind(), "lambda" | "function_definition"))
+                    .is_some_and(|a| a.kind() == "lambda" && !scopes.contains_key(&a.id())),
+                _ => false,
+            };
+        let callback = py_callback
+            || qualified_callback
             || n.kind() == "identifier"
                 && n.parent()
                     .is_some_and(|p| matches!(p.kind(), "arguments" | "jsx_expression"))
@@ -825,7 +848,13 @@ pub(crate) fn extract(
             });
         }
         if let Some((id, mut receiver, render)) = call_target(&module, text, n, &mut block_bindings)
-            .or_else(|| (callback || in_macro).then_some((n, Receiver::Local, false)))
+            .or_else(|| {
+                (callback && n.kind() == "identifier" || in_macro).then_some((
+                    n,
+                    Receiver::Local,
+                    false,
+                ))
+            })
             && let Some(from) = parent
         {
             let name = raw(text, id);
@@ -891,7 +920,11 @@ pub(crate) fn extract(
                 } else {
                     None
                 },
-                effect: effect(path, text, n),
+                effect: if callback {
+                    None
+                } else {
+                    effect(path, text, n)
+                },
                 name: name.into(),
                 line,
                 col,

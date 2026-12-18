@@ -178,6 +178,7 @@ modules. Configuration records describe the whole project.
 | Filter | Evidence |
 | --- | --- |
 | `config`, `paths` | Recognized files and TypeScript path patterns |
+| `decorator`, `await` | Python decorators and awaited functions |
 | `import`, `export` | Imported names and exported bindings |
 | `struct`, `enum`, `type`, `trait`, `class`, `interface` | Declarations |
 | `signature` | Method signatures and function properties without bodies |

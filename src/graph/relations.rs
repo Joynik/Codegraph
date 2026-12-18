@@ -85,6 +85,25 @@ pub(super) fn record(m: &mut Module, text: &str, n: Node) {
                 add("signature", raw(text, id), "", id);
             }
         }
+        "decorator" | "await" if crate::language(&m.path) == Some("python") => {
+            let owner = if n.kind() == "decorator" {
+                n.parent().and_then(|a| a.child_by_field_name("definition"))
+            } else {
+                ancestors(n).find(|a| a.kind() == "function_definition")
+            };
+            if let Some(name) = owner.and_then(|a| field(text, a, "name"))
+                && let Some(expr) = n.named_child(0)
+            {
+                let id = expr.child_by_field_name("function").unwrap_or(expr);
+                if matches!(id.kind(), "identifier" | "attribute")
+                    && raw(text, id)
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+                {
+                    add(n.kind(), name, raw(text, id), id);
+                }
+            }
+        }
         "class_definition" => {
             if let (Some(owner), Some(bases)) = (
                 field(text, n, "name"),

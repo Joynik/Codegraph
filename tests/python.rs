@@ -171,7 +171,7 @@ def ambiguous():
     )
     .unwrap();
     let saved = Some("Parent.save".to_owned());
-    assert_eq!(targets(p, "Child.build"), [saved.clone()]);
+    assert_eq!(targets(p, "Child.build"), [saved]);
     assert_eq!(targets(p, "Child.invoke").into_iter().flatten().count(), 2);
     assert_eq!(
         targets(p, "dispatch")
@@ -181,4 +181,57 @@ def ambiguous():
         ["Parent.save", "Parent.save", "Child.build"]
     );
     assert!(targets(p, "ambiguous").iter().all(Option::is_none));
+}
+
+#[test]
+fn decorators_await_and_deferred_callbacks_have_separate_roles() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(
+        p.join("app.py"),
+        r#"def handler(): pass
+def wrap(f): return f
+async def fetch(): pass
+convert = lambda: handler()
+@wrap
+async def consume():
+    await fetch()
+    register(handler)
+    register(callback=handler)
+    register(lambda: handler())
+"#,
+    )
+    .unwrap();
+    let index = codegraph::Index::isolated(&p.canonicalize().unwrap()).unwrap();
+    let g = index.graph().unwrap();
+    let f = g
+        .definitions()
+        .find(|(_, f)| f.name == "consume")
+        .unwrap()
+        .1;
+    assert_eq!(
+        f.calls
+            .iter()
+            .filter(|c| c.callback && c.to.is_some() && c.name == "handler")
+            .count(),
+        3
+    );
+    assert!(
+        f.calls
+            .iter()
+            .any(|c| !c.callback && c.name == "fetch" && c.to.is_some())
+    );
+    assert!(!f.calls.iter().any(|c| !c.callback && c.name == "handler"));
+    assert_eq!(targets(p, "convert"), [Some("handler".into())]);
+    for (kind, detail) in [("decorator", "wrap"), ("await", "fetch")] {
+        let report = run(p, &["relations", kind, "--safe"]);
+        assert!(
+            report["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["symbol"] == "consume" && r["detail"] == detail),
+            "{report}"
+        );
+    }
 }
