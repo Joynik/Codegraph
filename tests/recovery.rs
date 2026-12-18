@@ -151,3 +151,28 @@ fn failed_server_retains_resolved_sites_without_guessing_unresolved_calls() {
         assert!(report["errors"][0].as_str().unwrap().contains("incomplete"));
     }
 }
+
+#[test]
+fn suggest_locations_for_typos_and_collisions_without_substitution() {
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    fs::write(r.join("first.rs"), "struct A; impl A {fn publish(&self){}}").unwrap();
+    fs::write(
+        r.join("second.rs"),
+        "struct B; impl B {fn publish(&self){}}",
+    )
+    .unwrap();
+    fs::write(r.join("client.ts"), "function publish(){}").unwrap();
+    for name in ["publish", "publsh", "A.publsh"] {
+        let out = run(r, &["impact", name, "--lang", "rust", "--safe", "--json"]);
+        assert_eq!(out.status.code(), Some(2));
+        let data = parse(out);
+        assert_eq!(data["rows"], serde_json::json!([]));
+        let options = data["suggestions"][name]
+            .as_array()
+            .unwrap_or_else(|| panic!("{data}"));
+        assert_eq!(options.len(), 2);
+        assert_eq!(options[0], "A.publish first.rs:1:22");
+        assert_eq!(options[1], "B.publish second.rs:1:22");
+    }
+}

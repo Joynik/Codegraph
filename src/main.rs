@@ -519,6 +519,7 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
                     if args.safe {
                         if let Some(i) = &index {
                             report.recover(i, &base, &ws, target, args);
+                            report.suggest(i, args, target);
                         }
                         report.errors.push(format!(
                             "{target}: static analysis incomplete, LSP disabled"
@@ -530,6 +531,9 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
             }
             Err(e) => {
                 logging::error("routing", &e);
+                if let Some(i) = &index {
+                    report.suggest(i, args, target);
+                }
                 report.errors.push(format!("{target}: {e:#}"));
             }
         }
@@ -565,6 +569,7 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
             && let Ok(i) = Index::current(&base)
         {
             for target in failed {
+                report.suggest(&i, args, target);
                 if report.recover(&i, &base, &ws, target, args) {
                     report.errors.push(format!(
                         "{target}: incomplete, showing available static and LSP evidence"
@@ -574,7 +579,11 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
             }
         }
         if let Some(e) = error {
-            if !recovered && report.errors.is_empty() && args.targets.len() == 1 {
+            if !recovered
+                && report.suggestions.is_empty()
+                && report.errors.is_empty()
+                && args.targets.len() == 1
+            {
                 return Err(e);
             }
             logging::error("query_group", &e);

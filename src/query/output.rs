@@ -15,6 +15,9 @@ impl Report {
         for (requested, actual) in &self.corrections {
             writeln!(text, "owner: {requested} → {actual}")?;
         }
+        for (name, hints) in &self.suggestions {
+            writeln!(text, "try {name}: {}", hints.join(" | "))?;
+        }
         let mut counts = std::collections::BTreeMap::new();
         for r in &self.rows {
             if let Some((path, _)) = split_site(&r.site) {

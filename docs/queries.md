@@ -99,6 +99,10 @@ For indexed impact, callers and callees, an unknown owner can resolve to a singl
 exact requested name. Text prints the correction. JSON includes a `corrections` map. A known owner
 or a second definition prevents this substitution.
 
+When a named lookup fails, `try` lines or JSON `suggestions` provide up to three indexed locations.
+Exact names precede case and single-edit alternatives. Copy the position to disambiguate a regular
+query. Suggestions never trigger more server calls.
+
 ## Evidence for agents
 
 `codegraph impact Example.method --agent` keeps the compact tree and adds short source excerpts from

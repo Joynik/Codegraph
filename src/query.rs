@@ -6,6 +6,7 @@ pub use graph::indexed;
 mod ipc;
 mod output;
 mod relations;
+mod suggestions;
 mod variants;
 pub use ipc::ipc;
 pub use relations::relations;
@@ -17,6 +18,8 @@ pub use variants::variant;
 pub struct Report {
     rows: Vec<Row>,
     pub errors: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub suggestions: std::collections::BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub corrections: std::collections::BTreeMap<String, String>,
     pub omitted: usize,
@@ -58,6 +61,7 @@ impl Report {
     pub fn merge(&mut self, other: Self, prefix: &Path) {
         self.errors.extend(other.errors);
         self.corrections.extend(other.corrections);
+        self.suggestions.extend(other.suggestions);
         self.tests.extend(other.tests);
         self.omitted += other.omitted;
         for (path, lines) in other.context {
