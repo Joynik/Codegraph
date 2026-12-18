@@ -389,11 +389,44 @@ impl Project {
         Ok(matches.remove(0))
     }
     fn references(&mut self, mut loc: Value) -> Result<Vec<(String, String, String, usize)>> {
-        loc["context"] = json!({"includeDeclaration":false});
+        // TypeScript 7 groups imported bindings with declarations. Resolve the actual
+        // definition first, since the query may point at an import or a use.
+        let mut definitions = Vec::new();
+        let provider = &self.server.caps["definitionProvider"];
+        if self.lang == "typescript" && (provider == true || provider.is_object()) {
+            let reply = self.server.call("textDocument/definition", loc.clone())?;
+            for d in reply
+                .as_array()
+                .map_or(std::slice::from_ref(&reply), Vec::as_slice)
+            {
+                let (uri, start) = if d["targetUri"].is_string() {
+                    (&d["targetUri"], &d["targetSelectionRange"]["start"])
+                } else {
+                    (&d["uri"], &d["range"]["start"])
+                };
+                if uri.is_string() && start.is_object() {
+                    definitions.push((uri.clone(), start.clone()));
+                }
+            }
+        }
+        loc["context"] = json!({"includeDeclaration":!definitions.is_empty()});
         let refs = self.server.call("textDocument/references", loc)?;
+        let mut seen = HashSet::new();
+        let typescript = self.lang == "typescript";
         refs.as_array()
             .into_iter()
             .flatten()
+            .filter(|r| {
+                let uri = &r["uri"];
+                let pos = &r["range"]["start"];
+                !typescript
+                    || (!definitions.iter().any(|(u, p)| u == uri && p == pos)
+                        && seen.insert((
+                            uri.as_str(),
+                            pos["line"].as_u64(),
+                            pos["character"].as_u64(),
+                        )))
+            })
             .map(|r| {
                 let uri = r["uri"].as_str().context("reference URI")?;
                 let pos = &r["range"]["start"];

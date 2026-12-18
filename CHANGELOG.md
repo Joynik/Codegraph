@@ -35,8 +35,11 @@
 
 ### Changed
 
-- Prefer Microsoft TypeScript 7+ from the project or PATH for JavaScript and TypeScript.
+- Require Microsoft TypeScript 7+ from the project or PATH for JavaScript and TypeScript. Remove the
+  legacy language server fallback.
 
 ### Fixed
 
+- Include JavaScript and TypeScript imports in language server reference results without repeating
+  original definitions or duplicate sites.
 - Reuse language servers across Codex shell calls without requiring Unix socket access.

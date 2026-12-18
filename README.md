@@ -32,10 +32,10 @@ Choose one option per language you use. Skip servers you already have.
 Cargo installs Codegraph. Rustup installs the Rust language server. For Swift, both Xcode and the
 Swift toolchain installed by Swiftly include SourceKit-LSP.
 
-For JavaScript and TypeScript, Codegraph uses Microsoft's built-in language server. Skip
-installation if your project or terminal already has TypeScript 7. Run `tsc --version` to check the
-terminal version. See [server selection](docs/servers.md#javascript-and-typescript) for older
-projects.
+For JavaScript and TypeScript, Codegraph uses the language server built into Microsoft TypeScript 7
+or later. It checks your project first, then your terminal. If your project uses an older version,
+install TypeScript 7 globally without changing the project. Run `tsc --version` to check the
+terminal version.
 
 ## Set up your project
 

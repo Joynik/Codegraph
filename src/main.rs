@@ -84,36 +84,27 @@ struct Args {
 struct Config {
     rust: Vec<String>,
     python: Vec<String>,
-    typescript: Vec<String>,
+    typescript: Option<Vec<String>>,
     swift: Vec<String>,
     prefer_project_tsc: bool,
-    #[serde(skip)]
-    explicit_typescript: bool,
 }
 impl Config {
     fn load(path: Option<&Path>) -> Result<Self> {
         let mut defaults = toml::from_str::<toml::Table>(include_str!("../servers.toml"))?;
         let user = std::env::var_os("HOME")
             .map(|h| PathBuf::from(h).join(".config/codegraph/servers.toml"));
-        let mut explicit_typescript = false;
         if let Some(file) = path.or(user.as_deref().filter(|p| p.exists())) {
             let settings = toml::from_str::<toml::Table>(&fs::read_to_string(file)?)?;
-            explicit_typescript = settings.contains_key("typescript");
             defaults.extend(settings);
         }
-        let mut config: Self = defaults.try_into()?;
-        config.explicit_typescript = explicit_typescript;
-        Ok(config)
+        Ok(defaults.try_into()?)
     }
-    fn command(self, lang: &str, root: &Path) -> Vec<String> {
+    fn command(self, lang: &str, root: &Path) -> Result<Vec<String>> {
         match lang {
-            "rust" => self.rust,
-            "python" => self.python,
-            "swift" => self.swift,
-            _ if self.prefer_project_tsc => {
-                typescript::native(root, !self.explicit_typescript).unwrap_or(self.typescript)
-            }
-            _ => self.typescript,
+            "rust" => Ok(self.rust),
+            "python" => Ok(self.python),
+            "swift" => Ok(self.swift),
+            _ => typescript::command(root, self.prefer_project_tsc, self.typescript),
         }
     }
 }
@@ -193,7 +184,7 @@ fn run(args: &Args) -> Result<bool> {
             "start takes --lang and --root, not symbols"
         );
         let (root, lang) = workspace::for_start(&base, args)?;
-        let cmd = Config::load(args.config.as_deref())?.command(&lang, &root);
+        let cmd = Config::load(args.config.as_deref())?.command(&lang, &root)?;
         let mut request = args.clone();
         request.root = Some(base);
         let idle = args.idle.unwrap_or(session::DEFAULT_IDLE);
@@ -254,7 +245,14 @@ fn run(args: &Args) -> Result<bool> {
     // LSP startup can take seconds. Revalidate in the executing process before resolution.
     drop(index);
     for ((root, lang), targets) in groups {
-        let cmd = Config::load(args.config.as_deref())?.command(&lang, &root);
+        let cmd = match Config::load(args.config.as_deref())?.command(&lang, &root) {
+            Ok(cmd) => cmd,
+            Err(e) if args.targets.len() > 1 => {
+                report.errors.push(format!("{lang}: {e:#}"));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         let mut request = args.clone();
         request.targets = targets;
         request.root = Some(base.clone());

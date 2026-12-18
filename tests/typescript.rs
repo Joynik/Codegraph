@@ -44,9 +44,9 @@ while header:=stream.readline():
         );
         fs::set_permissions(self.0.path().join(path), fs::Permissions::from_mode(0o755)).unwrap();
     }
-    fn selected(&self) -> String {
+    fn query(&self) -> std::process::Output {
         let root = self.0.path();
-        let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        Command::new(env!("CARGO_BIN_EXE_codegraph"))
             .current_dir(root)
             .env("PATH", root.join("bin"))
             .env("TMPDIR", root)
@@ -60,7 +60,20 @@ while header:=stream.readline():
                 "--no-index",
             ])
             .output()
-            .unwrap();
+            .unwrap()
+    }
+    fn unavailable(&self) {
+        let out = self.query();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("TypeScript 7"),
+            "{out:?}"
+        );
+        assert!(!self.0.path().join("selected").exists());
+    }
+    fn selected(&self) -> String {
+        let root = self.0.path();
+        let out = self.query();
         assert!(out.status.success(), "{out:?}");
         fs::read_to_string(root.join("selected"))
             .unwrap()
@@ -70,7 +83,7 @@ while header:=stream.readline():
 }
 
 #[test]
-fn system_native_precedes_legacy_but_project_native_wins() {
+fn project_native_wins_unless_disabled() {
     let w = Workspace::new();
     w.server("bin/tsc", "system", "7.0.2");
     assert_eq!(w.selected(), "system --lsp --stdio");
@@ -81,16 +94,16 @@ fn system_native_precedes_legacy_but_project_native_wins() {
     );
     assert_eq!(w.selected(), "project --lsp --stdio");
     w.write("config.toml", "prefer_project_tsc=false");
-    assert_eq!(w.selected(), "legacy --stdio");
+    assert_eq!(w.selected(), "system --lsp --stdio");
 }
 
 #[test]
-fn missing_old_or_unrecognized_tsc_falls_back() {
+fn missing_old_or_unrecognized_tsc_reports_the_required_version() {
     let w = Workspace::new();
-    assert_eq!(w.selected(), "legacy --stdio");
+    w.unavailable();
     for version in ["6.0.3", "unknown", "70broken"] {
         w.server("bin/tsc", "bad", version);
-        assert_eq!(w.selected(), "legacy --stdio");
+        w.unavailable();
     }
 }
 
@@ -112,5 +125,72 @@ fn blocked_version_probe_does_not_select_a_late_server() {
         fs::Permissions::from_mode(0o755),
     )
     .unwrap();
-    assert_eq!(w.selected(), "legacy --stdio");
+    w.unavailable();
+}
+
+#[test]
+fn obsolete_server_setting_does_not_launch_the_old_binary() {
+    let w = Workspace::new();
+    w.write(
+        "config.toml",
+        "typescript=['typescript-language-server','--stdio']",
+    );
+    w.unavailable();
+}
+
+#[test]
+fn references_keep_imports_and_uses_but_exclude_the_original_definition() {
+    let w = Workspace::new();
+    w.write("config.toml", "typescript=['python3','peer.py']");
+    w.write("app.ts", "import {save} from './lib';\nsave();");
+    w.write("lib.ts", "export function save(){}");
+    w.write("peer.py",r#"import json,sys
+from pathlib import Path
+def site(file,line,col):
+    p=dict(line=line,character=col)
+    return dict(uri=Path(file).resolve().as_uri(),range=dict(start=p,end=p))
+definition=site("lib.ts",0,16)
+use=site("app.ts",1,0)
+binding=site("app.ts",0,8)
+stream=sys.stdin.buffer
+while header:=stream.readline():
+    n=int(header.split(b':')[1])
+    assert stream.readline()==b'\r\n'
+    req=json.loads(stream.read(n))
+    if 'id' not in req: continue
+    method=req['method']
+    if method=='initialize': result={'capabilities':{'definitionProvider': True}}
+    elif method=='textDocument/definition': result=[definition]
+    elif method=='textDocument/references':
+        result=[definition,binding,use,use] if req['params']['context']['includeDeclaration'] else [use]
+    else: result=[]
+    body=json.dumps(dict(jsonrpc='2.0',id=req['id'],result=result)).encode()
+    sys.stdout.buffer.write(f'Content-Length: {len(body)}\r\n\r\n'.encode()+body)
+    sys.stdout.buffer.flush()
+"#);
+    for target in ["lib.ts:1:17", "app.ts:2:1", "app.ts:1:9"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(w.0.path())
+            .args([
+                "refs",
+                target,
+                "--config",
+                "config.toml",
+                "--json",
+                "--no-index",
+                "--idle",
+                "0",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let sites: Vec<_> = result["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["site"].as_str().unwrap())
+            .collect();
+        assert_eq!(sites, ["app.ts:1:9", "app.ts:2:1"]);
+    }
 }

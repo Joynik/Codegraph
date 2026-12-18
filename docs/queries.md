@@ -19,14 +19,18 @@ parent workspace. Repeated paths have aliases such as `@1`. Lines and Unicode sc
 at one. The wire format uses zero-based UTF-16. A compact suffix such as `a.rs:10:4,14:8` records
 two sites. JSON preserves individual rows.
 
-Use `refs` for all references except declarations. Use `callers` for incoming calls and `callees`
-for outgoing calls when supported. The number before an arrow is the distance from the target. A
-shared node is expanded only once per target. `impact` adds a definition line and checks references
-at the root and at nodes with no incoming calls. A reference can be a callback registration. Verify
-its execution in source. For simple positional Python arguments, `callback?` flags possible
-invocation lines using the receiver definition and parameter references. Complex argument binding
-and indirect calls can be missed. Check dynamic dispatch and other language boundaries in source.
-See [Tauri support](graph.md#tauri-command-graph) for IPC coverage.
+Use `refs` for references outside the original definition. For JavaScript and TypeScript, Codegraph
+asks the language server for imported bindings when it can locate the definition. It removes
+duplicate reference locations and keeps distinct uses on the same line.
+
+Use `callers` for incoming calls and `callees` for outgoing calls when supported. The number before
+an arrow is the distance from the target. A shared node is expanded only once per target. `impact`
+adds a definition line and checks references at the root and at nodes with no incoming calls. A
+reference can be a callback registration. Verify its execution in source. For simple positional
+Python arguments, `callback?` flags possible invocation lines using the receiver definition and
+parameter references. Complex argument binding and indirect calls can be missed. Check dynamic
+dispatch and other language boundaries in source. See [Tauri support](graph.md#tauri-command-graph)
+for IPC coverage.
 
 - `--depth 4` limits call traversal to four edges by default.
 - `--max-results 60` limits rows across all targets before text grouping. Omitted counts cover

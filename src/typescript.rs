@@ -1,4 +1,5 @@
 //! Native TypeScript discovery for both one-shot queries and reusable sessions.
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
     fs,
@@ -72,7 +73,22 @@ fn system(root: &Path) -> Option<String> {
     supported(version).then(|| "tsc".into())
 }
 
-pub(super) fn native(root: &Path, allow_system: bool) -> Option<Vec<String>> {
-    let bin = project(root).or_else(|| if allow_system { system(root) } else { None })?;
-    Some(vec![bin, "--lsp".into(), "--stdio".into()])
+pub(super) fn command(
+    root: &Path,
+    prefer_project: bool,
+    configured: Option<Vec<String>>,
+) -> Result<Vec<String>> {
+    if prefer_project && let Some(bin) = project(root) {
+        return Ok(vec![bin, "--lsp".into(), "--stdio".into()]);
+    }
+    if let Some(cmd) = configured {
+        let program = cmd.first().context("empty TypeScript 7 server command")?;
+        ensure!(
+            !Path::new(program).ends_with("typescript-language-server"),
+            "obsolete TypeScript server setting: remove the typescript override and install Microsoft TypeScript 7+"
+        );
+        return Ok(cmd);
+    }
+    let bin=system(root).context("Microsoft TypeScript 7+ required for JavaScript and TypeScript. Install it with brew install typescript or npm install -g typescript@7")?;
+    Ok(vec![bin, "--lsp".into(), "--stdio".into()])
 }
