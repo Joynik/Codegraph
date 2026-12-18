@@ -4,6 +4,7 @@
 
 ### Added
 
+- License Codegraph under the Apache License 2.0. See [LICENSE](LICENSE).
 - Resolve named Rust, TypeScript/JavaScript and Python calls from a shared graph when possible.
   Follow IPC into frontend callers and JSX components within the requested depth.
 - Trace registered Tauri commands across TypeScript and Rust with `codegraph ipc`. Indexed Rust

@@ -1,0 +1,55 @@
+# Queries
+
+See the [agent guide](../AGENT-GUIDE.md). Run inside a trusted project or pass the subproject
+directory.
+
+```sh
+codegraph impact Workspace.save_projects pi_hooks_installed --context 1 --max-tokens 2000
+codegraph callers ApplicationProfile._copy_file --depth 2
+codegraph refs src/pages/Hooks.tsx:109:14 --json
+codegraph def readHooks
+codegraph callees ApplicationProfile._copy_file --depth 1
+```
+
+Batch across languages from the repository root. Codegraph groups targets by the nearest project
+marker and language. Name routing uses declaration hints before asking the server for document
+symbols. Use `--lang`, `--root` or a file position to disambiguate. File arguments are relative to
+`--root` or the current directory. Reported paths are relative to the search root or the detected
+parent workspace. Repeated paths have aliases such as `@1`. Lines and Unicode scalar columns start
+at one. The wire format uses zero-based UTF-16. A compact suffix such as `a.rs:10:4,14:8` records
+two sites. JSON preserves individual rows.
+
+Use `refs` for all references except declarations. Use `callers` for incoming calls and `callees`
+for outgoing calls when supported. The number before an arrow is the distance from the target. A
+shared node is expanded only once per target. `impact` adds a definition line and checks references
+at the root and at nodes with no incoming calls. A reference can be a callback registration. Verify
+its execution in source. For simple positional Python arguments, `callback?` flags possible
+invocation lines using the receiver definition and parameter references. Complex argument binding
+and indirect calls can be missed. Check dynamic dispatch and other language boundaries in source.
+See [Tauri support](graph.md#tauri-command-graph) for IPC coverage.
+
+- `--depth 4` limits call traversal to four edges by default.
+- `--max-results 60` limits rows across all targets before text grouping. Omitted counts cover
+  discovered rows only. Deeper branches can remain unexplored.
+- `--tests` expands test sites in incoming trees. Otherwise heuristic test paths and Rust test
+  modules contribute counts and traversal stops at those tests.
+- `--timeout 45` bounds server waits in seconds per workspace.
+- Exit 0 indicates a completed query within requested depth. Exit 1 indicates startup failure. Exit
+  2 covers invalid arguments, query errors and partial output.
+
+## Source context and output budget
+
+Use `--context N` to show each site and up to N surrounding lines on both sides (1–20). By default,
+0 disables snippets. Overlapping ranges share one numbered excerpt per file. Text headers such as
+`[@1]` refer to the path aliases above the results. JSON adds a `context` object keyed by path and
+one-based line number.
+
+`--max-tokens N` limits the whole standard output to 3 × N UTF-8 bytes (32–1,000,000). This
+approximation includes formatting and the final newline. Model token counts vary. The default is
+unlimited. The cap does not cover diagnostics on stderr, other tools or agent context.
+
+Rows take priority over snippets. Matching lines take priority over their neighbors. When rows must
+be dropped, targets share the budget in rounds. Text and JSON keep complete rows and lines. Exit 2
+indicates a partial result. Check `omitted` for missing rows and `omitted_context_lines` for omitted
+lines around retained sites. If even metadata exceeds the budget, JSON returns a minimal truncated
+result with an error count.
