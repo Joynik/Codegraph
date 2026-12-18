@@ -2,6 +2,7 @@ use super::*;
 pub(crate) mod confirmed;
 mod effects;
 mod graph;
+pub(crate) mod semantic;
 pub use graph::indexed;
 mod ipc;
 mod output;

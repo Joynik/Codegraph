@@ -220,6 +220,15 @@ fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 impl Index {
+    pub fn semantic_key(&self) -> u64 {
+        digest((
+            VERSION,
+            &self.snapshot.root,
+            &self.snapshot.files,
+            &self.snapshot.configs,
+            &self.snapshot.apps,
+        ))
+    }
     pub fn generation(root: &Path) -> Result<Generation> {
         let meta = directory(root)?.join("sources").symlink_metadata()?;
         ensure!(meta.is_file(), "invalid publication");
@@ -341,7 +350,7 @@ impl Index {
         }
         let worker = std::env::current_exe()?;
         let result = Command::new(worker)
-            .args(["index", "--root"])
+            .args(["index", "--syntax-only", "--root"])
             .arg(root)
             .output()
             .context("start codegraph index")?;
@@ -358,7 +367,7 @@ impl Index {
         }
         let worker = std::env::current_exe().ok()?;
         let mut child = Command::new(worker)
-            .args(["index", "--root"])
+            .args(["index", "--syntax-only", "--root"])
             .arg(root)
             .process_group(0)
             .stdin(Stdio::null())

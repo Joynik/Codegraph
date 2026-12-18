@@ -3,7 +3,7 @@ use std::hash::{Hash, Hasher};
 use xxhash_rust::xxh3::Xxh3;
 
 pub type Workspace = (PathBuf, String);
-fn marker(root: &Path, lang: &str) -> bool {
+pub(crate) fn marker(root: &Path, lang: &str) -> bool {
     let names: &[&str] = match lang {
         "rust" => &["Cargo.toml"],
         "python" => &["pyproject.toml", "setup.py"],

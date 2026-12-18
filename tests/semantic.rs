@@ -1,0 +1,57 @@
+use std::{fs, path::Path, process::Command};
+fn run(root: &Path, args: &[&str]) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("TMPDIR", root)
+        .args(["--config", "server.toml"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+fn fixture() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(p.join("server.toml"), "rust=['python3','peer.py']").unwrap();
+    fs::write(
+        p.join("lib.rs"),
+        "struct A;\nimpl A {fn emit(&self){}}\nfn send(a:A){a.emit()}\n",
+    )
+    .unwrap();
+    fs::write(
+        p.join("peer.py"),
+        r#"import sys,json
+s=sys.stdin.buffer
+while h:=s.readline():
+ n=int(h.split(b':')[1]);s.readline();q=json.loads(s.read(n));m=q['method']
+ with open('events','a') as f: print(m, 'params' in q,file=f)
+ if m=='initialized':
+  b=json.dumps(dict(jsonrpc="2.0",method="experimental/serverStatus",params=dict(quiescent=True))).encode()
+  sys.stdout.buffer.write(f'Content-Length: {len(b)}\r\n\r\n'.encode()+b);sys.stdout.buffer.flush()
+ if m=='exit':break
+ if 'id' not in q:continue
+ p=q.get('params') or {}
+ def loc(l,c):
+  a=dict(line=l,character=c)
+  return dict(uri=p['textDocument']['uri'],range=dict(start=a,end=a))
+ r=[]
+ if m=='initialize':r={'capabilities':{'definitionProvider':True,'referencesProvider':True}}
+ if m=='textDocument/definition':r=[loc(1,11)]
+ if m=='textDocument/references' and p['position']['line']==1:r=[loc(2,15)]
+ b=json.dumps(dict(jsonrpc='2.0',id=q['id'],result=r)).encode()
+ sys.stdout.buffer.write(f'Content-Length: {len(b)}\r\n\r\n'.encode()+b);sys.stdout.buffer.flush()
+"#,
+    )
+    .unwrap();
+    d
+}
+#[test]
+fn index_probes_calls_and_omits_shutdown_params() {
+    let d = fixture();
+    run(d.path(), &["index"]);
+    let events = fs::read_to_string(d.path().join("events")).unwrap_or_default();
+    assert!(events.contains("textDocument/definition"));
+    assert!(events.contains("shutdown False\nexit False"));
+}

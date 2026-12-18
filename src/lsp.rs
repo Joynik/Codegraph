@@ -62,7 +62,7 @@ impl Drop for Server {
         if self.reusable && !self.cancelled() {
             self.deadline = Instant::now() + Duration::from_millis(200);
             if self.exchange("shutdown", Value::Null).is_ok()
-                && self.notify("exit", Value::Null).is_ok()
+                && self.send(json!({"method":"exit"})).is_ok()
             {
                 // EOF acknowledges exit. Keep the leader unreaped until group cleanup.
                 let _ = self.output.recv_timeout(Duration::from_millis(100));
@@ -342,7 +342,11 @@ impl Server {
     }
     fn exchange(&mut self, m: &str, p: Value) -> Result<Value> {
         self.id += 1;
-        self.send(json!({"id":self.id,"method":m,"params":p}))?;
+        let mut request = json!({"id":self.id,"method":m});
+        if !p.is_null() {
+            request["params"] = p;
+        }
+        self.send(request)?;
         loop {
             if let Some(msg) = self.receive()?
                 && msg["id"] == self.id

@@ -62,6 +62,9 @@ struct Args {
     /// Initialize storage without launching servers (init).
     #[arg(long, conflicts_with = "detach")]
     index_only: bool,
+    /// Build only syntax and IPC facts without launching language servers.
+    #[arg(long)]
+    syntax_only: bool,
     /// Keep refreshing on file changes (index).
     #[arg(long)]
     watch: bool,
@@ -134,7 +137,7 @@ struct Args {
     #[arg(long)]
     config: Option<PathBuf>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Hash)]
 #[serde(deny_unknown_fields)]
 struct Config {
     rust: Vec<String>,
@@ -424,6 +427,10 @@ fn run(args: &Args) -> Result<bool> {
     })
 }
 fn execute(args: &Args, base: PathBuf) -> Result<bool> {
+    ensure!(
+        !args.syntax_only || args.mode == Mode::Index,
+        "--syntax-only requires index"
+    );
     ensure!(
         !args.watch || args.mode == Mode::Index,
         "--watch requires index"

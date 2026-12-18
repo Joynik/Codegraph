@@ -448,7 +448,8 @@ pub fn serve() -> Result<()> {
             watch = Watch::start(base, false).ok();
         }
         let stamp = workspace::stamp(&setup.root, &[])?;
-        let project = Project::start(&setup.root, &setup.lang, &setup.cmd, args.timeout, None)?;
+        let mut project = Project::start(&setup.root, &setup.lang, &setup.cmd, args.timeout, None)?;
+        query::semantic::warm(&mut project, &args);
         cached = Some((stamp, project));
     }
     let mut since = Instant::now();
@@ -528,6 +529,12 @@ pub fn serve() -> Result<()> {
         })()
         .inspect_err(|e| logging::error("worker_request", e))
         .map_err(|e| format!("{e:#}"));
+        if response.is_ok()
+            && args.mode == Mode::Start
+            && let Some((_, p)) = &mut cached
+        {
+            query::semantic::warm(p, &args);
+        }
         if cached
             .as_ref()
             .is_some_and(|(_, project)| !project.server.reusable)

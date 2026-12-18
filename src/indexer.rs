@@ -27,7 +27,9 @@ fn relevant(root: &Path, path: &Path) -> bool {
 
 pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     if !options.watch {
-        return Index::refresh(root);
+        Index::refresh(root)?;
+        super::query::semantic::refresh(root, options);
+        return Ok(());
     }
     let (tx, rx) = mpsc::sync_channel(1);
     let (shutdown, hold) = mpsc::channel::<()>();
@@ -66,6 +68,7 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
         eprintln!("Native notifications unavailable ({e}), checking source metadata every 2s");
     }
     Index::refresh(root)?;
+    super::query::semantic::refresh(root, options);
     loop {
         if watcher.is_ok() {
             match rx.recv_timeout(Duration::from_secs(60)) {
@@ -87,6 +90,8 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
         if let Err(e) = Index::refresh_with_output(root, !options.follow_session) {
             crate::logging::error("index_refresh", &e);
             eprintln!("refresh: {e:#}");
+        } else {
+            super::query::semantic::refresh(root, options);
         }
     }
     drop(_session);
