@@ -110,6 +110,9 @@ conditional builds may be incomplete.
 
 Use `--include-possible` with `callers`, `callees` or `impact` to see callback candidates.
 A `callback?graph` row distinguishes passed functions from calls inside anonymous Python lambdas.
+A `via-lambda?graph` row appears by default when a local Python function or constructor calls its
+first positional argument in the first statement. The lambda body can contain conditions.
+These indirect paths do not count as direct calls.
 Traversal stops there. In regular output a bare arrow represents a language server result. The
 `graph` label identifies a local edge, which may include a saved semantic resolution. The `lspgraph`
 label marks a call site resolved by the language server. An index cannot prove runtime execution.

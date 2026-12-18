@@ -108,10 +108,14 @@ pub(super) fn route(
     }
     .walk(&mut report, vec![(id, 0)], strict, project)?;
     follow(&mut report, index, args, target);
-    if args.include_possible {
+    if args.include_possible || lang == "python" {
         let outgoing = args.mode == Mode::Callees;
         let mut emit = |caller: Id, call: &Call, to: Id| {
             let func = graph.function(caller);
+            let via = func.immediate_via(call);
+            if via.is_none() && !args.include_possible {
+                return;
+            }
             let f = graph.function(to);
             let site = format!(
                 "{}{}:{}:{}",
@@ -123,10 +127,16 @@ pub(super) fn route(
             report.add(
                 args,
                 target,
-                "callback?graph",
+                if via.is_some() {
+                    "via-lambda?graph"
+                } else {
+                    "callback?graph"
+                },
                 &if outgoing { f.label() } else { func.label() },
                 site,
-                if call.lambda_body {
+                if let Some(name) = via {
+                    format!("via {name} → lambda → {}", f.label())
+                } else if call.lambda_body {
                     format!("lambda calls {}", f.label())
                 } else {
                     format!("passes {}", f.label())
@@ -140,10 +150,8 @@ pub(super) fn route(
                 }
             }
         } else {
-            for (caller, func) in graph.definitions() {
-                for call in func.calls.iter().filter(|c| c.callback && c.to == Some(id)) {
-                    emit(caller, call, id);
-                }
+            for (caller, call) in graph.callbacks_to(id) {
+                emit(caller, call, id);
             }
         }
     }

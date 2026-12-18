@@ -427,3 +427,33 @@ fn static_rows(root: &Path, args: &[&str]) -> Value {
     );
     v
 }
+
+#[test]
+fn immediate_lambda_paths_stay_indirect() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(p.join("api.py"),"class Label(str):\n    def __new__(cls, render: Callable):\n        value = super().__new__(cls, render())\n        return value\ndef now(cb): return cb()\ndef later(cb): return lambda: cb()\ndef maybe(cb): return ok and cb()\n").unwrap();
+    fs::write(p.join("app.py"),"from api import Label as Title, now, later, maybe\ndef target(): pass\ndef main():\n    Title(lambda: target())\n    now(lambda: target() if cond else None)\n    later(lambda: target())\n    maybe(lambda: target())\n    now(lambda: lambda: target())\ndef shadow(Title): Title(lambda: target())\n").unwrap();
+    for (mode, name) in [
+        ("callers", "target"),
+        ("impact", "target"),
+        ("callees", "main"),
+    ] {
+        let v = static_rows(p, &[mode, name]);
+        let rows: Vec<_> = v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["kind"] == "via-lambda?graph")
+            .collect();
+        assert_eq!(rows.len(), 2, "{v}");
+        assert!(
+            rows.iter()
+                .any(|r| r["detail"] == "via Title → lambda → target")
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r["detail"] == "via now → lambda → target")
+        );
+    }
+}

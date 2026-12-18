@@ -4,6 +4,8 @@
 
 ### Added
 
+- Surface indirect Python lambda paths when a local function or constructor invokes its first argument.
+
 - Show callback candidates in outgoing calls with `callees --include-possible`.
 
 - Distinguish calls inside Python lambdas from passed functions and eager default arguments.

@@ -249,3 +249,73 @@ pub(super) fn orders(text: &str, tree: Node) -> Orders {
     }
     result
 }
+
+// Restrict inference to the first positional argument and a straight-line
+// invocation in the first statement. No decorators, guards or deferred bodies.
+pub(super) fn invokes_first(text: &str, n: Node) -> bool {
+    if n.kind() != "function_definition"
+        || n.parent()
+            .is_some_and(|p| p.kind() == "decorated_definition")
+        || raw(text, n).starts_with("async ")
+    {
+        return false;
+    }
+    let offset = u32::from(matches!(
+        field(text, n, "name"),
+        Some("__new__" | "__init__")
+    ));
+    let Some(mut param) = n
+        .child_by_field_name("parameters")
+        .and_then(|v| v.named_child(offset))
+    else {
+        return false;
+    };
+    if param.kind() == "typed_parameter"
+        && let Some(id) = param.named_child(0)
+    {
+        param = id;
+    }
+    let Some(body) = n.child_by_field_name("body") else {
+        return false;
+    };
+    if param.kind() != "identifier" || raw(text, body).contains("yield") {
+        return false;
+    }
+    let Some(stmt) = body.named_child(0) else {
+        return false;
+    };
+    let mut found = false;
+    walk(stmt, |site| {
+        if constructor(text, site) == Some(raw(text, param))
+            && ancestors(site).take_while(|a| *a != body).all(|a| {
+                matches!(
+                    a.kind(),
+                    "call"
+                        | "argument_list"
+                        | "parenthesized_expression"
+                        | "assignment"
+                        | "return_statement"
+                        | "expression_statement"
+                )
+            })
+        {
+            found = true;
+        }
+    });
+    found
+}
+
+pub(super) fn lambda_argument(n: Node) -> Option<Node> {
+    let lambda = ancestors(n).find(|a| a.kind() == "lambda")?;
+    let args = lambda.parent()?;
+    if args.kind() != "argument_list"
+        || args.named_child(0) != Some(lambda)
+        || ancestors(args)
+            .take_while(|a| a.kind() != "function_definition")
+            .any(|a| a.kind() == "lambda")
+    {
+        return None;
+    }
+    let fun = args.parent()?.child_by_field_name("function")?;
+    (fun.kind() == "identifier").then_some(fun)
+}

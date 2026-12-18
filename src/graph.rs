@@ -26,6 +26,7 @@ pub struct Graph {
 // Resolved aliases belong to the destination's bucket, not the spelling at the call site.
 #[derive(Default)]
 struct Reverse {
+    callbacks: HashMap<Id, Vec<(Id, usize)>>,
     calls: HashMap<String, Vec<(Id, usize)>>,
     indirect: HashMap<String, Vec<usize>>,
 }
@@ -53,6 +54,8 @@ pub struct Function {
     pub end: usize,
     pub test: bool,
     parent: Option<usize>,
+    #[serde(default)]
+    invokes_first: bool,
     pub calls: Vec<Call>,
 }
 #[derive(Serialize, Deserialize, Clone, Copy)]
@@ -91,6 +94,12 @@ pub fn file_module(path: &Path) -> Option<&str> {
 }
 
 impl Function {
+    pub fn immediate_via(&self, c: &Call) -> Option<&str> {
+        if !c.immediate {
+            return None;
+        }
+        Some(&self.calls.get(c.via? as usize)?.name)
+    }
     pub fn matches_target(&self, path: &Path, target: &str) -> bool {
         if self.name == target {
             return true;
@@ -124,6 +133,10 @@ pub struct Call {
     pub callback: bool,
     #[serde(default)]
     pub lambda_body: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    via: Option<u32>,
+    #[serde(default)]
+    pub immediate: bool,
     receiver: Receiver,
     pub to: Option<Id>,
 }
@@ -243,7 +256,17 @@ impl Graph {
                 }
             }
             for (from, f) in self.definitions() {
-                for (offset, call) in f.calls.iter().enumerate().filter(|(_, c)| !c.callback) {
+                for (offset, call) in f.calls.iter().enumerate() {
+                    if call.callback {
+                        if let Some(to) = call.to {
+                            reverse
+                                .callbacks
+                                .entry(to)
+                                .or_default()
+                                .push((from, offset));
+                        }
+                        continue;
+                    }
                     let name = call.to.map_or(&call.name, |id| &self.function(id).name);
                     reverse
                         .calls
@@ -254,6 +277,14 @@ impl Graph {
             }
             reverse
         })
+    }
+    pub fn callbacks_to(&self, id: Id) -> impl Iterator<Item = (Id, &Call)> {
+        self.reverse()
+            .callbacks
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|&(from, offset)| (from, &self.function(from).calls[offset]))
     }
     pub fn indirect_files(&self, name: &str) -> impl Iterator<Item = &Module> {
         self.reverse()
@@ -294,18 +325,74 @@ impl Graph {
         let mut resolutions = Vec::new();
         for (id, f) in self.definitions() {
             for call in &f.calls {
-                resolutions.push(self.resolve(id, call, &names, &paths))
+                let immediate = call
+                    .via
+                    .and_then(|v| f.calls.get(v as usize))
+                    .and_then(|outer| self.invoked(id.0, outer, &paths))
+                    .unwrap_or(false);
+                resolutions.push((self.resolve(id, call, &names, &paths), immediate))
             }
         }
-        for (call, to) in self
+        for (call, (to, immediate)) in self
             .files
             .iter_mut()
             .flat_map(|m| &mut m.functions)
             .flat_map(|f| &mut f.calls)
             .zip(resolutions)
         {
+            call.immediate = immediate;
             call.to = to
         }
+    }
+
+    fn python_file(
+        &self,
+        path: &Path,
+        source: &str,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<usize> {
+        let mut roots = Vec::new();
+        if source.starts_with('.') {
+            roots.push(import_path(path, source)?);
+        } else {
+            let root = path
+                .ancestors()
+                .skip(1)
+                .find(|dir| {
+                    self.configs.contains_key(&dir.join("pyproject.toml"))
+                        || paths.contains_key(&dir.join("setup.py"))
+                })
+                .unwrap_or(Path::new(""));
+            roots.push(root.join(source));
+            roots.push(root.join("src").join(source));
+        }
+        single(
+            roots
+                .into_iter()
+                .flat_map(|p| [p.with_added_extension("py"), p.join("__init__.py")])
+                .filter_map(|p| paths.get(&p).copied()),
+        )
+    }
+    fn invoked(&self, file: usize, outer: &Call, paths: &HashMap<PathBuf, usize>) -> Option<bool> {
+        let module = &self.files[file];
+        let (index, name) = match &outer.receiver {
+            Receiver::Local => match module.imports.get(&outer.name) {
+                Some((src, name)) => (self.python_file(&module.path, src, paths)?, name),
+                None => (file, &outer.name),
+            },
+            Receiver::Imported(src, name) => (self.python_file(&module.path, src, paths)?, name),
+            _ => return None,
+        };
+        let dest = &self.files[index];
+        if dest.incomplete {
+            return None;
+        }
+        single(dest.functions.iter().filter(|f| {
+            f.parent.is_none()
+                && ((f.owner.is_empty() && f.name == *name)
+                    || (f.owner == *name && matches!(f.name.as_str(), "__new__" | "__init__")))
+        }))
+        .map(|f| f.invokes_first)
     }
 
     // Only follow explicit renames. A cycle or a competing binding needs LSP.
@@ -323,27 +410,7 @@ impl Graph {
             file = if lang == "rust" {
                 rust_module(path, source, paths)?
             } else if lang == "python" {
-                let mut roots = Vec::new();
-                if source.starts_with('.') {
-                    roots.push(import_path(path, source)?);
-                } else {
-                    let root = path
-                        .ancestors()
-                        .skip(1)
-                        .find(|dir| {
-                            self.configs.contains_key(&dir.join("pyproject.toml"))
-                                || paths.contains_key(&dir.join("setup.py"))
-                        })
-                        .unwrap_or(Path::new(""));
-                    roots.push(root.join(source));
-                    roots.push(root.join("src").join(source));
-                }
-                single(
-                    roots
-                        .into_iter()
-                        .flat_map(|p| [p.with_added_extension("py"), p.join("__init__.py")])
-                        .filter_map(|p| paths.get(&p).copied()),
-                )?
+                self.python_file(path, source, paths)?
             } else {
                 let path = if !source.starts_with('.') {
                     self.mapped(path, source)?

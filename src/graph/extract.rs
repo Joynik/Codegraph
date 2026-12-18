@@ -882,6 +882,7 @@ pub(crate) fn extract(
                 end: n.end_position().row + 1,
                 test,
                 parent,
+                invokes_first: python.is_some() && python::invokes_first(text, n),
                 calls: vec![],
             });
         }
@@ -957,7 +958,19 @@ pub(crate) fn extract(
             } else {
                 effect(&module, text, n)
             };
+            let via = if lambda_body && let Some(fun) = python::lambda_argument(n) {
+                let pos = coordinates(text, fun);
+                module.functions[from]
+                    .calls
+                    .iter()
+                    .rposition(|c| (c.line, c.col) == pos && !c.callback)
+                    .and_then(|i| u32::try_from(i).ok())
+            } else {
+                None
+            };
             module.functions[from].calls.push(Call {
+                via,
+                immediate: false,
                 operation: if rust && n.kind() == "call_expression" {
                     rust_operation(text, n, name)
                 } else {
