@@ -169,6 +169,9 @@ impl Config {
         if lang == "rust" {
             return workspace::command_id(root, &self.rust);
         }
+        if lang == "python" {
+            return workspace::command_id(root, &self.python);
+        }
         if let Some(cmd) = &self.typescript {
             return workspace::command_id(root, cmd);
         }

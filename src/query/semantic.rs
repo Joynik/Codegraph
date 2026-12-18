@@ -27,7 +27,7 @@ pub(crate) struct Layer {
 }
 fn path(base: &Path, lang: &str) -> Result<PathBuf> {
     ensure!(
-        matches!(lang, "rust" | "typescript"),
+        matches!(lang, "rust" | "typescript" | "python"),
         "unsupported semantic language"
     );
     Ok(Index::cache_dir(base)?.join(format!("semantic-1-{lang}")))
@@ -47,6 +47,13 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args) -> Result<u64> {
             "rust-toolchain",
             "rust-toolchain.toml",
             ".cargo/config.toml",
+        ]
+    } else if lang == "python" {
+        &[
+            "pyproject.toml",
+            "ty.toml",
+            "requirements.txt",
+            ".venv/pyvenv.cfg",
         ]
     } else {
         &[
@@ -97,7 +104,7 @@ pub fn refresh(base: &Path, args: &Args) {
         return;
     };
     for result in parallel(&roots, |(root, lang)| {
-        if !matches!(lang.as_str(), "rust" | "typescript")
+        if !matches!(lang.as_str(), "rust" | "typescript" | "python")
             || !(workspace::marker(root, lang)
                 || args.config.is_some()
                 || base.join(".codegraph").exists())
@@ -114,7 +121,7 @@ pub fn refresh(base: &Path, args: &Args) {
 }
 pub fn warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) {
     if !args.no_index
-        && matches!(project.lang.as_str(), "rust" | "typescript")
+        && matches!(project.lang.as_str(), "rust" | "typescript" | "python")
         && let Some(base) = args.root.as_deref()
         && let Err(e) = build(
             base,
@@ -568,7 +575,7 @@ pub fn status(base: &Path, args: &Args) -> Result<bool> {
         let mut roots = args.clone();
         roots.root = Some(base.to_owned());
         let workspaces = workspace::for_start(base, &roots).unwrap_or_default();
-        for lang in ["rust", "typescript"] {
+        for lang in ["rust", "typescript", "python"] {
             if args.lang.as_deref().is_some_and(|v| v != lang) {
                 continue;
             }

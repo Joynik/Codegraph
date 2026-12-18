@@ -429,7 +429,7 @@ struct Monitor {
 }
 impl Monitor {
     fn new(args: &Args, setup: &Setup) -> Option<Self> {
-        if args.no_index || !matches!(setup.lang.as_str(), "rust" | "typescript") {
+        if args.no_index || !matches!(setup.lang.as_str(), "rust" | "typescript" | "python") {
             return None;
         }
         let base = args.root.as_deref()?;

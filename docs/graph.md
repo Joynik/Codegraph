@@ -27,12 +27,13 @@ several workspaces define the same method, specify a language, root or position.
 
 ## Semantic coverage
 
-Explicit indexing and startup store Rust and JS/TS function positions, references and resolved calls
-in separate checksummed files. Each file has a 32 MiB limit. The CLI checks source metadata and
-server settings before reading the layer. With a current layer, a local function query uses the
-graph, including exact indexed positions. Use `--no-index` for other symbols, external targets and
-live dispatch checks. Missing or stale layers allow the usual syntax and live fallback. Automatic
-source refresh and `init --index-only` only build syntax. Run `index` to refresh semantics.
+Explicit indexing and startup store Rust, Python and JS/TS function positions, references and
+resolved calls in separate checksummed files. Each file has a 32 MiB limit. The CLI checks source
+metadata and server settings before reading the layer. With a current layer, a local function query
+uses the graph, including exact indexed positions. Use `--no-index` for other symbols, external
+targets and live dispatch checks. Missing or stale layers allow the usual syntax and live fallback.
+Automatic source refresh and `init --index-only` only build syntax. Run `index` to refresh
+semantics.
 
 The Codex network restriction flag separates live language server sessions. A change to that flag
 alone does not invalidate saved semantic layers or call trees. Changes to compilation settings such

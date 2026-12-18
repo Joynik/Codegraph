@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Save Python function references and calls during indexing for offline queries.
+
 ### Fixed
 
 - Collapse duplicate Python call sites from overloads while preserving separate calls.

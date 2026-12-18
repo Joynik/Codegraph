@@ -68,3 +68,41 @@ fn duplicate_ranges_keep_distinct_calls() {
     assert_eq!(rows[0]["site"], "app.py:3:5");
     assert_eq!(rows[1]["site"], "app.py:4:5");
 }
+
+fn configured(p: &Path, args: &[&str]) -> Value {
+    let mut a = vec!["--config", "config.toml"];
+    a.extend(args);
+    run(p, &a)
+}
+#[test]
+fn python_semantics_answer_without_live_server() {
+    let d = peer();
+    let p = d.path();
+    index(p);
+    let status = configured(p, &["index", "--status"]);
+    let lang = &status["languages"]["python"];
+    assert_eq!(lang["state"], "current", "{status}");
+    assert_eq!(lang["confirmed_calls"], 2);
+    let events = fs::read(p.join("events")).unwrap();
+    for (cmd, name, needle) in [
+        ("def", "emit", "app.py:1:5"),
+        ("refs", "emit", "app.py:4:5"),
+        ("impact", "emit", "send"),
+        ("callers", "emit", "send"),
+        ("callees", "send", "emit"),
+    ] {
+        let data = configured(p, &[cmd, name]);
+        assert!(data["rows"].to_string().contains(needle), "{data}");
+    }
+    assert_eq!(fs::read(p.join("events")).unwrap(), events);
+}
+fn index(p: &Path) {
+    let o = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args(["index", "--config", "config.toml"])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+}

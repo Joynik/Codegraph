@@ -64,13 +64,13 @@ codegraph index --root ./example --watch
 ```
 
 Build file filters and static relationships, including calls, imports and Tauri links. Reuse
-unchanged files. The [index summary](graph.md#reading-the-index-summary) describes syntax. In Rust
-and JS/TS projects with a manifest, local initialization or explicit server settings, the indexer
-then asks language servers for function definitions, references and call targets. Use `--lang` to
-limit enrichment. Use `--syntax-only` to avoid launching servers. Add `--watch` to monitor until
-Ctrl+C. Use `--status` with optional `--json` to inspect freshness, skipped files and confirmed
-counts without a rebuild. Use the same `--config` as during indexing. The status describes local
-function coverage. It cannot prove runtime dispatch.
+unchanged files. The [index summary](graph.md#reading-the-index-summary) describes syntax. In Rust,
+Python and JS/TS projects with a manifest, local initialization or explicit server settings, the
+indexer then asks language servers for function definitions, references and call targets. Use
+`--lang` to limit enrichment. Use `--syntax-only` to avoid launching servers. Add `--watch` to
+monitor until Ctrl+C. Use `--status` with optional `--json` to inspect freshness, skipped files and
+confirmed counts without a rebuild. Use the same `--config` as during indexing. The status describes
+local function coverage. It cannot prove runtime dispatch.
 
 ### start
 
