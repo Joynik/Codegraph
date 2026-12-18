@@ -815,6 +815,15 @@ pub(crate) fn extract(
                     && p.child_by_field_name("name") == Some(n)
                     && p.parent().is_some_and(|a| a.kind() == "arguments")
             });
+        let lambda_body = python.is_some()
+            && n.kind() == "call"
+            && ancestors(n)
+                .take_while(|a| a.kind() != "function_definition" && !scopes.contains_key(&a.id()))
+                .any(|a| {
+                    a.kind() == "lambda"
+                        && a.child_by_field_name("body")
+                            .is_some_and(|b| b.byte_range().contains(&n.start_byte()))
+                });
         let py_callback = python.is_some()
             && match n.kind() {
                 "identifier" => n.parent().is_some_and(|p| {
@@ -823,9 +832,7 @@ pub(crate) fn extract(
                         || p.kind() == "keyword_argument"
                             && p.child_by_field_name("value") == Some(n)
                 }),
-                "call" => ancestors(n)
-                    .find(|a| matches!(a.kind(), "lambda" | "function_definition"))
-                    .is_some_and(|a| a.kind() == "lambda" && !scopes.contains_key(&a.id())),
+                "call" => lambda_body,
                 _ => false,
             };
         let callback = py_callback
@@ -962,6 +969,7 @@ pub(crate) fn extract(
                 col,
                 render,
                 callback,
+                lambda_body,
                 receiver,
                 to: None,
             });

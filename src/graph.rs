@@ -122,6 +122,8 @@ pub struct Call {
     pub col: usize,
     pub render: bool,
     pub callback: bool,
+    #[serde(default)]
+    pub lambda_body: bool,
     receiver: Receiver,
     pub to: Option<Id>,
 }

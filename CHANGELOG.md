@@ -4,6 +4,8 @@
 
 ### Added
 
+- Distinguish calls inside Python lambdas from passed functions and eager default arguments.
+
 - Index JavaScript functions exported through CommonJS assignments.
 
 - Check local setup with `doctor` and manage the bundled project skill with `skill install|update`.

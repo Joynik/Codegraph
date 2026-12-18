@@ -124,7 +124,11 @@ pub(super) fn route(
                     "callback?graph",
                     &func.label(),
                     site,
-                    format!("passes {}", f.label()),
+                    if call.lambda_body {
+                        format!("lambda calls {}", f.label())
+                    } else {
+                        format!("passes {}", f.label())
+                    },
                 );
             }
         }

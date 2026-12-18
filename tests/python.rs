@@ -357,3 +357,24 @@ fn shadowed_constructor_never_links_to_module_class() {
         "{calls:?}"
     );
 }
+
+#[test]
+fn lambda_body_is_distinct_from_argument_and_default() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(p.join("a.py"),"def target(): pass\ndef main():\n    send(target)\n    send(lambda x=target(): target())\n").unwrap();
+    let index = codegraph::Index::isolated(&p.canonicalize().unwrap()).unwrap();
+    let g = index.graph().unwrap();
+    let calls = &g
+        .definitions()
+        .find(|(_, f)| f.name == "main")
+        .unwrap()
+        .1
+        .calls;
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|c| c.name == "target")
+        .map(|c| (c.callback, c.lambda_body))
+        .collect();
+    assert_eq!(found, [(true, false), (false, false), (true, true)]);
+}
