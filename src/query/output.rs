@@ -12,6 +12,9 @@ impl Report {
             return Ok(serde_json::to_string(self)? + "\n");
         }
         let mut text = String::new();
+        for (requested, actual) in &self.corrections {
+            writeln!(text, "owner: {requested} → {actual}")?;
+        }
         let mut counts = std::collections::BTreeMap::new();
         for r in &self.rows {
             if let Some((path, _)) = split_site(&r.site) {

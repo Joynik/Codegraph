@@ -15,6 +15,8 @@ use std::collections::VecDeque;
 pub struct Report {
     rows: Vec<Row>,
     pub errors: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub corrections: std::collections::BTreeMap<String, String>,
     pub omitted: usize,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     context: output::ContextLines,
@@ -53,6 +55,7 @@ impl Report {
     }
     pub fn merge(&mut self, other: Self, prefix: &Path) {
         self.errors.extend(other.errors);
+        self.corrections.extend(other.corrections);
         self.tests.extend(other.tests);
         self.omitted += other.omitted;
         for (path, lines) in other.context {

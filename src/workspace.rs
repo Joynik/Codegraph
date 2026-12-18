@@ -250,3 +250,61 @@ pub fn hash_environment(hash: &mut impl Hasher) {
         std::env::var_os(key).hash(hash);
     }
 }
+
+// Correct only an absent owner. Never guess between overloads, free functions
+// or conflicting definitions in other files.
+pub fn method_owner(index: &Index, args: &Args, target: &str) -> Option<String> {
+    if !matches!(args.mode, Mode::Impact | Mode::Callers | Mode::Callees)
+        || position(target).is_some()
+    {
+        return None;
+    }
+    let (owner, name) = target.split_once('.')?;
+    if owner.is_empty() || name.is_empty() || name.contains('.') {
+        return None;
+    }
+    let g = index.graph().ok()?;
+    let mut result = None;
+    for file in &g.files {
+        if args
+            .lang
+            .as_deref()
+            .is_some_and(|l| language(&file.path) != Some(l))
+        {
+            continue;
+        }
+        if file.relations.iter().any(|r| {
+            r.symbol == owner
+                && matches!(
+                    r.kind.as_str(),
+                    "struct"
+                        | "impl"
+                        | "trait"
+                        | "interface"
+                        | "type"
+                        | "enum"
+                        | "class"
+                        | "import"
+                )
+        }) {
+            return None;
+        }
+        for f in &file.functions {
+            if f.owner == owner || f.name == owner {
+                return None;
+            }
+            if f.name == name {
+                if result.is_some()
+                    || f.owner.is_empty()
+                    || f.owner.contains('.')
+                    || file.incomplete
+                    || (!args.tests && f.test)
+                {
+                    return None;
+                }
+                result = Some(f.label());
+            }
+        }
+    }
+    result
+}

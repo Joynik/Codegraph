@@ -489,7 +489,14 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     };
     args.elapsed("index", clock);
     let clock = Instant::now();
-    for target in &args.targets {
+    for requested in &args.targets {
+        let corrected = index
+            .as_ref()
+            .and_then(|i| workspace::method_owner(i, args, requested));
+        if let Some(name) = &corrected {
+            report.corrections.insert(requested.clone(), name.clone());
+        }
+        let target = corrected.as_ref().unwrap_or(requested);
         match workspace::choose(&base, target, args, index.as_ref()) {
             Ok(ws) => {
                 if args.effects

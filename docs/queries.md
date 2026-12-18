@@ -86,6 +86,12 @@ Increase `--max-results` if traversal stops early.
 the exact label from the output. If no label matches, no excerpt appears. The default radius with
 focus is one line, including when `--context 0` is specified. Use `--context N` to increase it.
 
+## Qualified methods
+
+For indexed impact, callers and callees, an unknown owner can resolve to a single method with the
+exact requested name. Text prints the correction. JSON includes a `corrections` map. A known owner
+or a second definition prevents this substitution.
+
 ## Evidence for agents
 
 `codegraph impact Example.method --agent` keeps the compact tree and adds short source excerpts from

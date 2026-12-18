@@ -56,3 +56,37 @@ fn stalled_reference_request_keeps_completed_callers() {
         "{out:?}"
     );
 }
+
+fn parse(out: Output) -> serde_json::Value {
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"))
+}
+
+#[test]
+fn unknown_owner_can_only_redirect_to_a_unique_method() {
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    fs::write(r.join("lib.rs"),"struct Workspace; impl Workspace { fn remove_discovered(&self){} fn change(&self){self.remove_discovered()} }").unwrap();
+    let query = || run(r, &["impact", "Sync.remove_discovered", "--safe", "--json"]);
+    let result = parse(query());
+    assert_eq!(
+        result["corrections"]["Sync.remove_discovered"], "Workspace.remove_discovered",
+        "{result}"
+    );
+    assert!(
+        result["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["symbol"] == "Workspace.change")
+    );
+    fs::write(r.join("other.rs"), "struct Sync;").unwrap();
+    assert!(!query().status.success());
+    fs::write(
+        r.join("other.rs"),
+        "struct Other; impl Other {fn remove_discovered(&self){}}",
+    )
+    .unwrap();
+    let ambiguous = query();
+    assert!(!ambiguous.status.success());
+    assert!(parse(ambiguous).get("corrections").is_none());
+}
