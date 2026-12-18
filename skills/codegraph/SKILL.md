@@ -17,5 +17,6 @@ For mutations, verify the order of checks, recorded state, writes and cleanup. F
 recovery separately. Check which protections apply to each path. Treat `shared?` as a separate
 caller. Verify execution order in source, especially inside loops and handlers.
 
+For multi-path operations, explicitly compare shared helpers, protections, persisted state, and recovery behavior before answering.
 Before answering, check each question against source and regression tests. Cite the decisive lines
 and tests. Keep the answer concise. Flag gaps and relevant cycles.
