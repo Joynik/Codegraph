@@ -1,5 +1,6 @@
 //! Best-effort error events. Only fixed labels and numeric fields reach disk.
 use super::*;
+use anyhow::Context;
 use std::{
     fs::OpenOptions,
     io::{Read, Write},
@@ -68,16 +69,37 @@ fn kind(error: &anyhow::Error) -> &'static str {
         "timeout" | "timeout: indexing incomplete" | "session timeout" => "timeout",
         "client disconnected" | "server disconnected" | "server closed stdout" => "disconnect",
         "cancelled" => "cancelled",
+        "multiple candidate workspaces: use --lang, --root or FILE:LINE:COLUMN" => {
+            "ambiguous_workspace"
+        }
+        "no matching document symbol; try FILE:LINE:COLUMN" => "symbol_not_found",
+        "no matching source; specify --lang or FILE:LINE:COLUMN" => "source_not_found",
+        "unsupported call hierarchy; use refs" => "unsupported_hierarchy",
         _ => "operation_failed",
     }
 }
 pub(crate) fn error(stage: &'static str, e: &anyhow::Error) {
     if let Some(path) = directory() {
-        let _ = append(&path, stage, kind(e));
+        let _ = append(&path, stage, kind(e), None);
     }
 }
 
-fn append(dir: &Path, stage: &str, kind: &str) -> Result<()> {
+#[derive(serde::Serialize)]
+pub(crate) struct Rpc {
+    pub language: &'static str,
+    pub method: &'static str,
+    pub elapsed_ms: u128,
+    pub limit_ms: u128,
+    pub remaining_ms: u128,
+    pub request_id: u64,
+    pub indexing: bool,
+}
+pub(crate) fn rpc(details: Rpc, e: &anyhow::Error) {
+    if let Some(path) = directory() {
+        let _ = append(&path, "lsp_request", kind(e), Some(details));
+    }
+}
+fn append(dir: &Path, stage: &str, kind: &str, rpc: Option<Rpc>) -> Result<()> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -109,10 +131,19 @@ fn append(dir: &Path, stage: &str, kind: &str) -> Result<()> {
         meta.is_file() && meta.uid() == uid && meta.mode() & 0o077 == 0 && meta.nlink() == 1,
         "untrusted log file"
     );
-    let mut line = serde_json::to_vec(&json!({
+    let mut event = json!({
         "timestamp_ms":SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
         "pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"stage":stage,"kind":kind
-    }))?;
+    });
+    if let Some(details) = rpc
+        && let Value::Object(fields) = serde_json::to_value(details)?
+    {
+        event
+            .as_object_mut()
+            .context("missing event")?
+            .extend(fields);
+    }
+    let mut line = serde_json::to_vec(&event)?;
     line.push(b'\n');
     if meta.len() + line.len() as u64 > LIMIT {
         let previous = dir.join("errors.1.jsonl");

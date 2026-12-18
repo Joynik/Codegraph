@@ -4,6 +4,10 @@
 
 ### Added
 
+- Correct unknown method owners when a unique match exists and suggest locations on lookup errors.
+- Trace qualified Rust enum variants through match arms and inspect their branch calls.
+- Keep resolved graph evidence on server failures and mark partial results as incomplete.
+- Include method, language and deadline information in opt-in LSP error logs.
 - Bound individual language server requests with `--rpc-timeout` and identify failed methods.
 - Enable private rotating JSON error logs through global settings.
 - Inspect potential file, network, process, event, state and database operations with

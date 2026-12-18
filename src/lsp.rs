@@ -47,6 +47,7 @@ pub struct Server {
     input: SyncSender<Value>,
     output: Receiver<Result<Value>>,
     deadline: Instant,
+    language: &'static str,
     pub request_limit: Option<Duration>,
     cancel: Arc<AtomicBool>,
     id: u64,
@@ -69,10 +70,18 @@ impl Server {
     pub fn start(
         cmd: &[String],
         root: &Path,
-        rust: bool,
+        language: &str,
         seconds: u64,
         client: Option<std::fs::File>,
     ) -> Result<Self> {
+        let rust = language == "rust";
+        let language = match language {
+            "rust" => "rust",
+            "typescript" => "typescript",
+            "python" => "python",
+            "swift" => "swift",
+            _ => "unknown",
+        };
         // Signal handlers belong to the process, including across workspace restarts.
         static CANCEL: std::sync::LazyLock<std::io::Result<Arc<AtomicBool>>> =
             std::sync::LazyLock::new(|| {
@@ -102,6 +111,7 @@ impl Server {
         let mut stdin = child.stdin.take().context("stdin")?;
         let mut stdout = BufReader::new(child.stdout.take().context("stdout")?);
         let mut s = Self {
+            language,
             client,
             child,
             input,
@@ -195,8 +205,12 @@ impl Server {
             "unsupported position encoding"
         );
         s.notify("initialized", json!({}))?;
+        let waiting = Instant::now();
         while s.indexing() {
-            if s.receive()?.is_some() {
+            if s.receive()
+                .inspect_err(|e| s.log_rpc("workspaceReady", waiting, s.deadline, s.deadline, e))?
+                .is_some()
+            {
                 bail!("unexpected response during initialization");
             }
         }
@@ -250,13 +264,40 @@ impl Server {
             Err(_) => bail!("server disconnected"),
         }
     }
-    pub fn call(&mut self, m: &str, p: Value) -> Result<Value> {
+    fn log_rpc(
+        &self,
+        method: &'static str,
+        start: Instant,
+        deadline: Instant,
+        overall: Instant,
+        e: &anyhow::Error,
+    ) {
+        crate::logging::rpc(
+            crate::logging::Rpc {
+                method,
+                language: self.language,
+                request_id: self.id,
+                indexing: self.indexing(),
+                elapsed_ms: start.elapsed().as_millis(),
+                limit_ms: deadline.saturating_duration_since(start).as_millis(),
+                remaining_ms: overall
+                    .saturating_duration_since(Instant::now())
+                    .as_millis(),
+            },
+            e,
+        );
+    }
+    pub fn call(&mut self, m: &'static str, p: Value) -> Result<Value> {
+        let start = Instant::now();
         let overall = self.deadline;
         if let Some(limit) = self.request_limit {
-            self.deadline = overall.min(Instant::now() + limit);
+            self.deadline = overall.min(start + limit);
         }
         let result = self.exchange(m, p);
         let expired = Instant::now() >= self.deadline;
+        if let Err(e) = &result {
+            self.log_rpc(m, start, self.deadline, overall, e);
+        }
         self.deadline = overall;
         if result.is_err() && expired {
             // A cancellation must never block behind a stalled server.

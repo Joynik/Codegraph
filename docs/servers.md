@@ -80,3 +80,12 @@ report a failure at more than one stage. Invalid CLI syntax is handled before lo
 mode 0600. At 1 MiB, the previous file becomes `errors.1.jsonl`. Logging is best effort. Invalid
 settings, a busy writer or unsafe permissions can drop an event. The CLI keeps its normal output and
 exit status.
+
+## Diagnosing a slow query
+
+Use `--timings` for group startup and query durations. When error logging is enabled, a failed RPC
+adds an `lsp_request` event with the language, fixed method name, request ID, indexing flag, elapsed
+milliseconds, effective request limit and remaining overall time. A failed readiness wait uses
+`workspaceReady`. A timeout with time left points to the individual request limit. Zero remaining
+time indicates that the overall deadline expired. Request IDs are local to one server process. A
+related `lsp_query` event describes the failed high-level operation.

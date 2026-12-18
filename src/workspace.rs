@@ -120,6 +120,15 @@ pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
         files,
     })
 }
+#[derive(Debug)]
+pub struct Ambiguous(pub Vec<String>);
+impl std::fmt::Display for Ambiguous {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("multiple candidate workspaces: use --lang, --root or FILE:LINE:COLUMN")
+    }
+}
+impl std::error::Error for Ambiguous {}
+
 pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> Result<Workspace> {
     if let Some((file, _, _)) = position(target) {
         let file = base.join(file).canonicalize()?;
@@ -138,6 +147,7 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
     let name = target.rsplit('.').next().unwrap_or(target);
     let mut roots = HashSet::new();
     let mut declarations = HashSet::new();
+    let mut locations = std::collections::BTreeSet::new();
     let mut check = |p: &Path| {
         let Some(lang) = language(p) else {
             return Ok(());
@@ -156,10 +166,10 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
             args.safe || args.root.is_some(),
         );
         roots.insert(ws.clone());
-        if text.lines().any(|line| {
+        if text.lines().enumerate().any(|(row, line)| {
             line.match_indices(name).any(|(at, _)| {
                 let prev = line[..at].split_whitespace().next_back();
-                matches!(
+                let declared = matches!(
                     prev,
                     Some(
                         "def"
@@ -174,7 +184,20 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
                             | "type"
                             | "interface"
                     )
-                ) && !line[at + name.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                ) && !line[at + name.len()..]
+                    .starts_with(|c: char| c.is_alphanumeric() || c == '_');
+                if declared {
+                    locations.insert(format!(
+                        "{name} {}:{}:{}",
+                        p.strip_prefix(base).unwrap_or(p).display(),
+                        row + 1,
+                        line[..at].chars().count() + 1
+                    ));
+                    if locations.len() > 3 {
+                        locations.pop_last();
+                    }
+                }
+                declared
             })
         }) {
             declarations.insert(ws);
@@ -191,10 +214,9 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
     } else {
         declarations
     };
-    ensure!(
-        options.len() <= 1,
-        "multiple candidate workspaces: use --lang, --root or FILE:LINE:COLUMN"
-    );
+    if options.len() > 1 {
+        return Err(Ambiguous(locations.into_iter().collect()).into());
+    }
     if let Some(ws) = options.into_iter().next() {
         return Ok(ws);
     }

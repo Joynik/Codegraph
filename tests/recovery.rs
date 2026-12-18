@@ -176,3 +176,49 @@ fn suggest_locations_for_typos_and_collisions_without_substitution() {
         assert_eq!(options[1], "B.publish second.rs:1:22");
     }
 }
+
+#[test]
+fn timeout_log_identifies_the_method_without_disclosing_query_or_path() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let cfg = root.join(".config/codegraph");
+    fs::create_dir_all(&cfg).unwrap();
+    fs::write(
+        cfg.join("servers.toml"),
+        format!(
+            "rust=['python3','{}/tests/scope_peer.py']\n[logging]\nenabled=true",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    fs::write(root.join("confidential.rs"), "fn private_symbol(){}").unwrap();
+    let out = run(
+        root,
+        &[
+            "impact",
+            "confidential.rs:1:4",
+            "--timeout",
+            "6",
+            "--rpc-timeout",
+            "1",
+            "--no-index",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let log = fs::read_to_string(cfg.join("logs/errors.jsonl")).unwrap();
+    assert!(
+        !log.contains("private_symbol")
+            && !log.contains("confidential")
+            && !log.contains(root.to_str().unwrap())
+    );
+    let e = log
+        .lines()
+        .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+        .find(|v| v["method"] == "textDocument/references")
+        .unwrap_or_else(|| panic!("{log}"));
+    assert_eq!(e["language"], "rust");
+    assert_eq!(e["kind"], "timeout");
+    assert_eq!(e["limit_ms"], 1000);
+    assert!(e["elapsed_ms"].as_u64().unwrap() >= 1000);
+    assert!(e["remaining_ms"].as_u64().unwrap() > 0);
+}

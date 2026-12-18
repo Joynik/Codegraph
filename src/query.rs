@@ -228,7 +228,7 @@ fn key(item: &Value) -> String {
 impl Project {
     // Synchronization clears edge data on edits, other changes replace Project.
     // Cache positive edges only. Keep storage bounded even on long-lived sessions.
-    fn edge_request(&mut self, method: &str, params: Value, cache: bool) -> Result<Value> {
+    fn edge_request(&mut self, method: &'static str, params: Value, cache: bool) -> Result<Value> {
         if !cache || self.server.indexing() {
             return self.server.call(method, params);
         }

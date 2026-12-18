@@ -179,7 +179,7 @@ impl Project {
         timeout: u64,
         client: Option<std::fs::File>,
     ) -> Result<Self> {
-        let server = lsp::Server::start(cmd, root, lang == "rust", timeout, client)?;
+        let server = lsp::Server::start(cmd, root, lang, timeout, client)?;
         Ok(Self {
             root: root.to_owned(),
             lang: lang.into(),
@@ -531,7 +531,13 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
             }
             Err(e) => {
                 logging::error("routing", &e);
-                if let Some(i) = &index {
+                if let Some(conflict) = e.downcast_ref::<workspace::Ambiguous>()
+                    && !conflict.0.is_empty()
+                {
+                    report
+                        .suggestions
+                        .insert(target.clone(), conflict.0.clone());
+                } else if let Some(i) = &index {
                     report.suggest(i, args, target);
                 }
                 report.errors.push(format!("{target}: {e:#}"));
