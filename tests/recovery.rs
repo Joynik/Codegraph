@@ -131,3 +131,23 @@ impl Workspace {
         assert_eq!(out.contains("Workspace.ignore"), variant == "Other");
     }
 }
+
+#[test]
+fn failed_server_retains_resolved_sites_without_guessing_unresolved_calls() {
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    fs::write(r.join("lib.rs"),"struct S; impl S {fn leaf(&self){} fn parent(&self){self.leaf()}} fn unknown(x:S){x.leaf()}").unwrap();
+    fs::write(r.join("config.toml"), "rust=['./no-server']").unwrap();
+    ok(run(r, &["index"]));
+    for flags in [vec!["--safe"], vec!["--config", "config.toml"]] {
+        let mut args = vec!["impact", "S.leaf", "--json"];
+        args.extend(flags);
+        let out = run(r, &args);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let report = parse(out);
+        let rows = report["rows"].as_array().unwrap();
+        assert!(rows.iter().any(|v| v["symbol"] == "S.parent"), "{report}");
+        assert!(!rows.iter().any(|v| v["symbol"] == "unknown"));
+        assert!(report["errors"][0].as_str().unwrap().contains("incomplete"));
+    }
+}

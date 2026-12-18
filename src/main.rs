@@ -517,6 +517,9 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
                     report.merge(local, Path::new(""));
                 } else {
                     if args.safe {
+                        if let Some(i) = &index {
+                            report.recover(i, &base, &ws, target, args);
+                        }
                         report.errors.push(format!(
                             "{target}: static analysis incomplete, LSP disabled"
                         ));
@@ -540,21 +543,42 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     let results = parallel(&groups, |(ws, targets)| {
         query_group(&base, args, ws, targets, indexed)
     });
-    for (((root, lang), _), result) in groups.into_iter().zip(results) {
-        match result {
-            Ok(r) => report.merge(
-                r,
-                if root.starts_with(&base) {
-                    root.strip_prefix(&base).unwrap_or(&root)
-                } else {
-                    Path::new("")
-                },
-            ),
-            Err(e) if !report.errors.is_empty() || args.targets.len() > 1 => {
-                logging::error("query_group", &e);
-                report.errors.push(format!("{lang}: {e:#}"))
+    for ((ws, targets), result) in groups.into_iter().zip(results) {
+        let (root, lang) = &ws;
+        let failed = match &result {
+            Ok(r) => targets
+                .iter()
+                .filter(|t| r.errors.iter().any(|e| e.starts_with(&format!("{t}: "))))
+                .collect::<Vec<_>>(),
+            Err(_) => targets.iter().collect(),
+        };
+        let error = match result {
+            Ok(r) => {
+                report.merge(r, root.strip_prefix(&base).unwrap_or(Path::new("")));
+                None
             }
-            Err(e) => return Err(e),
+            Err(e) => Some(e),
+        };
+        let mut recovered = false;
+        if !args.no_index
+            && !failed.is_empty()
+            && let Ok(i) = Index::current(&base)
+        {
+            for target in failed {
+                if report.recover(&i, &base, &ws, target, args) {
+                    report.errors.push(format!(
+                        "{target}: incomplete, showing available static and LSP evidence"
+                    ));
+                    recovered = true;
+                }
+            }
+        }
+        if let Some(e) = error {
+            if !recovered && report.errors.is_empty() && args.targets.len() == 1 {
+                return Err(e);
+            }
+            logging::error("query_group", &e);
+            report.errors.push(format!("{lang}: {e:#}"));
         }
     }
     let clock = Instant::now();

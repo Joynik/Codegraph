@@ -86,6 +86,13 @@ Increase `--max-results` if traversal stops early.
 the exact label from the output. If no label matches, no excerpt appears. The default radius with
 focus is one line, including when `--context 0` is specified. Use `--context N` to increase it.
 
+## Partial results
+
+If a server fails, Codegraph can add resolved static sites from a current index for named call trees
+or an exact definition position. It retains the failure, returns exit status 2 for partial results
+and never caches them. Missing edges are unknown. Test site counts use the larger observed count if
+both sources supplied a count.
+
 ## Qualified methods
 
 For indexed impact, callers and callees, an unknown owner can resolve to a single method with the

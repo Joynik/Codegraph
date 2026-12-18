@@ -1,5 +1,5 @@
 //! Resolve static edges first, then probe individual call sites in the LSP worker.
-//! Partial routes are discarded before handing the original target to LSP.
+//! Retry incomplete routes without unresolved edges only after failure.
 use super::*;
 use codegraph::graph::{Call, Graph, Id};
 
@@ -9,10 +9,51 @@ pub fn indexed(
     workspace: &workspace::Workspace,
     target: &str,
     args: &Args,
+    project: Option<&mut Project>,
+) -> Option<Report> {
+    route(index, base, workspace, target, args, project, true)
+}
+
+impl Report {
+    // Merge only new static sites. Preserve the original LSP error and never cache a partial tree.
+    pub(crate) fn recover(
+        &mut self,
+        index: &Index,
+        base: &Path,
+        ws: &workspace::Workspace,
+        target: &str,
+        args: &Args,
+    ) -> bool {
+        let Some(mut extra) = route(index, base, ws, target, args, None, false) else {
+            return false;
+        };
+        extra.rows.retain(|row| {
+            !self.rows.iter().any(|r| {
+                r.target == target
+                    && r.site == row.site
+                    && r.kind.trim_end_matches("graph").trim_end_matches("lsp")
+                        == row.kind.trim_end_matches("graph")
+            })
+        });
+        for (key, count) in &mut extra.tests {
+            *count = (*count).max(self.tests.get(key).copied().unwrap_or_default());
+        }
+        self.merge(extra, Path::new(""));
+        true
+    }
+}
+
+fn route(
+    index: &Index,
+    base: &Path,
+    workspace: &workspace::Workspace,
+    target: &str,
+    args: &Args,
     mut project: Option<&mut Project>,
+    strict: bool,
 ) -> Option<Report> {
     if !matches!(args.mode, Mode::Callers | Mode::Callees | Mode::Impact)
-        || position(target).is_some()
+        || strict && position(target).is_some()
     {
         return None;
     }
@@ -20,9 +61,12 @@ pub fn indexed(
     let (root, lang) = workspace;
     let mut ids = graph.definitions().filter(|(id, f)| {
         let path = &graph.files[id.0].path;
-        (f.name == target || f.label() == target)
-            && language(path) == Some(lang)
-            && base.join(path).starts_with(root)
+        let matched = if let Some((file, line, col)) = position(target) {
+            base.join(file) == base.join(path) && (line, col) == (f.line, f.col)
+        } else {
+            f.name == target || f.label() == target
+        };
+        matched && language(path) == Some(lang) && base.join(path).starts_with(root)
     });
     let (id, f) = ids.next()?;
     if ids.next().is_some() {
@@ -62,7 +106,7 @@ pub fn indexed(
         args,
         target,
     }
-    .walk(&mut report, vec![(id, 0)], true, project)?;
+    .walk(&mut report, vec![(id, 0)], strict, project)?;
     follow(&mut report, index, args, target);
     if args.include_possible && args.mode != Mode::Callees {
         for (caller, func) in graph.definitions() {
@@ -85,7 +129,8 @@ pub fn indexed(
             }
         }
     }
-    if report.rows.len() == before && report.omitted == 0 && report.tests.is_empty() {
+    let baseline = if strict { before } else { 0 };
+    if report.rows.len() == baseline && report.omitted == 0 && report.tests.is_empty() {
         return None;
     }
     Some(report)
@@ -158,9 +203,14 @@ impl Traversal<'_> {
             if module.incomplete {
                 return None;
             }
-            if !outgoing && strict {
-                out.bridge_step(self.index, g, id, self.target, self.args, d + 1)?;
-                if self.args.mode == Mode::Impact && self.index.unresolved_registration(&node.name)
+            if !outgoing && (strict || language(&module.path) == Some("rust")) {
+                let bridge = out.bridge_step(self.index, g, id, self.target, self.args, d + 1);
+                if strict {
+                    bridge?;
+                }
+                if strict
+                    && self.args.mode == Mode::Impact
+                    && self.index.unresolved_registration(&node.name)
                 {
                     return None;
                 }
@@ -168,7 +218,11 @@ impl Traversal<'_> {
             let mut edges = Vec::new();
             if outgoing {
                 for call in node.calls.iter().filter(|c| !c.callback) {
-                    edges.push((resolve(id, call)?, call));
+                    if let Some(to) = resolve(id, call) {
+                        edges.push((to, call));
+                    } else if strict {
+                        return None;
+                    }
                 }
             } else {
                 let lang = language(&module.path);
