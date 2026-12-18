@@ -37,7 +37,7 @@ pub struct Stamp {
     pub boundaries: u64,
     pub files: std::collections::BTreeMap<PathBuf, u64>,
 }
-pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
+pub fn stamp(root: &Path, explicit: &[PathBuf], lang: &str) -> Result<Stamp> {
     let mut files = std::collections::BTreeMap::new();
     let mut record = |path: &Path, meta: fs::Metadata| -> Result<()> {
         use std::os::unix::fs::MetadataExt;
@@ -112,6 +112,9 @@ pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
     }
     let mut hash = Xxh3::new();
     apps.hash(&mut hash);
+    if lang == "python" {
+        python_inputs(root).hash(&mut hash);
+    }
     Ok(Stamp {
         boundaries: hash.finish(),
         files,
@@ -314,6 +317,10 @@ pub fn hash_environment(hash: &mut impl Hasher) {
         "CODEGRAPH_PARSE_TIMEOUT_MS",
         "CODEGRAPH_INDEX_INPUT_MIB",
         "VIRTUAL_ENV",
+        "PYTHONHOME",
+        "CONDA_PREFIX",
+        "UV_PROJECT_ENVIRONMENT",
+        "TY_PYTHON",
         "RUSTUP_TOOLCHAIN",
         "RUSTFLAGS",
         "CARGO_HOME",
@@ -503,4 +510,63 @@ pub fn batch_methods(
         }
     }
     resolved
+}
+
+// Dependency changes can affect definitions without touching a source file.
+// Inspect only environment markers and package directories, never package trees.
+pub fn python_inputs(root: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let mut hash = Xxh3::new();
+    let mut record = |path: PathBuf| {
+        path.hash(&mut hash);
+        if let Ok(m) = path.metadata() {
+            (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec()).hash(&mut hash);
+        }
+    };
+    for name in [
+        "pyproject.toml",
+        "setup.py",
+        "setup.cfg",
+        "ty.toml",
+        "requirements.txt",
+        "requirements-dev.txt",
+        "constraints.txt",
+        "uv.lock",
+        "poetry.lock",
+        "Pipfile",
+        "Pipfile.lock",
+        "pdm.lock",
+        ".python-version",
+    ] {
+        record(root.join(name));
+    }
+    let mut envs = std::collections::BTreeSet::from([root.join(".venv")]);
+    for var in ["VIRTUAL_ENV", "CONDA_PREFIX", "UV_PROJECT_ENVIRONMENT"] {
+        if let Some(value) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+            envs.insert(root.join(value));
+        }
+    }
+    for env in envs {
+        record(env.join("pyvenv.cfg"));
+        record(env.join("bin/python"));
+        record(env.join("conda-meta/history"));
+        record(env.join("Lib/site-packages"));
+        let lib = env.join("lib");
+        if let Ok(entries) = fs::read_dir(&lib) {
+            let mut versions = entries
+                .flatten()
+                .filter(|e| {
+                    e.file_name()
+                        .to_str()
+                        .is_some_and(|v| v.starts_with("python3"))
+                })
+                .map(|e| e.path())
+                .collect::<Vec<_>>();
+            versions.sort_unstable();
+            for path in versions {
+                record(path.join("site-packages"));
+            }
+        }
+    }
+    hash.finish()
 }

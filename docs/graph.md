@@ -47,6 +47,15 @@ the per-file parse deadline (10–60000, default 2000). Use `relations implement
 method implementations and `impact ExampleTrait.example_method --include-possible` for candidate
 implementations.
 
+For Python, use `relations decorator await` to inspect decorators and awaited calls. The graph
+follows explicit package re-exports, local instances and single inheritance. Use
+`--include-possible` for callback candidates. Dynamic dispatch can require a live `--no-index`
+check.
+
+Codegraph checks Python lock files and virtual environment metadata, including changes to the
+site-packages directory. In-place dependency edits can go unnoticed. For those, use a fresh
+`--no-index --idle 0` query.
+
 ## Reading the index summary
 
 A fresh build prints `symbols` for indexed definitions with bodies. `calls` counts resolved call

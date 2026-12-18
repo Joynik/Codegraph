@@ -49,12 +49,8 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args) -> Result<u64> {
             ".cargo/config.toml",
         ]
     } else if lang == "python" {
-        &[
-            "pyproject.toml",
-            "ty.toml",
-            "requirements.txt",
-            ".venv/pyvenv.cfg",
-        ]
+        workspace::python_inputs(root).hash(&mut hash);
+        &[]
     } else {
         &[
             "package-lock.json",
@@ -166,7 +162,7 @@ fn build(
     let mut config = config;
     let initial_lock = lang == "rust" && !root.join("Cargo.lock").try_exists()?;
     let p = if let Some((p, stamp)) = existing {
-        let mut current = workspace::stamp(root, &[])?;
+        let mut current = workspace::stamp(root, &[], lang)?;
         // A new rust-analyzer can create the first lockfile while initializing.
         // Never excuse changes to an existing lockfile or any open document.
         let lock = root.join("Cargo.lock");
@@ -262,6 +258,7 @@ fn build(
             })
             .or_insert(Some(target));
     }
+    let mut additional_refs = Vec::new();
     let reusable: HashMap<_, _> = previous
         .iter()
         .flat_map(|l| l.calls.iter())
@@ -297,10 +294,19 @@ fn build(
                 (u.as_str(), pos["line"].as_u64(), pos["character"].as_u64())
                 && let Some(target) = defs.get(&(u.to_owned(), row as usize, col as usize))
             {
+                // ty can omit calls through re-exported aliases from references.
+                // Only supplement missing sites backed by a unique definition.
+                if lang == "python" && layer.references.is_some() && !current.contains_key(&site) {
+                    charge(&site, target)?;
+                    additional_refs.push((site.clone(), target.clone(), f.test));
+                }
                 charge(&site, target)?;
                 layer.calls.push((site, target.clone()));
             }
         }
+    }
+    if let Some(refs) = &mut layer.references {
+        refs.extend(additional_refs);
     }
     ensure!(
         !p.server.indexing()

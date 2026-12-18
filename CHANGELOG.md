@@ -4,18 +4,16 @@
 
 ### Added
 
+- Invalidate Python semantic data on dependency and virtual environment changes.
 - Identify more Python file, network, database and subprocess operations with `--effects`.
-
 - Inspect Python decorators and awaited calls, trace named lambdas and flag callback candidates.
-
 - Trace Python class methods, single inheritance, super calls and simple local instances.
-
 - Follow Python module aliases and explicit package re-exports across local files.
-
 - Save Python function references and calls during indexing for offline queries.
 
 ### Fixed
 
+- Include Python call sites omitted by reference lookup when the server confirms the definition.
 - Collapse duplicate Python call sites from overloads while preserving separate calls.
 
 ## 0.2.0 — 2026-12-18

@@ -84,7 +84,7 @@ impl Plan {
             return Ok(true);
         }
         let explicit = workspace::explicit_files(base, &self.args.targets);
-        if workspace::stamp(&setup.root, &explicit)? != *stamp {
+        if workspace::stamp(&setup.root, &explicit, &setup.lang)? != *stamp {
             return Ok(false);
         }
         project.server.reset_deadline(self.args.timeout);

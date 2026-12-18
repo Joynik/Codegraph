@@ -295,6 +295,7 @@ fn execute(
     let stamp = workspace::stamp(
         &setup.root,
         &workspace::explicit_files(args.root.as_deref().unwrap_or(&setup.root), &args.targets),
+        &setup.lang,
     )?;
     let mut start = None;
     let reuse = if let Some((old, project)) = cached {
@@ -425,6 +426,7 @@ mod enrich;
 struct Monitor {
     args: Args,
     generation: Option<codegraph::Generation>,
+    python_inputs: Option<u64>,
     next: Instant,
 }
 impl Monitor {
@@ -436,6 +438,7 @@ impl Monitor {
         Some(Self {
             args: args.clone(),
             generation: Index::generation(base).ok(),
+            python_inputs: (setup.lang == "python").then(|| workspace::python_inputs(&setup.root)),
             next: Instant::now(),
         })
     }
@@ -450,11 +453,15 @@ impl Monitor {
         self.next = Instant::now() + Duration::from_millis(200);
         let base = self.args.root.as_deref().context("missing index root")?;
         let current = Index::generation(base)?;
-        if self.generation == Some(current) {
+        let python_inputs = self
+            .python_inputs
+            .map(|_| workspace::python_inputs(&setup.root));
+        if self.generation == Some(current) && self.python_inputs == python_inputs {
             return Ok(false);
         }
         self.generation = Some(current);
-        let stamp = workspace::stamp(&setup.root, &[])?;
+        self.python_inputs = python_inputs;
+        let stamp = workspace::stamp(&setup.root, &[], &setup.lang)?;
         let identity =
             Config::load(base, self.args.config.as_deref())?.identity(&setup.lang, &setup.root);
         ensure!(
@@ -529,7 +536,7 @@ pub fn serve() -> Result<()> {
         {
             watch = Watch::start(base, false).ok();
         }
-        let stamp = workspace::stamp(&setup.root, &[])?;
+        let stamp = workspace::stamp(&setup.root, &[], &setup.lang)?;
         let mut project = Project::start(&setup.root, &setup.lang, &setup.cmd, args.timeout, None)?;
         query::semantic::warm(&mut project, &stamp, &args);
         cached = Some((stamp, project));

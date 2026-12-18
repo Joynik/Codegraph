@@ -8,7 +8,13 @@ fn relevant(root: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else {
         return true;
     };
-    if relative.ends_with(".gitignore")
+    if relative.ends_with(".venv/pyvenv.cfg")
+        || relative.ends_with(".python-version")
+        || relative
+            .components()
+            .any(|c| c.as_os_str() == "site-packages")
+            && relative.components().any(|c| c.as_os_str() == ".venv")
+        || relative.ends_with(".gitignore")
         || relative == Path::new(".codegraph/config.toml")
         || relative == Path::new(".codegraph/index.toml")
         || relative.starts_with(".github/workflows")

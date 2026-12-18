@@ -27,7 +27,7 @@ fn revision(
     // Keep the whole source language: a formerly unrelated file can add a
     // caller or alias. Rust impact can also cross into frontend sources.
     for dir in std::iter::once(base).chain((root != base).then_some(root)) {
-        let mut stamp = workspace::stamp(dir, explicit).ok()?;
+        let mut stamp = workspace::stamp(dir, explicit, lang).ok()?;
         stamp.files.retain(|p, _| match language(p) {
             None => true,
             Some(other) => {

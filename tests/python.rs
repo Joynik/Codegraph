@@ -289,3 +289,42 @@ def update(cursor):
         "{text}"
     );
 }
+
+#[test]
+fn dependency_and_environment_changes_invalidate_offline_python() {
+    let d = peer();
+    let p = d.path();
+    let site = p.join(".venv/lib/python3.13/site-packages");
+    fs::create_dir_all(&site).unwrap();
+    fs::write(p.join(".venv/pyvenv.cfg"), "version=3.13").unwrap();
+    let current =
+        || configured(p, &["index", "--status"])["languages"]["python"]["state"] == "current";
+    index(p);
+    assert!(current());
+    fs::create_dir(site.join("example-1.dist-info")).unwrap();
+    assert!(!current(), "installed package must invalidate the layer");
+    index(p);
+    assert!(current());
+    fs::write(p.join("uv.lock"), "version = 1").unwrap();
+    assert!(!current(), "a new lock file invalidates the layer");
+    index(p);
+    assert!(current());
+    fs::write(p.join("uv.lock"), "version = 2").unwrap();
+    assert!(!current());
+}
+
+#[test]
+fn missing_references_are_completed_from_confirmed_definitions() {
+    let d = peer();
+    let p = d.path();
+    fs::write(
+        p.join("app.py"),
+        "def emit(): pass\ndef send():\n    emit()\n    emit()\n    emit()\n",
+    )
+    .unwrap();
+    index(p);
+    let a = configured(p, &["refs", "emit"]);
+    let rows = a["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{a}");
+    assert!(rows.iter().any(|r| r["site"] == "app.py:5:5"));
+}
