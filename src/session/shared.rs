@@ -60,7 +60,7 @@ fn read<T: serde::de::DeserializeOwned>(file: &Path) -> Result<T> {
     ensure!(file.metadata()?.is_file(), "invalid session state");
     Ok(serde_json::from_reader(BufReader::new(file.take(1 << 20)))?)
 }
-fn gate(base: &Path) -> Result<File> {
+pub(crate) fn gate(base: &Path) -> Result<File> {
     let file = watch_file(base, "watch-start")?;
     file.lock()?;
     Ok(file)
@@ -75,7 +75,9 @@ fn local_id() -> String {
     )
 }
 pub fn touch(base: &Path) {
-    if let Ok(Some(dir)) = Index::existing_cache_dir(base) {
+    if let Ok(Some(_)) = Index::existing_cache_dir(base)
+        && let Ok(dir) = Index::session_dir(base)
+    {
         for id in [hook_id(), local_id()] {
             if let Ok(file) = fs::OpenOptions::new()
                 .write(true)
@@ -182,7 +184,7 @@ fn register(
 ) -> Result<(String, File)> {
     let _gate = gate(base)?;
     let owner = watch_file(base, "watch-owner")?;
-    let dir = Index::cache_dir(base)?;
+    let dir = Index::session_dir(base)?;
     let running = locked(&owner)?;
     let key = dir.join("session-key");
     let identity = signature(args)?;
@@ -238,7 +240,7 @@ pub fn start(base: &Path, args: &Args, roots: &[workspace::Workspace], idle: u64
         None
     };
     let (id, owner) = register(base, args, roots, idle)?;
-    let dir = Index::cache_dir(base)?;
+    let dir = Index::session_dir(base)?;
     let state_file = dir.join("session-state");
     let lease = path(&dir, &id);
     let deadline = Instant::now() + Duration::from_secs(args.timeout + 3);
@@ -364,7 +366,7 @@ fn report(args: &Args, roots: &[workspace::Workspace], idle: u64, state: &State)
 }
 
 pub fn control(base: &Path, args: &Args) -> Result<bool> {
-    let dir = Index::cache_dir(base)?;
+    let dir = Index::session_dir(base)?;
     let owner = watch_file(base, "watch-owner")?;
     if args.mode == Mode::Stop {
         let gate = gate(base)?;

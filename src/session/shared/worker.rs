@@ -84,7 +84,7 @@ pub fn serve() -> Result<()> {
     let base = args.root.clone().context("missing project")?;
     let owner = watch_file(&base, "watch-owner")?;
     owner.try_lock()?;
-    let dir = Index::cache_dir(&base)?;
+    let dir = Index::session_dir(&base)?;
     let stop = signals()?;
     logging::configure(&base, args.config.as_deref(), args.operation);
     args.lang = None;

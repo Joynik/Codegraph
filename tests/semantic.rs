@@ -929,3 +929,42 @@ fn hook_minutes_inherit_and_override_without_changing_idle_seconds() {
     assert!(!cli(&["start", "--detach"]).status.success());
     assert!(!cli(&["index", "--watch"]).status.success());
 }
+
+#[test]
+fn initialization_preserves_live_session_control() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["start", "--lang", "rust", "--idle", "10"]);
+    run(p, &["init", "--index-only", "--no-skill"]);
+    let status = run(p, &["status", "--json"]);
+    run(p, &["stop", "--all"]);
+    assert!(status.contains("\"running\":true"), "{status}");
+    assert!(
+        fs::read_to_string(p.join("events"))
+            .unwrap()
+            .contains("exit False")
+    );
+    run(p, &["start", "--lang", "rust", "--idle", "10"]);
+    run(p, &["stop", "--all"]);
+}
+
+#[test]
+fn safe_rejects_session_control_without_creating_state() {
+    let d = fixture();
+    for args in [vec!["--safe", "status"], vec!["--safe", "stop", "--all"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(d.path())
+            .env("HOME", d.path())
+            .env("TMPDIR", d.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+    }
+    assert!(!d.path().read_dir().unwrap().any(|e| {
+        e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("codegraph-index-")
+    }));
+}

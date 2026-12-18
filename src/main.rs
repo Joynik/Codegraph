@@ -634,6 +634,15 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
         "--foreground requires start"
     );
     ensure!(!args.all || args.mode == Mode::Stop, "--all requires stop");
+    if args.safe {
+        ensure!(
+            matches!(
+                args.mode,
+                Mode::Impact | Mode::Callers | Mode::Callees | Mode::Relations | Mode::Ipc
+            ) && args.targets.iter().all(|t| position(t).is_none()),
+            "--safe supports only named static queries, relations and ipc"
+        );
+    }
     if matches!(args.mode, Mode::Status | Mode::Stop) {
         ensure!(
             args.targets.is_empty() && (!args.detach || args.mode == Mode::Stop),
@@ -658,15 +667,6 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
             || (args.mode == Mode::Impact && args.targets.iter().all(|t| position(t).is_none())),
         "--effects requires named impact targets"
     );
-    if args.safe {
-        ensure!(
-            matches!(
-                args.mode,
-                Mode::Impact | Mode::Callers | Mode::Callees | Mode::Relations | Mode::Ipc
-            ) && args.targets.iter().all(|t| position(t).is_none()),
-            "--safe supports only named static queries, relations and ipc"
-        );
-    }
     ensure!(
         !args.no_skill || args.mode == Mode::Init,
         "--no-skill requires init"
@@ -693,7 +693,10 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
             indexer::run(&base, args)?;
             return Ok(true);
         }
-        settings::initialize(&base)?;
+        {
+            let _transition = session::shared::gate(&base)?;
+            settings::initialize(&base)?;
+        }
         if !args.no_skill {
             skill::install(&base, false)
                 .context("install project skill (use init --no-skill to skip)")?;

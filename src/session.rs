@@ -373,7 +373,7 @@ pub fn watch_file(base: &Path, name: &str) -> Result<File> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .read(true)
         .write(true)
-        .open(Index::cache_dir(base)?.join(name))?)
+        .open(Index::session_dir(base)?.join(name))?)
 }
 mod enrich;
 pub(crate) mod shared;

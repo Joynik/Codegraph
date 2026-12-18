@@ -205,10 +205,7 @@ fn cache_path(root: &Path) -> Result<PathBuf> {
         private_dir(&state)?;
         state.join("cache")
     } else {
-        std::env::temp_dir().join(format!(
-            "codegraph-index-v{VERSION}-{:016x}",
-            xxhash_rust::xxh3::xxh3_64(root.as_os_str().as_encoded_bytes())
-        ))
+        Index::temporary_path(root)
     };
     Ok(path)
 }
@@ -286,6 +283,33 @@ impl Index {
         self.snapshot.head.as_deref()
     }
 
+    fn temporary_path(root: &Path) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "codegraph-index-v{VERSION}-{:016x}",
+            xxhash_rust::xxh3::xxh3_64(root.as_os_str().as_encoded_bytes())
+        ))
+    }
+    // A worker started before init owns its original lock until its last client leaves.
+    pub fn session_dir(root: &Path) -> Result<PathBuf> {
+        let old = Self::temporary_path(root);
+        if root.join(".codegraph").is_dir() && old.is_dir() {
+            private_dir(&old)?;
+            match fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(old.join("watch-owner"))
+            {
+                Ok(file) => match file.try_lock() {
+                    Err(std::fs::TryLockError::WouldBlock) => return Ok(old),
+                    Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+                    Ok(()) => file.unlock()?,
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        directory(root)
+    }
     pub fn existing_cache_dir(root: &Path) -> Result<Option<PathBuf>> {
         let path = cache_path(root)?;
         if !path.try_exists()? {
