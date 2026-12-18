@@ -31,7 +31,12 @@ pub fn explicit_files(base: &Path, targets: &[String]) -> Vec<PathBuf> {
         .filter_map(|s| position(s).map(|(path, _, _)| base.join(path)))
         .collect()
 }
-pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<u64> {
+#[derive(PartialEq, Eq, Hash)]
+pub struct Stamp {
+    pub boundaries: u64,
+    pub files: std::collections::BTreeMap<PathBuf, u64>,
+}
+pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
     let mut files = Vec::new();
     let mut record = |path: &Path, meta: fs::Metadata| -> Result<()> {
         use std::os::unix::fs::MetadataExt;
@@ -102,8 +107,18 @@ pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<u64> {
     let mut hash = DefaultHasher::new();
     files.dedup();
     apps.hash(&mut hash);
-    files.hash(&mut hash);
-    Ok(hash.finish())
+    let files = files
+        .into_iter()
+        .map(|(p, len, time, ino, c, ns)| {
+            let mut h = DefaultHasher::new();
+            (len, time, ino, c, ns).hash(&mut h);
+            (p, h.finish())
+        })
+        .collect();
+    Ok(Stamp {
+        boundaries: hash.finish(),
+        files,
+    })
 }
 pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> Result<Workspace> {
     if let Some((file, _, _)) = position(target) {

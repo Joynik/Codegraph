@@ -289,7 +289,7 @@ pub fn request(
 
 fn execute(
     setup: &Setup,
-    cached: &mut Option<(u64, Project)>,
+    cached: &mut Option<(workspace::Stamp, Project)>,
     client: &File,
     args: &Args,
 ) -> Result<Batch> {
@@ -299,7 +299,23 @@ fn execute(
         &workspace::explicit_files(args.root.as_deref().unwrap_or(&setup.root), &args.targets),
     )?;
     let mut start = None;
-    if cached.as_ref().is_none_or(|(old, _)| *old != stamp) {
+    let reuse = if let Some((old, project)) = cached {
+        project.server.client = Some(client.try_clone()?);
+        project.server.reset_deadline(args.timeout);
+        if *old == stamp {
+            true
+        } else if project.synchronize(old, &stamp).is_ok() {
+            if args.timings {
+                eprintln!("codegraph documents=synchronized");
+            }
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if !reuse {
         drop(cached.take());
         start = Some(Instant::now());
         *cached = Some((
@@ -312,9 +328,8 @@ fn execute(
                 Some(client.try_clone()?),
             )?,
         ));
-    } else if let Some((_, project)) = cached {
-        project.server.client = Some(client.try_clone()?);
-        project.server.reset_deadline(args.timeout);
+    } else if let Some((old, _)) = cached {
+        *old = stamp;
     }
     let project = &mut cached.as_mut().context("no server")?.1;
     let result = Batch::run(project, args, start);
@@ -418,7 +433,7 @@ pub fn serve() -> Result<()> {
     let _cleanup = SessionDir(dir.clone());
     let idle = Duration::from_secs(setup.idle);
 
-    let mut cached: Option<(u64, Project)> = None;
+    let mut cached: Option<(workspace::Stamp, Project)> = None;
     let mut watch: Option<Watch> = None;
     if let Some(args) = initial {
         if !args.no_index

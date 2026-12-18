@@ -38,3 +38,40 @@ fn safe_static_queries_ignore_disk_state_and_never_fall_back() {
         "invalid"
     );
 }
+
+#[test]
+fn edits_sync_open_buffers_and_config_changes_restart() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::write(
+        root.join("config.toml"),
+        format!(
+            "python=['python3','{}/tests/sync_peer.py']",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    let query = || {
+        ok(run(
+            root,
+            &[
+                "def",
+                "a.py:1:1",
+                "--config",
+                "config.toml",
+                "--no-index",
+                "--idle",
+                "3",
+            ],
+        ))
+    };
+    for n in 1..=3 {
+        fs::write(root.join("a.py"), format!("{}x=1\n#😀", " ".repeat(n))).unwrap();
+        assert!(query().contains(&format!("a.py:1:{}", n + 1)));
+    }
+    fs::write(root.join("pyproject.toml"), "[project]").unwrap();
+    query();
+    let events = fs::read_to_string(root.join("events")).unwrap();
+    assert_eq!(events.matches("didChange").count(), 2);
+    assert_eq!(events.lines().filter(|s| *s == "initialize").count(), 2);
+}

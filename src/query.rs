@@ -216,7 +216,7 @@ fn key(item: &Value) -> String {
     format!("{}:{}", item["uri"], item["selectionRange"]["start"])
 }
 impl Project {
-    // The worker replaces Project whenever the workspace stamp changes.
+    // Synchronization clears edge data on edits, other changes replace Project.
     // Cache positive edges only. Keep storage bounded even on long-lived sessions.
     fn edge_request(&mut self, method: &str, params: Value, cache: bool) -> Result<Value> {
         if !cache || self.server.indexing() {
@@ -241,6 +241,58 @@ impl Project {
             }
         }
         Ok(result)
+    }
+
+    // Only open documents can receive didChange. A new file, a manifest or an
+    // unseen document requires a fresh workspace unless watched-file support is known.
+    pub(crate) fn synchronize(
+        &mut self,
+        old: &workspace::Stamp,
+        new: &workspace::Stamp,
+    ) -> Result<()> {
+        ensure!(
+            old.boundaries == new.boundaries && old.files.keys().eq(new.files.keys()),
+            "workspace layout changed"
+        );
+        let sync = &self.server.caps["textDocumentSync"];
+        let kind = sync.as_u64().or_else(|| sync["change"].as_u64());
+        ensure!(
+            matches!(kind, Some(1 | 2)) && sync["openClose"] != false,
+            "sync unavailable"
+        );
+        for (path, stamp) in &new.files {
+            if old.files.get(path) == Some(stamp) {
+                continue;
+            }
+            let uri = uri_of(path)?;
+            ensure!(
+                self.opened.contains(&uri)
+                    && language(path) == Some(self.lang.as_str())
+                    && !path.ends_with("build.rs"),
+                "workspace input changed"
+            );
+            let before = &self.files[&uri];
+            let text = fs::read_to_string(path)?;
+            let bytes = self.file_bytes - before.capacity() + text.capacity();
+            ensure!(bytes <= 8 * 1024 * 1024, "document cache full");
+            let mut change = json!({"text":text});
+            if kind == Some(2) {
+                let tail = before.rsplit('\n').next().unwrap_or("");
+                change["range"] = json!({"start":{"line":0,"character":0},
+                    "end":{"line":before.matches('\n').count(),"character":tail.encode_utf16().count()}});
+            }
+            self.version = self
+                .version
+                .checked_add(1)
+                .context("document version exhausted")?;
+            self.server.notify("textDocument/didChange",json!({"textDocument":{"uri":uri,"version":self.version},"contentChanges":[change]}))?;
+            self.test_scopes.remove(&uri);
+            self.file_bytes = bytes;
+            self.files.insert(uri, text);
+        }
+        self.edges.clear();
+        self.cache_bytes = 0;
+        Ok(())
     }
 
     // FIFO eviction also bounds the number of documents retained by the server.

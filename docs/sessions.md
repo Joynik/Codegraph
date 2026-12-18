@@ -29,15 +29,17 @@ once. Use `--idle 0` to disable process reuse. Use the same custom `--idle N` on
 subsequent queries. An ordinary query with positive `--idle` also creates a reusable session. The
 workers share one watcher per project cache. On macOS it uses FSEvents and groups bursts of writes.
 It exits after the last worker releases its lease. Queries still validate file metadata in case
-events arrive late. The next query restarts the LSP if workspace inputs changed.
+events arrive late. Open documents can synchronize on the next query.
 
 A private temporary directory carries requests and responses using atomic file renames. No socket or
 network permission is required. Only the initiating command supplies the server executable. Sessions
 are isolated by workspace, tool environment and Codex thread when available. The worker stops after
 1–300 idle seconds, a failed query or a client disconnect during a request. If the session is
-unavailable, Codegraph warns and runs once. A source or manifest metadata change triggers a fresh
-server on the next request. External dependencies and environment changes may escape detection. Use
-`--idle 0 --no-index` after such changes. No project files are required.
+unavailable, Codegraph warns and runs once. The worker sends full text via didChange for edited open
+files when supported, using a UTF-16 replacement range for incremental servers. New, removed or
+unopened inputs, manifest changes and unsupported synchronization restart the server. External
+dependencies and environment changes may escape detection. Use `--idle 0 --no-index` after such
+changes. No project files are required.
 
 In a terminal the session belongs to that terminal. Closing it ends the worker and language server
 and releases the watcher lease. Without a controlling terminal, the idle timeout bounds the session.

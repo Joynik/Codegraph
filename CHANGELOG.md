@@ -4,6 +4,8 @@
 
 ### Added
 
+- Keep compatible language servers running when editing open source documents.
+
 - Analyze named static relationships in memory with `--safe` without launching external tools.
 
 ## 0.1.0 — 2026-12-18
