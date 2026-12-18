@@ -303,9 +303,12 @@ fn execute(
     let reuse = if let Some((old, project)) = cached {
         project.server.client = Some(client.try_clone()?);
         project.server.reset_deadline(args.timeout);
-        if *old == stamp {
+        if !project.server.reusable {
+            false
+        } else if *old == stamp {
             true
         } else {
+            project.retained = None;
             project.synchronize(old, &stamp).is_ok()
         }
     } else {

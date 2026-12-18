@@ -68,8 +68,10 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     Index::refresh(root)?;
     loop {
         if watcher.is_ok() {
-            if !matches!(rx.recv(), Ok(true)) {
-                break;
+            match rx.recv_timeout(Duration::from_secs(60)) {
+                Ok(true) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                _ => break,
             }
             thread::sleep(Duration::from_millis(100));
             if let Ok(false) = rx.try_recv() {

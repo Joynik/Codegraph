@@ -37,17 +37,19 @@ pub struct Stamp {
     pub files: std::collections::BTreeMap<PathBuf, u64>,
 }
 pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
-    let mut files = Vec::new();
+    let mut files = std::collections::BTreeMap::new();
     let mut record = |path: &Path, meta: fs::Metadata| -> Result<()> {
         use std::os::unix::fs::MetadataExt;
-        files.push((
-            path.to_owned(),
+        let mut h = DefaultHasher::new();
+        (
             meta.len(),
             meta.modified()?,
             meta.ino(),
             meta.ctime(),
             meta.ctime_nsec(),
-        ));
+        )
+            .hash(&mut h);
+        files.insert(path.to_owned(), h.finish());
         Ok(())
     };
     let mut apps = std::collections::BTreeSet::new();
@@ -93,6 +95,7 @@ pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
     }
     // These inputs are under directories deliberately excluded from source traversal.
     for name in [
+        ".codegraph/index.toml",
         ".cargo/config.toml",
         ".cargo/config",
         "node_modules/.package-lock.json",
@@ -105,18 +108,8 @@ pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
             record(&p, meta)?;
         }
     }
-    files.sort_unstable();
     let mut hash = DefaultHasher::new();
-    files.dedup();
     apps.hash(&mut hash);
-    let files = files
-        .into_iter()
-        .map(|(p, len, time, ino, c, ns)| {
-            let mut h = DefaultHasher::new();
-            (len, time, ino, c, ns).hash(&mut h);
-            (p, h.finish())
-        })
-        .collect();
     Ok(Stamp {
         boundaries: hash.finish(),
         files,
@@ -265,6 +258,8 @@ pub fn for_start(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
 
 pub fn hash_environment(hash: &mut impl Hasher) {
     for key in [
+        "CODEGRAPH_MAX_FILE_MIB",
+        "CODEGRAPH_INDEX_INPUT_MIB",
         "VIRTUAL_ENV",
         "RUSTUP_TOOLCHAIN",
         "RUSTFLAGS",

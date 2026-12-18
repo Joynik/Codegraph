@@ -55,7 +55,7 @@ struct Snapshot {
 type Stamps = BTreeMap<PathBuf, u64>;
 impl Snapshot {
     fn isolated(root: &Path) -> Result<Self> {
-        let (files, configs, apps) = Self::sources(root)?;
+        let (files, configs, apps) = Self::sources(root, false)?;
         ensure!(
             files.len() + configs.len() <= 50000,
             "too many files for safe mode"
@@ -94,7 +94,7 @@ impl Snapshot {
                     .map(|s| s.trim().to_owned())
             })
             .flatten();
-        let (files, configs, apps) = Self::sources(root)?;
+        let (files, configs, apps) = Self::sources(root, true)?;
         Ok(Self {
             root: root.to_owned(),
             head,
@@ -103,7 +103,7 @@ impl Snapshot {
             apps,
         })
     }
-    fn sources(root: &Path) -> Result<(Stamps, Stamps, BTreeSet<PathBuf>)> {
+    fn sources(root: &Path, configured: bool) -> Result<(Stamps, Stamps, BTreeSet<PathBuf>)> {
         let mut files = BTreeMap::new();
         let mut configs = Stamps::new();
         let mut collect = |p: &Path| -> Result<()> {
@@ -133,7 +133,7 @@ impl Snapshot {
             Ok(())
         };
         let mut apps = BTreeSet::new();
-        visit_with_apps(root, &mut collect, &mut apps)?;
+        discovery::walk_configured(root, &mut collect, &mut apps, configured)?;
         let apps = apps
             .iter()
             .map(|p| p.strip_prefix(root).map(Path::to_owned))
@@ -168,7 +168,15 @@ struct Header {
     facts: Vec<tauri::Fact>,
     edges: Vec<tauri::Edge>,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct Generation(u64, u64, i64, i64);
+impl From<&fs::Metadata> for Generation {
+    fn from(m: &fs::Metadata) -> Self {
+        Self(m.ino(), m.len(), m.ctime(), m.ctime_nsec())
+    }
+}
 pub struct Index {
+    publication: Generation,
     incomplete: bool,
     facts: Vec<tauri::Fact>,
     pub edges: Vec<tauri::Edge>,
@@ -202,6 +210,18 @@ fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 impl Index {
+    pub fn generation(root: &Path) -> Result<Generation> {
+        let meta = directory(root)?.join("sources").symlink_metadata()?;
+        ensure!(meta.is_file(), "invalid publication");
+        Ok((&meta).into())
+    }
+    pub fn publication(&self) -> Generation {
+        self.publication
+    }
+    pub fn retainable(&self) -> bool {
+        !self.incomplete && self.data.len() <= 32 << 20
+    }
+
     pub fn sources(&self) -> impl Iterator<Item = &Path> {
         self.snapshot.files.keys().map(PathBuf::as_path)
     }
@@ -254,6 +274,7 @@ impl Index {
         );
         Ok(Self {
             offset: end + 9,
+            publication: (&meta).into(),
             incomplete,
             snapshot,
             graph: std::sync::OnceLock::new(),
@@ -283,7 +304,7 @@ impl Index {
         if index.incomplete {
             source::warn();
         }
-        let (files, configs, apps) = Snapshot::sources(root)?;
+        let (files, configs, apps) = Snapshot::sources(root, true)?;
         ensure!(
             index.snapshot.files == files
                 && index.snapshot.configs == configs
@@ -363,6 +384,7 @@ impl Index {
             edges: header.edges,
             data,
             offset: 0,
+            publication: Generation::default(),
             graph: graph.into(),
         })
     }

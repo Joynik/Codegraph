@@ -6,7 +6,7 @@ use std::{
 };
 mod index;
 pub mod source;
-pub use index::Index;
+pub use index::{Generation, Index};
 pub fn language(file: &Path) -> Option<&'static str> {
     match file.extension()?.to_str()? {
         "rs" => Some("rust"),

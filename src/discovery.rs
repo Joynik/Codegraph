@@ -95,8 +95,16 @@ pub fn visit_with_apps(
     f: &mut impl FnMut(&Path) -> Result<()>,
     apps: &mut std::collections::BTreeSet<PathBuf>,
 ) -> Result<()> {
+    walk_configured(root, f, apps, true)
+}
+pub(crate) fn walk_configured(
+    root: &Path,
+    f: &mut impl FnMut(&Path) -> Result<()>,
+    apps: &mut std::collections::BTreeSet<PathBuf>,
+    configured: bool,
+) -> Result<()> {
     let path = root.join(".codegraph/index.toml");
-    let opt: Options = if path.is_file() {
+    let opt: Options = if configured && path.is_file() {
         toml::from_str(&source::read(root, &path)?).context("invalid index.toml")?
     } else {
         Options::default()

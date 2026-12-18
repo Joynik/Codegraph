@@ -168,6 +168,8 @@ fn position(s: &str) -> Option<(&Path, usize, usize)> {
     Some((Path::new(f), l.parse().ok()?, c.parse().ok()?))
 }
 struct Project {
+    // Retained only in a worker with a matching workspace stamp and publication.
+    retained: Option<(codegraph::Generation, Index)>,
     root: PathBuf,
     lang: String,
     server: lsp::Server,
@@ -190,6 +192,7 @@ impl Project {
     ) -> Result<Self> {
         let server = lsp::Server::start(cmd, root, lang, timeout, client)?;
         Ok(Self {
+            retained: None,
             root: root.to_owned(),
             lang: lang.into(),
             server,
@@ -217,6 +220,12 @@ impl Project {
                 .as_deref()
                 .filter(|base| self.root.starts_with(base))
                 .and_then(|base| {
+                    if base == self.root
+                        && let Some((generation, index)) = self.retained.take()
+                        && Index::generation(base).ok() == Some(generation)
+                    {
+                        return Some(index);
+                    }
                     if self.lang == "rust" && base.join("src-tauri").is_dir() {
                         Index::require(base).ok()
                     } else {
@@ -234,6 +243,12 @@ impl Project {
                 report.errors.push(format!("{target}: {e:#}"));
             }
             report.merge(per_target, Path::new(""));
+        }
+        if let Some(index) = index
+            && args.root.as_deref() == Some(self.root.as_path())
+            && index.retainable()
+        {
+            self.retained = Some((index.publication(), index));
         }
         report.capture(self, args.context as usize);
         if let Err(e) = self.trim_files(0) {
@@ -326,6 +341,7 @@ fn query_group(
     ws: &workspace::Workspace,
     targets: &[String],
     indexed: bool,
+    deferred: bool,
 ) -> Result<query::Report> {
     let (root, lang) = ws;
     let start = Instant::now();
@@ -356,6 +372,9 @@ fn query_group(
     }
     let mut result = query::Report::default();
     if !request.targets.is_empty() {
+        if deferred && (ws.1 != "rust" || !base.join("src-tauri").is_dir()) {
+            drop(Index::automatic(base));
+        }
         let idle = args
             .idle
             .unwrap_or_else(|| session::active_idle(root, lang, &cmd));
@@ -487,7 +506,16 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
             .iter()
             .all(|t| position(t).is_some_and(|(p, _, _)| language(p) == Some("swift")));
     let clock = Instant::now();
-    let index = if args.safe {
+    // Positions need no graph for routing. Verify saved answers using their own
+    // workspace revision before opening the potentially large source index.
+    let deferred = !args.no_index
+        && !swift_only
+        && matches!(args.mode, Mode::Callers | Mode::Callees | Mode::Impact)
+        && args.targets.iter().all(|s| position(s).is_some())
+        && Index::generation(&base).is_ok();
+    let index = if deferred {
+        None
+    } else if args.safe {
         Some(Index::isolated(&base)?)
     } else if args.effects {
         Some(Index::require(&base)?)
@@ -555,12 +583,12 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     }
 
     // LSP startup can take seconds. Revalidate in the executing process before resolution.
-    let indexed = index.is_some();
+    let indexed = index.is_some() || deferred;
     drop(index);
     args.elapsed("route_graph", clock);
     let groups: Vec<_> = groups.into_iter().collect();
     let results = parallel(&groups, |(ws, targets)| {
-        query_group(&base, args, ws, targets, indexed)
+        query_group(&base, args, ws, targets, indexed, deferred)
     });
     for ((ws, targets), result) in groups.into_iter().zip(results) {
         let (root, lang) = &ws;
