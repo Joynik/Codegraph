@@ -5,7 +5,6 @@ description: Trace callers before changing or removing symbols.
 
 # Codegraph
 
-Batch targets from the repository root with `codegraph impact Owner.name other_name --agent`.
-
-Add `--effects` for state changes. Verify gaps, UI links and tests at the cited lines. Report
-cycles.
+Start at the project root with `codegraph impact Owner.name --agent` for one key function.
+Add `--effects` for state changes. Check cited lines and tests. Query another symbol only
+for an unresolved link. Report gaps and cycles.
