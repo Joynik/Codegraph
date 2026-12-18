@@ -520,6 +520,10 @@ pub fn serve() -> Result<()> {
         .map(enrich::Plan::new);
     let mut monitor = initial.as_ref().and_then(|a| Monitor::new(a, &setup));
     if let Some(args) = initial {
+        logging::configure(
+            args.root.as_deref().unwrap_or(&setup.root),
+            args.config.as_deref(),
+        );
         if !args.no_index
             && let Some(base) = args.root.as_deref()
         {
@@ -612,6 +616,10 @@ pub fn serve() -> Result<()> {
             discard_job(&job);
             continue;
         }
+        logging::configure(
+            args.root.as_deref().unwrap_or(&setup.root),
+            args.config.as_deref(),
+        );
         let response = (|| -> Result<_> {
             if !args.no_index
                 && (args.mode == Mode::Start || args.idle.is_some())

@@ -1,0 +1,23 @@
+# Codegraph settings. Uncomment only the values you want to change.
+# Keep top-level keys above all [sections]. CLI flags take precedence.
+# Off by default. Uncomment for compact impact, callers and callees with source evidence.
+# agent = true
+#
+# Server commands are arrays. The first item is the executable.
+# rust = ["rust-analyzer"]
+# python = ["ty", "server"]
+# swift = ["sourcekit-lsp"]
+# typescript = ["/opt/homebrew/bin/tsc", "--lsp", "--stdio"]
+# prefer_project_tsc = true
+# Global or explicit config only. Trust exact roots before running project tools.
+# trusted_projects = ["/absolute/path/to/project"]
+#
+# Errors only, under .codegraph/logs/ in each project. No source or arguments.
+# [logging]
+# enabled = false
+#
+# Query history under .codegraph/journal/ for seven UTC days.
+# Responses can contain source and secrets. Keep them off unless needed.
+# [journal]
+# enabled = false
+# include_responses = false

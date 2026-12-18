@@ -112,6 +112,10 @@ struct Args {
     /// Compact call trees with syntax-selected evidence and a default 2000-token estimate.
     #[arg(long, conflicts_with_all=["json","context","enrich"])]
     agent: bool,
+    /// Ignore the configured agent output default for this request.
+    #[arg(long, conflicts_with = "agent")]
+    #[serde(default)]
+    no_agent: bool,
     /// Group relationships by file and shorten repeated paths (text only).
     #[arg(long, conflicts_with = "json")]
     compact: bool,
@@ -436,7 +440,7 @@ fn query_group(
     args.elapsed(&format!("{lang}_group"), start);
     Ok(result)
 }
-fn run(args: &Args, batch_limit: usize) -> Result<bool> {
+fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
     let base = args
         .root
         .as_deref()
@@ -444,6 +448,30 @@ fn run(args: &Args, batch_limit: usize) -> Result<bool> {
         .canonicalize()
         .map_err(anyhow::Error::from)
         .inspect_err(|e| logging::error("workspace", e))?;
+    let options = if args.safe {
+        settings::Options::default()
+    } else {
+        logging::configure(&base, args.config.as_deref());
+        settings::options(&base, args.config.as_deref())?
+    };
+    if options.agent
+        && !args.no_agent
+        && !args.json
+        && args.context == 0
+        && !args.enrich
+        && matches!(args.mode, Mode::Impact | Mode::Callers | Mode::Callees)
+    {
+        args.agent = true;
+        args.compact = true;
+        args.max_tokens.get_or_insert(2000);
+    }
+    // Preserve the per-target guard while allowing small trees to share unused bytes.
+    let mut batch_limit = args.max_results as usize;
+    if default_rows && args.compact && args.max_tokens.is_some() {
+        batch_limit = batch_limit
+            .saturating_mul(args.targets.len())
+            .clamp(batch_limit, 2000);
+    }
     execute(args, base, batch_limit).inspect_err(|e| {
         logging::error(
             match args.mode {
@@ -865,14 +893,7 @@ fn main() -> std::process::ExitCode {
             .exit();
     }
     let start = Instant::now();
-    // Preserve the per-target guard while allowing small trees to share unused bytes.
-    let mut batch_limit = args.max_results as usize;
-    if default_rows && args.compact && args.max_tokens.is_some() {
-        batch_limit = batch_limit
-            .saturating_mul(args.targets.len())
-            .clamp(batch_limit, 2000);
-    }
-    let result = run(&args, batch_limit);
+    let result = run(&mut args, default_rows);
     args.elapsed("total", start);
     match result {
         Ok(true) => std::process::ExitCode::SUCCESS,

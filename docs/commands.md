@@ -43,8 +43,8 @@ codegraph init --index-only
 codegraph init --root ./example --lang rust --idle 120
 ```
 
-Run once to create `.codegraph/cache/`, a local `.codegraph/servers.toml` and a private
-`.codegraph/.gitignore`. The first initialization also creates `~/.config/codegraph/servers.toml`
+Run once to create `.codegraph/cache/`, a local `.codegraph/config.toml` and a private
+`.codegraph/.gitignore`. The first initialization also creates `~/.config/codegraph/config.toml`
 when HOME is available. Existing files are preserved. Local settings override global keys. An
 explicit `--config FILE` selects that file over the built-in defaults and skips both user files.
 
@@ -207,6 +207,7 @@ modules. Configuration records describe the whole project.
 | `--tests` | Expand test callers instead of reporting counts |
 | `--include-possible` | Show supported candidate callbacks and implementations |
 | `--effects` | Show possible effects and direct calls in source order for named impact targets |
+| `--no-agent` | Ignore the agent default from config.toml for this query |
 | `--agent` | Compact impact, callers or callees with signatures, calls and positive if guards. Default budget 2,000 |
 | `--compact` | Group repeated paths and calls in text |
 | `--json` | Return JSON. Incompatible with `--compact` |

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Configure agent output in `config.toml` and keep opt-in error logs under `.codegraph/logs/`.
 - Share repeated edges and excerpts across targets in agent output.
 - Find Rust free functions with file-based names such as `example.save`.
 - Show Rust match fields in agent excerpts and reduce repeated paths, locations and indentation.

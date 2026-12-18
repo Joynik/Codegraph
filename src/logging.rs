@@ -3,67 +3,30 @@ use super::*;
 use anyhow::Context;
 use std::{
     fs::OpenOptions,
-    io::{Read, Write},
+    io::Write,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 const LIMIT: u64 = 1024 * 1024;
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct Settings {
-    enabled: bool,
-    directory: Option<PathBuf>,
+static PROJECT: std::sync::Mutex<Option<(PathBuf, Option<PathBuf>)>> = std::sync::Mutex::new(None);
+
+pub fn configure(base: &Path, explicit: Option<&Path>) {
+    if let Ok(mut project) = PROJECT.lock() {
+        *project = Some((base.to_owned(), explicit.map(Path::to_owned)));
+    }
 }
-#[derive(PartialEq)]
-struct Revision(PathBuf, u64, u64, i64, i64);
-struct CachedSettings(Revision, Option<PathBuf>);
+
 fn directory() -> Option<PathBuf> {
-    static CACHE: std::sync::Mutex<Option<CachedSettings>> = std::sync::Mutex::new(None);
-    let config = settings::global()?;
-    let m = config.metadata().ok()?;
-    let revision = Revision(config.clone(), m.dev(), m.ino(), m.ctime(), m.ctime_nsec());
-    let mut cache = CACHE.lock().ok()?;
-    if let Some(CachedSettings(previous, value)) = cache.as_ref()
-        && *previous == revision
-    {
-        return value.clone();
+    let (base, explicit) = PROJECT.lock().ok()?.clone()?;
+    if !settings::options(&base, explicit.as_deref()).ok()?.logging {
+        return None;
     }
-    let value = read_directory(&config);
-    *cache = Some(CachedSettings(revision, value.clone()));
-    value
+    let logs = settings::state(&base).ok()?.join("logs");
+    settings::private_dir(&logs).ok()?;
+    Some(logs)
 }
-fn read_directory(config: &Path) -> Option<PathBuf> {
-    let mut text = String::new();
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(config)
-        .ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    file.take(65537).read_to_string(&mut text).ok()?;
-    if text.len() > 65536 {
-        return None;
-    }
-    let options: Settings = toml::from_str::<toml::Table>(&text)
-        .ok()?
-        .remove("logging")?
-        .try_into()
-        .ok()?;
-    if !options.enabled {
-        return None;
-    }
-    let path = options.directory.unwrap_or(config.parent()?.join("logs"));
-    let path = if let Ok(tail) = path.strip_prefix("~") {
-        PathBuf::from(std::env::var_os("HOME")?).join(tail)
-    } else {
-        path
-    };
-    path.is_absolute().then_some(path)
-}
-fn kind(error: &anyhow::Error) -> &'static str {
+pub(crate) fn kind(error: &anyhow::Error) -> &'static str {
     use std::io::ErrorKind;
     if let Some(e) = error.downcast_ref::<std::io::Error>() {
         return match e.kind() {

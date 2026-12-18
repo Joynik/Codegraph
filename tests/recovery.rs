@@ -184,7 +184,7 @@ fn timeout_log_identifies_the_method_without_disclosing_query_or_path() {
     let cfg = root.join(".config/codegraph");
     fs::create_dir_all(&cfg).unwrap();
     fs::write(
-        cfg.join("servers.toml"),
+        cfg.join("config.toml"),
         format!(
             "rust=['python3','{}/tests/scope_peer.py']\n[logging]\nenabled=true",
             env!("CARGO_MANIFEST_DIR")
@@ -205,7 +205,7 @@ fn timeout_log_identifies_the_method_without_disclosing_query_or_path() {
         ],
     );
     assert_eq!(out.status.code(), Some(2), "{out:?}");
-    let log = fs::read_to_string(cfg.join("logs/errors.jsonl")).unwrap();
+    let log = fs::read_to_string(root.join(".codegraph/logs/errors.jsonl")).unwrap();
     assert!(
         !log.contains("private_symbol")
             && !log.contains("confidential")

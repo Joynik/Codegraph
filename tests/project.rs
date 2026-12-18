@@ -42,12 +42,12 @@ fn init_creates_private_persistent_state_and_preserves_overrides() {
     };
     init();
     assert!(root.join(".codegraph/cache/sources").is_file());
-    for path in [".config/codegraph/servers.toml", ".codegraph/servers.toml"] {
+    for path in [".config/codegraph/config.toml", ".codegraph/config.toml"] {
         assert!(root.join(path).is_file());
         fs::write(root.join(path), "prefer_project_tsc = false").unwrap();
     }
     init();
-    for path in [".config/codegraph/servers.toml", ".codegraph/servers.toml"] {
+    for path in [".config/codegraph/config.toml", ".codegraph/config.toml"] {
         assert_eq!(
             fs::read_to_string(root.join(path)).unwrap(),
             "prefer_project_tsc = false"
@@ -82,12 +82,12 @@ fn init_starts_detected_server_with_local_override() {
             .success()
     );
     fs::write(
-        root.join(".config/codegraph/servers.toml"),
+        root.join(".config/codegraph/config.toml"),
         "python=['./missing']",
     )
     .unwrap();
     fs::write(
-        root.join(".codegraph/servers.toml"),
+        root.join(".codegraph/config.toml"),
         format!(
             "python=['python3','{}/tests/server.py','normal']",
             env!("CARGO_MANIFEST_DIR")
@@ -754,4 +754,64 @@ fn repeated_names_respect_rust_binding_positions() {
         .map(|c| c.to.is_some())
         .collect();
     assert_eq!(sites, [true, false]);
+}
+
+#[test]
+fn templates_are_inactive_and_agent_overrides_are_per_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    fs::write(p.join("lib.rs"), "fn leaf(){}\nfn run(){leaf();}").unwrap();
+    assert!(
+        cli(p)
+            .args(["init", "--index-only"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let global = p.join(".config/codegraph/config.toml");
+    let local = p.join(".codegraph/config.toml");
+    for file in [&global, &local] {
+        let contents = fs::read_to_string(file).unwrap();
+        assert!(
+            contents.contains("agent =") && contents.parse::<toml::Table>().unwrap().is_empty()
+        );
+    }
+    let query = |args: &[&str]| {
+        let out = cli(p).args(["impact", "leaf"]).args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    fs::write(&global, "agent = true").unwrap();
+    assert!(query(&[]).contains("1 fn leaf()"));
+    assert!(query(&["--json"]).starts_with('{'));
+    fs::write(&local, "agent = false").unwrap();
+    assert!(!query(&[]).contains("1 fn leaf()"));
+    assert!(query(&["--agent"]).contains("1 fn leaf()"));
+}
+
+#[test]
+fn init_migrates_legacy_settings_without_activating_new_options() {
+    let d = tempfile::tempdir().unwrap();
+    let global = d.path().join(".config/codegraph");
+    fs::create_dir_all(&global).unwrap();
+    let old = "prefer_project_tsc=false\n[logging]\nenabled=true\ndirectory='~/old'\n";
+    fs::write(global.join("servers.toml"), old).unwrap();
+    assert!(
+        cli(d.path())
+            .args(["init", "--index-only"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let table = fs::read_to_string(global.join("config.toml"))
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    assert_eq!(table["prefer_project_tsc"].as_bool(), Some(false));
+    assert!(table["logging"].get("directory").is_none());
+    assert!(table.get("agent").is_none());
+    assert_eq!(
+        fs::read_to_string(global.join("servers.toml")).unwrap(),
+        old
+    );
 }

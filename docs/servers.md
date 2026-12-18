@@ -1,21 +1,30 @@
 # Language servers
 
-[Initialization](commands.md#init) writes defaults to `~/.config/codegraph/servers.toml` and a local
-override template to `.codegraph/servers.toml`. It preserves existing files. Codegraph loads
-[embedded defaults](../servers.toml), then global settings, then local keys from the query root.
-Keep the project directory `.codegraph/` private (0700) and its settings file private (0600). Use
-`--config PATH` to apply one file directly over embedded defaults. Commands are argument arrays. Set
+[Initialization](commands.md#init) writes a commented template to `~/.config/codegraph/config.toml`
+and a local override template to `.codegraph/config.toml`. It preserves existing files. Codegraph
+loads built-in defaults, then global settings, then local keys from the query root. Keep the project
+directory `.codegraph/` private (0700) and its settings file private (0600). Use `--config PATH` to
+apply one file directly over embedded defaults. Commands are argument arrays. Set
 `prefer_project_tsc = false` to skip project-local TypeScript discovery. Use only trusted
 configurations and repositories. The CLI runs installed tools and can execute the local TypeScript
 binary. Servers can write caches or run build tools. Rust build scripts and procedural macros are
 disabled in initialization options, which can reduce coverage.
 
-For example, to use a specific Python server, add this entry to `~/.config/codegraph/servers.toml`.
+For example, to use a specific Python server, add this entry to `~/.config/codegraph/config.toml`.
 Replace the example path with the path to your executable.
 
 ```toml
 python = ["/path/to/ty", "server"]
 ```
+
+Both [templates](../config.toml) are inactive until you uncomment an option. Set `agent = true`
+above all sections to request compact source evidence for impact, callers and callees. Use
+`agent = false` locally to override a global default. Explicit `--agent`, `--no-agent`, `--json` or
+`--context` takes precedence. Safe mode skips user settings.
+
+If `config.toml` is missing, Codegraph still reads `servers.toml` at that level. Run
+`codegraph init --index-only` to copy existing values into the new file. The original remains
+unchanged. Old log directory overrides are discarded.
 
 ## JavaScript and TypeScript
 
@@ -61,18 +70,14 @@ project setup is required.
 
 ## Error logs
 
-Logging is disabled by default. Add this section at the end of the global
-`~/.config/codegraph/servers.toml` file. The directory entry is optional.
+Enable errors in the global or private project configuration. Set the local value to false to
+override a global opt-in. Each project writes only to its own `.codegraph/logs/`. Directories use
+mode 0700. Codegraph checks the settings again when handling an error.
 
 ```toml
 [logging]
 enabled = true
-directory = "~/.config/codegraph/logs"
 ```
-
-Use an absolute directory or a path starting with `~/`. Set `enabled = false` to stop logging.
-Workers read this section on each error. Project overrides and explicit server files cannot
-configure logging. For isolated tests, use a temporary HOME and a dedicated directory.
 
 Each line of `errors.jsonl` contains a Unix timestamp in milliseconds, PID, CLI version, stage and
 error category. Raw messages, arguments, environment, source and paths are excluded. A process can
