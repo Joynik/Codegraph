@@ -122,7 +122,11 @@ impl Inventory {
         }
         result.counts.insert(
             "index_bytes".into(),
-            cache.join("sources").metadata()?.len() as usize,
+            cache.join("sources").metadata()?.len() as usize
+                + cache
+                    .join("changes")
+                    .symlink_metadata()
+                    .map_or(0, |m| m.len() as usize),
         );
         result.counts.insert("tree_files".into(), trees);
         result.counts.insert("tree_bytes".into(), bytes);

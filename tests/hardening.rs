@@ -166,3 +166,77 @@ while h:=s.readline():
         std::thread::yield_now();
     }
 }
+#[test]
+fn small_edits_publish_bounded_changes_and_relink_unchanged_callers() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().canonicalize().unwrap();
+    for n in 0..130 {
+        fs::write(p.join(format!("f{n}.py")), format!("def f{n}(): pass")).unwrap();
+    }
+    fs::write(p.join("app.py"), "from f1 import f1\ndef app(): f1()").unwrap();
+    assert!(index(&p).contains("pairs=1"));
+    let base = p.join(".codegraph/cache/sources");
+    let before = fs::read(&base).unwrap();
+    fs::write(p.join("f1.py"), "def renamed(): pass").unwrap();
+    assert!(index(&p).contains("pairs=0"));
+    assert!(fs::read(&base).unwrap() == before);
+    let i = codegraph::Index::current(&p).unwrap();
+    assert!(
+        i.graph()
+            .unwrap()
+            .definitions()
+            .any(|(_, f)| f.name == "renamed")
+    );
+    fs::write(p.join("f2.py"), "def another(): pass").unwrap();
+    index(&p);
+    let j = codegraph::Index::current(&p).unwrap();
+    for name in ["renamed", "another"] {
+        assert!(
+            j.graph()
+                .unwrap()
+                .definitions()
+                .any(|(_, f)| f.name == name)
+        );
+    }
+    fs::remove_file(p.join("f2.py")).unwrap();
+    index(&p);
+    let k = codegraph::Index::current(&p).unwrap();
+    assert!(
+        k.graph()
+            .unwrap()
+            .definitions()
+            .any(|(_, f)| f.name == "renamed")
+    );
+    assert!(
+        !k.graph()
+            .unwrap()
+            .definitions()
+            .any(|(_, f)| f.name == "another")
+    );
+}
+
+#[test]
+fn corrupt_overlay_is_rejected_and_rebuilt() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().canonicalize().unwrap();
+    for n in 0..128 {
+        fs::write(p.join(format!("{n}.py")), "def one(): pass").unwrap();
+    }
+    index(&p);
+    fs::write(p.join("0.py"), "def changed(): pass").unwrap();
+    index(&p);
+    let path = p.join(".codegraph/cache/changes");
+    assert!(path.is_file());
+    fs::write(&path, "damaged").unwrap();
+    assert!(codegraph::Index::current(&p).is_err());
+    index(&p);
+    assert!(!path.exists());
+    assert!(
+        codegraph::Index::current(&p)
+            .unwrap()
+            .graph()
+            .unwrap()
+            .definitions()
+            .any(|(_, f)| f.name == "changed")
+    );
+}

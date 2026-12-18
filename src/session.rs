@@ -3,7 +3,7 @@
 use super::*;
 use std::{
     fs::{File, TryLockError},
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{Hash, Hasher},
     io::{BufRead, BufReader, Write},
     os::unix::{
         fs::{DirBuilderExt, MetadataExt},
@@ -64,7 +64,7 @@ impl Batch {
 type Reply = std::result::Result<Batch, String>;
 
 fn address(setup: &Setup) -> Result<PathBuf> {
-    let mut hash = DefaultHasher::new();
+    let mut hash = xxhash_rust::xxh3::Xxh3::new();
     let exe = std::env::current_exe()?;
     (exe.metadata()?.modified()?, exe, setup).hash(&mut hash);
     // Codex prepends a new helper directory on each shell call.

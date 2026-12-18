@@ -2,7 +2,7 @@
 //! This cache is optional. A collision, stale entry or unwritable directory is a miss.
 use super::*;
 use std::{
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{Hash, Hasher},
     io::{Read, Write},
     os::unix::fs::MetadataExt,
 };
@@ -11,7 +11,7 @@ const SLOTS: u64 = 256;
 const LIMIT: usize = 256 * 1024;
 
 fn digest(key: impl Hash) -> u64 {
-    let mut h = DefaultHasher::new();
+    let mut h = xxhash_rust::xxh3::Xxh3::new();
     key.hash(&mut h);
     h.finish()
 }
@@ -23,7 +23,7 @@ fn revision(
     explicit: &[PathBuf],
     lang: &str,
 ) -> Option<u64> {
-    let mut hash = DefaultHasher::new();
+    let mut hash = xxhash_rust::xxh3::Xxh3::new();
     // Keep the whole source language: a formerly unrelated file can add a
     // caller or alias. Rust impact can also cross into frontend sources.
     for dir in std::iter::once(base).chain((root != base).then_some(root)) {

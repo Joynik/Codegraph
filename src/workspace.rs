@@ -1,5 +1,6 @@
 use super::*;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{Hash, Hasher};
+use xxhash_rust::xxh3::Xxh3;
 
 pub type Workspace = (PathBuf, String);
 fn marker(root: &Path, lang: &str) -> bool {
@@ -40,7 +41,7 @@ pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
     let mut files = std::collections::BTreeMap::new();
     let mut record = |path: &Path, meta: fs::Metadata| -> Result<()> {
         use std::os::unix::fs::MetadataExt;
-        let mut h = DefaultHasher::new();
+        let mut h = Xxh3::new();
         (
             meta.len(),
             meta.modified()?,
@@ -56,7 +57,8 @@ pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
     codegraph::visit_with_apps(
         root,
         &mut |p| {
-            if p.file_name()
+            if (p
+                .file_name()
                 .is_some_and(|n| n == "rust-toolchain" || n == "requirements.txt")
                 || language(p).is_some()
                 || p.extension().is_some_and(|x| {
@@ -74,11 +76,10 @@ pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
                                 | "lockb"
                         )
                     )
-                })
+                }))
+                && let Some(m) = codegraph::source::optional(p.metadata())
             {
-                if let Some(m) = codegraph::source::optional(p.metadata()) {
-                    record(p, m)?;
-                }
+                record(p, m)?;
             }
             Ok(())
         },
@@ -108,7 +109,7 @@ pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
             record(&p, meta)?;
         }
     }
-    let mut hash = DefaultHasher::new();
+    let mut hash = Xxh3::new();
     apps.hash(&mut hash);
     Ok(Stamp {
         boundaries: hash.finish(),

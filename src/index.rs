@@ -1,9 +1,10 @@
 //! A filter can reject a file, never establish a symbol or a relationship.
 use super::*;
+mod delta;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{Hash, Hasher},
     io::{BufWriter, Seek, Write},
     os::unix::{
         fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
@@ -11,15 +12,16 @@ use std::{
     },
     process::{Command, Stdio},
 };
+use xxhash_rust::xxh3::Xxh3;
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 18;
+const VERSION: u32 = 19;
 
 // Stream serialization into the atomic temporary file. Hash only bytes
 // successfully written, outside the serializer's small writes.
 struct CheckedWriter<'a> {
     file: &'a mut fs::File,
-    hash: DefaultHasher,
+    hash: Xxh3,
 }
 impl Write for CheckedWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -32,7 +34,7 @@ impl Write for CheckedWriter<'_> {
     }
 }
 fn digest(value: impl Hash) -> u64 {
-    let mut hash = DefaultHasher::new();
+    let mut hash = Xxh3::new();
     value.hash(&mut hash);
     hash.finish()
 }
@@ -169,14 +171,19 @@ struct Header {
     edges: Vec<tauri::Edge>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub struct Generation(u64, u64, i64, i64);
-impl From<&fs::Metadata> for Generation {
+pub struct Generation(FileId, Option<FileId>);
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+struct FileId(u64, u64, i64, i64);
+impl From<&fs::Metadata> for FileId {
     fn from(m: &fs::Metadata) -> Self {
         Self(m.ino(), m.len(), m.ctime(), m.ctime_nsec())
     }
 }
 pub struct Index {
     publication: Generation,
+    checksum: u64,
+    revision: u32,
+    changes: BTreeMap<PathBuf, graph::Module>,
     incomplete: bool,
     facts: Vec<tauri::Fact>,
     pub edges: Vec<tauri::Edge>,
@@ -191,7 +198,10 @@ fn directory(root: &Path) -> Result<PathBuf> {
         private_dir(&state)?;
         state.join("cache")
     } else {
-        std::env::temp_dir().join(format!("codegraph-index-v{VERSION}-{:016x}", digest(root)))
+        std::env::temp_dir().join(format!(
+            "codegraph-index-v{VERSION}-{:016x}",
+            xxhash_rust::xxh3::xxh3_64(root.as_os_str().as_encoded_bytes())
+        ))
     };
     private_dir(&path)?;
     Ok(path)
@@ -213,7 +223,12 @@ impl Index {
     pub fn generation(root: &Path) -> Result<Generation> {
         let meta = directory(root)?.join("sources").symlink_metadata()?;
         ensure!(meta.is_file(), "invalid publication");
-        Ok((&meta).into())
+        let changes = directory(root)?
+            .join("changes")
+            .symlink_metadata()
+            .ok()
+            .map(|m| (&m).into());
+        Ok(Generation((&meta).into(), changes))
     }
     pub fn publication(&self) -> Generation {
         self.publication
@@ -249,7 +264,7 @@ impl Index {
         file.take(meta.len()).read_to_end(&mut data)?;
         ensure!(data.len() == meta.len() as usize, "short index");
         let (checksum, body) = data.split_at_checked(8).context("missing checksum")?;
-        let mut hash = DefaultHasher::new();
+        let mut hash = Xxh3::new();
         hash.write(body);
         ensure!(
             checksum == hash.finish().to_le_bytes(),
@@ -272,24 +287,31 @@ impl Index {
                 && body.len() - end - 1 > snapshot.files.len() * WIDTH,
             "invalid index layout"
         );
-        Ok(Self {
+        let mut index = Self {
+            checksum: hash.finish(),
+            revision: 0,
+            changes: Default::default(),
             offset: end + 9,
-            publication: (&meta).into(),
+            publication: Generation((&meta).into(), None),
             incomplete,
             snapshot,
             graph: std::sync::OnceLock::new(),
             data,
             facts,
             edges,
-        })
+        };
+        index.overlay(&directory(root)?)?;
+        Ok(index)
     }
     // Queries that only need file filters or IPC skip decoding the call graph.
     pub fn graph(&self) -> Result<&graph::Graph> {
         if let Some(g) = self.graph.get() {
             return Ok(g);
         }
-        let g =
-            serde_json::from_slice(&self.data[self.offset + self.snapshot.files.len() * WIDTH..])?;
+        let mut g = self.modules()?;
+        if !self.changes.is_empty() {
+            g.link();
+        }
         Ok(self.graph.get_or_init(|| g))
     }
     // A registration with no linked frontend still needs a reference check.
@@ -385,6 +407,9 @@ impl Index {
             data,
             offset: 0,
             publication: Generation::default(),
+            checksum: 0,
+            revision: 0,
+            changes: Default::default(),
             graph: graph.into(),
         })
     }
@@ -408,9 +433,7 @@ impl Index {
         let mut graph = graph::Graph::default();
         let mut facts = Vec::new();
         if let Some(index) = old.filter(|i| !i.incomplete) {
-            let modules: graph::Graph = serde_json::from_slice(
-                &index.data[index.offset + index.snapshot.files.len() * WIDTH..],
-            )?;
+            let modules = index.modules()?;
             for module in modules.files {
                 if snapshot.files.get(&module.path) == index.snapshot.files.get(&module.path) {
                     graph.files.push(module);
@@ -530,31 +553,46 @@ impl Index {
                 }
                 other => other?,
             };
+        let delta_bytes = if let Some(old) = old.as_ref() {
+            old.publish_changes(&dir, &header, &filters, &graph)?
+        } else {
+            None
+        };
         drop(old);
         let snapshot = &header.snapshot;
-        let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-        file.write_all(&[0; 8])?;
-        let checksum = {
-            let mut writer = BufWriter::with_capacity(
-                65536,
-                CheckedWriter {
-                    file: file.as_file_mut(),
-                    hash: DefaultHasher::new(),
-                },
-            );
-            serde_json::to_writer(&mut writer, &header)?;
-            writer.write_all(b"\n")?;
-            writer.write_all(&filters)?;
-            drop(filters);
-            serde_json::to_writer(&mut writer, &graph)?;
-            writer.flush()?;
-            writer.get_ref().hash.finish()
+        let bytes = if let Some(bytes) = delta_bytes {
+            bytes
+        } else {
+            let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+            file.write_all(&[0; 8])?;
+            let checksum = {
+                let mut writer = BufWriter::with_capacity(
+                    65536,
+                    CheckedWriter {
+                        file: file.as_file_mut(),
+                        hash: Xxh3::new(),
+                    },
+                );
+                serde_json::to_writer(&mut writer, &header)?;
+                writer.write_all(b"\n")?;
+                writer.write_all(&filters)?;
+                drop(filters);
+                serde_json::to_writer(&mut writer, &graph)?;
+                writer.flush()?;
+                writer.get_ref().hash.finish()
+            };
+            let bytes = file.stream_position()?;
+            ensure!(bytes <= 1024 * 1024 * 1024, "index exceeds 1 GiB");
+            file.rewind()?;
+            file.write_all(&checksum.to_le_bytes())?;
+            file.persist(dir.join("sources"))?;
+            if let Err(e) = fs::remove_file(dir.join("changes"))
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(e.into());
+            }
+            bytes
         };
-        let bytes = file.stream_position()?;
-        ensure!(bytes <= 1024 * 1024 * 1024, "index exceeds 1 GiB");
-        file.rewind()?;
-        file.write_all(&checksum.to_le_bytes())?;
-        file.persist(dir.join("sources"))?;
         if !verbose {
             return Ok(());
         }
