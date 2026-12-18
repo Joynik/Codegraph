@@ -327,7 +327,18 @@ impl Layer {
         args: &Args,
     ) -> Result<Report> {
         let mut out = Report::default();
-        let Some(def) = self.resolve(i.graph()?, base, target) else {
+        let g = i.graph()?;
+        let mut traits = g.files.iter().flat_map(|m| {
+            m.relations
+                .iter()
+                .filter(|r| r.kind == "trait-method" && r.symbol == target)
+                .map(|r| Point(m.path.clone(), r.line, r.column))
+        });
+        let contract = traits
+            .next()
+            .filter(|_| traits.next().is_none() && ws.1 == "rust");
+        let body = self.resolve(g, base, target);
+        let Some(def) = body.clone().or(contract.clone()) else {
             out.suggest(i, args, target);
             out.errors.push(format!(
                 "{target}: no unique indexed function, use --no-index for live lookup"
@@ -388,6 +399,41 @@ impl Layer {
                 if let Some(n) = out.tests.remove(&def.site()) {
                     out.tests.insert(target.into(), n);
                 }
+            }
+        }
+        if contract.is_some() && args.mode == Mode::Impact && args.include_possible {
+            for m in &g.files {
+                for r in m
+                    .relations
+                    .iter()
+                    .filter(|r| r.kind == "implements-method" && r.detail == target)
+                {
+                    out.add(
+                        args,
+                        target,
+                        "impl?graph",
+                        &r.symbol,
+                        Point(m.path.clone(), r.line, r.column).site(),
+                        format!("implements {target}"),
+                    );
+                }
+            }
+        }
+        if body.is_none() && args.mode != Mode::Def {
+            if args.mode == Mode::Impact {
+                out.add(
+                    args,
+                    target,
+                    "def",
+                    "",
+                    def.site(),
+                    def.line(base)?.trim().into(),
+                );
+            }
+            if args.mode != Mode::Impact || !args.include_possible {
+                out.errors.push(format!(
+                    "{target}: trait signature has no indexed body, use --no-index"
+                ));
             }
         }
         if out.rows.is_empty() && out.errors.is_empty() && out.tests.is_empty() {

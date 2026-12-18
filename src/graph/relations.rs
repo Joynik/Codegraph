@@ -46,6 +46,27 @@ pub(super) fn record(m: &mut Module, text: &str, n: Node) {
         add(kind, raw(text, id), "", id);
     }
     match n.kind() {
+        "function_item" | "function_signature_item"
+            if let Some(id) = n.child_by_field_name("name")
+                && let Some(owner) = n.parent().and_then(|body| body.parent()) =>
+        {
+            let method = raw(text, id);
+            if owner.kind() == "trait_item"
+                && let Some(name) = field(text, owner, "name")
+            {
+                add("trait-method", &format!("{name}.{method}"), "", id);
+            } else if owner.kind() == "impl_item"
+                && let (Some(ty), Some(base)) =
+                    (field(text, owner, "type"), field(text, owner, "trait"))
+            {
+                add(
+                    "implements-method",
+                    &format!("{ty}.{method}"),
+                    &format!("{base}.{method}"),
+                    id,
+                );
+            }
+        }
         "enum_variant"
             if let Some(id) = n.child_by_field_name("name")
                 && let Some(owner) = ancestors(n)

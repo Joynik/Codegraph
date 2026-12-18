@@ -102,3 +102,19 @@ fn scoped_callbacks_and_macro_receivers_keep_distinct_roles() {
         "{all}"
     );
 }
+
+#[test]
+fn trait_methods_do_not_claim_concrete_calls() {
+    let d = fixture();
+    let p = d.path();
+    fs::write(p.join("lib.rs"),"trait Sink {fn emit(&self);}\nstruct A; impl Sink for A {fn emit(&self){}}\nstruct B; impl B {fn emit(&self){}}").unwrap();
+    run(p, &["index"]);
+    let out = run(p, &["impact", "Sink.emit", "--include-possible"]);
+    assert!(
+        out.contains("impl?graph")
+            && out.contains("A.emit")
+            && !out.contains("B.emit")
+            && !out.contains("←"),
+        "{out}"
+    );
+}
