@@ -851,6 +851,10 @@ fn execute(
             .collect();
         report.order_by_targets(&order);
     }
+    if let Some(e) = entry.as_deref_mut() {
+        // Capture traversal boundaries before result and token budgets trim rows.
+        e.data["depth_limit_reached"] = json!(report.depth_limit_reached());
+    }
     report.limit(batch_limit);
     if args.agent {
         report.evidence(&base)?;

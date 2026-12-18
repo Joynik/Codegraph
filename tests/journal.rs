@@ -130,3 +130,33 @@ fn retention_uses_project_then_global_then_seven_utc_days() {
     fs::write(&local, "[journal]\nretention_days=0").unwrap();
     assert!(!query().status.success() && bucket(1).exists());
 }
+
+#[test]
+fn depth_boundary_is_independent_of_report_coverage() {
+    let d = project();
+    let p = d.path();
+    fs::write(p.join(".codegraph/config.toml"), "[journal]\nenabled=true").unwrap();
+    for depth in ["1", "4"] {
+        let out = run(p, &["impact", "leaf", "--agent", "--depth", depth]);
+        assert!(out.status.success(), "{out:?}");
+    }
+    run(
+        p,
+        &[
+            "impact",
+            "leaf",
+            "--agent",
+            "--depth",
+            "1",
+            "--max-results",
+            "1",
+        ],
+    );
+    let e = events(p);
+    assert_eq!(e[0]["assessment"], "answered");
+    assert_eq!(e[0]["reason"], "results_returned");
+    assert_eq!(e[0]["depth_limit_reached"], true);
+    assert_eq!(e[1]["depth_limit_reached"], false);
+    assert_eq!(e[2]["assessment"], "partial");
+    assert_eq!(e[2]["reason"], "output_limit");
+}

@@ -295,12 +295,6 @@ impl Report {
                 ("empty", "no_matches")
             } else if selected.rows.iter().any(|r| r.kind == "none") {
                 ("partial", "missing_targets")
-            } else if selected
-                .rows
-                .iter()
-                .any(|r| r.detail.ends_with(" depth-limit"))
-            {
-                ("partial", "depth_limit")
             } else {
                 ("answered", "results_returned")
             };

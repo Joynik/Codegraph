@@ -4,6 +4,7 @@
 
 ### Added
 
+- Record graph depth boundaries separately from answer coverage in the journal.
 - Show a retry hint for single agent lookups and recover suggestions on cold misses.
 - Suggest compound names across naming styles and tolerate one extra or missing word.
 - Exclude files and directory trees from project search, graph building and live results.

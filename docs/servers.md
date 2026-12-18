@@ -133,7 +133,9 @@ queries also report index availability and routing timings. When CODEGRAPH_SESSI
 helps correlate requests. Counts include human and automated CLI calls. The assessment describes the
 query only. An answered query returned evidence, partial means coverage was limited, empty means no
 matches, and failed means no usable result after an error. Check `reason` for details.
-`task_success` stays null because the CLI cannot observe the final task.
+`depth_limit_reached` records whether a graph edge reached the requested depth. This alone does not
+make the response partial or prove that more edges exist beyond that depth. `task_success` stays
+null because the CLI cannot observe the final task.
 
 Enable `include_responses` only when needed. It stores the rendered query report up to 256 KiB.
 Larger reports get an omission flag. Symbol names alone can be confidential. Review the journal

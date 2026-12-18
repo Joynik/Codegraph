@@ -87,6 +87,9 @@ impl Report {
         }
     }
     // Allocate one row per target per round, retaining the original display order.
+    pub fn depth_limit_reached(&self) -> bool {
+        self.rows.iter().any(|r| r.detail.ends_with(" depth-limit"))
+    }
     pub fn limit(&mut self, limit: usize) {
         self.select(limit, None)
     }
