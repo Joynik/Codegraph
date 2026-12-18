@@ -4,6 +4,8 @@
 
 ### Added
 
+- Warm impact trees in idle sessions with `start --enrich`.
+
 - Reuse saved call trees across unrelated language edits. Rust and JS/TS stay linked for Tauri.
 
 - Keep compatible language servers running when editing open source documents.

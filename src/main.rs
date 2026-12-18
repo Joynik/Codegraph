@@ -111,6 +111,9 @@ struct Args {
     /// Static analysis in memory without Git, project settings, disk caches or servers.
     #[arg(long, conflicts_with_all=["no_index","config","detach","watch"])]
     safe: bool,
+    /// Warm up to eight impact trees during idle time (start only).
+    #[arg(long, conflicts_with_all=["no_index","safe","include_possible","context","focus"])]
+    enrich: bool,
     /// Skip the local source index and its background refresh.
     #[arg(long)]
     no_index: bool,
@@ -182,6 +185,9 @@ impl Project {
         })
     }
     fn batch(&mut self, args: &Args) -> query::Report {
+        if args.mode == Mode::Start {
+            return query::Report::default();
+        }
         let index = if !args.no_index
             && self.lang != "swift"
             && !args.targets.is_empty()
@@ -364,6 +370,10 @@ fn run(args: &Args) -> Result<bool> {
         !args.index_only || args.mode == Mode::Init,
         "--index-only requires init"
     );
+    ensure!(
+        !args.enrich || args.mode == Mode::Start,
+        "--enrich requires start"
+    );
     if args.safe {
         ensure!(
             matches!(
@@ -402,7 +412,7 @@ fn run(args: &Args) -> Result<bool> {
     }
     if args.mode == Mode::Start {
         ensure!(
-            args.targets.is_empty(),
+            args.targets.is_empty() || (args.enrich && args.targets.len() <= 8),
             "start takes --lang and --root, not symbols"
         );
         return warm(&base, args);

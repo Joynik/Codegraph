@@ -118,3 +118,53 @@ fn saved_python_tree_survives_frontend_edits_but_not_new_callers() {
     ok(run(root, &["index"]));
     assert!(!cached());
 }
+
+#[test]
+fn enrichment_publishes_a_tree_for_a_later_session() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    python_project(root);
+    fs::write(
+        root.join("config.toml"),
+        format!(
+            "python=['python3','{}/tests/sync_peer.py']",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    ok(run(root, &["index"]));
+    let cfg = ["--config", "config.toml"];
+    ok(run(
+        root,
+        &[
+            "start", "--enrich", "a.py:1:5", "--idle", "4", cfg[0], cfg[1],
+        ],
+    ));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let cache = codegraph::Index::cache_dir(&root.canonicalize().unwrap()).unwrap();
+    while !fs::read_dir(&cache)
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("tree-"))
+    {
+        assert!(std::time::Instant::now() < until, "tree was not published");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let result = run(
+        root,
+        &[
+            "impact",
+            "a.py:1:5",
+            "--idle",
+            "0",
+            "--timings",
+            cfg[0],
+            cfg[1],
+        ],
+    );
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("cached_trees=1"),
+        "{result:?}"
+    );
+    assert!(ok(result).contains("parent"));
+}

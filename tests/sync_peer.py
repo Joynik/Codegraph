@@ -12,7 +12,7 @@ while header := stream.readline():
     with Path("events").open("a") as log:
         print(method, file=log)
     if method == "initialize":
-        result = {"capabilities": {"textDocumentSync": {"openClose": True, "change": 2}}}
+        result = {"capabilities": {"callHierarchyProvider": True, "textDocumentSync": {"openClose": True, "change": 2}}}
     elif method == "textDocument/didOpen":
         doc = params["textDocument"]
         continue
@@ -24,6 +24,20 @@ while header := stream.readline():
         assert params["textDocument"]["version"] > doc["version"]
         doc = dict(params["textDocument"], text=update["text"])
         continue
+    elif method == "textDocument/references":
+        result = []
+    elif method in ("textDocument/prepareCallHierarchy", "callHierarchy/incomingCalls"):
+        def item(n):
+            p = {"line": n, "character": 4}
+            span = {"start": p, "end": p}
+            return dict(name=["leaf", "parent"][n], uri=doc["uri"], kind=12,
+                        range=span, selectionRange=span)
+        if method == "textDocument/prepareCallHierarchy":
+            result = [item(0)]
+        elif params["item"]["name"] == "leaf":
+            result = [{"from": item(1), "fromRanges": [item(1)["range"]]}]
+        else:
+            result = []
     elif method == "textDocument/definition":
         point = {"line": 0, "character": doc["text"].index("x")}
         result = {"uri": doc["uri"], "range": {"start": point, "end": point}}

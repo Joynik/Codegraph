@@ -410,6 +410,7 @@ impl Watch {
     }
 }
 
+mod enrich;
 pub fn serve() -> Result<()> {
     // A concurrently spawned sibling can inherit a writer. The end of the
     // setup tuple is the frame boundary, so startup must not wait for EOF.
@@ -435,6 +436,11 @@ pub fn serve() -> Result<()> {
 
     let mut cached: Option<(workspace::Stamp, Project)> = None;
     let mut watch: Option<Watch> = None;
+    let mut plan = initial
+        .as_ref()
+        .filter(|a| a.enrich)
+        .cloned()
+        .map(enrich::Plan::new);
     if let Some(args) = initial {
         if !args.no_index
             && let Some(base) = args.root.as_deref()
@@ -459,6 +465,14 @@ pub fn serve() -> Result<()> {
             break;
         }
         let Some(job) = next_job(&dir)? else {
+            if warming.is_empty()
+                && since.elapsed() >= Duration::from_millis(150)
+                && let Some(work) = &mut plan
+                && let Some((stamp, project)) = &mut cached
+                && !work.step(&setup, stamp, project)
+            {
+                plan = None;
+            }
             thread::sleep(if warming.is_empty() {
                 poll_delay(since.elapsed())
             } else {
@@ -513,6 +527,9 @@ pub fn serve() -> Result<()> {
             break;
         }
         if args.mode == Mode::Start {
+            if args.enrich {
+                plan = Some(enrich::Plan::new(args));
+            }
             warming.push(client);
         }
         since = Instant::now();

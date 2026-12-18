@@ -178,6 +178,7 @@ modules. Configuration records describe the whole project.
 | `--config FILE` | Select a trusted TOML server configuration |
 | `--index-only` | Initialize without launching servers |
 | `--watch` | Keep a standalone indexer running |
+| `--enrich` | On start, warm up to eight impact trees. Optionally supply named targets or positions |
 | `--detach` | Start independently of the terminal |
 | `--safe` | In-memory static impact, callers, callees, ipc or relations. No Git, servers or disk cache |
 | `--no-index` | Bypass the index, saved trees and automatic refresh |

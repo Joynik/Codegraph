@@ -84,3 +84,13 @@ codegraph impact exampleFunction --timings
 time includes discovery and queue overhead. Startup and query times are measured inside the serving
 process. Parallel groups overlap. Use `total_ms` for CLI wall time. Detached startup measures the
 handshake only.
+
+## Idle enrichment
+
+Use `codegraph start --enrich` for a bounded pass over ambiguous names, indirect calls and
+unresolved registrations. Use `codegraph start --enrich Example.method` to prioritize specific
+targets instead. It prepares impact trees with the requested depth, limits and tests. Use matching
+options in later impact queries. A ready server does not imply a saved tree. The worker checks the
+foreground queue between targets. Each LSP query gets at most two seconds. Work stops on workspace
+drift, server error or idle expiry. A detached start joining an existing worker cannot replace its
+plan. Use foreground start to reschedule.
