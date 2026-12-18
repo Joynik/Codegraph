@@ -137,10 +137,10 @@ fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
                         "lexical_declaration" | "variable_declaration"
                     ) {
                         let mut cursor = statement.walk();
-                        if statement
-                            .named_children(&mut cursor)
-                            .any(|v| field(text, v, "name") == Some(callee))
-                        {
+                        if statement.named_children(&mut cursor).any(|v| {
+                            v.child_by_field_name("name")
+                                .is_some_and(|pat| js_binds(text, pat, callee))
+                        }) {
                             return;
                         }
                     }
@@ -149,9 +149,7 @@ fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
             if let Some(params) = a
                 .child_by_field_name("parameters")
                 .or_else(|| a.child_by_field_name("parameter"))
-                && raw(text, params)
-                    .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
-                    .any(|s| s == callee)
+                && js_binds(text, params, callee)
             {
                 return;
             }

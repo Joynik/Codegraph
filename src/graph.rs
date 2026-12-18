@@ -73,6 +73,7 @@ pub struct Call {
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 enum Receiver {
+    Imported(String, String),
     Local,
     This,
     Super,
@@ -448,6 +449,7 @@ impl Graph {
         let local = |id: Id| self.function(id);
         match &call.receiver {
             Receiver::Unknown => None,
+            Receiver::Imported(src, name) => self.imported(from.0, src, name, paths),
             Receiver::Namespace(alias) => {
                 let (src, key) = module.imports.get(alias)?;
                 if key != "*" {

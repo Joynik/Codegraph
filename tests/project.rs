@@ -600,3 +600,59 @@ fn crate_root_can_import_a_type_from_a_declared_module() {
     .unwrap();
     assert_eq!(pairs(d.path()), [("main".into(), "open".into())]);
 }
+
+#[test]
+fn python_local_imports_respect_aliases_and_function_scope() {
+    let d = tempfile::tempdir().unwrap();
+    for module in ["a.py", "b.py"] {
+        fs::write(d.path().join(module), "def run(): pass\ndef other(): pass").unwrap();
+    }
+    fs::write(d.path().join("app.py"),"from a import run\ndef direct():\n from b import run\n run()\ndef alias():\n from b import other as run\n run()\ndef outer(): run()\ndef uncertain(flag):\n if flag:\n  from b import run\n run()\n").unwrap();
+    let snapshot = index(d.path());
+    let g = snapshot.graph().unwrap();
+    let dest = |name: &str| {
+        g.definitions()
+            .find(|(_, f)| f.name == name)
+            .unwrap()
+            .1
+            .calls[0]
+            .to
+            .map(|id| {
+                (
+                    g.files[id.0].path.to_str().unwrap(),
+                    g.function(id).name.as_str(),
+                )
+            })
+    };
+    assert_eq!(dest("direct"), Some(("b.py", "run")));
+    assert_eq!(dest("alias"), Some(("b.py", "other")));
+    assert_eq!(dest("outer"), Some(("a.py", "run")));
+    assert_eq!(dest("uncertain"), None);
+}
+
+#[test]
+fn destructured_js_bindings_shadow_imports_but_property_keys_do_not() {
+    for ext in ["ts", "js"] {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("api.js"), "export function run(){}").unwrap();
+        fs::write(
+            d.path().join(format!("app.{ext}")),
+            r#"
+ import {run} from './api';
+ function direct(o){const {run}=o;run()}
+ function nested(o){const {inner:{handler:run}}=o;run()}
+ function array(o){const [run=()=>{}]=o;run()}
+ function keep(o){const {run:alias}=o;run()}
+ function param({run:other}){run()}
+ "#,
+        )
+        .unwrap();
+        assert_eq!(
+            pairs(d.path()),
+            [
+                ("keep".into(), "run".into()),
+                ("param".into(), "run".into())
+            ]
+        );
+    }
+}

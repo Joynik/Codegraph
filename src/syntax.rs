@@ -103,3 +103,26 @@ impl RustTestScopes {
         self.0.iter().any(|range| range.contains(&point))
     }
 }
+
+// Only the binding side introduces a name. Object keys, type annotations
+// and default expressions may refer to completely different symbols.
+pub(crate) fn js_binds(text: &str, n: Node, name: &str) -> bool {
+    match n.kind() {
+        "identifier" | "shorthand_property_identifier_pattern" => raw(text, n) == name,
+        "pair_pattern" => n
+            .child_by_field_name("value")
+            .is_some_and(|v| js_binds(text, v, name)),
+        "object_assignment_pattern" | "assignment_pattern" => n
+            .child_by_field_name("left")
+            .is_some_and(|v| js_binds(text, v, name)),
+        "optional_parameter" | "required_parameter" => n
+            .child_by_field_name("pattern")
+            .is_some_and(|v| js_binds(text, v, name)),
+        "rest_pattern" | "array_pattern" | "object_pattern" | "formal_parameters" => {
+            let mut cursor = n.walk();
+            n.named_children(&mut cursor)
+                .any(|v| js_binds(text, v, name))
+        }
+        _ => false,
+    }
+}

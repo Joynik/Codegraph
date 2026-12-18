@@ -54,6 +54,7 @@
 
 ### Fixed
 
+- Respect local Python imports and destructured JavaScript bindings when linking calls.
 - Avoid blocking parallel language startup when a sibling inherits a setup pipe.
 - Keep production Rust callers visible after test modules and under negative test conditions.
 - Distribute limited IPC and relation results across targets. Use consistent test file detection in

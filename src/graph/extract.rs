@@ -1,5 +1,5 @@
 use super::*;
-use crate::syntax::{ancestors, field, raw, walk};
+use crate::syntax::{ancestors, field, js_binds, raw, walk};
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -83,22 +83,91 @@ pub(super) fn import(text: &str, n: Node) -> Option<(String, (String, String))> 
             {
                 return None;
             }
-            let module = field(text, statement, "module_name")?;
-            let item = n;
-            let name = field(text, item, "name").unwrap_or(raw(text, item));
-            let dots = module.bytes().take_while(|&x| x == b'.').count();
-            let path = module[dots..].replace('.', "/");
-            let source = if dots == 0 {
-                path
-            } else {
-                format!("./{}{path}", "../".repeat(dots - 1))
-            };
-            Some((
-                field(text, item, "alias").unwrap_or(name).into(),
-                (source, name.into()),
-            ))
+            python_import(text, n)
         }
         _ => None,
+    }
+}
+
+fn python_import(text: &str, n: Node) -> Option<(String, (String, String))> {
+    let statement = n.parent()?;
+    let module = field(text, statement, "module_name")?;
+    let item = n;
+    let name = field(text, item, "name").unwrap_or(raw(text, item));
+    let dots = module.bytes().take_while(|&x| x == b'.').count();
+    let path = module[dots..].replace('.', "/");
+    let source = if dots == 0 {
+        path
+    } else {
+        format!("./{}{path}", "../".repeat(dots - 1))
+    };
+    Some((
+        field(text, item, "alias").unwrap_or(name).into(),
+        (source, name.into()),
+    ))
+}
+
+// Python binds imports throughout the enclosing function. A conditional,
+// late or competing binding cannot establish a static destination.
+#[derive(Default)]
+struct LocalImports(HashMap<usize, HashMap<String, (usize, Receiver)>>);
+impl LocalImports {
+    fn collect(path: &Path, text: &str, tree: Node) -> Self {
+        let mut result = Self::default();
+        if language(path) != Some("python") {
+            return result;
+        }
+        walk(tree, |item| {
+            let Some(stmt) = item
+                .parent()
+                .filter(|p| matches!(p.kind(), "import_from_statement" | "import_statement"))
+            else {
+                return;
+            };
+            if !matches!(item.kind(), "aliased_import" | "dotted_name")
+                || stmt.child_by_field_name("module_name") == Some(item)
+            {
+                return;
+            }
+            let Some(scope) = ancestors(stmt)
+                .find(|n| matches!(n.kind(), "function_definition" | "class_definition"))
+            else {
+                return;
+            };
+            if scope.kind() != "function_definition" {
+                return;
+            }
+            let key = field(text, item, "alias")
+                .unwrap_or_else(|| raw(text, item).split('.').next().unwrap_or(""));
+            let receiver = if stmt.parent() == scope.child_by_field_name("body") {
+                python_import(text, item).map_or(Receiver::Unknown, |(_, (src, name))| {
+                    Receiver::Imported(src, name)
+                })
+            } else {
+                Receiver::Unknown
+            };
+            result
+                .0
+                .entry(scope.id())
+                .or_default()
+                .entry(key.into())
+                .and_modify(|binding| binding.1 = Receiver::Unknown)
+                .or_insert((stmt.end_byte(), receiver));
+        });
+        result
+    }
+    fn lookup(&self, call: Node, name: &str) -> Option<Receiver> {
+        if self.0.is_empty() {
+            return None;
+        }
+        ancestors(call).find_map(|n| {
+            let (end, receiver) = self.0.get(&n.id())?.get(name)?;
+            Some(if *end <= call.start_byte() {
+                receiver.clone()
+            } else {
+                Receiver::Unknown
+            })
+        })
     }
 }
 
@@ -288,11 +357,11 @@ fn call_target<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<(Node<'a>, Rec
 
 // A type annotation such as Props<typeof Button> does not bind Button.
 fn parameter_binds(text: &str, params: Node, name: &str) -> bool {
-    if params.kind() == "formal_parameters" {
-        let mut cursor = params.walk();
-        return params
-            .named_children(&mut cursor)
-            .any(|p| parameter_binds(text, p, name));
+    if matches!(
+        params.kind(),
+        "formal_parameters" | "object_pattern" | "array_pattern"
+    ) {
+        return js_binds(text, params, name);
     }
     let binding = params.child_by_field_name("pattern").unwrap_or(params);
     raw(text, binding)
@@ -382,8 +451,11 @@ fn shadowed(m: &Module, text: &str, n: Node, name: &str) -> bool {
                 return false;
             }
             let mut cursor = s.walk();
-            s.named_children(&mut cursor)
-                .any(|v| field(text, v, "name") == Some(name) && definition(m, text, v).is_none())
+            s.named_children(&mut cursor).any(|v| {
+                v.child_by_field_name("name")
+                    .is_some_and(|pat| js_binds(text, pat, name))
+                    && definition(m, text, v).is_none()
+            })
         })
     })
 }
@@ -406,6 +478,7 @@ pub(crate) fn extract(
         incomplete: tree.has_error(),
         indirect: vec![],
     };
+    let local_imports = LocalImports::collect(path, text, tree);
     let file_test = crate::is_test_file(path);
     let mut scopes = HashMap::new();
     let mut handled = BTreeSet::new();
@@ -463,8 +536,12 @@ pub(crate) fn extract(
             && let Some(from) = parent
         {
             let name = raw(text, id);
-            if receiver == Receiver::Local && shadowed(&module, text, n, name) {
-                receiver = Receiver::Unknown
+            if receiver == Receiver::Local {
+                if shadowed(&module, text, n, name) {
+                    receiver = Receiver::Unknown;
+                } else if let Some(local) = local_imports.lookup(n, name) {
+                    receiver = local;
+                }
             }
             let (line, col) = coordinates(text, id);
             if !callback {

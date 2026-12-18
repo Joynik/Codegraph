@@ -144,3 +144,10 @@ fn ipc_budget_includes_later_targets() {
     assert_eq!(result["rows"][1]["target"], "reload");
     assert_eq!(result["omitted"], 1);
 }
+
+#[test]
+fn destructured_invoke_is_not_a_tauri_call() {
+    let app = App::new();
+    app.write("src/api.ts","import {invoke} from '@tauri-apps/api/core'; function load(obj){const {invoke}=obj;invoke('read_data')}");
+    assert_eq!(app.ipc(&[])["rows"][0]["kind"], "none");
+}
