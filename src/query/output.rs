@@ -26,14 +26,14 @@ impl Report {
         }
         let mut aliases = HashMap::new();
         for (path, n) in counts {
-            if n >= 3 && path.len() > 12 {
+            if (n >= 3 || (args.agent && self.context.contains_key(path))) && path.len() > 12 {
                 let alias = format!("@{}", aliases.len() + 1);
                 writeln!(text, "{alias} {path}")?;
                 aliases.insert(path, alias);
             }
         }
         if args.compact {
-            compact(&mut text, &self.rows, &aliases)?;
+            compact(&mut text, &self.rows, &aliases, args.agent)?;
         } else {
             let mut rows = self.rows.iter().peekable();
             let mut last = "";
@@ -309,7 +309,12 @@ fn largest_prefix(mut high: usize, fits: impl Fn(usize) -> Result<bool>) -> Resu
 
 // Preserve each coordinate and its traversal marker. Group by actual source
 // path, direction and parent so identical names in other files stay separate.
-fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> std::fmt::Result {
+fn compact(
+    text: &mut String,
+    rows: &[Row],
+    aliases: &HashMap<&str, String>,
+    agent: bool,
+) -> std::fmt::Result {
     for batch in rows.chunk_by(|a, b| a.target == b.target) {
         let target = &batch[0].target;
         writeln!(text, "{target}")?;
@@ -337,7 +342,20 @@ fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> 
         };
         let mut groups: Vec<(String, Vec<(&str, String)>)> = Vec::new();
         let mut positions = HashMap::new();
+        let definition = batch.iter().find(|r| r.kind == "def");
+        let mut summaries = Vec::new();
         for r in batch {
+            if agent
+                && matches!(
+                    r.kind.as_str(),
+                    "source-order?effectgraph" | "stages?effectgraph"
+                )
+                && definition.is_some_and(|d| d.site == r.site)
+                && r.symbol == *target
+            {
+                summaries.push(r);
+                continue;
+            }
             let Some((path, _)) = split_site(&r.site) else {
                 writeln!(text, "{}", r.kind)?;
                 continue;
@@ -411,6 +429,14 @@ fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> 
                 write!(text, " {sites}")?;
             }
             writeln!(text)?;
+        }
+        for row in summaries {
+            writeln!(
+                text,
+                "{} {}",
+                row.kind.trim_end_matches("effectgraph"),
+                row.detail
+            )?;
         }
     }
     Ok(())

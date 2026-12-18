@@ -4,6 +4,7 @@
 
 ### Added
 
+- Show Rust match fields in agent excerpts and reduce repeated paths, locations and indentation.
 - Resolve ambiguous method names in compact batches using a unique direct call to or from a named
   method.
 - Use `cg` for compact impact, caller, callee and reference queries with a 2,000-token estimate.

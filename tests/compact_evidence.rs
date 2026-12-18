@@ -146,3 +146,52 @@ fn ambiguous_batch_does_not_guess_between_unrelated_or_competing_methods() {
         assert!(!out.contains("change →"), "{out}");
     }
 }
+
+#[test]
+fn agent_shows_dispatch_fields_and_avoids_repeating_summary_sites() {
+    let src = r#"fn save(){check(); entries.remove(key); disk.write_all(data);}
+fn run(action: Action) {
+    match action {
+        Action::Save { key, targets } => { save(); }
+        Action::Skip => unrelated(),
+    }
+}"#;
+    let out = impact(src, &["save", "--agent", "--effects"]);
+    assert!(out.contains("Action::Save { key, targets }@4"), "{out}");
+    assert!(!out.contains("unrelated"), "{out}");
+    assert_eq!(
+        out.lines().filter(|line| line.ends_with("1:4")).count(),
+        1,
+        "{out}"
+    );
+    assert!(
+        out.contains("checks@1") && out.contains("writes@1"),
+        "{out}"
+    );
+}
+
+#[test]
+fn agent_omits_literal_patterns_and_guards_from_dispatch_hints() {
+    let src = r#"fn save(){}
+fn run(action: Action) {
+    match action {
+        Action::Save { key: "private" } if confidential() => save(),
+        _ => (),
+    }
+}"#;
+    let out = impact(src, &["save", "--agent"]);
+    assert!(
+        out.contains("save()") && !out.contains("private") && !out.contains("confidential"),
+        "{out}"
+    );
+}
+
+#[test]
+fn agent_spends_the_excerpt_limit_on_arguments_instead_of_indentation() {
+    let pad = " ".repeat(120);
+    let src = format!(
+        "fn save(){{}}\nfn run(){{ save(\n{pad}first,\n{pad}\"two  words\",\n{pad}last\n); }}"
+    );
+    let out = impact(&src, &["save", "--agent"]);
+    assert!(out.contains("first, \"two  words\", last"), "{out}");
+}

@@ -103,6 +103,10 @@ For indexed impact, callers and callees, an unknown owner can resolve to a singl
 exact requested name. Text prints the correction. JSON includes a `corrections` map. A known owner
 or a second definition prevents this substitution.
 
+In compact batches, a qualified method can identify a bare name with multiple definitions. Codegraph
+shows the selected owner when just one candidate is directly linked to a qualified target and its
+full method name is unique. Use an exact position to select another definition.
+
 When a named lookup fails, `try` lines or JSON `suggestions` provide up to three indexed locations.
 Exact names precede case and single-edit alternatives. Copy the position to disambiguate a regular
 query. Suggestions never trigger more server calls.
@@ -120,3 +124,7 @@ token. It cannot predict a model's billing.
 Rust excerpts can include a `before` hint for earlier fallible setup in the same function.
 It can link to a method in the same implementation, a field assignment, a local type declaration
 or an adjacent map lookup. Hints cover selected syntax only. Verify control flow at the cited lines.
+
+Agent excerpts show simple Rust match patterns and their lines for calls inside a branch. The
+pattern names the branch and its fields. Check guards in source. An effect summary under a matching
+definition shares its location. Excerpts fold multiline indentation before clipping.
