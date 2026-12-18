@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- Keep valid results when source context for a dependency is unavailable.
 - Respect local Python constructor bindings and encoding declarations with editor options.
 - Refresh saved links when hidden Cargo or package metadata changes, including during polling.
 - Resume interrupted skill updates and ignore unsafe saved call tree files.

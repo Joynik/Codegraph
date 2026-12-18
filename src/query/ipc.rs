@@ -168,11 +168,40 @@ impl Report {
             }
         }
         for (file, centers) in wanted {
-            let source = codegraph::source::read(base, &base.join(file))?;
+            let message = format!("context unavailable: {file}");
+            if self.errors.contains(&message) {
+                continue;
+            }
+            let path = Path::new(file);
+            let source = if path.is_absolute() {
+                None
+            } else {
+                codegraph::source::read(base, &base.join(path)).ok()
+            };
+            let Some(source) = source else {
+                self.errors.push(message);
+                continue;
+            };
             let lines = self.context.entry(file.into()).or_default();
             self.omitted_context_lines +=
                 Self::collect_lines(lines, &source, centers, radius, &mut remaining);
         }
         Ok(())
     }
+}
+
+#[test]
+fn missing_external_context_preserves_local_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    fs::write(base.join("lib.rs"), "fn local() {}").unwrap();
+    let args = Args::parse_from(["codegraph", "refs", "local", "--context", "1"]);
+    let mut report = Report::default();
+    for site in ["/external/other.rs:1:1", "lib.rs:1:1"] {
+        report.add(&args, "local", "ref", "local", site.into(), String::new());
+    }
+    report.capture_index(&base, &args).unwrap();
+    assert_eq!(report.rows.len(), 2);
+    assert_eq!(report.context["lib.rs"][&1], "fn local() {}");
+    assert_eq!(report.errors.len(), 1);
 }
