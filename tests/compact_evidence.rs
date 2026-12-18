@@ -62,3 +62,41 @@ fn stages_keep_checks_and_failures_distinct_from_mutation_and_write() {
         assert!(out.contains(label), "{out}");
     }
 }
+
+#[test]
+fn agent_links_fallible_setup_and_local_storage_types_once() {
+    let src = r#"type Records = Map<String, Record>;
+struct Record { enabled: bool }
+struct Store;
+impl Store {
+ fn reload(&mut self){self.rows = disk::load("secret")?;}
+ fn count(&self){}
+ fn list(&mut self){
+   self.reload()?;
+   let records: Records = load("hidden")?;
+   self.count();
+   self.count();
+ }
+}"#;
+    let out = impact(src, &["Store.count", "--agent"]);
+    for fact in [
+        "reload@5",
+        "disk::load",
+        "Records@1",
+        "Map<String, Record>",
+        "Record@2",
+    ] {
+        assert!(out.contains(fact), "{fact}: {out}");
+    }
+    assert_eq!(out.matches("Records@1").count(), 1);
+    assert!(!out.contains("secret") && !out.contains("hidden"), "{out}");
+}
+
+#[test]
+fn agent_shows_adjacent_lookup_key_without_argument_values() {
+    let out = impact(
+        "type Records = Map<String, Row>;\nfn key(){}\nfn list(){\n let entries: Records = read()?;\n let id = key();\n let row = entries.get(id.as_ref());\n}",
+        &["key", "--agent"],
+    );
+    assert!(out.contains("entries.get(id…)@6"), "{out}");
+}

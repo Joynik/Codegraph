@@ -1,4 +1,5 @@
 //! A single syntax tree per changed file feeds both language and bridge extractors.
+mod related;
 use crate::language;
 use anyhow::{Context, Result};
 use std::path::Path;
@@ -196,6 +197,10 @@ pub fn evidence(
     sites: &[(usize, usize, bool)],
 ) -> Result<Vec<Option<String>>> {
     let tree = parse(path, text)?;
+    let mut related = tree
+        .as_ref()
+        .filter(|_| language(path) == Some("rust"))
+        .map(|t| related::Related::collect(t.root_node(), text));
     let lines: Vec<_> = text.split('\n').collect();
     Ok(sites
         .iter()
@@ -268,7 +273,10 @@ pub fn evidence(
                 }
                 out
             };
-            let call = clip(piece, 180);
+            let mut call = clip(piece, 180);
+            if !definition && let Some(hint) = related.as_mut().and_then(|r| r.hints(leaf, text)) {
+                call.push_str(&format!(" [before: {hint}]"));
+            }
             Some(if let Some(condition) = guard {
                 format!("if {} ⇒ {call}", clip(condition, 80))
             } else {
