@@ -103,3 +103,155 @@ fn init_starts_detected_server_with_local_override() {
     assert_eq!(data["lang"], "python");
     assert_eq!(data["ready"], true);
 }
+
+fn index(root: &std::path::Path) -> codegraph::Index {
+    let out = cli(root).args(["init", "--index-only"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    codegraph::Index::current(&root.canonicalize().unwrap()).unwrap()
+}
+fn pairs(root: &std::path::Path) -> Vec<(String, String)> {
+    let snapshot = index(root);
+    let graph = snapshot.graph().unwrap();
+    let mut result = Vec::new();
+    for (_, f) in graph.definitions() {
+        for c in &f.calls {
+            if let Some(to) = c.to {
+                result.push((f.name.clone(), graph.function(to).name.clone()));
+            }
+        }
+    }
+    result
+}
+#[test]
+fn tsconfig_aliases_relink_unchanged_callers_and_reject_ambiguous_fallbacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("ui")).unwrap();
+    fs::write(
+        root.join("ui/button.tsx"),
+        "export function Button(){return <div/>}",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.tsx"),
+        "import {Button} from '@/button'; function View(){return <Button/>}",
+    )
+    .unwrap();
+    let config = root.join("tsconfig.json");
+    fs::write(
+        &config,
+        r#"{// paths
+    "compilerOptions":{"paths":{"@/*":["./ui/*"],},},}"#,
+    )
+    .unwrap();
+    assert_eq!(pairs(root), vec![("View".into(), "Button".into())]);
+    fs::write(
+        &config,
+        r#"{"compilerOptions":{"paths":{"@/*":["./missing/*","./ui/*"]}}}"#,
+    )
+    .unwrap();
+    assert!(pairs(root).is_empty());
+    fs::remove_file(config).unwrap();
+    assert!(pairs(root).is_empty());
+}
+#[test]
+fn rust_module_aliases_and_parent_imports_resolve_across_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/lib.rs"),
+        "mod storage; mod client; fn shared() {}",
+    )
+    .unwrap();
+    fs::write(root.join("src/storage.rs"), "pub fn store() {}").unwrap();
+    fs::write(
+        root.join("src/client.rs"),
+        "use crate::storage as db; use super::shared; fn run(){db::store(); shared();}",
+    )
+    .unwrap();
+    assert_eq!(
+        pairs(root),
+        vec![
+            ("run".into(), "store".into()),
+            ("run".into(), "shared".into())
+        ]
+    );
+}
+#[test]
+fn relations_report_types_imports_and_configuration_without_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("app.ts"),
+        "import {Base} from './types';\nexport class View implements Base {}",
+    )
+    .unwrap();
+    fs::write(root.join("types.ts"), "export interface Base {}").unwrap();
+    fs::write(root.join("Cargo.toml"), "[package]\nname='private-value'").unwrap();
+    fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    fs::write(
+        root.join(".github/workflows/check.yml"),
+        "name: private-value",
+    )
+    .unwrap();
+    let out = cli(root).args(["relations", "--json"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let response = String::from_utf8(out.stdout).unwrap();
+    assert!(!response.contains("private-value"));
+    for needle in [
+        "implements",
+        "View",
+        "Base",
+        "import",
+        "export",
+        "interface",
+        "Cargo.toml",
+        ".github/workflows/check.yml",
+        "app.ts:2:",
+    ] {
+        assert!(response.contains(needle), "{response}");
+    }
+}
+
+#[test]
+fn configuration_filter_is_exact_and_mapping_has_a_source_location() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("app.config.ts"), "export function config(){}").unwrap();
+    fs::write(
+        root.join("tsconfig.json"),
+        "{\n\"compilerOptions\":{\"paths\":{\n\"alias\":[\"./src/index\"]}}}",
+    )
+    .unwrap();
+    let query = |kind: &str| {
+        let out = cli(root)
+            .args(["relations", kind, "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(query("config")["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(query("paths")["rows"][0]["site"], "tsconfig.json:3:1");
+}
+
+#[test]
+fn type_signatures_do_not_become_function_bodies() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("app.ts"), "type Options = { run: () => void }").unwrap();
+    fs::write(root.join("lib.rs"), "trait Store { fn save(&self); }").unwrap();
+    let snapshot = index(root);
+    let graph = snapshot.graph().unwrap();
+    assert_eq!(graph.definitions().count(), 0);
+    assert_eq!(
+        graph
+            .files
+            .iter()
+            .flat_map(|m| &m.relations)
+            .filter(|r| r.kind == "signature")
+            .count(),
+        2
+    );
+}

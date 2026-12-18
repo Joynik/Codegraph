@@ -1,7 +1,10 @@
 //! Language-neutral call graph. IDs are valid only within one published snapshot.
+pub(crate) mod config;
 mod extract;
+mod relations;
 use crate::language;
 pub(crate) use extract::extract;
+pub use relations::Relation;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -12,6 +15,7 @@ pub type Id = (usize, usize);
 #[derive(Serialize, Deserialize, Default)]
 pub struct Graph {
     pub files: Vec<Module>,
+    pub configs: BTreeMap<PathBuf, config::ConfigFile>,
     #[serde(skip)]
     reverse: std::sync::OnceLock<Reverse>,
 }
@@ -27,6 +31,7 @@ struct Reverse {
 pub struct Module {
     pub path: PathBuf,
     pub functions: Vec<Function>,
+    pub relations: Vec<Relation>,
     imports: BTreeMap<String, (String, String)>,
     exports: BTreeMap<String, (String, String)>,
     bases: BTreeMap<String, String>,
@@ -101,8 +106,39 @@ fn crate_dir(file: &Path) -> Option<&Path> {
 }
 
 fn rust_module(file: &Path, source: &str, paths: &HashMap<PathBuf, usize>) -> Option<usize> {
-    let mut path = crate_dir(file)?.to_owned();
-    for segment in source.strip_prefix("crate::")?.split("::") {
+    let root = crate_dir(file)?;
+    let mut path = if matches!(file.file_name()?.to_str()?, "lib.rs" | "main.rs" | "mod.rs") {
+        file.parent()?.to_owned()
+    } else {
+        file.with_extension("")
+    };
+    let mut parts = source.split("::").peekable();
+    match *parts.peek()? {
+        "crate" => {
+            parts.next();
+            path = root.to_owned();
+        }
+        "self" => {
+            parts.next();
+        }
+        "super" => {
+            while parts.peek() == Some(&"super") {
+                parts.next();
+                if path == root || !path.pop() {
+                    return None;
+                }
+            }
+        }
+        _ => return None,
+    }
+    if path == root && parts.peek().is_none() {
+        return single(
+            ["lib.rs", "main.rs"]
+                .into_iter()
+                .filter_map(|f| paths.get(&root.join(f)).copied()),
+        );
+    }
+    for segment in parts {
         if segment.is_empty() || !segment.chars().all(|c| c.is_alphanumeric() || c == '_') {
             return None;
         }
@@ -224,7 +260,11 @@ impl Graph {
             file = if lang == "rust" {
                 rust_module(path, source, paths)?
             } else {
-                let path = import_path(path, source)?;
+                let path = if lang == "typescript" && !source.starts_with('.') {
+                    self.mapped(path, source)?
+                } else {
+                    import_path(path, source)?
+                };
                 if let Some(&i) = paths.get(&path) {
                     i
                 } else {
@@ -303,8 +343,20 @@ impl Graph {
                 }
                 self.imported(from.0, src, &call.name, paths)
             }
-            Receiver::Named(source) if source.starts_with("crate::") => {
+            Receiver::Named(source)
+                if lang == "rust"
+                    && matches!(source.split("::").next(), Some("crate" | "self" | "super")) =>
+            {
                 self.imported(from.0, source, &call.name, paths)
+            }
+            Receiver::Named(source)
+                if lang == "rust"
+                    && module.imports.contains_key(source)
+                    && source.starts_with(char::is_lowercase) =>
+            {
+                let (prefix, original) = module.imports.get(source)?;
+                let path = format!("{prefix}::{original}");
+                self.imported(from.0, &path, &call.name, paths)
             }
             Receiver::This | Receiver::Super | Receiver::Named(_) => {
                 let mut owner = match &call.receiver {

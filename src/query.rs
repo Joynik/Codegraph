@@ -4,7 +4,9 @@ mod graph;
 pub use graph::indexed;
 mod ipc;
 mod output;
+mod relations;
 pub use ipc::ipc;
+pub use relations::relations;
 use serde::Serialize;
 use std::collections::VecDeque;
 

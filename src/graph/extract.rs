@@ -3,7 +3,7 @@ use crate::syntax::{ancestors, field, raw, walk};
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
-fn coordinates(text: &str, n: Node) -> (usize, usize) {
+pub(super) fn coordinates(text: &str, n: Node) -> (usize, usize) {
     let point = n.start_position();
     (
         point.row + 1,
@@ -50,7 +50,7 @@ fn class<'a>(text: &'a str, n: Node) -> Option<&'a str> {
         _ => None,
     })
 }
-fn import(text: &str, n: Node) -> Option<(String, (String, String))> {
+pub(super) fn import(text: &str, n: Node) -> Option<(String, (String, String))> {
     match n.kind() {
         "import_specifier" => {
             let stmt = ancestors(n).find(|a| a.kind() == "import_statement")?;
@@ -127,6 +127,14 @@ fn rust_use(m: &mut Module, text: &str, node: Node, prefix: &str, public: bool) 
                 if public {
                     m.exports.insert(key.into(), binding.clone());
                 }
+                let (line, column) = coordinates(text, node);
+                m.relations.push(Relation {
+                    kind: if public { "export" } else { "import" }.into(),
+                    symbol: key.into(),
+                    detail: full.clone(),
+                    line,
+                    column,
+                });
                 m.imports.insert(key.into(), binding);
             }
         }
@@ -281,6 +289,7 @@ pub(crate) fn extract(
     let mut module = Module {
         path: path.into(),
         functions: vec![],
+        relations: vec![],
         imports: BTreeMap::new(),
         exports: BTreeMap::new(),
         bases: BTreeMap::new(),
@@ -299,6 +308,7 @@ pub(crate) fn extract(
     let mut indirect = BTreeSet::new();
     walk(tree, |n| {
         bindings(&mut module, text, n);
+        relations::record(&mut module, text, n);
         let callback = n.kind() == "identifier"
             && n.parent()
                 .is_some_and(|p| matches!(p.kind(), "arguments" | "jsx_expression"))

@@ -23,12 +23,14 @@ use url::Url;
 enum Mode {
     /// Create project files, index sources and warm the servers.
     Init,
-    /// Build or refresh the index without starting language servers.
+    /// Build the graph once and exit. Use --watch to keep it updated.
     Index,
-    /// Prewarm detected language servers and watch the source tree.
+    /// Reuse or build the graph, watch changes and warm language servers.
     Start,
     /// List registered Tauri calls, optionally filtered by command or frontend function.
     Ipc,
+    /// Inspect configurations, imports, exports and type relationships.
+    Relations,
     /// Find definitions.
     Def,
     /// Find references.
@@ -377,6 +379,10 @@ fn run(args: &Args) -> Result<bool> {
         return warm(&base, args);
     }
     ensure!(!args.detach, "--detach requires start");
+    if args.mode == Mode::Relations {
+        ensure!(!args.no_index, "relations requires the index");
+        return query::relations(&base, args)?.print(args);
+    }
     if args.mode == Mode::Ipc {
         ensure!(!args.no_index, "ipc requires the local index");
         return query::ipc(&base, args)?.print(args);
@@ -486,7 +492,7 @@ fn main() -> std::process::ExitCode {
     }
     if !matches!(
         args.mode,
-        Mode::Start | Mode::Init | Mode::Index | Mode::Ipc
+        Mode::Start | Mode::Init | Mode::Index | Mode::Ipc | Mode::Relations
     ) && args.targets.is_empty()
     {
         use clap::CommandFactory;

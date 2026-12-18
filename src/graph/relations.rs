@@ -1,0 +1,167 @@
+//! Structural evidence is independent of call resolution and never implies execution.
+use super::{
+    Module,
+    extract::{coordinates, import},
+};
+use crate::syntax::{ancestors, field, raw};
+use serde::{Deserialize, Serialize};
+use tree_sitter::Node;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Relation {
+    pub kind: String,
+    pub symbol: String,
+    pub detail: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+pub(super) fn record(m: &mut Module, text: &str, n: Node) {
+    let mut add = |kind: &str, symbol: &str, detail: &str, at: Node| {
+        let (line, column) = coordinates(text, at);
+        m.relations.push(Relation {
+            kind: kind.into(),
+            symbol: symbol.into(),
+            detail: detail.into(),
+            line,
+            column,
+        });
+    };
+    if let Some((name, (src, original))) = import(text, n) {
+        add("import", &name, &format!("{original} from {src}"), n);
+    }
+    let kind = match n.kind() {
+        "struct_item" => "struct",
+        "enum_item" | "enum_declaration" => "enum",
+        "trait_item" => "trait",
+        "interface_declaration" => "interface",
+        "type_alias_declaration" | "type_item" => "type",
+        "class_definition" | "class_declaration" => "class",
+        "function_signature_item" | "method_signature" => "signature",
+        _ => "",
+    };
+    if !kind.is_empty()
+        && let Some(id) = n.child_by_field_name("name")
+    {
+        add(kind, raw(text, id), "", id);
+    }
+    match n.kind() {
+        "property_signature"
+            if n.child_by_field_name("type").is_some_and(|v| {
+                v.named_child(0)
+                    .is_some_and(|t| t.kind() == "function_type")
+            }) =>
+        {
+            if let Some(id) = n.child_by_field_name("name") {
+                add("signature", raw(text, id), "", id);
+            }
+        }
+        "class_definition" => {
+            if let (Some(owner), Some(bases)) = (
+                field(text, n, "name"),
+                n.child_by_field_name("superclasses"),
+            ) {
+                let mut cur = bases.walk();
+                for base in bases
+                    .named_children(&mut cur)
+                    .filter(|v| matches!(v.kind(), "identifier" | "attribute"))
+                {
+                    add("extends", owner, raw(text, base), base);
+                }
+            }
+        }
+        "impl_item" => {
+            if let Some(owner) = field(text, n, "type") {
+                if let Some(base) = field(text, n, "trait") {
+                    add("implements", owner, base, n);
+                } else {
+                    add("impl", owner, "", n);
+                }
+            }
+        }
+        "implements_clause" | "extends_clause" | "extends_type_clause" => {
+            if let Some(owner) = ancestors(n).find_map(|v| field(text, v, "name")) {
+                let mut cur = n.walk();
+                for child in n
+                    .named_children(&mut cur)
+                    .filter(|v| !matches!(v.kind(), "type_arguments" | "comment"))
+                {
+                    add(
+                        if n.kind() == "implements_clause" {
+                            "implements"
+                        } else {
+                            "extends"
+                        },
+                        owner,
+                        raw(text, child),
+                        child,
+                    );
+                }
+            }
+        }
+        "export_statement" => {
+            if let Some(decl) = n.child_by_field_name("declaration") {
+                if let Some(id) = decl.child_by_field_name("name") {
+                    add("export", raw(text, id), "", id);
+                } else if decl.kind() == "lexical_declaration" {
+                    let mut cur = decl.walk();
+                    for child in decl.named_children(&mut cur) {
+                        if let Some(id) = child.child_by_field_name("name") {
+                            add("export", raw(text, id), "", id);
+                        }
+                    }
+                }
+            } else if let Some(source) = field(text, n, "source")
+                && n.named_child(0).is_some_and(|v| v.kind() == "string")
+            {
+                add("export", "*", source, n);
+            } else if let Some(v) = n
+                .child_by_field_name("value")
+                .filter(|v| v.kind() == "identifier")
+            {
+                add("export", "default", raw(text, v), v);
+            }
+        }
+        "export_specifier" => {
+            if let Some(name) = field(text, n, "name") {
+                let src = ancestors(n)
+                    .find_map(|v| field(text, v, "source"))
+                    .unwrap_or("");
+                add(
+                    "export",
+                    field(text, n, "alias").unwrap_or(name),
+                    format!("{name} {src}").trim(),
+                    n,
+                );
+            }
+        }
+        "import_statement" if n.named_child(0).is_some_and(|v| v.kind() == "string") => {
+            if let Some(source) = field(text, n, "source") {
+                add("import", "*", source, n);
+            }
+        }
+        "type_identifier"
+            if n.parent().is_some_and(|v| {
+                matches!(
+                    v.kind(),
+                    "type_annotation"
+                        | "field_declaration"
+                        | "parameter"
+                        | "reference_type"
+                        | "type_arguments"
+                        | "function_item"
+                        | "type"
+                        | "generic_type"
+                        | "array_type"
+                )
+            }) =>
+        {
+            if let Some(owner) = ancestors(n)
+                .find_map(|v| field(text, v, "name").or_else(|| field(text, v, "pattern")))
+            {
+                add("uses-type", owner, raw(text, n), n);
+            }
+        }
+        _ => {}
+    }
+}

@@ -31,7 +31,9 @@ struct Snapshot {
     root: PathBuf,
     head: Option<String>,
     files: BTreeMap<PathBuf, u64>,
+    configs: BTreeMap<PathBuf, u64>,
 }
+type Stamps = BTreeMap<PathBuf, u64>;
 impl Snapshot {
     fn read(root: &Path) -> Result<Self> {
         let head = root
@@ -48,25 +50,49 @@ impl Snapshot {
                     .map(|s| s.trim().to_owned())
             })
             .flatten();
+        let (files, configs) = Self::sources(root)?;
         Ok(Self {
             root: root.to_owned(),
             head,
-            files: Self::sources(root)?,
+            files,
+            configs,
         })
     }
-    fn sources(root: &Path) -> Result<BTreeMap<PathBuf, u64>> {
+    fn sources(root: &Path) -> Result<(Stamps, Stamps)> {
         let mut files = BTreeMap::new();
-        visit(root, &mut |p| {
-            if language(p).is_some() {
-                let m = p.metadata()?;
-                files.insert(
-                    p.strip_prefix(root)?.to_owned(),
-                    digest((m.ino(), m.len(), m.modified()?, m.ctime(), m.ctime_nsec())),
-                );
-            }
+        let mut configs = Stamps::new();
+        let mut collect = |p: &Path| -> Result<()> {
+            let relative = p.strip_prefix(root)?;
+            let dest = if language(p).is_some() {
+                &mut files
+            } else if graph::config::supported(relative) {
+                &mut configs
+            } else {
+                return Ok(());
+            };
+            let m = p.metadata()?;
+            dest.insert(
+                relative.to_owned(),
+                digest((m.ino(), m.len(), m.modified()?, m.ctime(), m.ctime_nsec())),
+            );
             Ok(())
-        })?;
-        Ok(files)
+        };
+        visit(root, &mut collect)?;
+        let github = root.join(".github");
+        let workflows = github.join("workflows");
+        if github.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && workflows.symlink_metadata().is_ok_and(|m| m.is_dir())
+        {
+            for entry in fs::read_dir(workflows)? {
+                let entry = entry?;
+                if entry.file_type()?.is_file()
+                    && graph::config::supported(entry.path().strip_prefix(root)?)
+                {
+                    collect(&entry.path())?;
+                }
+            }
+        }
+        Ok((files, configs))
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -157,8 +183,9 @@ impl Index {
     }
     pub fn current(root: &Path) -> Result<Self> {
         let index = Self::load(root)?;
+        let (files, configs) = Snapshot::sources(root)?;
         ensure!(
-            index.snapshot.files == Snapshot::sources(root)?,
+            index.snapshot.files == files && index.snapshot.configs == configs,
             "outdated index"
         );
         Ok(index)
@@ -292,6 +319,14 @@ impl Index {
             }
             filters.extend_from_slice(&filter);
         }
+        for file in snapshot.configs.keys() {
+            let info = if file.ends_with("tsconfig.json") || file.ends_with("jsconfig.json") {
+                graph::config::ConfigFile::read(&root.join(file)).unwrap_or_default()
+            } else {
+                Default::default()
+            };
+            graph.configs.insert(file.clone(), info);
+        }
         ensure!(
             snapshot == Snapshot::read(root)?,
             "sources changed during indexing"
@@ -312,8 +347,9 @@ impl Index {
         file.write_all(&digest(body.as_slice()).to_le_bytes())?;
         file.write_all(&body)?;
         file.persist(dir.join("sources"))?;
+        let configs = snapshot.configs.len();
         println!(
-            "ready files={} updated={} bytes={} git={} symbols={} calls={}",
+            "ready files={} updated={} bytes={} git={} symbols={} calls={} configs={configs}",
             snapshot.files.len(),
             updated,
             body.len() + 8,
