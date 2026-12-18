@@ -43,7 +43,7 @@ impl Report {
     }
 }
 
-fn route(
+pub(super) fn route(
     index: &Index,
     base: &Path,
     workspace: &workspace::Workspace,

@@ -515,12 +515,13 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     let clock = Instant::now();
     // Positions need no graph for routing. Verify saved answers using their own
     // workspace revision before opening the potentially large source index.
-    let deferred = !args.no_index
+    let deferred = !query::semantic::available(&base, args)
+        && !args.no_index
         && !swift_only
         && matches!(args.mode, Mode::Callers | Mode::Callees | Mode::Impact)
         && args.targets.iter().all(|s| position(s).is_some())
         && Index::generation(&base).is_ok();
-    let index = if deferred {
+    let mut index = if deferred {
         None
     } else if args.safe {
         Some(Index::isolated(&base)?)
@@ -531,6 +532,7 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     } else {
         None
     };
+    let mut layers = HashMap::new();
     args.elapsed("index", clock);
     let clock = Instant::now();
     for requested in &args.targets {
@@ -549,10 +551,24 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
         let target = corrected.as_ref().unwrap_or(requested);
         match workspace::choose(&base, target, args, index.as_ref()) {
             Ok(ws) => {
+                if !args.safe
+                    && let Some(i) = index.as_mut()
+                {
+                    layers
+                        .entry(ws.clone())
+                        .or_insert_with(|| query::semantic::load(i, &base, &ws, args));
+                }
                 if args.effects
                     && let Some(i) = &index
                 {
                     effects.effects(i.graph()?, &base, &ws, target, args);
+                }
+                if let Some(Some(layer)) = layers.get(&ws)
+                    && let Some(i) = index.as_ref()
+                {
+                    let local = layer.answer(i, &base, &ws, target, args)?;
+                    report.merge(local, Path::new(""));
+                    continue;
                 }
                 if let Some(local) = index
                     .as_ref()

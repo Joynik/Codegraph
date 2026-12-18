@@ -229,3 +229,174 @@ fn build(
     tmp.persist(file)?;
     Ok(())
 }
+
+pub fn available(base: &Path, args: &Args) -> bool {
+    !args.safe
+        && !args.no_index
+        && args
+            .targets
+            .iter()
+            .filter_map(|t| position(t))
+            .filter_map(|(p, _, _)| language(p))
+            .any(|lang| path(base, lang).is_ok_and(|p| p.exists()))
+}
+pub fn load(
+    index: &mut Index,
+    base: &Path,
+    (root, lang): &workspace::Workspace,
+    args: &Args,
+) -> Option<Layer> {
+    let layer = read(&path(base, lang).ok()?).ok()?;
+    if layer.key != index.semantic_key() || layer.settings != settings(base, root, args).ok()? {
+        return None;
+    }
+    let graph = index.graph_mut().ok()?;
+    let ids: HashMap<_, _> = graph
+        .definitions()
+        .map(|(id, _)| (Point::of(graph, id), id))
+        .collect();
+    let calls: HashMap<_, _> = layer
+        .calls
+        .iter()
+        .filter_map(|(site, to)| Some((site, *ids.get(to)?)))
+        .collect();
+    graph.invalidate_reverse();
+    for m in &mut graph.files {
+        for f in &mut m.functions {
+            for c in &mut f.calls {
+                if let Some(id) = calls.get(&Point(m.path.clone(), c.line, c.col)) {
+                    c.to = Some(*id)
+                }
+            }
+        }
+    }
+    Some(layer)
+}
+impl Point {
+    fn site(&self) -> String {
+        format!("{}:{}:{}", self.0.display(), self.1, self.2)
+    }
+    fn line(&self, base: &Path) -> Result<String> {
+        let text = codegraph::source::read(base, &base.join(&self.0))?;
+        Ok(text
+            .lines()
+            .nth(self.1.checked_sub(1).context("invalid row")?)
+            .context("missing row")?
+            .to_owned())
+    }
+}
+impl Layer {
+    fn resolve(&self, g: &Graph, base: &Path, target: &str) -> Option<Point> {
+        let mut matches = HashSet::new();
+        if let Some((p, row, ch)) = position(target) {
+            let point = Point(base.join(p).strip_prefix(base).ok()?.to_owned(), row, ch);
+            if self.definitions.contains(&point) {
+                return Some(point);
+            }
+            for (site, to) in &self.calls {
+                if site == &point {
+                    matches.insert(to.clone());
+                }
+            }
+            if matches.is_empty() {
+                for (site, to, _) in self.references.iter().flatten() {
+                    if site == &point {
+                        matches.insert(to.clone());
+                    }
+                }
+            }
+        } else {
+            for (id, _) in g
+                .definitions()
+                .filter(|(_, f)| f.name == target || f.label() == target)
+            {
+                let point = Point::of(g, id);
+                if self.definitions.contains(&point) {
+                    matches.insert(point);
+                }
+            }
+        }
+        if matches.len() == 1 {
+            matches.into_iter().next()
+        } else {
+            None
+        }
+    }
+    pub fn answer(
+        &self,
+        i: &Index,
+        base: &Path,
+        ws: &workspace::Workspace,
+        target: &str,
+        args: &Args,
+    ) -> Result<Report> {
+        let mut out = Report::default();
+        let Some(def) = self.resolve(i.graph()?, base, target) else {
+            out.suggest(i, args, target);
+            out.errors.push(format!(
+                "{target}: no unique indexed function, use --no-index for live lookup"
+            ));
+            return Ok(out);
+        };
+        match args.mode {
+            Mode::Def => out.add(
+                args,
+                target,
+                "def",
+                "",
+                def.site(),
+                def.line(base)?.trim().chars().take(140).collect(),
+            ),
+            Mode::Refs => {
+                if ws.1 == "rust" {
+                    let mut request = args.clone();
+                    request.root = Some(base.to_owned());
+                    out.incoming_ipc(
+                        i,
+                        &request,
+                        target,
+                        &json!(uri_of(&base.join(&def.0))?),
+                        &json!({"line":def.1-1,"character":utf16(&def.line(base)?,def.2)?}),
+                        None,
+                    );
+                }
+                if let Some(refs) = &self.references {
+                    for (site, to, test) in refs {
+                        if to == &def {
+                            let prefix = if *test { "[test] " } else { "" };
+                            let detail = if out.rows.len() < args.max_results as usize {
+                                site.line(base)?.trim().chars().take(140).collect()
+                            } else {
+                                String::new()
+                            };
+                            out.add(
+                                args,
+                                target,
+                                "ref",
+                                "",
+                                format!("{prefix}{}", site.site()),
+                                detail,
+                            );
+                        }
+                    }
+                } else {
+                    out.errors
+                        .push(format!("{target}: references unavailable, use --no-index"));
+                }
+            }
+            _ => {
+                out = graph::route(i, base, ws, &def.site(), args, None, false).unwrap_or_default();
+                for row in &mut out.rows {
+                    row.target = target.into();
+                }
+                if let Some(n) = out.tests.remove(&def.site()) {
+                    out.tests.insert(target.into(), n);
+                }
+            }
+        }
+        if out.rows.is_empty() && out.errors.is_empty() && out.tests.is_empty() {
+            out.add(args, target, "none", "", String::new(), String::new());
+        }
+        Ok(out)
+    }
+}

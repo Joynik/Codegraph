@@ -143,7 +143,7 @@ impl Report {
         for row in self
             .rows
             .iter()
-            .filter(|r| r.is_indexed() || r.kind == "def")
+            .filter(|r| r.is_indexed() || matches!(r.kind.as_str(), "def" | "ref"))
         {
             let Some((file, position)) = split_site(&row.site) else {
                 continue;

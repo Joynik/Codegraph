@@ -234,6 +234,9 @@ impl Graph {
         self.candidates(to)
             .filter(move |(_, call)| call.to == Some(to))
     }
+    pub fn invalidate_reverse(&mut self) {
+        self.reverse.take();
+    }
     pub(crate) fn link(&mut self) {
         self.reverse.take();
         self.files.sort_by(|a, b| a.path.cmp(&b.path));

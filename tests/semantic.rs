@@ -65,3 +65,22 @@ fn references_are_collected_once_per_function() {
     assert_eq!(events.matches("textDocument/references").count(), 2);
     assert_eq!(events.matches("initialize ").count(), 1);
 }
+
+#[test]
+fn offline_queries_resolve_names_and_sites_without_starting_a_server() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["index"]);
+    let before = fs::read(p.join("events")).unwrap();
+    for (mode, name, expected) in [
+        ("def", "lib.rs:3:16", "lib.rs:2:12"),
+        ("refs", "emit", "lib.rs:3:16"),
+        ("callers", "emit", "send"),
+        ("callees", "send", "emit"),
+        ("impact", "emit", "send"),
+    ] {
+        let answer = run(p, &[mode, name, "--context", "1"]);
+        assert!(answer.contains(expected), "{answer}");
+    }
+    assert_eq!(before, fs::read(p.join("events")).unwrap());
+}

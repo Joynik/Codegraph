@@ -313,6 +313,10 @@ impl Index {
         Ok(index)
     }
     // Queries that only need file filters or IPC skip decoding the call graph.
+    pub fn graph_mut(&mut self) -> Result<&mut graph::Graph> {
+        self.graph()?;
+        self.graph.get_mut().context("unavailable graph")
+    }
     pub fn graph(&self) -> Result<&graph::Graph> {
         if let Some(g) = self.graph.get() {
             return Ok(g);
