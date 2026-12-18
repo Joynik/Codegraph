@@ -313,6 +313,28 @@ fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> 
     for batch in rows.chunk_by(|a, b| a.target == b.target) {
         let target = &batch[0].target;
         writeln!(text, "{target}")?;
+        let owner = target.rsplit_once('.').map(|(prefix, _)| prefix);
+        let mut names = HashMap::new();
+        for name in batch.iter().flat_map(|r| [&r.symbol, &r.target]) {
+            let leaf = name.rsplit('.').next().unwrap_or(name);
+            names
+                .entry(leaf)
+                .and_modify(|unique| {
+                    if *unique != Some(name.as_str()) {
+                        *unique = None;
+                    }
+                })
+                .or_insert(Some(name.as_str()));
+        }
+        let shorten = |name: &str| {
+            if let Some((prefix, leaf)) = name.rsplit_once('.')
+                && owner == Some(prefix)
+                && names.get(leaf) == Some(&Some(name))
+            {
+                return names.get_key_value(leaf).map(|(key, _)| *key);
+            }
+            None
+        };
         let mut groups: Vec<(String, Vec<(&str, String)>)> = Vec::new();
         let mut positions = HashMap::new();
         for r in batch {
@@ -354,7 +376,7 @@ fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> 
                 {
                     ""
                 }
-                Some(p) => p,
+                Some(p) => shorten(p).unwrap_or(p),
                 None if matches!(r.kind.as_str(), "ref" | "impl?") => "",
                 None => detail,
             };
@@ -381,7 +403,7 @@ fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> 
                     text.push_str(" |");
                 }
                 if !name.is_empty() {
-                    write!(text, " {name}")?;
+                    write!(text, " {}", shorten(name).unwrap_or(name))?;
                 }
                 write!(text, " {sites}")?;
             }

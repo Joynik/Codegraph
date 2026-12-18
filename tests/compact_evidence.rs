@@ -28,3 +28,20 @@ fn unique_aliases_share_one_traversal_in_either_order() {
         assert_eq!(out.matches("def ").count(), 1, "{out}");
     }
 }
+
+#[test]
+fn compact_owner_is_inherited_only_for_unique_methods() {
+    let out = impact(
+        "struct Store; impl Store { fn save(&self){} fn apply(&self){self.save();} fn run(&self){self.apply();} }",
+        &["Store.save"],
+    );
+    assert!(
+        out.contains("Store.save") && out.contains("apply ") && !out.contains("Store.apply"),
+        "{out}"
+    );
+    let out = impact(
+        "struct Store; impl Store { fn save(&self){} fn apply(&self){self.save();} } fn apply(s:Store){Store::save(&s);}",
+        &["Store.save"],
+    );
+    assert!(out.contains("Store.apply"), "{out}");
+}
