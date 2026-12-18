@@ -314,7 +314,6 @@ pub fn hash_environment(hash: &mut impl Hasher) {
         "CARGO_HOME",
         "NODE_PATH",
         "PYTHONPATH",
-        "CODEX_SANDBOX_NETWORK_DISABLED",
     ] {
         std::env::var_os(key).hash(hash);
     }

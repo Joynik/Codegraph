@@ -422,3 +422,37 @@ fn semantic_index_survives_changes_to_codex_helper_directories() {
         assert_eq!(status["languages"]["rust"]["state"], "current");
     }
 }
+
+#[test]
+fn offline_reader_reuses_host_index_but_rejects_changed_rustflags() {
+    let d = fixture();
+    let root = d.path();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph"));
+    cmd.current_dir(root)
+        .env("HOME", root)
+        .env("TMPDIR", root)
+        .env_remove("CODEX_SANDBOX_NETWORK_DISABLED")
+        .env_remove("RUSTFLAGS")
+        .args(["--config", "server.toml", "index"]);
+    assert!(cmd.output().unwrap().status.success());
+    let events = fs::read(root.join("events")).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("TMPDIR", root)
+        .env_remove("RUSTFLAGS")
+        .env("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+        .args(["--config", "server.toml", "impact", "emit"])
+        .output()
+        .unwrap();
+    assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("send"));
+    assert_eq!(events, fs::read(root.join("events")).unwrap());
+    cmd.env("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+        .args(["--status", "--json"]);
+    for expected in ["current", "stale"] {
+        let output = cmd.output().unwrap();
+        let status: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(status["languages"]["rust"]["state"], expected);
+        cmd.env("RUSTFLAGS", "--cfg changed");
+    }
+}
