@@ -312,18 +312,13 @@ impl Project {
             .chars()
             .count()
             + 1;
-        let test = path.split('/').any(|s| {
-            matches!(s, "test" | "tests" | "Tests" | "__tests__" | "tests.rs")
-                || s.starts_with("test_")
-                || s.contains(".test.")
-                || s.contains(".spec.")
-                || s.ends_with("Tests.swift")
-        }) || source
-            .lines()
-            .take(row)
-            .filter(|s| s.starts_with("mod ") || s.starts_with("pub mod "))
-            .last()
-            .is_some_and(|s| s.starts_with("mod tests "));
+        let test = codegraph::is_test_file(Path::new(&path))
+            || source
+                .lines()
+                .take(row)
+                .filter(|s| s.starts_with("mod ") || s.starts_with("pub mod "))
+                .last()
+                .is_some_and(|s| s.starts_with("mod tests "));
         Ok((
             format!(
                 "{}{}:{}:{}",

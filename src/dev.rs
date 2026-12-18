@@ -62,6 +62,7 @@ struct Inventory {
     entries: BTreeMap<&'static str, Set>,
     counts: BTreeMap<String, usize>,
     type_kinds: BTreeMap<String, String>,
+    collisions: Set,
 }
 fn symbol(file: &Path, line: usize, name: &str) -> String {
     format!("{}:{line} {name}", file.display())
@@ -154,8 +155,20 @@ impl Inventory {
         }
         let mut directed = BTreeSet::new();
         let mut names = HashMap::new();
+        let mut seen = BTreeSet::new();
         for (id, f) in graph.definitions() {
-            let label = symbol(&graph.files[id.0].path, f.line, &f.name);
+            if !seen.insert((id.0, f.line, &f.name)) {
+                result
+                    .collisions
+                    .insert(symbol(&graph.files[id.0].path, f.line, &f.name));
+            }
+        }
+        for (id, f) in graph.definitions() {
+            let path = &graph.files[id.0].path;
+            let mut label = symbol(path, f.line, &f.name);
+            if result.collisions.contains(&label) {
+                label = format!("{}:{}:{} {}", path.display(), f.line, f.col, f.label());
+            }
             result.add("functions", label.clone());
             names.insert(id, label);
         }
@@ -299,6 +312,14 @@ impl Export {
             {
                 result.add("signatures", label);
             } else {
+                let label = if local.collisions.contains(&label) {
+                    warnings.push(format!(
+                        "Ambiguous Graphify method {label}, kept as a distinct node"
+                    ));
+                    format!("{label} [{}]", node.id)
+                } else {
+                    label
+                };
                 functions.insert(&node.id, label.clone());
                 result.add("functions", label);
             }

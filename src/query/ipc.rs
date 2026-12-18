@@ -7,12 +7,13 @@ use codegraph::{
 
 pub fn ipc(base: &Path, args: &Args) -> Result<Report> {
     let index = Index::require(base)?;
-    let mut report = Report::default();
+    let mut batch = Report::default();
     let mut names = args.targets.clone();
     if names.is_empty() {
         names.push("*".to_string())
     }
     for name in names {
+        let mut report = Report::default();
         let mut found = false;
         for edge in &index.edges {
             if name == "*" || edge.command == name || edge.caller == name {
@@ -23,7 +24,9 @@ pub fn ipc(base: &Path, args: &Args) -> Result<Report> {
         if !found {
             report.add(args, &name, "none", "", String::new(), String::new());
         }
+        batch.merge(report, Path::new(""));
     }
+    let mut report = batch;
     report.limit(args.max_results as usize);
     report.capture_index(base, args.context as usize)?;
     Ok(report)

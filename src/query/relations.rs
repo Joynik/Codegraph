@@ -3,12 +3,13 @@ use super::*;
 pub fn relations(base: &Path, args: &Args) -> Result<Report> {
     let index = Index::require(base)?;
     let graph = index.graph()?;
-    let mut report = Report::default();
+    let mut batch = Report::default();
     let mut names = args.targets.clone();
     if names.is_empty() {
         names.push("*".into());
     }
     for name in names {
+        let mut report = Report::default();
         let mut found = false;
         let mut emit =
             |kind: &str, symbol: &str, detail: &str, file: &Path, line: usize, col: usize| {
@@ -84,7 +85,9 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
         if !found {
             report.add(args, &name, "none", "", String::new(), String::new());
         }
+        batch.merge(report, Path::new(""));
     }
+    let mut report = batch;
     report.limit(args.max_results as usize);
     Ok(report)
 }

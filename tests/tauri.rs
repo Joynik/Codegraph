@@ -129,3 +129,18 @@ fn nested_app_commands_and_ambiguous_definitions_do_not_cross() {
     assert_eq!(result["rows"].as_array().unwrap().len(), 1);
     assert_eq!(result["rows"][0]["site"], "nested/src/api.ts:3:5");
 }
+
+#[test]
+fn ipc_budget_includes_later_targets() {
+    let app = App::new();
+    app.write("src/other.ts", &UI.replace("load", "reload"));
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .env("TMPDIR", app.0.path())
+        .current_dir(app.0.path())
+        .args(["ipc", "read_data", "reload", "--max-results", "2", "--json"])
+        .output()
+        .unwrap();
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["rows"][1]["target"], "reload");
+    assert_eq!(result["omitted"], 1);
+}

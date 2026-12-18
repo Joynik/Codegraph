@@ -406,13 +406,7 @@ pub(crate) fn extract(
         incomplete: tree.has_error(),
         indirect: vec![],
     };
-    let file_test = path
-        .iter()
-        .any(|part| matches!(part.to_str(), Some("tests" | "tests.rs" | "__tests__")))
-        || path.file_name().is_some_and(|v| {
-            let s = v.to_string_lossy();
-            s.starts_with("test_") || s.contains(".test.") || s.contains(".spec.")
-        });
+    let file_test = crate::is_test_file(path);
     let mut scopes = HashMap::new();
     let mut handled = BTreeSet::new();
     let mut indirect = BTreeSet::new();

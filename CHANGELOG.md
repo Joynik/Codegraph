@@ -54,6 +54,8 @@
 
 ### Fixed
 
+- Distribute limited IPC and relation results across targets. Use consistent test file detection in
+  indexed and language server queries.
 - Share one file watcher across language sessions using the same project cache.
 - Reduce memory during index updates, bound retained sources and LSP queues, and answer server
   requests during idle periods.

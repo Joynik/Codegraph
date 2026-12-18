@@ -148,3 +148,16 @@ fn difference_adds_both_sides_to_the_same_numeric_table() {
     assert!(!short.contains("Local") && !short.contains("Remote"));
     assert!(full.contains("Local") && full.contains("Remote") && !full.contains("app.ts:2"));
 }
+
+#[test]
+fn same_line_methods_keep_distinct_call_pairs() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("app.ts"),
+        "function work(){} class A{run(){work()}} class B{run(){work()}}",
+    )
+    .unwrap();
+    let v = read(d.path(), &["dev", "stats", "--json"]);
+    assert_eq!(v["codegraph"]["functions"], 3);
+    assert_eq!(v["codegraph"]["pairs"], 2);
+}

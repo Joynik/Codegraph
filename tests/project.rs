@@ -517,3 +517,41 @@ fn imported_rust_type_does_not_bind_to_unrelated_impl() {
     .unwrap();
     assert!(pairs(d.path()).is_empty());
 }
+
+#[test]
+fn relations_budget_includes_later_targets() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("a.ts"), "class A{} class B{} interface C{}").unwrap();
+    let out = cli(d.path())
+        .args([
+            "relations",
+            "class",
+            "interface",
+            "--json",
+            "--max-results",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["rows"][1]["target"], "interface");
+    assert_eq!(result["omitted"], 1);
+}
+
+#[test]
+fn graph_recognizes_singular_test_directories() {
+    let d = tempfile::tempdir().unwrap();
+    fs::create_dir(d.path().join("test")).unwrap();
+    fs::write(d.path().join("test/case.ts"), "function check(){}").unwrap();
+    let snapshot = index(d.path());
+    assert!(
+        snapshot
+            .graph()
+            .unwrap()
+            .definitions()
+            .next()
+            .unwrap()
+            .1
+            .test
+    );
+}
