@@ -4,7 +4,7 @@ use super::*;
 use std::{
     hash::{Hash, Hasher},
     io::{Read, Write},
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
 };
 
 const SLOTS: u64 = 256;
@@ -107,11 +107,15 @@ impl Trees {
     pub fn read(&self, target: &str) -> Option<Report> {
         let (path, key) = self.slot(target);
         let mut bytes = Vec::new();
-        fs::File::open(path)
-            .ok()?
-            .take(LIMIT as u64 + 1)
-            .read_to_end(&mut bytes)
+        let input = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(path)
             .ok()?;
+        if !input.metadata().ok()?.is_file() {
+            return None;
+        }
+        input.take(LIMIT as u64 + 1).read_to_end(&mut bytes).ok()?;
         if bytes.len() > LIMIT {
             return None;
         }
@@ -173,4 +177,23 @@ impl Trees {
         tmp.persist(path)?;
         Ok(())
     }
+}
+
+#[test]
+fn tree_slot_does_not_follow_links() {
+    let temp = tempfile::tempdir().unwrap();
+    let trees = Trees {
+        dir: temp.path().into(),
+        signature: 1,
+        revision: 2,
+        explicit: vec![],
+        lang: "rust".into(),
+    };
+    trees.write("f", &Report::default()).unwrap();
+    assert!(trees.read("f").is_some());
+    let slot = trees.slot("f").0;
+    let other = temp.path().join("other");
+    fs::rename(&slot, &other).unwrap();
+    std::os::unix::fs::symlink(other, slot).unwrap();
+    assert!(trees.read("f").is_none());
 }

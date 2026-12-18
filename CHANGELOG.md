@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- Resume interrupted skill updates and ignore unsafe saved call tree files.
 - Keep settings sections active and explain duplicate options without printing private values.
 - Correlate LSP errors by operation and retry transient read failures within the request deadline.
 - Include Python call sites omitted by reference lookup when the server confirms the definition.
