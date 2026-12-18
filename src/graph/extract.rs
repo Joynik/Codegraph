@@ -272,7 +272,12 @@ fn shadowed(m: &Module, text: &str, n: Node, name: &str) -> bool {
     })
 }
 
-pub(crate) fn extract(path: &Path, text: &str, tree: Node) -> Module {
+pub(crate) fn extract(
+    path: &Path,
+    text: &str,
+    tree: Node,
+    registrations: &BTreeSet<(usize, usize)>,
+) -> Module {
     let mut module = Module {
         path: path.into(),
         functions: vec![],
@@ -362,6 +367,7 @@ pub(crate) fn extract(path: &Path, text: &str, tree: Node) -> Module {
             n.kind(),
             "identifier" | "field_identifier" | "property_identifier"
         ) && !handled.contains(&n.id())
+            && (registrations.is_empty() || !registrations.contains(&coordinates(text, n)))
         {
             indirect.insert(raw(text, n).to_string());
         }

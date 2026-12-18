@@ -64,12 +64,31 @@ impl Report {
     }
     // Allocate one row per target per round, retaining the original display order.
     pub fn limit(&mut self, limit: usize) {
+        self.select(limit, None)
+    }
+    fn select(&mut self, limit: usize, priority: Option<&Args>) {
         if self.rows.len() <= limit {
             return;
         }
         let mut counts = HashMap::new();
         let mut order = Vec::new();
-        for (idx, row) in self.rows.iter().enumerate() {
+        let mut ranked: Vec<_> = self.rows.iter().enumerate().collect();
+        if let Some(args) = priority {
+            ranked.sort_by_key(|(_, r)| {
+                if r.kind == "def" {
+                    0
+                } else if args.focus.as_ref() == Some(&r.symbol) {
+                    1
+                } else if r.kind.ends_with("ipc") {
+                    2
+                } else if r.kind.contains('?') {
+                    4
+                } else {
+                    3
+                }
+            });
+        }
+        for (idx, row) in ranked {
             let slot = counts.entry(&row.target).or_insert(0usize);
             order.push((*slot, idx));
             *slot += 1;

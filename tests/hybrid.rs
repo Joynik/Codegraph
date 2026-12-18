@@ -330,3 +330,85 @@ while line:=stream.readline():
     f.rows(&query);
     assert_eq!(fs::read_to_string(&calls).unwrap(), "resolve\nresolve\n");
 }
+
+#[test]
+fn compact_groups_call_sites_keeps_markers_and_focuses_context() {
+    let f = Fixture::new();
+    f.write("src/operations.ts","function persist(){}\nfunction first(){persist();persist()}\n\n\nfunction second(){persist()}\n");
+    f.build();
+    let run = |opts: &[&str]| {
+        let mut args = vec![
+            "callers",
+            "persist",
+            "--depth",
+            "1",
+            "--config",
+            "config.toml",
+        ];
+        args.extend(opts);
+        f.run(env!("CARGO_BIN_EXE_codegraph"), &args)
+    };
+    let full = run(&[]);
+    let short = run(&["--compact"]);
+    assert!(short.status.success(), "{short:?}");
+    assert!(short.stdout.len() < full.stdout.len());
+    let text = String::from_utf8(short.stdout).unwrap();
+    for token in [
+        "src/operations.ts",
+        "1←g",
+        "first",
+        "second",
+        "2:18",
+        "2:28",
+        "5:19",
+    ] {
+        assert!(text.contains(token), "{text}");
+    }
+    let focused = run(&["--compact", "--focus", "second", "--context", "1"]);
+    let text = String::from_utf8(focused.stdout).unwrap();
+    assert!(
+        text.contains("function second") && !text.contains("function first"),
+        "{text}"
+    );
+    assert!(text.contains("first"));
+    assert_eq!(run(&["--json", "--compact"]).status.code(), Some(2));
+}
+
+#[test]
+fn compact_budget_retains_ipc_and_reports_omissions() {
+    let f = Fixture::new();
+    f.write("src-tauri/src/main.rs","#[tauri::command]\nfn fetch(){}\nfn main(){app.invoke_handler(tauri::generate_handler![fetch]);}");
+    f.write(
+        "app.ts",
+        "import {invoke} from '@tauri-apps/api/core'; export function request(){invoke('fetch')}",
+    );
+    let callers = (0..22)
+        .map(|i| format!("fn caller_{i}(){{ request(); }}\n"))
+        .collect::<String>();
+    f.write(
+        "extra.ts",
+        &format!(
+            "import {{request}} from './app'; {}",
+            callers.replace("fn ", "function ")
+        ),
+    );
+    f.build();
+    let o = f.run(
+        env!("CARGO_BIN_EXE_codegraph"),
+        &[
+            "impact",
+            "fetch",
+            "--config",
+            "config.toml",
+            "--compact",
+            "--max-tokens",
+            "65",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        text.len() <= 195 && text.contains("←ipc") && text.contains("omitted"),
+        "{text}"
+    );
+}

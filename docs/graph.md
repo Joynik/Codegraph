@@ -15,7 +15,7 @@ Each query checks source paths and metadata including size, inode, modification 
 Only the indexer checks Git HEAD. Untracked and ignored source files follow the same directory rules
 as ordinary scans. Use `codegraph-index --watch` for standalone monitoring until Ctrl+C. Only
 changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
-writer lock. The private `codegraph-index-v4-*` directory under the system temporary directory holds
+writer lock. The private `codegraph-index-v5-*` directory under the system temporary directory holds
 paths, metadata, call graphs, Tauri edges and binary filters. Treat these as sensitive project data.
 The OS can evict the cache.
 

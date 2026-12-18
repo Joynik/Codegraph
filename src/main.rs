@@ -57,6 +57,12 @@ struct Args {
     idle: Option<u64>,
     #[arg(long)]
     json: bool,
+    /// Group relationships by file and shorten repeated paths (text only).
+    #[arg(long, conflicts_with = "json")]
+    compact: bool,
+    /// Show source excerpts only for this result symbol (defaults to one line around it).
+    #[arg(long)]
+    focus: Option<String>,
     /// Expand test sites instead of counting them in call trees.
     #[arg(long)]
     tests: bool,
@@ -299,7 +305,10 @@ fn main() -> std::process::ExitCode {
         }
         return 0.into();
     }
-    let args = Args::parse();
+    let mut args = Args::parse();
+    if args.focus.is_some() && args.context == 0 {
+        args.context = 1;
+    }
     if !matches!(args.mode, Mode::Start | Mode::Ipc) && args.targets.is_empty() {
         use clap::CommandFactory;
         Args::command()

@@ -4,6 +4,10 @@
 
 ### Added
 
+- Group call sites with `--compact`, prioritize IPC links under a response budget and use
+  `--focus SYMBOL` to request excerpts for a specific symbol.
+- Reuse matched Tauri registrations during impact analysis. Unmatched registrations still require a
+  reference check.
 - Resolve uncertain Rust and TypeScript calls individually and reuse confirmed locations and call
   hierarchy edges within a session.
 - Follow grouped Rust imports, explicit re-exports, TypeScript namespaces, class inheritance and

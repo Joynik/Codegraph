@@ -7,8 +7,8 @@ pub(super) fn zero(n: &usize) -> bool {
 }
 
 impl Report {
-    fn render(&self, json: bool) -> Result<String> {
-        if json {
+    fn render(&self, args: &Args) -> Result<String> {
+        if args.json {
             return Ok(serde_json::to_string(self)? + "\n");
         }
         let mut text = String::new();
@@ -26,55 +26,59 @@ impl Report {
                 aliases.insert(path, alias);
             }
         }
-        let mut rows = self.rows.iter().peekable();
-        let mut last = "";
-        while let Some(r) = rows.next() {
-            if last != r.target {
-                writeln!(text, "{}", r.target)?;
-                last = &r.target;
-            }
-            let mut sites = r.site.clone();
-            if (r.kind.contains('←') || r.kind.contains('→'))
-                && let Some((path, _)) = r
-                    .site
-                    .rsplit_once(':')
-                    .and_then(|(s, _)| s.rsplit_once(':'))
-            {
-                while let Some(next) = rows.peek() {
-                    if next.target != r.target
-                        || next.kind != r.kind
-                        || next.symbol != r.symbol
-                        || next.detail != r.detail
-                    {
-                        break;
-                    }
-                    let Some(tail) = next
-                        .site
-                        .strip_prefix(path)
-                        .and_then(|s| s.strip_prefix(':'))
-                    else {
-                        break;
-                    };
-                    sites.push(',');
-                    sites.push_str(tail);
-                    rows.next();
+        if args.compact {
+            compact(&mut text, &self.rows, &aliases)?;
+        } else {
+            let mut rows = self.rows.iter().peekable();
+            let mut last = "";
+            while let Some(r) = rows.next() {
+                if last != r.target {
+                    writeln!(text, "{}", r.target)?;
+                    last = &r.target;
                 }
+                let mut sites = r.site.clone();
+                if (r.kind.contains('←') || r.kind.contains('→'))
+                    && let Some((path, _)) = r
+                        .site
+                        .rsplit_once(':')
+                        .and_then(|(s, _)| s.rsplit_once(':'))
+                {
+                    while let Some(next) = rows.peek() {
+                        if next.target != r.target
+                            || next.kind != r.kind
+                            || next.symbol != r.symbol
+                            || next.detail != r.detail
+                        {
+                            break;
+                        }
+                        let Some(tail) = next
+                            .site
+                            .strip_prefix(path)
+                            .and_then(|s| s.strip_prefix(':'))
+                        else {
+                            break;
+                        };
+                        sites.push(',');
+                        sites.push_str(tail);
+                        rows.next();
+                    }
+                }
+                if let Some((path, _)) = split_site(&r.site)
+                    && let Some(alias) = aliases.get(path)
+                {
+                    sites.replace_range(..path.len(), alias);
+                }
+                let detail = r
+                    .detail
+                    .strip_prefix("calls ")
+                    .map(|n| format!("→{n}"))
+                    .unwrap_or_else(|| r.detail.clone());
+                writeln!(
+                    text,
+                    "{}",
+                    format!("{} {} {} {}", r.kind, r.symbol, sites, detail).trim_end()
+                )?;
             }
-            if let Some((path, _)) = split_site(&r.site)
-                && let Some(alias) = aliases.get(path)
-            {
-                sites.replace_range(..path.len(), alias);
-            }
-            let detail = r
-                .detail
-                .strip_prefix("calls ")
-                .map(|n| format!("→{n}"))
-                .unwrap_or_else(|| r.detail.clone());
-            writeln!(
-                text,
-                "{}",
-                format!("{} {} {} {}", r.kind, r.symbol, sites, detail).trim_end()
-            )?;
         }
         for (name, count) in &self.tests {
             writeln!(text, "{name}: {count} test sites (--tests)")?;
@@ -134,17 +138,21 @@ impl Report {
         // Prefer whole relationships over excerpts. Keep balanced coverage across roots.
         // Reserve space for the omission notice before choosing rows. Otherwise
         // even one extra byte for the notice could discard every selected row.
-        self.omitted_context_lines = source.values().map(BTreeMap::len).sum();
+        self.omitted_context_lines = if args.focus.is_some() {
+            excerpts(&self.rows, &source, args).len()
+        } else {
+            source.values().map(BTreeMap::len).sum()
+        };
         let mut selected = self.clone();
-        if selected.render(args.json)?.len() > cap {
+        if selected.render(args)?.len() > cap {
             let count = largest_prefix(self.rows.len(), |n| {
                 let mut candidate = self.clone();
-                candidate.limit(n);
-                Ok(candidate.render(args.json)?.len() <= cap)
+                candidate.select(n, args.compact.then_some(args));
+                Ok(candidate.render(args)?.len() <= cap)
             })?;
-            selected.limit(count);
+            selected.select(count, args.compact.then_some(args));
         }
-        let lines = excerpts(&selected.rows, &source, args.context as usize);
+        let lines = excerpts(&selected.rows, &source, args);
         let with_lines = |n: usize| {
             let mut report = selected.clone();
             for (file, line, content) in lines.iter().take(n) {
@@ -155,7 +163,7 @@ impl Report {
                     .insert(*line, (*content).to_owned());
             }
             report.omitted_context_lines = lines.len() - n;
-            report.render(args.json)
+            report.render(args)
         };
         let mut rendered = with_lines(lines.len())?;
         let mut complete = selected.errors.is_empty() && selected.omitted == 0;
@@ -195,12 +203,20 @@ fn source_site(row: &Row) -> Option<(&str, usize)> {
 fn excerpts<'a>(
     rows: &'a [Row],
     source: &'a ContextLines,
-    radius: usize,
+    args: &Args,
 ) -> Vec<(&'a str, usize, &'a str)> {
     let mut seen = HashSet::new();
     let mut result = Vec::new();
-    for distance in 0..=radius {
-        for (path, center) in rows.iter().filter_map(source_site) {
+    for distance in 0..=args.context as usize {
+        for (path, center) in rows
+            .iter()
+            .filter(|r| {
+                args.focus.as_deref().is_none_or(|name| {
+                    r.symbol == name || (r.symbol.is_empty() && r.target == name)
+                })
+            })
+            .filter_map(source_site)
+        {
             let Some(file) = source.get(path) else {
                 continue;
             };
@@ -227,4 +243,78 @@ fn largest_prefix(mut high: usize, fits: impl Fn(usize) -> Result<bool>) -> Resu
         }
     }
     Ok(low)
+}
+
+// Preserve each coordinate and its traversal marker. Group by actual source
+// path, direction and parent so identical names in other files stay separate.
+fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> std::fmt::Result {
+    for batch in rows.chunk_by(|a, b| a.target == b.target) {
+        let target = &batch[0].target;
+        writeln!(text, "{target}")?;
+        let mut groups: Vec<(String, Vec<(&str, String)>)> = Vec::new();
+        let mut positions = HashMap::new();
+        for r in batch {
+            let Some((path, _)) = split_site(&r.site) else {
+                writeln!(text, "{}", r.kind)?;
+                continue;
+            };
+            let file = aliases.get(path).map_or(path, String::as_str);
+            let coords = &r.site[path.len() + 1..];
+            let kind = r.kind.replace("lspgraph", "l").replace("graph", "g");
+            if r.kind == "def" {
+                writeln!(text, "def {file}:{coords}")?;
+                continue;
+            }
+            if r.kind.ends_with("ipc") {
+                let k = format!("{kind} {}", r.detail);
+                groups.push((k, vec![(&r.symbol, format!("{file}:{coords}"))]));
+                continue;
+            }
+            let (detail, mark) = [" shared", " recursive", " depth-limit"]
+                .into_iter()
+                .zip(["*", "↻", "!"])
+                .find_map(|(suffix, mark)| r.detail.strip_suffix(suffix).map(|d| (d, mark)))
+                .unwrap_or((&r.detail, ""));
+            let parent = detail
+                .strip_prefix("calls ")
+                .or_else(|| detail.strip_prefix("from "));
+            let relation = match parent {
+                Some(p)
+                    if (kind.starts_with("1←") || kind.starts_with("1→"))
+                        && (p == target || target.rsplit('.').next() == Some(p)) =>
+                {
+                    ""
+                }
+                Some(p) => p,
+                None if r.kind == "ref" => "",
+                None => detail,
+            };
+            let header = if relation.is_empty() {
+                format!("{kind} {file}")
+            } else {
+                format!("{kind} {relation} {file}")
+            };
+            let idx = *positions.entry(header.clone()).or_insert_with(|| {
+                groups.push((header, Vec::new()));
+                groups.len() - 1
+            });
+            let entries = &mut groups[idx].1;
+            if let Some((_, sites)) = entries.iter_mut().find(|(name, _)| *name == r.symbol) {
+                write!(sites, ",{coords}{mark}")?;
+            } else {
+                entries.push((&r.symbol, format!("{coords}{mark}")));
+            }
+        }
+        for (header, entries) in groups {
+            write!(text, "{header}")?;
+            for (name, sites) in entries {
+                if !name.is_empty() {
+                    write!(text, " {name}")?;
+                }
+                write!(text, " {sites}")?;
+            }
+            writeln!(text)?;
+        }
+    }
+    Ok(())
 }

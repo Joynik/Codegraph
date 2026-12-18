@@ -63,6 +63,7 @@ pub fn indexed(
         target,
     }
     .walk(&mut report, vec![(id, 0)], true, project)?;
+    follow(&mut report, index, args, target);
     if args.include_possible && args.mode != Mode::Callees {
         for (caller, func) in graph.definitions() {
             for call in func.calls.iter().filter(|c| c.callback && c.to == Some(id)) {
@@ -158,10 +159,10 @@ impl Traversal<'_> {
                 return None;
             }
             if !outgoing && strict {
-                for next in out.bridge_step(self.index, g, id, self.target, self.args, d + 1)? {
-                    if seen.insert(next) {
-                        queue.push_back((next, d + 1))
-                    }
+                out.bridge_step(self.index, g, id, self.target, self.args, d + 1)?;
+                if self.args.mode == Mode::Impact && self.index.unresolved_registration(&node.name)
+                {
+                    return None;
                 }
             }
             let mut edges = Vec::new();

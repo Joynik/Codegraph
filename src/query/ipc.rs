@@ -45,6 +45,11 @@ impl Report {
                 edge.registration.location()
             ),
         );
+        if args.compact
+            && let Some(row) = self.rows.get_mut(before)
+        {
+            row.detail = edge.command.clone();
+        }
         if args.json
             && let Some(row) = self.rows.get_mut(before)
         {
@@ -121,8 +126,7 @@ impl Report {
         target: &str,
         args: &Args,
         depth: u64,
-    ) -> Option<Vec<Id>> {
-        let mut next = vec![];
+    ) -> Option<()> {
         let f = g.function(id);
         for edge in &index.edges {
             if edge.backend.file == g.files[id.0].path
@@ -131,15 +135,11 @@ impl Report {
             {
                 self.edge(args, target, &format!("{depth}←ipc"), edge);
                 if depth < args.depth {
-                    next.push(g.containing(
-                        &edge.frontend.file,
-                        &edge.caller,
-                        edge.frontend.line,
-                    )?);
+                    g.containing(&edge.frontend.file, &edge.caller, edge.frontend.line)?;
                 }
             }
         }
-        Some(next)
+        Some(())
     }
     pub(crate) fn capture_index(&mut self, base: &Path, radius: usize) -> Result<()> {
         if radius == 0 {

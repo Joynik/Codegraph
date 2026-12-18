@@ -83,7 +83,7 @@ pub struct Index {
     graph: std::sync::OnceLock<graph::Graph>,
 }
 fn directory(root: &Path) -> Result<PathBuf> {
-    let path = std::env::temp_dir().join(format!("codegraph-index-v4-{:016x}", digest(root)));
+    let path = std::env::temp_dir().join(format!("codegraph-index-v5-{:016x}", digest(root)));
     match fs::DirBuilder::new().mode(0o700).create(&path) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
         _ => {}
@@ -133,6 +133,13 @@ impl Index {
         }
         let g = serde_json::from_slice(&self.data[self.snapshot.files.len() * WIDTH..])?;
         Ok(self.graph.get_or_init(|| g))
+    }
+    // A registration with no linked frontend still needs a reference check.
+    pub fn unresolved_registration(&self, name: &str) -> bool {
+        self.facts.iter().any(|f| {
+            f.registration() == Some(name)
+                && !self.edges.iter().any(|e| e.registration == f.file_site)
+        })
     }
     pub fn current(root: &Path) -> Result<Self> {
         let index = Self::load(root)?;
@@ -252,10 +259,19 @@ impl Index {
             if language(path) != Some("swift") {
                 let text = fs::read_to_string(root.join(path))?;
                 if let Some(tree) = syntax::parse(path, &text)? {
+                    let start = facts.len();
                     tauri::extract(path, &text, tree.root_node(), &mut facts);
-                    graph
-                        .files
-                        .push(graph::extract(path, &text, tree.root_node()));
+                    let registrations = facts[start..]
+                        .iter()
+                        .filter(|f| f.registration().is_some())
+                        .map(|f| (f.file_site.line, f.file_site.column))
+                        .collect();
+                    graph.files.push(graph::extract(
+                        path,
+                        &text,
+                        tree.root_node(),
+                        &registrations,
+                    ));
                 }
                 for bit in bits(text.as_bytes()) {
                     filter[bit / 8] |= 1 << (bit % 8);

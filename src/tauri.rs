@@ -48,6 +48,12 @@ pub(crate) struct Fact {
     kind: Kind,
 }
 
+impl Fact {
+    pub(crate) fn registration(&self) -> Option<&str> {
+        matches!(self.kind, Kind::Register(_)).then_some(&self.name)
+    }
+}
+
 #[derive(Serialize, Deserialize, Ord, PartialOrd, Eq, PartialEq)]
 pub struct Edge {
     pub frontend: Site,

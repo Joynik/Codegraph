@@ -53,3 +53,30 @@ be dropped, targets share the budget in rounds. Text and JSON keep complete rows
 indicates a partial result. Check `omitted` for missing rows and `omitted_context_lines` for omitted
 lines around retained sites. If even metadata exceeds the budget, JSON returns a minimal truncated
 result with an error count.
+
+## Compact text for agents
+
+```sh
+codegraph impact Workspace.save_projects pi_hooks_installed --compact --max-tokens 600
+codegraph impact pi_hooks_installed --depth 6 --compact --focus HookPanel.act
+codegraph callers readHooks --compact --include-possible
+```
+
+`--compact` groups calls by target, direction, depth, parent and file. Read
+`2←g readHooks @1 HookPanel 109:14` as a static call to readHooks from HookPanel at line 109, column
+14 in file @1. First-level calls can omit the parent already named in the target heading. Commas
+separate sites. A bare arrow indicates a language server result. The suffixes `g`, `l` and `ipc`
+indicate static analysis, a server-checked graph edge and a Tauri command. A trailing `!` marks the
+depth limit, `*` a shared node and `↻` recursion. Question marks mark possible callbacks.
+
+Compact text keeps the definition location and omits its source text. For IPC it shows the command,
+frontend symbol and frontend location. Use ordinary text or `--json` to get the backend and
+registration locations. The CLI rejects `--compact` together with `--json`.
+
+When the byte budget forces compact text to drop rows, each target gets a turn. Within each target
+the CLI prefers definitions, the focused symbol and IPC links. This only applies to discovered rows.
+Increase `--max-results` if traversal stops early.
+
+`--focus SYMBOL` keeps the relationship list and restricts excerpts to matching result symbols. Use
+the exact label from the output. If no label matches, no excerpt appears. The default radius with
+focus is one line, including when `--context 0` is specified. Use `--context N` to increase it.
