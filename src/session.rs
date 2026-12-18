@@ -124,7 +124,14 @@ impl Drop for SessionDir {
     }
 }
 fn discard_job(job: &Path) {
-    for file in ["pending", "request", "client.lock", "output", "reply"] {
+    for file in [
+        "pending",
+        "request",
+        "claimed",
+        "client.lock",
+        "output",
+        "reply",
+    ] {
         let _ = fs::remove_file(job.join(file));
     }
     let _ = fs::remove_dir(job);
@@ -349,6 +356,16 @@ fn next_job(dir: &Path) -> Result<Option<PathBuf>> {
         let path = entry.path();
         if path.join("request").try_exists()? {
             return Ok(Some(path));
+        }
+        // The client takes the lock before writing pending. An empty directory
+        // or a lone lock file can still belong to a client setting up its job.
+        if ["pending", "claimed", "output", "reply"]
+            .iter()
+            .any(|name| path.join(name).is_file())
+            && let Ok(client) = File::open(path.join("client.lock"))
+            && client.try_lock().is_ok()
+        {
+            discard_job(&path);
         }
     }
     Ok(None)
@@ -575,6 +592,10 @@ pub fn serve() -> Result<()> {
             {
                 plan = None;
             }
+            if cached.as_ref().is_some_and(|(_, p)| !p.server.reusable) {
+                plan = None;
+                cached.take();
+            }
             thread::sleep(if warming.is_empty() {
                 poll_delay(since.elapsed())
             } else {
@@ -586,7 +607,7 @@ pub fn serve() -> Result<()> {
             let client = File::open(job.join("client.lock"))?;
             let request = job.join("request");
             let args = serde_json::from_slice(&fs::read(&request)?)?;
-            fs::remove_file(request)?;
+            fs::rename(request, job.join("claimed"))?;
             Ok((client, args))
         })();
         let (client, args) = match claim {
@@ -673,4 +694,19 @@ pub fn serve() -> Result<()> {
         since = Instant::now();
     }
     Ok(())
+}
+
+#[test]
+fn abandoned_replies_are_removed_only_after_client_unlocks() {
+    let d = tempfile::tempdir().unwrap();
+    let job = d.path().join("job-sample");
+    fs::create_dir(&job).unwrap();
+    let lock = File::create_new(job.join("client.lock")).unwrap();
+    lock.lock().unwrap();
+    fs::write(job.join("reply"), "data").unwrap();
+    assert!(next_job(d.path()).unwrap().is_none());
+    assert!(job.join("reply").exists());
+    drop(lock);
+    assert!(next_job(d.path()).unwrap().is_none());
+    assert!(!job.exists());
 }

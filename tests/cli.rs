@@ -765,3 +765,50 @@ fn worker_accepts_complete_setup_while_another_writer_is_open() {
     reader.join().unwrap();
     assert_eq!(ready.unwrap().trim(), "ready");
 }
+
+#[test]
+fn enrichment_timeout_releases_server_before_idle_deadline() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(p.join("a.py"), "def leaf(): pass\ndef parent(): leaf()\n").unwrap();
+    fs::write(p.join("config.toml"), "python=['python3','peer.txt']").unwrap();
+    let peer = include_str!("sync_peer.py").replace(
+        "    if method == \"initialize\":",
+        r#"    if method == "textDocument/prepareCallHierarchy":
+        import os,time
+        Path("starts").write_text(str(os.getpid()))
+        time.sleep(10)
+    if method == "initialize":"#,
+    );
+    fs::write(p.join("peer.txt"), peer).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("TMPDIR", p)
+        .env("HOME", p)
+        .args([
+            "start",
+            "--lang",
+            "python",
+            "--enrich",
+            "a.py:1:5",
+            "--config",
+            "config.toml",
+            "--rpc-timeout",
+            "1",
+            "--idle",
+            "6",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let until = Instant::now() + Duration::from_secs(4);
+    while !p.join("starts").exists() {
+        assert!(
+            Instant::now() < until,
+            "{:?}",
+            fs::read_to_string(p.join("events"))
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    check_exit(&d);
+}
