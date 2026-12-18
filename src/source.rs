@@ -61,7 +61,9 @@ pub fn read(root: &Path, path: &Path) -> Result<String> {
                         return false;
                     };
                     matches!(
-                        v.split_whitespace()
+                        v.trim_start()
+                            .split(|c: char| !c.is_ascii_alphanumeric()
+                                && !matches!(c, '_' | '-' | '.'))
                             .next()
                             .unwrap_or("")
                             .to_ascii_lowercase()

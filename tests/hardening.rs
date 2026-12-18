@@ -240,3 +240,20 @@ fn corrupt_overlay_is_rejected_and_rebuilt() {
             .any(|(_, f)| f.name == "changed")
     );
 }
+
+#[test]
+fn python_encoding_ends_before_editor_settings() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    let file = root.join("mod.py");
+    fs::write(
+        &file,
+        b"# -*- coding: latin-1; mode: python -*-\ndef caf\xe9(): pass",
+    )
+    .unwrap();
+    assert!(
+        codegraph::source::read(&root, &file)
+            .unwrap()
+            .contains("café")
+    );
+}

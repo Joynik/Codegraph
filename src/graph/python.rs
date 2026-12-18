@@ -91,6 +91,10 @@ impl<'a> Bindings<'a> {
         } else {
             constructor(text, obj).unwrap_or(name)
         };
+        // Python treats an assignment anywhere in the function as a local binding.
+        if self.instances.contains_key(&(scope.id(), class)) {
+            return Some(Receiver::Unknown);
+        }
         if !self.classes.contains(class) {
             return None;
         }

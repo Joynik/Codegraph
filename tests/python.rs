@@ -346,3 +346,14 @@ class D(B, C):
     .unwrap();
     assert_eq!(targets(d.path(), "D.run"), [Some("C.pick".into())]);
 }
+
+#[test]
+fn shadowed_constructor_never_links_to_module_class() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("app.py"),"class Factory:\n    def save(self): pass\nclass Other:\n    def save(self): pass\ndef run():\n    Factory = Other\n    obj = Factory()\n    obj.save()\n").unwrap();
+    let calls = targets(d.path(), "run");
+    assert!(
+        !calls.is_empty() && !calls.contains(&Some("Factory.save".into())),
+        "{calls:?}"
+    );
+}
