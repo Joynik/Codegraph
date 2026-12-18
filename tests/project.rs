@@ -656,3 +656,44 @@ fn destructured_js_bindings_shadow_imports_but_property_keys_do_not() {
         );
     }
 }
+
+#[test]
+fn nested_python_definition_replaces_earlier_local_import() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("b.py"), "def run(): pass").unwrap();
+    fs::write(
+        d.path().join("app.py"),
+        "def outer():\n from b import run\n run()\n def run(): pass\n run()",
+    )
+    .unwrap();
+    let snapshot = index(d.path());
+    let g = snapshot.graph().unwrap();
+    let outer = g.definitions().find(|(_, f)| f.name == "outer").unwrap().1;
+    assert_eq!(g.function(outer.calls[0].to.unwrap()).label(), "run");
+    assert_eq!(g.function(outer.calls[1].to.unwrap()).label(), "outer.run");
+}
+
+#[test]
+fn rust_cfg_classifies_only_conditions_requiring_test() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("lib.rs"),
+        r#"
+ #[cfg(all(test, unix))] fn check(){}
+ #[cfg(any(unix,test))] fn prod(){}
+ #[cfg(all(feature="test",unix))] fn feature(){}
+ #[cfg(not(test))] fn release(){}
+ #[cfg(any(all(test,unix),all(test,windows)))] fn both(){}
+ "#,
+    )
+    .unwrap();
+    let snapshot = index(d.path());
+    let names: Vec<_> = snapshot
+        .graph()
+        .unwrap()
+        .definitions()
+        .filter(|(_, f)| f.test)
+        .map(|(_, f)| f.name.as_str())
+        .collect();
+    assert_eq!(names, ["check", "both"]);
+}

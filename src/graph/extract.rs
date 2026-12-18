@@ -110,7 +110,12 @@ fn python_import(text: &str, n: Node) -> Option<(String, (String, String))> {
 // Python binds imports throughout the enclosing function. A conditional,
 // late or competing binding cannot establish a static destination.
 #[derive(Default)]
-struct LocalImports(HashMap<usize, HashMap<String, (usize, Receiver)>>);
+struct LocalImports(HashMap<usize, HashMap<String, LocalImport>>);
+struct LocalImport {
+    end: usize,
+    receiver: Receiver,
+    replaced: Option<(usize, Receiver)>,
+}
 impl LocalImports {
     fn collect(path: &Path, text: &str, tree: Node) -> Self {
         let mut result = Self::default();
@@ -118,6 +123,23 @@ impl LocalImports {
             return result;
         }
         walk(tree, |item| {
+            if item.kind() == "function_definition"
+                && let Some(name) = field(text, item, "name")
+                && let Some(scope) = ancestors(item)
+                    .find(|n| matches!(n.kind(), "function_definition" | "class_definition"))
+                && let Some(binding) = result
+                    .0
+                    .get_mut(&scope.id())
+                    .and_then(|names| names.get_mut(name))
+            {
+                let receiver = if item.parent() == scope.child_by_field_name("body") {
+                    Receiver::Local
+                } else {
+                    Receiver::Unknown
+                };
+                binding.replaced = Some((item.end_byte(), receiver));
+                return;
+            }
             let Some(stmt) = item
                 .parent()
                 .filter(|p| matches!(p.kind(), "import_from_statement" | "import_statement"))
@@ -151,8 +173,15 @@ impl LocalImports {
                 .entry(scope.id())
                 .or_default()
                 .entry(key.into())
-                .and_modify(|binding| binding.1 = Receiver::Unknown)
-                .or_insert((stmt.end_byte(), receiver));
+                .and_modify(|binding| {
+                    binding.receiver = Receiver::Unknown;
+                    binding.replaced = None;
+                })
+                .or_insert(LocalImport {
+                    end: stmt.end_byte(),
+                    receiver,
+                    replaced: None,
+                });
         });
         result
     }
@@ -161,12 +190,18 @@ impl LocalImports {
             return None;
         }
         ancestors(call).find_map(|n| {
-            let (end, receiver) = self.0.get(&n.id())?.get(name)?;
-            Some(if *end <= call.start_byte() {
-                receiver.clone()
-            } else {
-                Receiver::Unknown
-            })
+            let binding = self.0.get(&n.id())?.get(name)?;
+            Some(
+                if let Some((end, receiver)) = &binding.replaced
+                    && *end <= call.start_byte()
+                {
+                    receiver.clone()
+                } else if binding.end <= call.start_byte() {
+                    binding.receiver.clone()
+                } else {
+                    Receiver::Unknown
+                },
+            )
         })
     }
 }
