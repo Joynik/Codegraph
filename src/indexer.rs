@@ -52,7 +52,7 @@ fn poll(root: &Path, options: &super::Args, previous: &mut Option<u64>) -> bool 
 pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     if !options.watch {
         Index::refresh(root)?;
-        super::query::semantic::refresh(root, options);
+        super::query::semantic::refresh(root, options, None);
         return Ok(());
     }
     let (tx, rx) = mpsc::sync_channel(1);
@@ -106,11 +106,14 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     if watcher.is_err() {
         poll(root, options, &mut last_poll);
     }
-    super::query::semantic::refresh(root, options);
+    let mut servers = super::query::semantic::WatchServers::default();
+    super::query::semantic::refresh(root, options, Some(&servers));
     loop {
+        let wait = servers.expire();
         if watcher.is_ok() {
-            match rx.recv_timeout(Duration::from_secs(60)) {
+            match rx.recv_timeout(wait) {
                 Ok(true) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) if wait < Duration::from_secs(60) => continue,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 _ => break,
             }
@@ -131,7 +134,7 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
             crate::logging::error("index_refresh", &e);
             eprintln!("refresh: {e:#}");
         } else {
-            super::query::semantic::refresh(root, options);
+            super::query::semantic::refresh(root, options, Some(&servers));
         }
     }
     drop(_session);

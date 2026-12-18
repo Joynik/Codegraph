@@ -542,3 +542,75 @@ fn coverage_warning_points_to_skipped_file_examples() {
     assert!(err.contains("codegraph index --status"), "{err}");
     assert!(run(p, &["index", "--status"]).contains("bad.rs"));
 }
+
+#[test]
+fn watch_syncs_changed_sources_and_restarts_for_configuration() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["init", "--index-only", "--no-skill"]);
+    let peer = p.join("peer.py");
+    let script = fs::read_to_string(&peer).unwrap();
+    fs::write(
+        peer,
+        script.replace(
+            "'referencesProvider':True",
+            "'referencesProvider':True,'textDocumentSync':2",
+        ),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args([
+            "index",
+            "--watch",
+            "--config",
+            "server.toml",
+            "--lang",
+            "rust",
+        ])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let layer = p.join(".codegraph/cache/semantic-1-rust");
+    let wait = |old: Option<Vec<u8>>| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Ok(bytes) = fs::read(&layer)
+                && Some(&bytes) != old.as_ref()
+            {
+                return Some(bytes);
+            }
+            if std::time::Instant::now() > until {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let first = wait(None);
+    fs::write(
+        p.join("lib.rs"),
+        "struct A;\nimpl A {fn emit(&self){}}\nfn changed(a:A){a.emit()}\n",
+    )
+    .unwrap();
+    let second = wait(first.clone());
+    fs::write(p.join("Cargo.lock"), "version = 4\n").unwrap();
+    let third = wait(second.clone());
+    // SAFETY: the test owns the unreaped watcher process.
+    unsafe {
+        libc::kill(child.id() as i32, libc::SIGINT);
+    }
+    child.wait().unwrap();
+    let events = fs::read_to_string(p.join("events")).unwrap();
+    assert!(
+        first.is_some() && second.is_some() && third.is_some(),
+        "{events}"
+    );
+    assert_eq!(events.matches("initialize ").count(), 2, "{events}");
+    assert_eq!(
+        events.matches("textDocument/didChange").count(),
+        1,
+        "{events}"
+    );
+}

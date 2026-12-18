@@ -284,6 +284,13 @@ impl Project {
 
     // Only open documents can receive didChange. A new file, a manifest or an
     // unseen document requires a fresh workspace unless watched-file support is known.
+    pub(crate) fn supports_sync(&self) -> bool {
+        let sync = &self.server.caps["textDocumentSync"];
+        matches!(
+            sync.as_u64().or_else(|| sync["change"].as_u64()),
+            Some(1 | 2)
+        ) && sync["openClose"] != false
+    }
     pub(crate) fn synchronize(
         &mut self,
         old: &workspace::Stamp,
@@ -295,10 +302,7 @@ impl Project {
         );
         let sync = &self.server.caps["textDocumentSync"];
         let kind = sync.as_u64().or_else(|| sync["change"].as_u64());
-        ensure!(
-            matches!(kind, Some(1 | 2)) && sync["openClose"] != false,
-            "sync unavailable"
-        );
+        ensure!(self.supports_sync(), "sync unavailable");
         for (path, stamp) in &new.files {
             if old.files.get(path) == Some(stamp) {
                 continue;

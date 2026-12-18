@@ -32,6 +32,7 @@
 
 ### Fixed
 
+- Reuse compatible language servers between edits in standalone watch mode.
 - Retry failed index updates before closing idle sessions and preserve pending changes.
 - Point incomplete coverage warnings to skipped file examples in `codegraph index --status`.
 - Keep reference coordinates and readable snippets when another source becomes unavailable.

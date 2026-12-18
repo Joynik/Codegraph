@@ -82,9 +82,10 @@ unchanged files. The [index summary](graph.md#reading-the-index-summary) describ
 Python and JS/TS projects with a manifest, local initialization or explicit server settings, the
 indexer then asks language servers for function definitions, references and call targets. Use
 `--lang` to limit enrichment. Use `--syntax-only` to avoid launching servers. Add `--watch` to
-monitor until Ctrl+C. Use `--status` with optional `--json` to inspect freshness, skipped files and
-confirmed counts without a rebuild. Use the same `--config` as during indexing. The status describes
-local function coverage. It cannot prove runtime dispatch.
+monitor until Ctrl+C. Compatible watch servers stay warm for 15 seconds after indexing. Use
+`--status` with optional `--json` to inspect freshness, skipped files and confirmed counts without a
+rebuild. Use the same `--config` as during indexing. The status describes local function coverage.
+It cannot prove runtime dispatch.
 
 ### start
 
