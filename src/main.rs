@@ -1,5 +1,8 @@
+mod callback;
 mod lsp;
 mod query;
+mod session;
+mod workspace;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, ValueEnum};
 use serde::Deserialize;
@@ -11,7 +14,7 @@ use std::{
 };
 use url::Url;
 
-#[derive(Clone, Copy, ValueEnum, PartialEq)]
+#[derive(Clone, Copy, serde::Serialize, Deserialize, ValueEnum, PartialEq)]
 enum Mode {
     Def,
     Refs,
@@ -19,7 +22,7 @@ enum Mode {
     Callees,
     Impact,
 }
-#[derive(Parser)]
+#[derive(Parser, Clone, serde::Serialize, Deserialize)]
 #[command(
     version,
     about = "Local code relationships. Use NAME, Owner.name or FILE:LINE:COLUMN (1-based Unicode)."
@@ -39,6 +42,9 @@ struct Args {
     max_results: u64,
     #[arg(long,default_value_t=45,value_parser=clap::value_parser!(u64).range(1..=600))]
     timeout: u64,
+    /// Keep a private language server for subsequent queries (seconds).
+    #[arg(long,default_value_t=0,value_parser=clap::value_parser!(u64).range(0..=300))]
+    idle: u64,
     #[arg(long)]
     json: bool,
     /// Expand test sites instead of counting them in call trees.
@@ -109,45 +115,6 @@ fn position(s: &str) -> Option<(&Path, usize, usize)> {
     let (f, l) = a.rsplit_once(':')?;
     Some((Path::new(f), l.parse().ok()?, c.parse().ok()?))
 }
-fn workspace(args: &Args) -> Result<(PathBuf, String)> {
-    let base = args
-        .root
-        .as_deref()
-        .unwrap_or(Path::new("."))
-        .canonicalize()?;
-    let file = args
-        .targets
-        .iter()
-        .find_map(|s| position(s))
-        .map(|(p, _, _)| base.join(p).canonicalize())
-        .transpose()?;
-    let lang = args
-        .lang
-        .as_deref()
-        .or_else(|| file.as_deref().and_then(language));
-    let start = file.as_deref().and_then(Path::parent).unwrap_or(&base);
-    for root in start.ancestors() {
-        let mut found = vec![];
-        for (name, markers) in [
-            ("rust", &["Cargo.toml"][..]),
-            ("python", &["pyproject.toml", "setup.py"][..]),
-            ("typescript", &["tsconfig.json", "package.json"][..]),
-            ("swift", &["Package.swift", "project.yml"][..]),
-        ] {
-            if lang.is_none_or(|l| l == name) && markers.iter().any(|m| root.join(m).is_file()) {
-                found.push(name)
-            }
-        }
-        ensure!(found.len() < 2, "multiple languages: use --lang");
-        if let Some(name) = found.first() {
-            return Ok((root.to_owned(), name.to_string()));
-        }
-        if args.root.is_some() && root == base {
-            break;
-        }
-    }
-    Ok((base, lang.context("specify --root and --lang")?.to_owned()))
-}
 struct Project {
     root: PathBuf,
     lang: String,
@@ -155,28 +122,90 @@ struct Project {
     opened: HashSet<String>,
     files: HashMap<String, String>,
 }
+impl Project {
+    fn start(
+        root: &Path,
+        lang: &str,
+        cmd: &[String],
+        timeout: u64,
+        client: Option<std::os::unix::net::UnixStream>,
+    ) -> Result<Self> {
+        let server = lsp::Server::start(cmd, root, lang == "rust", timeout, client)?;
+        Ok(Self {
+            root: root.to_owned(),
+            lang: lang.into(),
+            server,
+            opened: HashSet::new(),
+            files: HashMap::new(),
+        })
+    }
+    fn batch(&mut self, args: &Args) -> query::Report {
+        let mut report = query::Report::default();
+        for target in &args.targets {
+            let mut per_target = query::Report::default();
+            if let Err(e) = self.query(target, args, &mut per_target) {
+                report.errors.push(format!("{target}: {e:#}"));
+            }
+            report.merge(per_target, Path::new(""));
+        }
+        report
+    }
+}
 fn run(args: &Args) -> Result<bool> {
-    let (root, lang) = workspace(args)?;
-    let cmd = Config::load(args.config.as_deref())?.command(&lang, &root);
-    let server = lsp::Server::start(&cmd, &root, lang == "rust", args.timeout)?;
-    let mut project = Project {
-        root,
-        lang,
-        server,
-        opened: HashSet::new(),
-        files: HashMap::new(),
-    };
+    let base = args
+        .root
+        .as_deref()
+        .unwrap_or(Path::new("."))
+        .canonicalize()?;
+    let mut groups = std::collections::BTreeMap::<workspace::Workspace, Vec<String>>::new();
     let mut report = query::Report::default();
     for target in &args.targets {
-        if let Err(e) = project.query(target, args, &mut report) {
-            report.errors.push(format!("{target}: {e:#}"));
+        match workspace::choose(&base, target, args) {
+            Ok(ws) => groups.entry(ws).or_default().push(target.clone()),
+            Err(e) => report.errors.push(format!("{target}: {e:#}")),
         }
     }
-    drop(project);
+
+    for ((root, lang), targets) in groups {
+        let cmd = Config::load(args.config.as_deref())?.command(&lang, &root);
+        let mut request = args.clone();
+        request.targets = targets;
+        request.root = Some(base.clone());
+        let result = if args.idle == 0 {
+            Project::start(&root, &lang, &cmd, args.timeout, None).map(|mut p| p.batch(&request))
+        } else {
+            session::request(&root, &lang, &cmd, &request)
+        };
+        match result {
+            Ok(r) => report.merge(
+                r,
+                if root.starts_with(&base) {
+                    root.strip_prefix(&base).unwrap_or(&root)
+                } else {
+                    Path::new("")
+                },
+            ),
+            Err(e) if !report.errors.is_empty() || args.targets.len() > 1 => {
+                report.errors.push(format!("{lang}: {e:#}"))
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    report.limit(args.max_results as usize);
     report.print(args.json);
     Ok(report.errors.is_empty() && report.omitted == 0)
 }
 fn main() -> std::process::ExitCode {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--session-worker")
+    {
+        return if session::serve().is_ok() {
+            0.into()
+        } else {
+            1.into()
+        };
+    }
     let args = Args::parse();
     match run(&args) {
         Ok(true) => std::process::ExitCode::SUCCESS,

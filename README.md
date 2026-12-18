@@ -5,7 +5,8 @@ resulting `codegraph` binary from the Cargo release directory.
 
 ## Queries
 
-Run inside a trusted project or pass the subproject directory.
+See the [agent guide](AGENT-GUIDE.md). Run inside a trusted project or pass the subproject
+directory.
 
 ```sh
 codegraph impact Workspace.save_projects pi_hooks_installed --root src-tauri
@@ -15,25 +16,39 @@ codegraph def readHooks
 codegraph callees ApplicationProfile._copy_file --depth 1
 ```
 
-Use one language and workspace per invocation. Select with `--lang` when needed. File arguments are
-relative to `--root` or the current directory. Reported paths are relative to the detected
-workspace. Lines and Unicode scalar columns start at one. The wire format uses zero-based UTF-16. A
-compact suffix such as `a.rs:10:4,14:8` records two sites. JSON preserves individual rows.
+Batch across languages from the repository root. Codegraph groups targets by the nearest project
+marker and language. Name routing uses declaration hints before asking the server for document
+symbols. Use `--lang`, `--root` or a file position to disambiguate. File arguments are relative to
+`--root` or the current directory. Reported paths are relative to the search root or the detected
+parent workspace. Repeated paths have aliases such as `@1`. Lines and Unicode scalar columns start
+at one. The wire format uses zero-based UTF-16. A compact suffix such as `a.rs:10:4,14:8` records
+two sites. JSON preserves individual rows.
 
 Use `refs` for all references except declarations. Use `callers` for incoming calls and `callees`
 for outgoing calls when supported. The number before an arrow is the distance from the target. A
 shared node is expanded only once per target. `impact` adds a definition line and checks references
 at the root and at nodes with no incoming calls. A reference can be a callback registration. Verify
-its execution in source. Check IPC, dynamic dispatch and other languages separately.
+its execution in source. For simple positional Python arguments, `callback?` flags possible
+invocation lines using the receiver definition and parameter references. Complex argument binding
+and indirect calls can be missed. Check IPC, dynamic dispatch and other languages separately.
 
 - `--depth 4` limits call traversal to four edges by default.
 - `--max-results 60` limits rows across all targets before text grouping. Omitted counts cover
   discovered rows only. Deeper branches can remain unexplored.
 - `--tests` expands test sites in incoming trees. Otherwise heuristic test paths and Rust test
   modules contribute counts and traversal stops at those tests.
-- `--timeout 45` bounds server waits in seconds for the entire batch.
+- `--timeout 45` bounds server waits in seconds per workspace.
 - Exit 0 indicates a completed query within requested depth. Exit 1 indicates startup failure. Exit
   2 covers invalid arguments, query errors and partial output.
+
+## Optional reuse
+
+Use the same `--idle 30` on consecutive queries to reuse one server per workspace and language. The
+default is zero. A private Unix socket in the temporary directory connects local requests. The
+worker stops after 1–300 idle seconds, a failed query or a client disconnect during a request. If
+the socket cannot be opened, Codegraph warns and runs once. A source or manifest metadata change
+triggers a fresh server on the next request. External dependencies and environment changes may
+escape detection. Use one-shot mode after such changes. No project files are required.
 
 ## Servers
 

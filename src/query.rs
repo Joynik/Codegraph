@@ -2,14 +2,14 @@ use super::*;
 use serde::Serialize;
 use std::collections::VecDeque;
 
-#[derive(Default, Serialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Report {
     rows: Vec<Row>,
     pub errors: Vec<String>,
     pub omitted: usize,
     tests: std::collections::BTreeMap<String, usize>,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Row {
     target: String,
     kind: String,
@@ -17,7 +17,44 @@ struct Row {
     site: String,
     detail: String,
 }
+fn split_site(site: &str) -> Option<(&str, &str)> {
+    site.rsplit_once(':')?.0.rsplit_once(':')
+}
 impl Report {
+    pub fn merge(&mut self, other: Self, prefix: &Path) {
+        self.errors.extend(other.errors);
+        self.tests.extend(other.tests);
+        self.omitted += other.omitted;
+        for mut row in other.rows {
+            if !prefix.as_os_str().is_empty() && !row.site.is_empty() {
+                let test = row.site.starts_with("[test] ");
+                let path = prefix.join(row.site.trim_start_matches("[test] "));
+                row.site = format!("{}{}", if test { "[test] " } else { "" }, path.display());
+            }
+            self.rows.push(row);
+        }
+    }
+    // Allocate one row per target per round, retaining the original display order.
+    pub fn limit(&mut self, limit: usize) {
+        if self.rows.len() <= limit {
+            return;
+        }
+        let mut counts = HashMap::new();
+        let mut order = Vec::new();
+        for (idx, row) in self.rows.iter().enumerate() {
+            let slot = counts.entry(&row.target).or_insert(0usize);
+            order.push((*slot, idx));
+            *slot += 1;
+        }
+        order.sort_unstable();
+        let mut keep = vec![false; self.rows.len()];
+        for (_, idx) in order.into_iter().take(limit) {
+            keep[idx] = true
+        }
+        self.omitted += self.rows.len() - limit;
+        let mut flags = keep.into_iter();
+        self.rows.retain(|_| flags.next().unwrap_or(false));
+    }
     fn add(
         &mut self,
         args: &Args,
@@ -51,6 +88,20 @@ impl Report {
         if json {
             println!("{}", json!(self));
             return;
+        }
+        let mut counts = std::collections::BTreeMap::new();
+        for r in &self.rows {
+            if let Some((path, _)) = split_site(&r.site) {
+                *counts.entry(path).or_insert(0usize) += 1;
+            }
+        }
+        let mut aliases = HashMap::new();
+        for (path, n) in counts {
+            if n >= 3 && path.len() > 12 {
+                let alias = format!("@{}", aliases.len() + 1);
+                println!("{alias} {path}");
+                aliases.insert(path, alias);
+            }
         }
         let mut rows = self.rows.iter().peekable();
         let mut last = "";
@@ -86,9 +137,19 @@ impl Report {
                     rows.next();
                 }
             }
+            if let Some((path, _)) = split_site(&r.site)
+                && let Some(alias) = aliases.get(path)
+            {
+                sites.replace_range(..path.len(), alias);
+            }
+            let detail = r
+                .detail
+                .strip_prefix("calls ")
+                .map(|n| format!("→{n}"))
+                .unwrap_or_else(|| r.detail.clone());
             println!(
                 "{}",
-                format!("{} {} {} {}", r.kind, r.symbol, sites, r.detail).trim_end()
+                format!("{} {} {} {}", r.kind, r.symbol, sites, detail).trim_end()
             )
         }
         for (name, count) in &self.tests {
@@ -116,12 +177,7 @@ fn scan(
         let t = e.file_type()?;
         let n = e.file_name();
         let n = n.to_string_lossy();
-        if n.starts_with('.')
-            || matches!(
-                &*n,
-                "node_modules" | "target" | "build" | "dist" | "vendor" | "__pycache__"
-            )
-        {
+        if workspace::skip(&n) {
             continue;
         }
         if t.is_dir() {
@@ -179,7 +235,7 @@ fn key(item: &Value) -> String {
     format!("{}:{}", item["uri"], item["selectionRange"]["start"])
 }
 impl Project {
-    fn source(&mut self, uri: &str) -> Result<&str> {
+    pub(crate) fn source(&mut self, uri: &str) -> Result<&str> {
         if !self.files.contains_key(uri) {
             let p = Url::parse(uri)?
                 .to_file_path()
@@ -209,7 +265,7 @@ impl Project {
         }
         Ok(uri)
     }
-    fn site(&mut self, uri: &str, pos: &Value) -> Result<(String, String)> {
+    pub(crate) fn site(&mut self, uri: &str, pos: &Value) -> Result<(String, String)> {
         let file = Url::parse(uri)?
             .to_file_path()
             .map_err(|_| anyhow::anyhow!("invalid location"))?;
@@ -320,17 +376,22 @@ impl Project {
         }
         Ok(matches.remove(0))
     }
-    fn references(&mut self, mut loc: Value) -> Result<Vec<(String, String)>> {
+    fn references(&mut self, mut loc: Value) -> Result<Vec<(String, String, String, usize)>> {
         loc["context"] = json!({"includeDeclaration":false});
         let refs = self.server.call("textDocument/references", loc)?;
         refs.as_array()
             .into_iter()
             .flatten()
             .map(|r| {
-                self.site(
-                    r["uri"].as_str().context("reference URI")?,
-                    &r["range"]["start"],
-                )
+                let uri = r["uri"].as_str().context("reference URI")?;
+                let pos = &r["range"]["start"];
+                let (site, line) = self.site(uri, pos)?;
+                Ok((
+                    site,
+                    line,
+                    uri.to_owned(),
+                    pos["line"].as_u64().context("missing row")? as usize,
+                ))
             })
             .collect()
     }
@@ -355,7 +416,7 @@ impl Project {
                 }
             }
             Mode::Refs => {
-                for (site, text) in self.references(loc)? {
+                for (site, text, _, _) in self.references(loc)? {
                     out.add(args, target, "ref", "", site, text)
                 }
             }
@@ -468,9 +529,15 @@ impl Project {
             if out.omitted > 0 {
                 break;
             }
-            for (site, line) in self.references(loc)? {
+            for (site, line, uri, row) in self.references(loc)? {
                 if !sites.contains(&site) {
-                    out.add(args, target, "ref", &name, site, line)
+                    let probe = self.lang == "python" && !site.starts_with("[test] ");
+                    out.add(args, target, "ref", &name, site, line);
+                    if probe && out.omitted == 0 {
+                        for (site, line) in self.callback(&name, &uri, row)? {
+                            out.add(args, target, "callback?", &name, site, line)
+                        }
+                    }
                 }
             }
         }

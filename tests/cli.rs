@@ -111,3 +111,84 @@ fn cancellation_reaps_the_process_group() {
     assert!(String::from_utf8(o.stdout).unwrap().contains("cancelled"));
     check_exit(&d);
 }
+
+#[test]
+fn warm_queries_share_one_server_and_expire() {
+    let (d, mut cmd) = fixture("normal");
+    cmd.args(["refs", "sample.py:1:2", "--idle", "1"]);
+    for _ in 0..2 {
+        let o = cmd.output().unwrap();
+        assert!(o.status.success(), "{:?}", o);
+    }
+    check_exit(&d);
+}
+
+#[test]
+fn mixed_positions_use_their_own_roots() {
+    let (d, mut cmd) = fixture("normal");
+    let sub = d.path().join("nested");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("pyproject.toml"), "").unwrap();
+    fs::write(sub.join("sample.py"), "😀a\n😀b\n😀c\n😀d\n").unwrap();
+    let o = cmd
+        .args(["refs", "sample.py:1:2", "nested/sample.py:2:2"])
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+    assert!(sub.join("starts").exists());
+    check_exit(&d);
+}
+#[test]
+fn budget_reserves_space_for_each_root() {
+    let (_d, mut cmd) = fixture("normal");
+    let o = cmd
+        .args([
+            "callers",
+            "sample.py:1:2",
+            "sample.py:2:2",
+            "--max-results",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["rows"][1]["target"], "sample.py:2:2");
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn warm_query_restarts_after_source_edit() {
+    let (d, mut cmd) = fixture("normal");
+    cmd.args(["refs", "sample.py:1:2", "--idle", "1"]);
+    assert!(cmd.output().unwrap().status.success());
+    fs::write(d.path().join("sample.py"), "😀a\n😀b\n😀c\n😀edited\n").unwrap();
+    let o = cmd.output().unwrap();
+    assert!(String::from_utf8(o.stdout).unwrap().contains("edited"));
+    assert_eq!(
+        fs::read_to_string(d.path().join("starts"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn closing_the_client_stops_a_blocked_warm_server() {
+    let (d, mut cmd) = fixture("stall");
+    let mut cli = cmd
+        .args(["refs", "sample.py:1:2", "--idle", "5", "--timeout", "4"])
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fs::read_to_string(d.path().join("starts"))
+        .unwrap_or_default()
+        .is_empty()
+    {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    cli.kill().unwrap();
+    cli.wait().unwrap();
+    check_exit(&d);
+}
