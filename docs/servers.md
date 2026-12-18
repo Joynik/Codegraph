@@ -26,6 +26,31 @@ If `config.toml` is missing, Codegraph still reads `servers.toml` at that level.
 `codegraph init --index-only` to copy existing values into the new file. The original remains
 unchanged. Old log directory overrides are discarded.
 
+## Project exclusions
+
+Put file rules in `.codegraph/config.toml` at the project root. Uncomment the section header and the
+paths line. For example, this excludes a previous version and two kinds of files.
+
+```toml
+[exclude]
+paths = ["/legacy/", "/src/old.rs", "*.generated.ts"]
+```
+
+A leading slash anchors a rule to the project root. A trailing slash selects a directory and all its
+contents. Use `legacy/` to match directories with that name at any depth. Use `old.rs` for a file
+name at any depth. Patterns use gitignore syntax with forward slashes. Use `paths = []` to remove
+these exclusions. Negation and parent traversal are unsupported.
+
+Run `codegraph index` to refresh immediately. Watch mode detects changes to the local file. These
+rules apply to discovery, graph construction and live query results, including explicit positions.
+Language servers can still read dependencies independently. Safe mode ignores project configuration,
+including exclusions. Use the normal CLI for a filtered project.
+
+The optional local `[index]` section accepts `respect_gitignore = true` and
+`include = ["/build/keep.rs"]`. These keys override the corresponding legacy `.codegraph/index.toml`
+keys. Project exclusions always take precedence over includes. The discovery rules still apply when
+`--config` selects a separate server file.
+
 ## JavaScript and TypeScript
 
 Codegraph uses Microsoft's native server for both languages. It first checks the workspace's

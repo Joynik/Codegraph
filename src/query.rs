@@ -178,10 +178,12 @@ fn scan(
     lang: &str,
     name: &str,
     out: &mut Vec<PathBuf>,
+    excluded: &codegraph::Exclusions,
 ) -> Result<()> {
     codegraph::visit(dir, &mut |p| {
         server.check()?;
-        if language(p) == Some(lang)
+        if !excluded.matches(p, false)
+            && language(p) == Some(lang)
             && codegraph::source::optional(codegraph::source::read(dir, p))
                 .is_some_and(|text| text.contains(name))
         {
@@ -401,6 +403,13 @@ impl Project {
         }
         Ok(uri)
     }
+    fn excluded_uri(&self, uri: &str) -> bool {
+        self.excluded.active()
+            && Url::parse(uri)
+                .ok()
+                .and_then(|u| u.to_file_path().ok())
+                .is_some_and(|p| self.excluded.matches(&p, false))
+    }
     pub(crate) fn site(&mut self, uri: &str, pos: &Value) -> Result<(String, String)> {
         let file = Url::parse(uri)?
             .to_file_path()
@@ -474,7 +483,14 @@ impl Project {
                 Ok(())
             })?;
         } else {
-            scan(&self.server, &self.root, &self.lang, name, &mut files)?;
+            scan(
+                &self.server,
+                &self.root,
+                &self.lang,
+                name,
+                &mut files,
+                &self.excluded,
+            )?;
         }
         files.sort();
         let mut matches = vec![];
@@ -566,6 +582,9 @@ impl Project {
                         )))
             })
             .try_for_each(|r| {
+                if r["uri"].as_str().is_some_and(|s| self.excluded_uri(s)) {
+                    return Ok(());
+                }
                 visit(
                     self,
                     r["uri"].as_str().context("reference URI")?,
@@ -608,6 +627,9 @@ impl Project {
                     .filter(|v| !v.is_null())
                 {
                     let (uri, pos) = definition_site(d);
+                    if uri.as_str().is_some_and(|s| self.excluded_uri(s)) {
+                        continue;
+                    }
                     let (site, text) = self.site(uri.as_str().context("definition URI")?, pos)?;
                     out.add(args, target, "def", "", site, text);
                 }
@@ -677,6 +699,9 @@ impl Project {
             if *uri == loc["textDocument"]["uri"] && *pos == loc["position"] {
                 continue;
             }
+            if uri.as_str().is_some_and(|s| self.excluded_uri(s)) {
+                continue;
+            }
             let (site, line) = self.site(uri.as_str().context("implementation URI")?, pos)?;
             if !sites.insert(site.clone()) {
                 continue;
@@ -725,6 +750,9 @@ impl Project {
         let mut leaves = vec![];
         while let Some((item, depth)) = queue.pop_front() {
             let uri = item["uri"].as_str().context("item URI")?;
+            if self.excluded_uri(uri) {
+                continue;
+            }
             let name = item["name"].as_str().context("item name")?;
             let pos = &item["selectionRange"]["start"];
             if depth == 0 && impact {
@@ -754,6 +782,9 @@ impl Project {
                     continue;
                 }
                 let next = &c[if outgoing { "to" } else { "from" }];
+                if next["uri"].as_str().is_some_and(|s| self.excluded_uri(s)) {
+                    continue;
+                }
                 let id = key(next);
                 let repeat = !seen.insert(id.clone());
                 let child = next["name"].as_str().context("caller name")?;

@@ -201,6 +201,7 @@ fn position(s: &str) -> Option<(&Path, usize, usize)> {
 struct Project {
     // Retained only in a worker with a matching workspace stamp and publication.
     retained: Option<(codegraph::Generation, Index)>,
+    excluded: codegraph::Exclusions,
     root: PathBuf,
     lang: String,
     server: lsp::Server,
@@ -227,6 +228,7 @@ impl Project {
         let server = lsp::Server::start(cmd, root, lang, timeout, client)?;
         Ok(Self {
             retained: None,
+            excluded: Default::default(),
             command_id,
             root: root.to_owned(),
             lang: lang.into(),
@@ -246,6 +248,15 @@ impl Project {
         if args.mode == Mode::Start {
             return query::Report::default();
         }
+        let base = args.root.as_deref().unwrap_or(&self.root);
+        self.excluded = match codegraph::Exclusions::load(base) {
+            Ok(rules) => rules,
+            Err(e) => {
+                let mut report = query::Report::default();
+                report.errors.push(e.to_string());
+                return report;
+            }
+        };
         self.server.request_limit = Some(std::time::Duration::from_secs(args.rpc_timeout));
         let index = if !args.no_index
             && self.lang != "swift"

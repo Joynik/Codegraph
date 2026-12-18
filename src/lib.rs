@@ -24,7 +24,7 @@ pub fn visit(dir: &Path, f: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> 
 }
 
 mod discovery;
-pub use discovery::visit_with_apps;
+pub use discovery::{Exclusions, visit_with_apps};
 pub mod graph;
 mod syntax;
 pub use syntax::{RustTestScopes, evidence, parse as parse_source};

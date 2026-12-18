@@ -107,6 +107,24 @@ fn initialize_file(dir: &Path, local: bool) -> Result<()> {
         );
     }
     template.push_str(TEMPLATE);
+    if local {
+        template.push_str(
+            r#"
+# Project only. Re-include selected files skipped by normal discovery.
+# [index]
+# respect_gitignore = true
+# include = ["/build/keep.rs"]
+#
+# Project only. Uncomment [exclude] and paths. These rules win over include.
+# Use / separators and gitignore patterns.
+# /legacy/ skips the root folder and everything inside it.
+# /src/old.rs skips one file. generated/ skips folders at any depth.
+# *.generated.ts matches file names at any depth. Use [] to clear the list.
+# [exclude]
+# paths = ["/legacy/", "/src/old.rs", "generated/", "*.generated.ts"]
+"#,
+        );
+    }
     let legacy = dir.join("servers.toml");
     if legacy.try_exists()? {
         template.push_str("\n# Migrated from servers.toml. The original file is unchanged.\n");
@@ -165,6 +183,11 @@ fn load(base: &Path, explicit: Option<&Path>) -> Result<(toml::Table, Options)> 
             options.retention_days = cfg.retention_days.or(options.retention_days);
             options.journal = cfg.enabled.unwrap_or(options.journal);
             options.include_responses = cfg.include_responses.unwrap_or(options.include_responses);
+        }
+        let exclude = entries.remove("exclude");
+        if entries.remove("index").is_some() || exclude.is_some() {
+            ensure!(local, "index and exclude belong in .codegraph/config.toml");
+            codegraph::Exclusions::load(base)?;
         }
         table.extend(entries);
         Ok(())

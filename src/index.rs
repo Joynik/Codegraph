@@ -136,14 +136,15 @@ impl Snapshot {
             Ok(())
         };
         let mut apps = BTreeSet::new();
-        discovery::walk_configured(root, &mut collect, &mut apps, configured)?;
+        let excluded = discovery::walk_configured(root, &mut collect, &mut apps, configured)?;
         let apps = apps
             .iter()
             .map(|p| p.strip_prefix(root).map(Path::to_owned))
             .collect::<Result<_, _>>()?;
         let github = root.join(".github");
         let workflows = github.join("workflows");
-        if github.symlink_metadata().is_ok_and(|m| m.is_dir())
+        if !excluded.matches(&workflows, true)
+            && github.symlink_metadata().is_ok_and(|m| m.is_dir())
             && workflows.symlink_metadata().is_ok_and(|m| m.is_dir())
         {
             for entry in source::optional(fs::read_dir(workflows))
@@ -154,6 +155,7 @@ impl Snapshot {
                     continue;
                 };
                 if source::optional(entry.file_type()).is_some_and(|t| t.is_file())
+                    && !excluded.matches(&entry.path(), false)
                     && graph::config::supported(entry.path().strip_prefix(root)?)
                 {
                     collect(&entry.path())?;

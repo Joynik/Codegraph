@@ -61,8 +61,10 @@ terminal version.
 
 ## Set up your project
 
-Most projects need no configuration. If your server has a different name or location, set its path
-in [the server settings](docs/servers.md).
+Run `codegraph init` to create commented settings in `~/.config/codegraph/config.toml` and
+`.codegraph/config.toml`. Uncomment `agent = true` for compact source evidence. You can also
+[exclude old code](docs/servers.md#project-exclusions) or enable a
+[local query journal](docs/servers.md#query-journal).
 
 ## Try it
 

@@ -189,6 +189,7 @@ fn build(
         }
         &mut owned
     };
+    p.excluded = codegraph::Exclusions::load(base)?;
     let caps = &p.server.caps["definitionProvider"];
     ensure!(caps == true || caps.is_object(), "no definition provider");
     p.server.request_limit = Some(std::time::Duration::from_secs(args.rpc_timeout));

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Exclude files and directory trees from project search, graph building and live results.
 - Inspect query coverage and timing with an optional journal with configurable retention and
   separate answer capture.
 - Configure agent output in `config.toml` and keep opt-in error logs under `.codegraph/logs/`.

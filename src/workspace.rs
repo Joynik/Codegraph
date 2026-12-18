@@ -97,6 +97,7 @@ pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
     // These inputs are under directories deliberately excluded from source traversal.
     for name in [
         ".codegraph/index.toml",
+        ".codegraph/config.toml",
         ".cargo/config.toml",
         ".cargo/config",
         "node_modules/.package-lock.json",
@@ -128,6 +129,10 @@ impl std::error::Error for Ambiguous {}
 pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> Result<Workspace> {
     if let Some((file, _, _)) = position(target) {
         let file = base.join(file).canonicalize()?;
+        ensure!(
+            !codegraph::Exclusions::load(base)?.matches(&file, false),
+            "file excluded by project settings"
+        );
         let lang = language(&file).context("unsupported file")?;
         ensure!(
             args.lang.as_deref().is_none_or(|l| l == lang),

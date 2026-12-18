@@ -9,6 +9,7 @@ fn relevant(root: &Path, path: &Path) -> bool {
         return true;
     };
     if relative.ends_with(".gitignore")
+        || relative == Path::new(".codegraph/config.toml")
         || relative == Path::new(".codegraph/index.toml")
         || relative.starts_with(".github/workflows")
     {
