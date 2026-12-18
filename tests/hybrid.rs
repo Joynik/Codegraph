@@ -471,3 +471,31 @@ while header:=stream.readline():
         "lib.rs:3:23"
     );
 }
+
+#[test]
+fn compact_impact_separates_sibling_callers_from_repeated_sites() {
+    let f = Fixture::new();
+    f.write("src/lib.ts", "function save(){}\nfunction sync(){save()}\nfunction load(){sync()}\nfunction edit(){sync();sync()}\n");
+    f.build();
+    let out = f.run(
+        env!("CARGO_BIN_EXE_codegraph"),
+        &[
+            "impact",
+            "save",
+            "--depth",
+            "2",
+            "--compact",
+            "--config",
+            "config.toml",
+        ],
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{text} {:?}", out.stderr);
+    assert!(
+        text.lines().any(|line| line.contains("sync ")
+            && line.contains("load 3:17")
+            && line.contains(" | edit 4:17")
+            && line.contains(",4:24")),
+        "{text}"
+    );
+}

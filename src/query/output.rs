@@ -307,7 +307,10 @@ fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> 
         }
         for (header, entries) in groups {
             write!(text, "{header}")?;
-            for (name, sites) in entries {
+            for (index, (name, sites)) in entries.into_iter().enumerate() {
+                if index > 0 {
+                    text.push_str(" |");
+                }
                 if !name.is_empty() {
                     write!(text, " {name}")?;
                 }

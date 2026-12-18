@@ -194,3 +194,30 @@ while header:=stream.readline():
         assert_eq!(sites, ["app.ts:1:9", "app.ts:2:1"]);
     }
 }
+
+#[test]
+fn system_tsc_works_without_a_writable_temp_directory() {
+    let w = Workspace::new();
+    w.server("bin/tsc", "system", "7.0.2");
+    let root = w.0.path();
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(root)
+        .env("PATH", root.join("bin"))
+        .env("TMPDIR", root.join("app.ts"))
+        .args([
+            "def",
+            "app.ts:1:10",
+            "--config",
+            "config.toml",
+            "--no-index",
+            "--idle",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(root.join("selected")).unwrap().trim(),
+        "system --lsp --stdio"
+    );
+}

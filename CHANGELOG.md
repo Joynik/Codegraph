@@ -35,11 +35,13 @@
 
 ### Changed
 
+- Separate sibling symbols with `|` in compact results. Commas still group repeated call sites.
 - Require Microsoft TypeScript 7+ from the project or PATH for JavaScript and TypeScript. Remove the
   legacy language server fallback.
 
 ### Fixed
 
+- Detect system TypeScript 7+ even when the temporary directory is read-only.
 - Include JavaScript and TypeScript imports in language server reference results without repeating
   original definitions or duplicate sites.
 - Reuse language servers across Codex shell calls without requiring Unix socket access.

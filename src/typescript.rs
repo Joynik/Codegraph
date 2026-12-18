@@ -3,9 +3,10 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
     fs,
-    os::unix::{
-        fs::{FileExt, PermissionsExt},
-        process::CommandExt,
+    io::Read,
+    os::{
+        fd::OwnedFd,
+        unix::{fs::PermissionsExt, net::UnixStream, process::CommandExt},
     },
     path::Path,
     process::{Command, Stdio},
@@ -36,13 +37,15 @@ fn project(root: &Path) -> Option<String> {
 // A PATH shim can invoke a version manager. Bound the probe and never let it
 // consume client input or keep the query waiting on an inherited output pipe.
 fn system(root: &Path) -> Option<String> {
-    let output = tempfile::tempfile().ok()?;
+    let (mut output, writer) = UnixStream::pair().ok()?;
+    // A shim may exit while a descendant still holds stdout open.
+    output.set_nonblocking(true).ok()?;
     let mut child = Command::new("tsc")
         .arg("--version")
         .current_dir(root)
         .process_group(0)
         .stdin(Stdio::null())
-        .stdout(output.try_clone().ok()?)
+        .stdout(OwnedFd::from(writer))
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
@@ -65,7 +68,7 @@ fn system(root: &Path) -> Option<String> {
         }
     }
     let mut bytes = [0u8; 128];
-    let count = output.read_at(&mut bytes, 0).ok()?;
+    let count = output.read(&mut bytes).ok()?;
     let version = std::str::from_utf8(&bytes[..count])
         .ok()?
         .trim()

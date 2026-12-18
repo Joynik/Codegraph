@@ -14,6 +14,10 @@ With one workspace, `codegraph start` detects the language. Select `--lang pytho
 `--root` for multiple workspaces in one language. Start waits for server initialization and watcher
 setup. Use `start --no-index` for the server alone.
 
+In a read-only sandbox, omit `--idle` and batch targets in one query. Each workspace and language
+shares one server within the query. Reuse across commands requires a writable temporary directory
+for the session queue. A prepared index can still serve read-only queries.
+
 Queries without `--idle` join an active default 30-second session if available, otherwise they run
 once. Use `--idle 0` to force a fresh server. Use the same custom `--idle N` on start and subsequent
 queries. An ordinary query with positive `--idle` also creates a reusable session. The session

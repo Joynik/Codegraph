@@ -68,10 +68,11 @@ codegraph callers readHooks --compact --include-possible
 
 `--compact` groups calls by target, direction, depth, parent and file. Read
 `2←g readHooks @1 HookPanel 109:14` as a static call to readHooks from HookPanel at line 109, column
-14 in file @1. First-level calls can omit the parent already named in the target heading. Commas
-separate sites. A bare arrow indicates a language server result. The suffixes `g`, `l` and `ipc`
-indicate static analysis, a server-checked graph edge and a Tauri command. A trailing `!` marks the
-depth limit, `*` a shared node and `↻` recursion. Question marks mark possible callbacks.
+14 in file @1. First-level calls can omit the parent already named in the target heading. A pipe
+separates sibling symbols. Commas separate sites of one symbol. A bare arrow indicates a language
+server result. The suffixes `g`, `l` and `ipc` indicate static analysis, a server-checked graph edge
+and a Tauri command. A trailing `!` marks the depth limit, `*` a shared node and `↻` recursion.
+Question marks mark possible callbacks.
 
 Compact text keeps the definition location and omits its source text. For IPC it shows the command,
 frontend symbol and frontend location. Use ordinary text or `--json` to get the backend and
