@@ -212,14 +212,15 @@ fn build(
         layer.definitions.push(target.clone());
         if let Some(refs) = &mut layer.references {
             let loc = location(&uri, &json!({"line":f.line-1,"character":ch}));
-            for (site, _, _, _) in p.references(loc)? {
+            p.references(loc, |p, uri, pos| {
+                let (site, _) = p.site(uri, pos)?;
                 let test = site.starts_with("[test] ");
                 let Some((file, line, col)) = position(site.trim_start_matches("[test] ")) else {
-                    continue;
+                    return Ok(());
                 };
                 let path = root.join(file);
                 let Ok(path) = path.strip_prefix(base) else {
-                    continue;
+                    return Ok(());
                 };
                 if files.contains(path) {
                     let source = Point(path.to_owned(), line, col);
@@ -228,7 +229,8 @@ fn build(
                         refs.push((source, target.clone(), test));
                     }
                 }
-            }
+                Ok(())
+            })?;
         }
         defs.insert((uri, f.line - 1, ch), target);
     }

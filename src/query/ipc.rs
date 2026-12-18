@@ -32,7 +32,7 @@ pub fn ipc(base: &Path, args: &Args) -> Result<Report> {
     }
     let mut report = batch;
     report.limit(args.max_results as usize);
-    report.capture_index(base, args.context as usize)?;
+    report.capture_index(base, args)?;
     Ok(report)
 }
 
@@ -135,11 +135,13 @@ impl Report {
         }
         Some(())
     }
-    pub(crate) fn capture_index(&mut self, base: &Path, radius: usize) -> Result<()> {
+    pub(crate) fn capture_index(&mut self, base: &Path, args: &Args) -> Result<()> {
+        let radius = args.context as usize;
+        let mut remaining = self.context_budget(args);
         if radius == 0 {
             return Ok(());
         }
-        let mut wanted = HashMap::<&str, Vec<usize>>::new();
+        let mut wanted = std::collections::BTreeMap::<&str, Vec<usize>>::new();
         for row in self
             .rows
             .iter()
@@ -154,6 +156,9 @@ impl Report {
                 .context("missing source row")?
                 .parse::<usize>()?;
             let file = file.strip_prefix("[test] ").unwrap_or(file);
+            if !row.is_indexed() && self.context.contains_key(file) {
+                continue;
+            }
             if !self
                 .context
                 .get(file)
@@ -165,12 +170,8 @@ impl Report {
         for (file, centers) in wanted {
             let source = codegraph::source::read(base, &base.join(file))?;
             let lines = self.context.entry(file.into()).or_default();
-            let all: Vec<_> = source.lines().collect();
-            for center in centers {
-                for n in center.saturating_sub(radius).max(1)..=(center + radius).min(all.len()) {
-                    lines.entry(n).or_insert_with(|| all[n - 1].to_owned());
-                }
-            }
+            self.omitted_context_lines +=
+                Self::collect_lines(lines, &source, centers, radius, &mut remaining);
         }
         Ok(())
     }

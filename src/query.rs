@@ -65,6 +65,7 @@ impl Report {
         self.suggestions.extend(other.suggestions);
         self.tests.extend(other.tests);
         self.omitted += other.omitted;
+        self.omitted_context_lines += other.omitted_context_lines;
         for (path, lines) in other.context {
             self.context
                 .entry(prefix.join(path).display().to_string())
@@ -496,7 +497,11 @@ impl Project {
         }
         Ok(matches.remove(0))
     }
-    fn references(&mut self, mut loc: Value) -> Result<Vec<(String, String, String, usize)>> {
+    fn references(
+        &mut self,
+        mut loc: Value,
+        mut visit: impl FnMut(&mut Self, &str, &Value) -> Result<()>,
+    ) -> Result<()> {
         // TypeScript 7 groups imported bindings with declarations. Resolve the actual
         // definition first, since the query may point at an import or a use.
         let mut definitions = Vec::new();
@@ -535,18 +540,13 @@ impl Project {
                             pos["character"].as_u64(),
                         )))
             })
-            .map(|r| {
-                let uri = r["uri"].as_str().context("reference URI")?;
-                let pos = &r["range"]["start"];
-                let (site, line) = self.site(uri, pos)?;
-                Ok((
-                    site,
-                    line,
-                    uri.to_owned(),
-                    pos["line"].as_u64().context("missing row")? as usize,
-                ))
+            .try_for_each(|r| {
+                visit(
+                    self,
+                    r["uri"].as_str().context("reference URI")?,
+                    &r["range"]["start"],
+                )
             })
-            .collect()
     }
     pub fn query(
         &mut self,
@@ -602,9 +602,15 @@ impl Project {
                         None,
                     );
                 }
-                for (site, text, _, _) in self.references(loc)? {
-                    out.add(args, target, "ref", "", site, text)
-                }
+                self.references(loc, |p, uri, pos| {
+                    if out.rows.len() >= args.max_results as usize {
+                        out.omitted += 1;
+                    } else {
+                        let (site, text) = p.site(uri, pos)?;
+                        out.add(args, target, "ref", "", site, text);
+                    }
+                    Ok(())
+                })?;
             }
             Mode::Impact
                 if args.include_possible && matches!(self.lang.as_str(), "rust" | "typescript") =>
@@ -724,6 +730,10 @@ impl Project {
             );
             let mut sites = HashSet::new();
             for c in calls.as_array().into_iter().flatten() {
+                if out.omitted > 0 {
+                    out.omitted += c["fromRanges"].as_array().map_or(1, Vec::len);
+                    continue;
+                }
                 let next = &c[if outgoing { "to" } else { "from" }];
                 let id = key(next);
                 let repeat = !seen.insert(id.clone());
@@ -749,7 +759,11 @@ impl Project {
                 };
                 let ranges = c["fromRanges"].as_array().context("missing call ranges")?;
                 ensure!(!ranges.is_empty(), "missing call site for {child}");
-                for r in ranges {
+                for (index, r) in ranges.iter().enumerate() {
+                    if out.omitted > 0 {
+                        out.omitted += ranges.len() - index;
+                        break;
+                    }
                     let (site, _) = self.site(source, &r["start"])?;
                     sites.insert(site.clone());
                     out.add(
@@ -760,6 +774,9 @@ impl Project {
                         site,
                         format!("{} {name}{mark}", if outgoing { "from" } else { "calls" }),
                     );
+                }
+                if out.omitted > 0 {
+                    continue;
                 }
                 let test_only = !args.tests
                     && !outgoing
@@ -782,17 +799,23 @@ impl Project {
             if out.omitted > 0 {
                 break;
             }
-            for (site, line, uri, row) in self.references(loc)? {
+            self.references(loc, |p, uri, pos| {
+                if out.omitted > 0 {
+                    return Ok(());
+                }
+                let (site, line) = p.site(uri, pos)?;
+                let row = pos["line"].as_u64().context("missing row")? as usize;
                 if !sites.contains(&site) {
-                    let probe = self.lang == "python" && !site.starts_with("[test] ");
+                    let probe = p.lang == "python" && !site.starts_with("[test] ");
                     out.add(args, target, "ref", &name, site, line);
                     if probe && out.omitted == 0 {
-                        for (site, line) in self.callback(&name, &uri, row)? {
+                        for (site, line) in p.callback(&name, uri, row)? {
                             out.add(args, target, "callback?", &name, site, line)
                         }
                     }
                 }
-            }
+                Ok(())
+            })?;
         }
         if let Some(index) = index
             && !outgoing

@@ -115,8 +115,53 @@ impl Report {
         Ok(text)
     }
 
+    pub(super) fn context_budget(&self, args: &Args) -> usize {
+        let used: usize = self
+            .context
+            .values()
+            .flat_map(|m| m.values())
+            .map(String::len)
+            .sum();
+        args.max_tokens
+            .map_or(8 << 20, |n| n as usize * 3)
+            .saturating_sub(used)
+    }
+    // Count overlapping windows once and never copy a line that exceeds the budget.
+    pub(super) fn collect_lines(
+        output: &mut BTreeMap<usize, String>,
+        source: &str,
+        centers: Vec<usize>,
+        radius: usize,
+        remaining: &mut usize,
+    ) -> usize {
+        let mut wanted = std::collections::BTreeSet::new();
+        for center in centers {
+            wanted.extend(center.saturating_sub(radius).max(1)..=center.saturating_add(radius));
+        }
+        let mut omitted = 0;
+        let mut lines = source.lines();
+        let mut previous = 0;
+        for n in wanted {
+            let Some(line) = lines.nth(n - previous - 1) else {
+                break;
+            };
+            previous = n;
+            if output.contains_key(&n) {
+                continue;
+            }
+            if let Some(left) = remaining.checked_sub(line.len()) {
+                *remaining = left;
+                output.insert(n, line.to_owned());
+            } else {
+                omitted += 1;
+            }
+        }
+        omitted
+    }
     // Capture the same buffers used to convert LSP coordinates, before workspace prefixes change.
-    pub(crate) fn capture(&mut self, project: &Project, radius: usize) {
+    pub(crate) fn capture(&mut self, project: &Project, args: &Args) {
+        let radius = args.context as usize;
+        let mut remaining = self.context_budget(args);
         if radius == 0 {
             return;
         }
@@ -142,13 +187,9 @@ impl Report {
                 self.errors.push(format!("context unavailable: {file}"));
                 continue;
             };
-            let lines: Vec<_> = buffer.lines().collect();
             let output = self.context.entry(file.into()).or_default();
-            for center in centers {
-                for n in center.saturating_sub(radius).max(1)..=(center + radius).min(lines.len()) {
-                    output.entry(n).or_insert_with(|| lines[n - 1].to_owned());
-                }
-            }
+            self.omitted_context_lines +=
+                Self::collect_lines(output, buffer, centers, radius, &mut remaining);
         }
     }
 
@@ -158,7 +199,8 @@ impl Report {
         // Prefer whole relationships over excerpts. Keep balanced coverage across roots.
         // Reserve space for the omission notice before choosing rows. Otherwise
         // even one extra byte for the notice could discard every selected row.
-        self.omitted_context_lines = if args.focus.is_some() {
+        let dropped = self.omitted_context_lines;
+        self.omitted_context_lines += if args.focus.is_some() {
             excerpts(&self.rows, &source, args).len()
         } else {
             source.values().map(BTreeMap::len).sum()
@@ -182,11 +224,11 @@ impl Report {
                     .or_default()
                     .insert(*line, (*content).to_owned());
             }
-            report.omitted_context_lines = lines.len() - n;
+            report.omitted_context_lines = dropped + lines.len() - n;
             report.render(args)
         };
         let mut rendered = with_lines(lines.len())?;
-        let mut complete = selected.errors.is_empty() && selected.omitted == 0;
+        let mut complete = dropped == 0 && selected.errors.is_empty() && selected.omitted == 0;
         if rendered.len() > cap {
             complete = false;
             let n = largest_prefix(lines.len(), |count| Ok(with_lines(count)?.len() <= cap))?;
@@ -427,4 +469,20 @@ impl Report {
         }
         Ok(())
     }
+}
+
+#[test]
+fn context_budget_counts_overlaps_once_and_skips_oversized_lines() {
+    let mut lines = BTreeMap::new();
+    let mut remaining = 4;
+    let dropped = Report::collect_lines(
+        &mut lines,
+        "α\n0123456789\nβ",
+        vec![1, 2, 3],
+        1,
+        &mut remaining,
+    );
+    assert_eq!(dropped, 1);
+    assert_eq!(remaining, 0);
+    assert_eq!(lines, BTreeMap::from([(1, "α".into()), (3, "β".into())]));
 }

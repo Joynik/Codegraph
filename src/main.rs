@@ -281,7 +281,8 @@ impl Project {
         {
             self.retained = Some((index.publication(), index));
         }
-        report.capture(self, args.context as usize);
+        report.limit(args.max_results as usize);
+        report.capture(self, args);
         if let Err(e) = self.trim_files(0) {
             report.errors.push(e.to_string());
         }
@@ -715,7 +716,7 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     if args.agent {
         report.evidence(&base)?;
     }
-    report.capture_index(&base, args.context as usize)?;
+    report.capture_index(&base, args)?;
     let status = report.print(args);
     args.elapsed("output", clock);
     status

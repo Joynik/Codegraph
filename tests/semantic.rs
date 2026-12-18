@@ -348,3 +348,37 @@ fn replacing_server_script_invalidates_an_unchanged_project() {
     run(p, &["index"]);
     assert!(run(p, &["refs", "emit"]).contains("lib.rs:3:17"));
 }
+
+#[test]
+fn live_refs_skip_source_reads_for_omitted_sites() {
+    let d = fixture();
+    let p = d.path();
+    let script = p.join("peer.py");
+    fs::write(
+        &script,
+        fs::read_to_string(&script)
+            .unwrap()
+            .replace("[loc(2,15)]", "[loc(2,15),loc(50,1)]"),
+    )
+    .unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("TMPDIR", p)
+        .env("HOME", p)
+        .args([
+            "refs",
+            "lib.rs:2:12",
+            "--config",
+            "server.toml",
+            "--no-index",
+            "--json",
+            "--max-results",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["rows"][0]["site"], "lib.rs:3:16", "{v}");
+    assert_eq!(v["omitted"], 1);
+    assert_eq!(o.status.code(), Some(2));
+}

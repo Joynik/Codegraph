@@ -372,7 +372,7 @@ impl Server {
         }
         self.send(request)?;
         loop {
-            if let Some(msg) = self.receive()?
+            if let Some(mut msg) = self.receive()?
                 && msg["id"] == self.id
             {
                 if msg["error"]["code"] == -32601 {
@@ -382,7 +382,10 @@ impl Server {
                     msg["error"].is_null(),
                     RpcError(format!("{m}: {}", msg["error"]))
                 );
-                return Ok(msg["result"].clone());
+                return Ok(msg
+                    .get_mut("result")
+                    .map(Value::take)
+                    .unwrap_or(Value::Null));
             }
         }
     }
