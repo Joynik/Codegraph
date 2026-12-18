@@ -589,7 +589,12 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     let mut layers = HashMap::new();
     args.elapsed("index", clock);
     let clock = Instant::now();
+    let mut targets = Vec::new();
+    let mut seen = HashSet::new();
     for requested in &args.targets {
+        if !seen.insert(requested.as_str()) {
+            continue;
+        }
         if let Some(i) = &index
             && let Some(dispatch) = query::variant(i, args, requested)
         {
@@ -602,7 +607,33 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
         if let Some(name) = &corrected {
             report.corrections.insert(requested.clone(), name.clone());
         }
-        let target = corrected.as_ref().unwrap_or(requested);
+        targets.push(corrected.unwrap_or_else(|| requested.clone()));
+    }
+    // Only fold a bare name when the graph proves a unique qualified match.
+    let mut aliases = HashMap::new();
+    if args.compact
+        && matches!(args.mode, Mode::Impact | Mode::Callers | Mode::Callees)
+        && targets.len() > 1
+        && targets.iter().any(|t| t.contains('.'))
+        && let Some(graph) = index.as_ref().and_then(|i| i.graph().ok())
+    {
+        let names: HashSet<_> = targets.iter().collect();
+        for (id, f) in graph.definitions().filter(|(_, f)| names.contains(&f.name)) {
+            let qualified = (!graph.files[id.0].incomplete && !f.test && !f.owner.is_empty())
+                .then(|| names.get(&f.label()).copied())
+                .flatten();
+            aliases
+                .entry(f.name.clone())
+                .and_modify(|entry| *entry = None)
+                .or_insert(qualified);
+        }
+    }
+    let mut routed = HashSet::new();
+    for target in &targets {
+        let target = aliases.get(target).copied().flatten().unwrap_or(target);
+        if !routed.insert(target) {
+            continue;
+        }
         match workspace::choose(&base, target, args, index.as_ref()) {
             Ok(ws) => {
                 if !args.safe
