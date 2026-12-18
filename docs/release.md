@@ -2,8 +2,8 @@
 
 The [release workflow](../.github/workflows/release.yml) runs on a pushed numeric tag such as
 `0.1.0`. It verifies the tag against Cargo metadata. The runner builds and tests for Apple Silicon
-on macOS. The archive contains the signed standalone executable, README and Apache license. GitHub
-Releases receives the archive and a SHA-256 file.
+on macOS. The archive contains the ad hoc signed executable, the `cg` symlink, README and Apache
+license. GitHub Releases receives the archive and a SHA-256 file.
 
 ```text
 version tag → checks → macOS arm64 archive → GitHub Release → Homebrew formula

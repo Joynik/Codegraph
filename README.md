@@ -9,7 +9,7 @@ can trace a Rust command back to the React components that use it. Swift support
 
 ## Install
 
-After the first release, install on an Apple Silicon Mac with Homebrew.
+Install on an Apple Silicon Mac with Homebrew.
 
 ```sh
 brew install joynik/tap/codegraph
@@ -23,22 +23,8 @@ cargo install --path . --locked
 codegraph --help
 ```
 
-One executable includes the indexer. Run `codegraph` for a short menu, `codegraph -h` for help or
-`codegraph -V`, `codegraph -v`, `codegraph --version` for the version. See the
-[complete command reference](docs/commands.md).
-
-### Short commands for agents
-
-```sh
-cg init
-cg impact ExampleClass.exampleMethod --agent
-cg refs exampleFunction
-```
-
-The next release includes `cg` alongside `codegraph`. For text queries, `cg impact`, `cg callers`,
-`cg callees` and `cg refs` group results and aim for at most 2,000 tokens. Use `--max-tokens` to
-change the limit. Use `codegraph` for the standard output. If another tool owns `cg`, install from
-source with `cargo install --path . --locked --bin codegraph`.
+Homebrew and Cargo install both `codegraph` and `cg`. If another tool uses `cg`, install from source
+with `cargo install --path . --locked --bin codegraph`.
 
 ## Dependencies
 
@@ -54,41 +40,41 @@ Choose one option per language you use. Skip servers you already have.
 Cargo installs Codegraph. Rustup installs the Rust language server. For Swift, both Xcode and the
 Swift toolchain installed by Swiftly include SourceKit-LSP.
 
-For JavaScript and TypeScript, Codegraph uses the language server built into Microsoft TypeScript 7
-or later. It checks your project first, then your terminal. If your project uses an older version,
-install TypeScript 7 globally without changing the project. Run `tsc --version` to check the
-terminal version.
+For JavaScript and TypeScript, Codegraph uses Microsoft's built-in language server. Install
+TypeScript 7 or later on your PATH even if your project uses an older compiler. To use a project
+installation instead, [trust its workspace](docs/servers.md#javascript-and-typescript).
 
-## Set up your project
+## Get started
 
-Run `codegraph init` to create commented settings in `~/.config/codegraph/config.toml` and
-`.codegraph/config.toml`. Uncomment `agent = true` for compact source evidence. You can also
-[exclude old code](docs/servers.md#project-exclusions) or enable a
-[local query journal](docs/servers.md#query-journal).
-
-## Try it
-
-Open a trusted project and replace `exampleFunction` with a function in your code.
+Run these commands in a trusted project. Replace `exampleFunction` with a function in your code.
 
 ```sh
+codegraph init
 codegraph def exampleFunction
 codegraph callers exampleFunction --depth 1
-codegraph impact exampleFunction
+cg impact exampleFunction --effects
 ```
 
-The first command finds the function. The second shows direct calls. The third follows callers
-further so you can decide which files to review and which tests to run.
+`init` creates the index, starts language servers and writes commented settings. Use `def` to find
+the function and `callers` to see direct calls. The last command traces affected callers and tests
+and highlights possible changes to files, state or external systems.
 
-Run `codegraph init` once to keep the index and local settings in `.codegraph/`. This also starts
-the language servers. On later visits, use `codegraph start` to warm them again. For a one-time
-update run `codegraph index`. Check coverage with `codegraph index --status`. Use
-`codegraph index --syntax-only` to skip servers. A current semantic index answers local Rust and
-JS/TS function queries after the servers exit. See [settings](docs/servers.md) and
-[sessions](docs/sessions.md).
+On later visits, use `codegraph start` to warm servers or `codegraph index` for a one-time refresh.
+Check coverage with `codegraph index --status`. For static analysis without running project tools,
+use `codegraph impact exampleFunction --safe`.
 
-See the [user guide](docs/README.md) for more examples. To give your agent the
-[Codegraph skill](skills/codegraph/SKILL.md), import the local folder `skills/codegraph` in Skills
-Manager. The agent needs `codegraph` on its PATH.
+## For agents
+
+`cg` groups text results for impact, callers, callees and refs with an estimated 2,000-token budget.
+Set `agent = true` in `.codegraph/config.toml` to include source excerpts in call trees. Use
+`~/.config/codegraph/config.toml` for global defaults. You can also
+[exclude old code](docs/servers.md#project-exclusions) or enable a
+[local journal](docs/servers.md#query-journal).
+
+Import [skills/codegraph](skills/codegraph/SKILL.md) in Skills Manager. Keep `codegraph` on PATH.
+
+Run `codegraph` for the menu, `codegraph -h` for help or `codegraph -V` for the version. See the
+[command reference](docs/commands.md) and [user guide](docs/README.md).
 
 ## License
 

@@ -2,50 +2,39 @@
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-18
+
 ### Added
 
-- Record graph depth boundaries separately from answer coverage in the journal.
-- Show a retry hint for single agent lookups and recover suggestions on cold misses.
-- Suggest compound names across naming styles and tolerate one extra or missing word.
-- Exclude files and directory trees from project search, graph building and live results.
-- Inspect query coverage and timing with an optional journal with configurable retention and
-  separate answer capture.
-- Configure agent output in `config.toml` and keep opt-in error logs under `.codegraph/logs/`.
-- Share repeated edges and excerpts across targets in agent output.
-- Find Rust free functions with file-based names such as `example.save`.
-- Show Rust match fields in agent excerpts and reduce repeated paths, locations and indentation.
-- Resolve ambiguous method names in compact batches using a unique direct call to or from a named
-  method.
-- Use `cg` for compact impact, caller, callee and reference queries with a 2,000-token estimate.
-- Persist Rust and JS/TS function references and call targets for offline queries.
-- Inspect index coverage with `index --status` and skip language servers with `index --syntax-only`.
-- Separate Rust trait implementations, qualified callbacks and calls inside expression macros.
-- Reuse unchanged sources in partial indexes and keep local aliases when a parent config is missing.
-- Preserve valid ignore patterns when a neighboring pattern is invalid.
-- Release idle language servers during longer sessions and refresh semantic data on edits.
-- Correct unknown method owners when a unique match exists and suggest locations on lookup errors.
-- Trace qualified Rust enum variants through match arms and inspect their branch calls.
-- Keep resolved graph evidence on server failures and mark partial results as incomplete.
-- Include method, language and deadline information in opt-in LSP error logs.
-- Bound individual language server requests with `--rpc-timeout` and identify failed methods.
-- Enable private rotating JSON error logs through global settings.
-- Inspect potential file, network, process, event, state and database operations with
-  `impact --effects`.
-- Request syntax-selected evidence and compact call trees together with `--agent`.
-- Warm impact trees in idle sessions with `start --enrich`.
-- Reuse saved call trees across unrelated language edits. Rust and JS/TS stay linked for Tauri.
-- Keep compatible language servers running when editing open source documents.
-- Analyze named static relationships in memory with `--safe` without launching external tools.
+- Use `cg` for compact text queries with an estimated 2,000-token budget. Add `--agent` for source
+  excerpts or set `agent = true` in your configuration.
+- Inspect possible writes, state changes and other operations with `impact --effects`.
+- Save Rust and JavaScript/TypeScript function references and calls for offline queries. Check
+  coverage with `index --status` or skip servers with `index --syntax-only`.
+- Use `--safe` for static analysis without external tools and `start --enrich` to warm impact trees.
+- Trace Rust trait implementations, enum variants, callbacks and calls in common macros.
+- Exclude files and folders from project discovery, graph construction and live results.
+- Enable local error logs or a query journal with optional answers and configurable retention. The
+  journal reports depth boundaries separately from incomplete output.
 
 ### Changed
 
-- Group equivalent method queries and shorten unambiguous owners in compact trees.
-- Align compact LSP and graph layout and share the output budget across batched queries.
-- Surface candidate operation stages and related Rust setup and storage declarations.
-- Reuse saved semantic data across Codex network modes while keeping live servers separate.
-- Show Rust guard calls, early returns, error propagation and explicit `None` positions in
-  `impact --effects` source order.
-- Stream index publication and reject symlinked, non-regular and oversized snapshots (over 1 GiB).
+- Run `codegraph init --index-only` to migrate `servers.toml` to `config.toml`. Legacy settings
+  remain readable. Error logs now stay under `.codegraph/logs/` and ignore old directory overrides.
+- Share repeated calls and excerpts across targets. Suggest ranked locations on lookup errors and
+  show owner corrections for uniquely matched methods.
+- Reuse saved trees across unrelated edits, synchronize open files and release idle servers.
+
+### Fixed
+
+- Retain resolved evidence when a server fails. Use `--rpc-timeout` to bound individual requests.
+- Respect nested ignore rules and inherited TypeScript path mappings.
+
+### Security
+
+- Require explicit workspace trust for automatic project TypeScript discovery. By default, Codegraph
+  looks for TypeScript 7 or later on PATH.
+- Reject symlinked, non-regular and oversized index snapshots.
 
 ## 0.1.0 — 2026-12-18
 

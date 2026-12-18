@@ -34,9 +34,9 @@ for IPC coverage.
 
 - `--depth 4` limits call traversal to four edges by default.
 - `--max-results 60` limits rows across all targets before text grouping. Omitted counts cover
-  discovered rows only. With compact text and a token cap, omitting this flag allows up to 60
-  rows per requested target and 2,000 overall. An explicit limit always applies to the batch.
-  Deeper branches can remain unexplored.
+  discovered rows only. With compact text and a token cap, omitting this flag allows up to 60 rows
+  per requested target and 2,000 overall. An explicit limit always applies to the batch. Deeper
+  branches can remain unexplored.
 - `--tests` expands test sites in incoming trees. Otherwise heuristic test paths and Rust test
   modules contribute counts and traversal stops at those tests.
 - `--timeout 45` bounds server waits in seconds per workspace.
@@ -71,10 +71,10 @@ codegraph callers exampleFunction --compact --include-possible
 `--compact` groups calls by target, direction, depth, parent and file. Read
 `2←g exampleFunction @1 ExampleView 109:14` as a static call to exampleFunction from ExampleView at
 line 109, column 14 in file @1. First-level calls can omit the parent already named in the target
-heading. Compact call trees fold unique aliases of the same method. Methods can inherit the
-owner from a qualified heading when the short name is unambiguous in that group. A pipe separates
-siblings. Commas separate sites. The suffixes `g`, `l` and `ipc` indicate local graph evidence,
-a live or saved LSP result and a Tauri command. A trailing `!` marks the depth limit, `*` a shared
+heading. Compact call trees fold unique aliases of the same method. Methods can inherit the owner
+from a qualified heading when the short name is unambiguous in that group. A pipe separates
+siblings. Commas separate sites. The suffixes `g`, `l` and `ipc` indicate local graph evidence, a
+live or saved LSP result and a Tauri command. A trailing `!` marks the depth limit, `*` a shared
 node and `↻` recursion. Question marks mark possible callbacks.
 
 Compact text keeps the definition location and omits its source text. For IPC it shows the command,
@@ -83,12 +83,13 @@ registration locations. The CLI rejects `--compact` together with `--json`.
 
 When the byte budget forces compact text to drop rows, each target gets a turn. Multi-target queries
 prioritize definitions, the focused symbol and direct links. Later rows favor targets with less
-accumulated text. A single target prioritizes IPC links after definitions and focus. This only applies to discovered rows.
-Increase `--max-results` if traversal stops early.
+accumulated text. A single target prioritizes IPC links after definitions and focus. This only
+applies to discovered rows. Increase `--max-results` if traversal stops early.
 
 `--focus SYMBOL` keeps the relationship list and restricts excerpts to matching result symbols. Use
-the full symbol name, including any owner omitted by compact grouping. If no label matches, no excerpt appears. The default radius with
-focus is one line, including when `--context 0` is specified. Use `--context N` to increase it.
+the full symbol name, including any owner omitted by compact grouping. If no label matches, no
+excerpt appears. The default radius with focus is one line, including when `--context 0` is
+specified. Use `--context N` to increase it.
 
 ## Partial results
 
@@ -99,8 +100,8 @@ both sources supplied a count.
 
 ## Qualified methods
 
-For Rust, `example.save` can also name a free function in `example.rs` or `example/mod.rs`.
-This uses the file name. For ambiguous names, use an exact definition position.
+For Rust, `example.save` can also name a free function in `example.rs` or `example/mod.rs`. This
+uses the file name. For ambiguous names, use an exact definition position.
 
 For indexed impact, callers and callees, an unknown owner can resolve to a single method with the
 exact requested name. Text prints the correction. JSON includes a `corrections` map. A known owner
@@ -111,8 +112,9 @@ shows the selected owner when just one candidate is directly linked to a qualifi
 full method name is unique. Use an exact position to select another definition.
 
 When a named lookup fails, `try` lines or JSON `suggestions` provide up to three indexed locations.
-Exact names precede case and single-edit alternatives. Copy the position to disambiguate a regular
-query. Suggestions never trigger more server calls.
+Codegraph checks spelling and compound names such as `save_item` and `saveItem`. It can suggest a
+name with one extra or missing word. Verify the location before retrying. Codegraph never runs a
+suggestion automatically.
 
 ## Evidence for agents
 
@@ -123,15 +125,14 @@ inspection, not a complete control-flow or reachability analysis. Use `--focus` 
 and `--max-tokens` to change the 2,000 token estimate. The cap uses three UTF-8 bytes per estimated
 token. It cannot predict a model's billing.
 
-
-Rust excerpts can include a `before` hint for earlier fallible setup in the same function.
-It can link to a method in the same implementation, a field assignment, a local type declaration
-or an adjacent map lookup. Hints cover selected syntax only. Verify control flow at the cited lines.
+Rust excerpts can include a `before` hint for earlier fallible setup in the same function. It can
+link to a method in the same implementation, a field assignment, a local type declaration or an
+adjacent map lookup. Hints cover selected syntax only. Verify control flow at the cited lines.
 
 Agent excerpts show simple Rust match patterns and their lines for calls inside a branch. The
 pattern names the branch and its fields. Check guards in source. An effect summary under a matching
 definition shares its location. Excerpts fold multiline indentation before clipping.
 
-In an agent batch, `#1` labels a shared edge on its first occurrence. Later targets reuse
-`#1` with their own depth and traversal markers. Identical excerpts from one file share
-a comma-separated list of line numbers.
+In an agent batch, `#1` labels a shared edge on its first occurrence. Later targets reuse `#1` with
+their own depth and traversal markers. Identical excerpts from one file share a comma-separated list
+of line numbers.

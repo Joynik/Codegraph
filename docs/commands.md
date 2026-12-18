@@ -7,8 +7,9 @@ The short entry point `cg` uses the same commands and settings. In text mode,
 `cg impact exampleFunction` is equivalent to
 `codegraph impact exampleFunction --compact --max-tokens 2000`. The same defaults apply to
 `callers`, `callees` and `refs`. The estimate uses three UTF-8 bytes per token. Explicit
-`--max-tokens` values take precedence. For AI agents, prefer `--agent` to include source evidence.
-JSON and other commands keep their usual defaults. Use `codegraph` for full text output.
+`--max-tokens` values take precedence. For call trees, use `--agent` or set `agent = true` in
+[settings](servers.md) to include source evidence. JSON and other commands keep their usual
+defaults. Use `codegraph` for full text output.
 
 | Command | Purpose | What stays running |
 | --- | --- | --- |
@@ -136,13 +137,15 @@ Follow outgoing calls up to `--depth` levels. Coverage depends on the index and 
 ### impact
 
 ```sh
-codegraph impact ExampleClass.exampleMethod exampleFunction --compact --max-tokens 2000
+cg impact ExampleClass.exampleMethod exampleFunction
+cg impact exampleFunction --effects
 codegraph impact exampleFunction --depth 3 --tests --include-possible
 ```
 
 Inspect the definition and trace incoming calls. Check references and supported Tauri bridges. Use
 `--depth`, `--tests` and `--include-possible` to adjust scope. Possible implementations and
-callbacks need source verification.
+callbacks need source verification. Use [effects](graph.md#potential-effects) to check possible
+writes and other operations in outgoing calls.
 
 ## Index queries
 
@@ -178,6 +181,7 @@ modules. Configuration records describe the whole project.
 | `import`, `export` | Imported names and exported bindings |
 | `struct`, `enum`, `type`, `trait`, `class`, `interface` | Declarations |
 | `signature` | Method signatures and function properties without bodies |
+| `trait-method`, `implements-method` | Rust trait methods and their implementations |
 | `impl`, `implements`, `extends`, `uses-type` | Implementation, inheritance and type-use sites |
 
 ## All options

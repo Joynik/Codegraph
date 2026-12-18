@@ -53,23 +53,18 @@ keys. Project exclusions always take precedence over includes. The discovery rul
 
 ## JavaScript and TypeScript
 
-Codegraph uses Microsoft's native server for both languages. It first checks the workspace's
-`node_modules/.bin/tsc` and the TypeScript package version. If the executable is missing or the
-package is older than version 7, Codegraph checks `tsc --version` on `PATH` with a one-second
-timeout. Both routes launch `tsc --lsp --stdio`.
+By default Codegraph looks for Microsoft TypeScript 7+ on PATH. Check with `tsc --version`. Older
+projects can keep their compiler. The server runs with `tsc --lsp --stdio`.
 
-If neither installation qualifies, queries that need the server report an installation error. See
-[dependencies](../README.md#dependencies). You can install TypeScript 7 globally while keeping the
-project's existing compiler. Remove any obsolete `typescript` override from the settings to restore
-automatic discovery.
-
-A custom `typescript` command replaces the PATH check. To force a particular native compiler, set
-both keys in your configuration file.
+To try `node_modules/.bin/tsc` first, add the exact workspace root to the global configuration or an
+explicit `--config` file. A project cannot grant itself trust.
 
 ```toml
-prefer_project_tsc = false
-typescript = ["/opt/homebrew/bin/tsc", "--lsp", "--stdio"]
+trusted_projects = ["/absolute/path/to/workspace"]
 ```
+
+Set `prefer_project_tsc = false` to skip this lookup. An explicit `typescript` command overrides
+both discovery paths. Remove old `typescript-language-server` overrides.
 
 ## Swift
 

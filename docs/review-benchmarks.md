@@ -1,4 +1,4 @@
-# Codegraph review benchmarks
+# Historical Codegraph review benchmarks
 
 ## Builds and inputs
 

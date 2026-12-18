@@ -13,13 +13,13 @@ Codegraph verifies matches in source and routes calls through the graph or langu
 files bypass the filter. JavaScript uses the TypeScript server and `--lang typescript`. Use a
 project with a compatible TypeScript installation and JS support enabled.
 
-Each query checks source paths and metadata including size, inode, modification and change times.
-Only the indexer checks Git HEAD. Untracked and ignored source files follow the same directory rules
-as ordinary scans. Use `codegraph index --watch` for standalone monitoring until Ctrl+C. Only
-changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
-writer lock. After initialization, `.codegraph/cache/` holds paths, metadata, call graphs, Tauri
-edges and binary filters. Treat these as sensitive project data. Without initialization, the OS can
-evict the temporary `codegraph-index-v24-*` cache.
+Queries check source paths and metadata. Only the indexer checks Git HEAD. See
+[discovery rules](servers.md#project-exclusions) for ignored and excluded files. Use
+`codegraph index --watch` for standalone monitoring until Ctrl+C. Only changed or new files need
+fresh filters. The worker replaces the entire snapshot atomically under a writer lock. After
+initialization, `.codegraph/cache/` holds paths, metadata, call graphs, Tauri edges and binary
+filters. Treat these as sensitive project data. Without initialization, the OS can evict the
+temporary `codegraph-index-v24-*` cache.
 
 For a qualified target such as `Example.save`, the first indexed query waits for the syntax
 snapshot. Routing prefers an exact owner and method over unrelated declarations of `save`. If
@@ -34,9 +34,9 @@ graph, including exact indexed positions. Use `--no-index` for other symbols, ex
 live dispatch checks. Missing or stale layers allow the usual syntax and live fallback. Automatic
 source refresh and `init --index-only` only build syntax. Run `index` to refresh semantics.
 
-The Codex network restriction flag separates live language server sessions. A change to that
-flag alone does not invalidate saved semantic layers or call trees. Changes to compilation
-settings such as `RUSTFLAGS` still invalidate them.
+The Codex network restriction flag separates live language server sessions. A change to that flag
+alone does not invalidate saved semantic layers or call trees. Changes to compilation settings such
+as `RUSTFLAGS` still invalidate them.
 
 Run `codegraph index --status` for confirmed direct sites, distinct directed pairs and callbacks.
 These counts exclude unresolved calls and external definitions. A null reference count means the
@@ -83,11 +83,9 @@ codegraph callers exampleFunction --depth 2
 codegraph impact ExampleClass.exampleMethod exampleFunction --depth 6 --max-results 100
 ```
 
-With a current index, named callers, callees and impact requests try local traversal first. Graph
-rows carry a `graph` suffix. JSX rendering is labeled separately. Missing or ambiguous definitions,
-unresolved candidate calls and potentially indirect impact references can send the entire target to
-LSP. Other targets in the same batch can still use the graph. File positions, definitions and
-references use LSP. Use `--no-index` for a direct LSP check.
+With [current semantic coverage](#semantic-coverage), local function queries can run offline.
+Otherwise, named call trees try the syntax graph. Unresolved calls may need a live server. Use
+`--no-index` for a direct server check.
 
 Rust follows declared file modules and unambiguous parent imports through `use super::*`. Competing
 wildcard imports require server resolution. Default trait methods carry the trait name. Simple
@@ -102,11 +100,11 @@ conditional builds may be incomplete.
 
 Use `callers NAME --include-possible` with the `codegraph` command to see possible function
 arguments and JSX handlers in local graph results. A `callback?graph` row records a passed function.
-Traversal stops there. In regular output a bare arrow represents a language server result. The `graph` label
-identifies a local edge, which may include a saved semantic resolution. The `lspgraph` label marks a
-call site resolved by the language server. An index cannot prove runtime execution. Use a larger
-depth to follow callers beyond a bridge. Frontend continuation uses known static edges only and
-skips unparsed modules.
+Traversal stops there. In regular output a bare arrow represents a language server result. The
+`graph` label identifies a local edge, which may include a saved semantic resolution. The `lspgraph`
+label marks a call site resolved by the language server. An index cannot prove runtime execution.
+Use a larger depth to follow callers beyond a bridge. Frontend continuation uses known static edges
+only and skips unparsed modules.
 
 For trait or interface methods, try `codegraph impact Store.save --include-possible`. During full
 Rust and TypeScript impact queries, servers with implementation support can return method bodies as
@@ -140,11 +138,7 @@ also track the selected file under hidden or excluded paths. External dependenci
 ignored directories and changes behind toolchain shims may escape detection. Use
 `--idle 0 --no-index` for a fresh LSP check.
 
-The session caches nonempty definition arrays and call hierarchy edges in memory, up to 1,024
-entries and 4 MiB of serialized keys and values. Source buffers use a separate FIFO cache of up to
-128 documents and 8 MiB per worker. An oversized document can exceed this temporarily. Eviction
-closes open documents in the server. A workspace stamp change replaces the session's server and
-cache. For changes outside the workspace use `--idle 0 --no-index`.
+See [sessions](sessions.md) for live server reuse and cache invalidation.
 
 ## Tauri command graph
 
@@ -185,21 +179,16 @@ calls to `write_all` and `persist` can also indicate writes, including writes to
 For a target with at least three direct call sites, `source-order?` lists names and line numbers. It
 preserves repeated calls and sorts by source position. For more than 32 sites, it keeps the first 24
 and last eight with a gap count. Each name uses at most 48 characters plus an ellipsis. Use these
-sites to check validation, staging and writes. In Rust, selected steps show simple receivers,
-direct `if` and `return` calls and the propagation operator `?` before the line marker. A call
-such as `store.update(_,None)?@42` shows a literal identifier `None` in argument position two.
-Other arguments stay hidden. This notation applies to at most eight arguments without comments.
-It does not prove the meaning of `None` or whether an error occurred. Branches, nested calls, loops and closures can change
-runtime order. Verify the source before inferring execution or durable changes.
+sites to check validation, staging and writes. In Rust, selected steps show simple receivers, direct
+`if` and `return` calls and the propagation operator `?` before the line marker. A call such as
+`store.update(_,None)?@42` shows a literal identifier `None` in argument position two. Other
+arguments stay hidden. This notation applies to at most eight arguments without comments. It does
+not prove the meaning of `None` or whether an error occurred. Branches, nested calls, loops and
+closures can change runtime order. Verify the source before inferring execution or durable changes.
 
-When several roles appear, `stages?` groups displayed call lines by candidate checks,
-mutations, writes and errors. The grouping uses syntax and call names. Verify the receiver and
-storage implementation before treating an apparent write as durable.
-
-The indexer streams the header, filters and graph through a 64 KiB buffer into a temporary file and
-patches the checksum before atomic publication. Queries validate the entire snapshot, keep the
-original bytes and decode the graph on demand. The reader rejects symlinks and files over 1 GiB.
-Version 24 rebuilds older syntax snapshots on demand.
+When several roles appear, `stages?` groups displayed call lines by candidate checks, mutations,
+writes and errors. The grouping uses syntax and call names. Verify the receiver and storage
+implementation before treating an apparent write as durable.
 
 ## Rust variant dispatch
 
