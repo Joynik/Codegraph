@@ -1,0 +1,78 @@
+//! Native TypeScript discovery for both one-shot queries and reusable sessions.
+use serde_json::Value;
+use std::{
+    fs,
+    os::unix::{
+        fs::{FileExt, PermissionsExt},
+        process::CommandExt,
+    },
+    path::Path,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+fn supported(version: &str) -> bool {
+    version.split_once('.').is_some_and(|(major, rest)| {
+        major.parse::<u32>().is_ok_and(|v| v >= 7)
+            && rest
+                .split('.')
+                .next()
+                .is_some_and(|v| v.parse::<u32>().is_ok())
+    })
+}
+
+fn project(root: &Path) -> Option<String> {
+    let bin = root.join("node_modules/.bin/tsc");
+    let meta = bin.metadata().ok()?;
+    if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+        return None;
+    }
+    let data = fs::read(root.join("node_modules/typescript/package.json")).ok()?;
+    let package: Value = serde_json::from_slice(&data).ok()?;
+    supported(package["version"].as_str()?).then(|| bin.display().to_string())
+}
+
+// A PATH shim can invoke a version manager. Bound the probe and never let it
+// consume client input or keep the query waiting on an inherited output pipe.
+fn system(root: &Path) -> Option<String> {
+    let output = tempfile::tempfile().ok()?;
+    let mut child = Command::new("tsc")
+        .arg("--version")
+        .current_dir(root)
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(output.try_clone().ok()?)
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None) if started.elapsed() < Duration::from_secs(1) => {
+                std::thread::sleep(Duration::from_millis(2))
+            }
+            _ => {
+                // SAFETY: the unreaped child owns the new process group.
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut bytes = [0u8; 128];
+    let count = output.read_at(&mut bytes, 0).ok()?;
+    let version = std::str::from_utf8(&bytes[..count])
+        .ok()?
+        .trim()
+        .strip_prefix("Version ")?;
+    supported(version).then(|| "tsc".into())
+}
+
+pub(super) fn native(root: &Path, allow_system: bool) -> Option<Vec<String>> {
+    let bin = project(root).or_else(|| if allow_system { system(root) } else { None })?;
+    Some(vec![bin, "--lsp".into(), "--stdio".into()])
+}

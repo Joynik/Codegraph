@@ -16,13 +16,30 @@ python = ["/path/to/ty", "server"]
 
 ## JavaScript and TypeScript
 
-Codegraph checks for a local `node_modules/.bin/tsc` and TypeScript 7 or later. When both are
-present it starts the native server. Otherwise it launches `typescript-language-server`, which needs
-a compatible `tsserver.js`. The Homebrew formula links to Homebrew's TypeScript. If that
-installation lacks `tsserver.js`, use the npm option in the
-[dependency table](../README.md#dependencies). Check which executable your shell finds with
-`command -v typescript-language-server`. Set its absolute path in the configuration if needed. Keep
-`--stdio` as the second argument.
+Codegraph selects one server for both languages. With default settings it checks these options in
+order.
+
+1. Use the workspace's executable `node_modules/.bin/tsc` if the local TypeScript package is 7+.
+2. Check `tsc --version` on `PATH` from the workspace. Use it if it reports 7+ within one second.
+3. Use `typescript-language-server --stdio` with a compatible `tsserver.js`, such as TypeScript 6.
+
+The first two options run Microsoft's native server with `--lsp --stdio`. Codegraph selects the
+command before startup. If the selected server fails to initialize, the CLI reports the error. A
+custom `typescript` command replaces steps 2 and 3. Set `prefer_project_tsc = false` as well to skip
+project discovery and always use your command.
+
+To force a particular native compiler, set both keys in your configuration file.
+
+```toml
+prefer_project_tsc = false
+typescript = ["/opt/homebrew/bin/tsc", "--lsp", "--stdio"]
+```
+
+### Legacy server
+
+Use this option for projects that require the older TypeScript service. The Homebrew
+`typescript-language-server` formula can pick up a TypeScript 7 installation that lacks
+`tsserver.js`.
 
 To keep an existing Homebrew installation, install the npm pair in a separate directory.
 
@@ -33,6 +50,7 @@ npm install -g --prefix "$HOME/.local/codegraph" typescript-language-server type
 Set the executable in `~/.config/codegraph/servers.toml`. Replace `/Users/me` with your home path.
 
 ```toml
+prefer_project_tsc = false
 typescript = ["/Users/me/.local/codegraph/bin/typescript-language-server", "--stdio"]
 ```
 
@@ -55,5 +73,6 @@ project setup is required.
 | --- | --- | --- |
 | rust-analyzer | [Rustup](https://rust-analyzer.github.io/book/rust_analyzer_binary.html) | [rust-analyzer](https://formulae.brew.sh/formula/rust-analyzer) |
 | ty | [Astral](https://docs.astral.sh/ty/installation/) | [ty](https://formulae.brew.sh/formula/ty) |
+| Microsoft TypeScript | [TypeScript](https://github.com/microsoft/TypeScript) | [typescript](https://formulae.brew.sh/formula/typescript) |
 | typescript-language-server | [npm instructions](https://github.com/typescript-language-server/typescript-language-server#installing) | [typescript-language-server](https://formulae.brew.sh/formula/typescript-language-server) |
 | SourceKit-LSP | [Swift toolchains](https://www.swift.org/install/macos/) | [Swiftly](https://formulae.brew.sh/formula/swiftly) |

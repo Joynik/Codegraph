@@ -1,7 +1,9 @@
 # Optional overrides: ~/.config/codegraph/servers.toml
 rust = ["rust-analyzer"]
 python = ["ty", "server"]
+# Compatibility fallback. A user override takes precedence over PATH discovery.
 typescript = ["typescript-language-server", "--stdio"]
 swift = ["sourcekit-lsp"]
-# Prefer the project's native TypeScript 7+ server when available.
+# Prefer Microsoft TypeScript 7+ in the project, then on PATH.
+# Set false to use the configured command directly.
 prefer_project_tsc = true

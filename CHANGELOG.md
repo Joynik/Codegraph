@@ -33,6 +33,10 @@
 - Request temporary language server reuse with `--idle` and inspect Python callback hints.
 - Show merged source excerpts with `--context` and cap text or JSON with `--max-tokens`.
 
+### Changed
+
+- Prefer Microsoft TypeScript 7+ from the project or PATH for JavaScript and TypeScript.
+
 ### Fixed
 
 - Reuse language servers across Codex shell calls without requiring Unix socket access.

@@ -26,15 +26,16 @@ Choose one option per language you use. Skip servers you already have.
 | --- | --- | --- |
 | Rust | `rustup component add rust-analyzer` | `brew install rust-analyzer` |
 | Python | `uv tool install ty@latest` | `brew install ty` |
-| JavaScript / TypeScript | `npm install -g typescript-language-server typescript@6` | `brew install typescript-language-server` |
+| JavaScript / TypeScript | `npm install -g typescript@7` | `brew install typescript` |
 | Swift | Install [Xcode](https://developer.apple.com/xcode/) and check `xcrun --find sourcekit-lsp` | `brew install swiftly && swiftly init` |
 
 Cargo installs Codegraph. Rustup installs the Rust language server. For Swift, both Xcode and the
 Swift toolchain installed by Swiftly include SourceKit-LSP.
 
-If your project has a local TypeScript 7 installation, Codegraph uses its built-in server. You can
-skip the JavaScript row. Otherwise, prefer npm. The Homebrew server can fail with TypeScript 7. See
-[server setup](docs/servers.md#javascript-and-typescript).
+For JavaScript and TypeScript, Codegraph uses Microsoft's built-in language server. Skip
+installation if your project or terminal already has TypeScript 7. Run `tsc --version` to check the
+terminal version. See [server selection](docs/servers.md#javascript-and-typescript) for older
+projects.
 
 ## Set up your project
 

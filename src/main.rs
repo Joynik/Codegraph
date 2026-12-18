@@ -3,6 +3,7 @@ mod callback;
 mod lsp;
 mod query;
 mod session;
+mod typescript;
 mod workspace;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, ValueEnum};
@@ -86,43 +87,33 @@ struct Config {
     typescript: Vec<String>,
     swift: Vec<String>,
     prefer_project_tsc: bool,
+    #[serde(skip)]
+    explicit_typescript: bool,
 }
 impl Config {
     fn load(path: Option<&Path>) -> Result<Self> {
         let mut defaults = toml::from_str::<toml::Table>(include_str!("../servers.toml"))?;
         let user = std::env::var_os("HOME")
             .map(|h| PathBuf::from(h).join(".config/codegraph/servers.toml"));
+        let mut explicit_typescript = false;
         if let Some(file) = path.or(user.as_deref().filter(|p| p.exists())) {
-            defaults.extend(toml::from_str::<toml::Table>(&fs::read_to_string(file)?)?);
+            let settings = toml::from_str::<toml::Table>(&fs::read_to_string(file)?)?;
+            explicit_typescript = settings.contains_key("typescript");
+            defaults.extend(settings);
         }
-        Ok(defaults.try_into()?)
+        let mut config: Self = defaults.try_into()?;
+        config.explicit_typescript = explicit_typescript;
+        Ok(config)
     }
     fn command(self, lang: &str, root: &Path) -> Vec<String> {
         match lang {
             "rust" => self.rust,
             "python" => self.python,
             "swift" => self.swift,
-            _ => {
-                let bin = root.join("node_modules/.bin/tsc");
-                if self.prefer_project_tsc
-                    && bin.is_file()
-                    && fs::read(root.join("node_modules/typescript/package.json"))
-                        .ok()
-                        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                        .and_then(|v| {
-                            v["version"]
-                                .as_str()?
-                                .split('.')
-                                .next()?
-                                .parse::<u32>()
-                                .ok()
-                        })
-                        .is_some_and(|n| n >= 7)
-                {
-                    return vec![bin.display().to_string(), "--lsp".into(), "--stdio".into()];
-                }
-                self.typescript
+            _ if self.prefer_project_tsc => {
+                typescript::native(root, !self.explicit_typescript).unwrap_or(self.typescript)
             }
+            _ => self.typescript,
         }
     }
 }
