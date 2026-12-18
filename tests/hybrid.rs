@@ -412,3 +412,62 @@ fn compact_budget_retains_ipc_and_reports_omissions() {
         "{text}"
     );
 }
+
+#[test]
+fn trait_declaration_is_distinct_from_implementation_and_dispatch_is_optional() {
+    let f = Fixture::new();
+    f.write("config.toml", "rust=['python3','.contracts.py']");
+    f.write(
+        "lib.rs",
+        "trait Store {fn save(&self);}\nstruct Db;\nimpl Store for Db {fn save(&self){}}",
+    );
+    f.write(
+        ".contracts.py",
+        r#"import json,sys
+from pathlib import Path
+uri=Path('lib.rs').resolve().as_uri()
+def span(line,ch):
+    p={'line':line,'character':ch}
+    return {'start':p,'end':p}
+def owner(name,line,ch):
+    return {'name':name,'children':[{'name':'save','selectionRange':span(line,ch)}]}
+stream=sys.stdin.buffer
+while header:=stream.readline():
+    n=int(header.split(b':')[1])
+    assert stream.readline()==b'\r\n'
+    req=json.loads(stream.read(n))
+    if req.get('method')=='initialized':
+        body=json.dumps({'jsonrpc':'2.0','method':'experimental/serverStatus','params':{'quiescent':True}}).encode()
+        sys.stdout.buffer.write(f'Content-Length: {len(body)}\r\n\r\n'.encode()+body)
+        sys.stdout.buffer.flush()
+    if 'id' not in req:continue
+    method=req['method']
+    if method=='initialize':
+        result={'capabilities':{'implementationProvider':True,'callHierarchyProvider':True}}
+    elif method=='textDocument/documentSymbol':
+        result=[owner('Store',0,16),owner('impl Store for Db',2,22)]
+    elif method=='textDocument/references' and req['params']['position']==span(0,16)['start']:
+        result=[{'uri':uri,'range':span(2,22)}]
+    elif method=='textDocument/implementation':
+        assert req['params']['position']==span(0,16)['start']
+        result=[{'uri':uri,'range':span(2,22)}]
+    elif method=='textDocument/prepareCallHierarchy':
+        pos=req['params']['position']
+        result=[{'name':'save','uri':uri,'selectionRange':{'start':pos,'end':pos}}]
+    else:result=[]
+    body=json.dumps({'jsonrpc':'2.0','id':req['id'],'result':result}).encode()
+    sys.stdout.buffer.write(f'Content-Length: {len(body)}\r\n\r\n'.encode()+body)
+    sys.stdout.buffer.flush()
+"#,
+    );
+    let r = f.rows(&["impact", "Store.save", "--include-possible"]);
+    assert_eq!(r["rows"][0]["site"], "lib.rs:1:17");
+    assert_eq!(r["rows"][1]["site"], "lib.rs:3:23");
+    assert_eq!(r["rows"][1]["kind"], "impl?");
+    assert_eq!(r["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(f.rows(&["impact", "Store.save"])["rows"][1]["kind"], "ref");
+    assert_eq!(
+        f.rows(&["impact", "Db.save"])["rows"][0]["site"],
+        "lib.rs:3:23"
+    );
+}

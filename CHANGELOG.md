@@ -4,6 +4,8 @@
 
 ### Added
 
+- Distinguish Rust trait declarations from methods on implementing types. Inspect potential Rust and
+  TypeScript implementations with `impact --include-possible` through LSP.
 - Group call sites with `--compact`, prioritize IPC links under a response budget and use
   `--focus SYMBOL` to request excerpts for a specific symbol.
 - Reuse matched Tauri registrations during impact analysis. Unmatched registrations still require a

@@ -286,7 +286,7 @@ fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> 
                     ""
                 }
                 Some(p) => p,
-                None if r.kind == "ref" => "",
+                None if matches!(r.kind.as_str(), "ref" | "impl?") => "",
                 None => detail,
             };
             let header = if relation.is_empty() {

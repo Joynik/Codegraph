@@ -51,6 +51,12 @@ identifies static analysis. The `lspgraph` label marks a call site resolved by t
 An index cannot prove runtime execution. Use a larger depth to follow callers beyond a bridge.
 Frontend continuation uses known static edges only and skips unparsed modules.
 
+For trait or interface methods, try `codegraph impact Store.save --include-possible`. During full
+Rust and TypeScript impact queries, servers with implementation support can return method bodies as
+`impl?` leaves. These are possible dispatch targets. Codegraph does not count them as calls. Use
+`--no-index` to force the server query. Package aliases and cross-crate calls can also require
+server resolution.
+
 ## Selective server checks
 
 For Rust and TypeScript, Codegraph can ask the server for the definition at up to 12 unresolved call

@@ -66,7 +66,7 @@ struct Args {
     /// Expand test sites instead of counting them in call trees.
     #[arg(long)]
     tests: bool,
-    /// Include possible callback registrations as unexpanded leaves.
+    /// Include possible callback registrations and LSP impact implementations as leaves.
     #[arg(long)]
     include_possible: bool,
     /// Skip the local source index and its background refresh.

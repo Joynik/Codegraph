@@ -170,6 +170,10 @@ fn symbols(items: &Value, parent: &str, owner: &str, name: &str, uri: &str, out:
             .next()
             .unwrap_or("");
         let container = item["containerName"].as_str().unwrap_or(parent);
+        // In "impl Contract for Type", the method belongs to Type.
+        let container = container
+            .rsplit_once(" for ")
+            .map_or(container, |(_, ty)| ty);
         if label == name
             && (owner.is_empty()
                 || container
@@ -461,6 +465,12 @@ impl Project {
                     out.add(args, target, "ref", "", site, text)
                 }
             }
+            Mode::Impact
+                if args.include_possible && matches!(self.lang.as_str(), "rust" | "typescript") =>
+            {
+                self.walk(target, args, out, loc.clone(), index)?;
+                self.implementations(loc, args, target, out)?;
+            }
             _ => self.walk(target, args, out, loc, index)?,
         }
         ensure!(!self.server.indexing(), "indexing incomplete");
@@ -470,6 +480,54 @@ impl Project {
         );
         if out.rows.len() == before && out.omitted == 0 && !out.tests.contains_key(target) {
             out.add(args, target, "none", "", String::new(), String::new())
+        }
+        Ok(())
+    }
+    fn implementations(
+        &mut self,
+        loc: Value,
+        args: &Args,
+        target: &str,
+        out: &mut Report,
+    ) -> Result<()> {
+        let provider = &self.server.caps["implementationProvider"];
+        if !(provider == true || provider.is_object()) || out.omitted > 0 {
+            return Ok(());
+        }
+        let reply =
+            self.edge_request("textDocument/implementation", loc.clone(), !args.no_index)?;
+        let mut sites = HashSet::new();
+        for item in reply
+            .as_array()
+            .map_or(std::slice::from_ref(&reply), Vec::as_slice)
+            .iter()
+            .filter(|i| !i.is_null())
+        {
+            let (uri, pos) = if item["targetUri"].is_string() {
+                (&item["targetUri"], &item["targetSelectionRange"]["start"])
+            } else {
+                (&item["uri"], &item["range"]["start"])
+            };
+            if *uri == loc["textDocument"]["uri"] && *pos == loc["position"] {
+                continue;
+            }
+            let (site, line) = self.site(uri.as_str().context("implementation URI")?, pos)?;
+            if !sites.insert(site.clone()) {
+                continue;
+            }
+            if let Some(row) = out
+                .rows
+                .iter_mut()
+                .find(|r| r.kind == "ref" && r.site == site && r.target == target)
+            {
+                row.kind = "impl?".into();
+                row.symbol = target.into();
+            } else {
+                out.add(args, target, "impl?", target, site, line);
+            }
+            if out.omitted > 0 {
+                break;
+            }
         }
         Ok(())
     }
