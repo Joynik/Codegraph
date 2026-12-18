@@ -55,7 +55,9 @@ codegraph impact save_project
 The first command finds the function. The second shows direct calls. The third follows callers
 further so you can decide which files to review and which tests to run.
 
-The first query can take a few seconds. Codegraph prepares its index automatically.
+The first query can take a few seconds. Codegraph prepares its index automatically. Run
+`codegraph start` to warm up the servers for the languages in your project. Use
+`codegraph start --lang rust` to start Rust alone. See [sessions](docs/sessions.md) for agent hooks.
 
 See the [user guide](docs/README.md) for more examples. To give your agent the
 [Codegraph skill](skills/codegraph/SKILL.md), import the local folder `skills/codegraph` in Skills

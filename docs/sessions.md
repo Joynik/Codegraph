@@ -5,25 +5,30 @@ optional agent session-start hook can invoke the first command in the project di
 does not detect an editor opening or install hooks.
 
 ```sh
-codegraph start --lang rust
+codegraph start
 codegraph impact Workspace.save_projects pi_hooks_installed
 ```
 
-With one workspace, `codegraph start` detects the language. Select `--lang python`,
-`--lang typescript` (also JavaScript) or `--lang rust` for mixed projects. Narrow the root with
-`--root` for multiple workspaces in one language. Start waits for server initialization and watcher
-setup. Use `start --no-index` for the server alone.
+`codegraph start` scans source files and warms detected servers in parallel. JavaScript and
+TypeScript share one server. Rust and Python each use their own. Swift is excluded from warmup.
+Select `--lang python`, `--lang typescript` or `--lang rust` to start only one language. Narrow
+`--root` if the same language has several workspaces. Start runs server initialization and watcher
+setup concurrently and waits for both. Use `start --no-index` for servers alone.
+
+With `--json`, one server returns an object. Multiple servers return an array ordered by language.
+If a server fails in a mixed project, successful servers remain available. Check the error in the
+corresponding entry and exit code 2.
 
 In a read-only sandbox, omit `--idle` and batch targets in one query. Each workspace and language
 shares one server within the query. Reuse across commands requires a writable temporary directory
 for the session queue. A prepared index can still serve read-only queries.
 
 Queries without `--idle` join an active default 30-second session if available, otherwise they run
-once. Use `--idle 0` to force a fresh server. Use the same custom `--idle N` on start and subsequent
-queries. An ordinary query with positive `--idle` also creates a reusable session. The session
-starts a companion watcher for indexed queries. On macOS it uses FSEvents and groups bursts of
-writes. It exits with the session. Queries still validate file metadata in case events arrive late.
-The next query restarts the LSP if workspace inputs changed.
+once. Use `--idle 0` to disable process reuse. Use the same custom `--idle N` on start and
+subsequent queries. An ordinary query with positive `--idle` also creates a reusable session. The
+session starts a companion watcher for indexed queries. On macOS it uses FSEvents and groups bursts
+of writes. It exits with the session. Queries still validate file metadata in case events arrive
+late. The next query restarts the LSP if workspace inputs changed.
 
 A private temporary directory carries requests and responses using atomic file renames. No socket or
 network permission is required. Only the initiating command supplies the server executable. Sessions
@@ -31,22 +36,42 @@ are isolated by workspace, tool environment and Codex thread when available. The
 1–300 idle seconds, a failed query or a client disconnect during a request. If the session is
 unavailable, Codegraph warns and runs once. A source or manifest metadata change triggers a fresh
 server on the next request. External dependencies and environment changes may escape detection. Use
-one-shot mode after such changes. No project files are required.
+`--idle 0 --no-index` after such changes. No project files are required.
 
 In a terminal the session belongs to that terminal. Closing it ends the worker, language server and
 companion watcher. Without a controlling terminal, the idle timeout bounds the session. A detached
-agent hook must share the same workspace, environment, temporary directory and Codex thread as
-subsequent queries to reuse it.
+agent hook must share the same workspace, environment, temporary directory and thread or session key
+as subsequent queries to reuse it.
 
 ## Optional hook
 
-For a session-start hook in a trusted repository, run `codegraph start --detach --lang rust`. The
-command returns after the worker handshake. The `requested` response does not confirm LSP readiness.
-The worker initializes independently of the terminal and stops after idle expiry. Use foreground
-`start` to diagnose setup failures. Queries prefer a matching terminal session before looking for a
-detached one. Repeated detached starts can join an existing worker without extending its timeout.
-The host must permit background processes.
+For a session-start hook in a trusted repository, run `codegraph start --detach`. The command
+returns after the worker handshake. The `requested` response does not confirm LSP readiness. The
+worker initializes independently of the terminal and stops after idle expiry. Use foreground `start`
+to diagnose setup failures. Queries prefer a matching terminal session before looking for a detached
+one. Repeated detached starts can join an existing worker without extending its timeout. The host
+must permit background processes.
 
 When a sandbox denies native file events, the watcher checks source metadata every two seconds. A
 source change schedules a rebuild. Git-only revision changes without source changes do not
 invalidate lookups in this mode.
+
+## Sharing and diagnostics
+
+For a trusted hook and agent that have different thread IDs, set the same nonempty
+`CODEGRAPH_SESSION` in both environments. Choose a distinct name per project and trust boundary.
+This replaces only the thread ID in the worker key. The executable, server command, workspace, idle
+timeout, PATH, network isolation flag, toolchain and temporary directory still need to match. A
+read-only process cannot submit a file-based request. Keep hooks in the same sandbox as queries.
+
+```sh
+export CODEGRAPH_SESSION=review
+codegraph start --detach
+codegraph impact save_project --timings
+```
+
+`--timings` writes milliseconds to stderr. Look for `server=reused` on a live request, or
+`cached_trees` when a saved tree avoids the server. A fully static lookup needs neither. The group
+time includes discovery and queue overhead. Startup and query times are measured inside the serving
+process. Parallel groups overlap. Use `total_ms` for CLI wall time. Detached startup measures the
+handshake only.

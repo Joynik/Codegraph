@@ -4,6 +4,9 @@
 
 ### Added
 
+- Inspect query timings and server reuse with `--timings`. Set `CODEGRAPH_SESSION` to share a worker
+  between trusted hooks and agent threads in the same environment.
+- Reuse LSP-confirmed call trees across sessions and look up incoming calls by destination.
 - Import the bundled Codegraph skill from `skills/codegraph` in Skills Manager.
 - Distinguish Rust trait declarations from methods on implementing types. Inspect potential Rust and
   TypeScript implementations with `impact --include-possible` through LSP.
@@ -36,6 +39,9 @@
 
 ### Changed
 
+- Detect project languages with `codegraph start`. Warm servers and query independent workspaces in
+  parallel. Select one language with `--lang`.
+- Start the language server while the initial index is being built.
 - Separate sibling symbols with `|` in compact results. Commas still group repeated call sites.
 - Require Microsoft TypeScript 7+ from the project or PATH for JavaScript and TypeScript. Remove the
   legacy language server fallback.

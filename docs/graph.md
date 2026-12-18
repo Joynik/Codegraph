@@ -64,6 +64,24 @@ sites per target. A unique location must match a function in the current graph. 
 the target falls back to a full language server query. Indirect references can also require a full
 impact query. A confirmed definition does not guarantee runtime dispatch.
 
+### Reverse lookups and saved trees
+
+On first incoming traversal, Codegraph builds reverse lookup tables for the loaded graph. Calls
+through aliases use the resolved symbol. Unresolved calls still require verification.
+
+With a current index, Codegraph stores successful local call trees containing LSP-confirmed edges
+for `impact`, `callers` and `callees`. Each target has its own entry, so a batch can combine saved
+and live targets. The mode, depth, result limit, tests setting, server command and workspace must
+match. Codegraph applies formatting and the token budget after lookup. Trees can contain definition
+text. Requests with snippets, possible implementations, duplicate targets in a group, or
+`--no-index` bypass this cache. Errors, truncated trees and empty results are never saved.
+
+The private temporary index directory holds up to 256 tree files of 256 KiB each. Each write uses
+atomic replacement. Metadata changes to sources, manifests, tracked settings or server executables
+invalidate old entries. The checksum detects incomplete or mismatched records. External
+dependencies, ignored directories and changes behind toolchain shims may escape detection. Use
+`--idle 0 --no-index` for a fresh LSP check.
+
 The session caches nonempty definition arrays and call hierarchy edges in memory, up to 1,024
 entries and 4 MiB of serialized keys and values. A workspace stamp change replaces the session's
 server and cache. For changes outside the workspace use `--idle 0 --no-index`.
