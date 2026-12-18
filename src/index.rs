@@ -230,6 +230,19 @@ impl Index {
     pub fn skipped(&self) -> &BTreeSet<PathBuf> {
         &self.skipped
     }
+    /// Inputs outside synchronized document contents that can change name resolution.
+    pub fn semantic_scope(&self, lang: &str) -> u64 {
+        let mut hash = Xxh3::new();
+        for path in self.sources().filter(|path| language(path) == Some(lang)) {
+            path.hash(&mut hash);
+        }
+        digest((
+            hash.finish(),
+            &self.snapshot.configs,
+            &self.snapshot.apps,
+            &self.skipped,
+        ))
+    }
     pub fn semantic_key(&self, lang: &str) -> u64 {
         let mut hash = Xxh3::new();
         for (path, stamp) in &self.snapshot.files {

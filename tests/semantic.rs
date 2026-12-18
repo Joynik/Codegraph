@@ -614,3 +614,61 @@ fn watch_syncs_changed_sources_and_restarts_for_configuration() {
         "{events}"
     );
 }
+
+#[test]
+fn incremental_refresh_keeps_unrelated_links_and_rechecks_binding_changes() {
+    let d = fixture();
+    let p = d.path();
+    let peer = p.join("peer.py");
+    let script = fs::read_to_string(&peer).unwrap();
+    fs::write(
+        peer,
+        script
+            .replace(
+                "and p['position']['line']==1",
+                "and p['textDocument']['uri'].endswith('/lib.rs') and p['position']['line']==1",
+            )
+            .replace(
+                "'referencesProvider':True",
+                "'referencesProvider':True,'textDocumentSync':2",
+            ),
+    )
+    .unwrap();
+    let file = p.join("leaf.rs");
+    fs::write(&file, "fn original(){}\n").unwrap();
+    run(p, &["init", "--index-only", "--no-skill"]);
+    run(p, &["start", "--lang", "rust", "--idle", "2"]);
+    let layer = p.join(".codegraph/cache/semantic-1-rust");
+    let mut prev = fs::read(&layer).unwrap();
+    let count = || {
+        fs::read_to_string(p.join("events"))
+            .unwrap()
+            .matches("textDocument/references")
+            .count()
+    };
+    assert_eq!(count(), 3);
+    let mut update = |text: &str| {
+        fs::write(&file, text).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            let next = fs::read(&layer).unwrap();
+            if next != prev {
+                prev = next;
+                return count();
+            }
+            assert!(
+                std::time::Instant::now() < end,
+                "{text}: {}",
+                fs::read_to_string(p.join("events")).unwrap()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    assert_eq!(update("fn original(){}\n\n"), 3);
+    assert_eq!(update("fn original(){}\nfn independent(){}\n"), 5);
+    assert!(run(p, &["refs", "emit"]).contains("lib.rs:3:16"));
+    assert_eq!(
+        update("use crate::A;\nfn original(){}\nfn independent(){}\n"),
+        9
+    );
+}

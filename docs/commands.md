@@ -87,6 +87,10 @@ monitor until Ctrl+C. Compatible watch servers stay warm for 15 seconds after in
 rebuild. Use the same `--config` as during indexing. The status describes local function coverage.
 It cannot prove runtime dispatch.
 
+A synchronized server reuses unaffected references after trailing blank lines or an isolated
+function addition or removal at the end of a file. Changes to imports, shared names and settings
+trigger a full language pass.
+
 ### start
 
 ```sh
@@ -231,7 +235,7 @@ modules. Configuration records describe the whole project.
 | `--no-agent` | Ignore the agent default from config.toml for this query |
 | `--agent` | Compact impact, callers or callees with signatures, calls and positive if guards. Default budget 2,000 |
 | `--compact` | Group repeated paths and calls in text |
-| `--json` | Return JSON. Incompatible with `--compact` |
+| `--json` | Return JSON. Query status is `found`, `none`, `partial` or `error`. Incompatible with `--compact` |
 | `--max-tokens N` | Approximate output cap, 32–1,000,000, default unlimited. Allows 3 UTF-8 bytes per token |
 | `--timings` | Write elapsed milliseconds and available session diagnostics to stderr |
 

@@ -316,6 +316,11 @@ impl Project {
             );
             let before = &self.files[&uri];
             let text = codegraph::source::read(&self.root, path)?;
+            if let Some(delta) = &mut self.semantic_delta
+                && delta.record(path, before, &text).is_none()
+            {
+                self.semantic_delta = None;
+            }
             let bytes = self.file_bytes - before.capacity() + text.capacity();
             ensure!(bytes <= 8 * 1024 * 1024, "document cache full");
             let mut change = json!({"text":text});

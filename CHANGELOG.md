@@ -32,6 +32,7 @@
 
 ### Fixed
 
+- Refresh affected references for isolated edits and recheck the full language on ambiguity.
 - Reuse compatible language servers between edits in standalone watch mode.
 - Retry failed index updates before closing idle sessions and preserve pending changes.
 - Point incomplete coverage warnings to skipped file examples in `codegraph index --status`.

@@ -752,3 +752,28 @@ fn compact_live_and_indexed_edges_use_the_same_layout() {
         );
     }
 }
+
+#[test]
+fn json_status_separates_missing_evidence_from_empty_answers() {
+    let args = Args::parse_from(["cg", "refs", "name", "--json"]);
+    let status = |r: &Report| {
+        serde_json::from_str::<Value>(&r.render(&args).unwrap()).unwrap()["status"].clone()
+    };
+    let mut report = Report::default();
+    assert_eq!(status(&report), "none");
+    report.errors.push("unavailable".to_string());
+    assert_eq!(status(&report), "error");
+    report.add(
+        &args,
+        "name",
+        "ref",
+        "",
+        "file.py:1:1".into(),
+        String::new(),
+    );
+    assert_eq!(status(&report), "partial");
+    report.errors.clear();
+    assert_eq!(status(&report), "found");
+    report.omitted = 1;
+    assert_eq!(status(&report), "partial");
+}

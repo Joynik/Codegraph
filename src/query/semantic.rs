@@ -1,7 +1,9 @@
 //! A bounded, disposable semantic layer per workspace language. Only exact local
 //! coordinates cross the process boundary. Never persist opaque server objects.
+mod delta;
 use super::*;
 use codegraph::graph::{Graph, Id};
+pub(crate) use delta::Delta;
 use std::{
     hash::{Hash, Hasher},
     io::{Read, Write},
@@ -238,6 +240,10 @@ fn build(
     if references == true || references.is_object() {
         layer.references = Some(Vec::new());
     }
+    let saved = p
+        .semantic_delta
+        .take()
+        .and_then(|d| d.reusable(base, &index, lang, previous.as_ref()?, p));
     let files: HashSet<_> = g.files.iter().map(|m| m.path.as_path()).collect();
     for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
         let uri = p.open(&base.join(&g.files[id.0].path))?;
@@ -247,6 +253,14 @@ fn build(
         charge(&target, &target)?;
         layer.definitions.push(target.clone());
         if let Some(refs) = &mut layer.references {
+            if let Some(sites) = saved.as_ref().and_then(|m| m.get(&target)) {
+                for (site, test) in sites {
+                    charge(site, &target)?;
+                    refs.push(((*site).clone(), target.clone(), *test));
+                }
+                defs.insert((uri, f.line - 1, ch), target);
+                continue;
+            }
             let loc = location(&uri, &json!({"line":f.line-1,"character":ch}));
             p.references(loc, |p, uri, pos| {
                 let (site, _) = p.site(uri, pos)?;
@@ -270,7 +284,7 @@ fn build(
         }
         defs.insert((uri, f.line - 1, ch), target);
     }
-    // Reuse a saved target only if a fresh references round still identifies
+    // Reuse a saved target only if the current references still identify
     // that exact call site uniquely. Overloads and changed bindings need definition.
     let mut current = HashMap::new();
     for (site, target, _) in layer.references.iter().flatten() {
@@ -350,6 +364,9 @@ fn build(
     tmp.write_all(&xxhash_rust::xxh3::xxh3_64(&bytes).to_le_bytes())?;
     tmp.write_all(&bytes)?;
     tmp.persist(file)?;
+    if index.skipped().is_empty() {
+        p.semantic_delta = Some(Delta::published(key, index.semantic_scope(lang)));
+    }
     if let (Some(pool), Some(stamp), Some(project)) = (watch, stamp, owned)
         && project.server.reusable
         && project.supports_sync()

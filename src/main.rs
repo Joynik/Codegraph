@@ -221,6 +221,7 @@ fn position(s: &str) -> Option<(&Path, usize, usize)> {
     Some((Path::new(f), l.parse().ok()?, c.parse().ok()?))
 }
 struct Project {
+    semantic_delta: Option<query::semantic::Delta>,
     // Retained only in a worker with a matching workspace stamp and publication.
     retained: Option<(codegraph::Generation, Index)>,
     excluded: codegraph::Exclusions,
@@ -249,6 +250,7 @@ impl Project {
         let command_id = workspace::command_id(root, cmd);
         let server = lsp::Server::start(cmd, root, lang, timeout, client)?;
         Ok(Self {
+            semantic_delta: None,
             retained: None,
             excluded: Default::default(),
             command_id,
