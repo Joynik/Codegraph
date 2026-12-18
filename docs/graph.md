@@ -194,6 +194,10 @@ abbreviated calls and masked strings. `shared?` identifies a separate caller of 
 `peer-flow?` describes that caller separately. Inspect the cited lines to verify branch conditions
 and runtime order. Summaries select up to eight functions, three peers and 16 steps per function.
 
+In agent mode, `delete?12:4,20:4` lists candidate sites for one function and depth. Consecutive
+identical steps can share a list of ranges. Each displayed condition stays separate. In a batch,
+`flow? #3` reuses the complete flow marked `#3` earlier in the response.
+
 For a target with at least three direct call sites, `source-order?` lists names and line numbers. It
 preserves repeated calls and sorts by source position. For more than 32 sites, it keeps the first 24
 and last eight with a gap count. Each name uses at most 48 characters plus an ellipsis. Use these

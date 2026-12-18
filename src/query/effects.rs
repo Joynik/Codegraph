@@ -238,16 +238,28 @@ fn flow_steps(f: &codegraph::graph::Function, agent: bool) -> String {
     let guards = || steps.iter().filter(|s| s.4.is_some()).map(|s| s.1);
     let first = guards().next();
     let last = guards().next_back();
-    let mut parts = Vec::new();
+    let mut parts = Vec::<String>::new();
+    let mut previous = None;
     for (_, line, end, name, guard) in steps {
+        let check = guard.filter(|_| agent && (Some(line) == first || Some(line) == last));
+        // Keep guarded steps separate. Only consecutive identical names share a range list.
+        if agent
+            && check.is_none()
+            && previous == Some(name)
+            && let Some(last) = parts.last_mut()
+        {
+            last.push_str(&format!(",{line}"));
+            if line != end {
+                last.push_str(&format!("-{end}"));
+            }
+            continue;
+        }
+        previous = check.is_none().then_some(name);
         let mut token = format!("{}@{line}", name.chars().take(48).collect::<String>());
         if line != end {
             token.push_str(&format!("-{end}"));
         }
-        if agent
-            && (Some(line) == first || Some(line) == last)
-            && let Some(check) = guard
-        {
+        if let Some(check) = check {
             token.push_str(&format!(" [{check}]"));
         }
         parts.push(token);

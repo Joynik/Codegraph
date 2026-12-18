@@ -22,6 +22,8 @@
 
 ### Changed
 
+- Bundle the revised Codegraph skill for checking conditions, state changes and recovery.
+- Group repeated evidence and Python effects in agent output. Reuse identical flows across targets.
 - Enable agent mode in newly created global settings. Projects inherit it unless overridden.
 
 ### Removed

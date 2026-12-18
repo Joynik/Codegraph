@@ -39,7 +39,10 @@ impl Report {
         }
         let mut aliases = HashMap::new();
         for (path, n) in counts {
-            if (n >= 3 || (args.agent && self.context.contains_key(path))) && path.len() > 12 {
+            if (n >= 3
+                || (args.agent && (self.context.contains_key(path) || (args.effects && n >= 2))))
+                && path.len() > 12
+            {
                 let alias = format!("@{}", aliases.len() + 1);
                 writeln!(text, "{alias} {path}")?;
                 aliases.insert(path, alias);
@@ -114,7 +117,7 @@ impl Report {
         for (path, lines) in &self.context {
             let label = aliases.get(path.as_str()).unwrap_or(path);
             writeln!(text, "[{label}]")?;
-            if args.agent && args.targets.len() > 1 {
+            if args.agent && (args.targets.len() > 1 || args.effects) {
                 let mut sites = HashMap::<&str, Vec<usize>>::new();
                 for (&n, line) in lines {
                     sites.entry(line).or_default().push(n);
@@ -380,11 +383,20 @@ fn edge_detail(r: &Row) -> (&str, &str) {
         .unwrap_or((&r.detail, ""))
 }
 
+fn flow_row(kind: &str) -> bool {
+    matches!(
+        kind,
+        "flow?effectgraph" | "peer-flow?effectgraph" | "shared?effectgraph"
+    )
+}
+
 // Depth and traversal marks belong to each route. A shared edge must still
 // match the parent, symbol, source position, direction and evidence origin.
 fn edge_key(r: &Row) -> (&str, &str, &str, &str, Option<&IpcDestination>) {
     let kind = r.kind.trim_start_matches(|c: char| c.is_ascii_digit());
-    let detail = if kind.ends_with("?effectgraph") && r.detail.starts_with("depth=") {
+    let detail = if flow_row(kind) {
+        r.detail.as_str()
+    } else if kind.ends_with("?effectgraph") && r.detail.starts_with("depth=") {
         ""
     } else {
         edge_detail(r).0
@@ -405,6 +417,7 @@ fn compact(
         for r in rows {
             if r.kind.contains(['←', '→'])
                 || r.kind.ends_with("ipc")
+                || flow_row(&r.kind)
                 || (r.kind.ends_with("?effectgraph") && r.detail.starts_with("depth="))
             {
                 let entry = shared.entry(edge_key(r)).or_insert((&r.target, false, 0));
@@ -438,7 +451,12 @@ fn compact(
             }
             None
         };
-        let mut groups: Vec<(String, Vec<(&str, String)>)> = Vec::new();
+        #[derive(PartialEq)]
+        enum Entry<'a> {
+            Symbol(&'a str),
+            Effect(&'a str),
+        }
+        let mut groups: Vec<(String, Vec<(Entry<'_>, String)>)> = Vec::new();
         let mut positions = HashMap::new();
         let definition = batch.iter().find(|r| r.kind == "def");
         let mut summaries = Vec::new();
@@ -448,8 +466,9 @@ fn compact(
                     r.kind.as_str(),
                     "source-order?effectgraph" | "stages?effectgraph"
                 )
-                && definition.is_some_and(|d| d.site == r.site)
-                && r.symbol == *target
+                && definition.is_some_and(|d| {
+                    d.site == r.site && (r.symbol == *target || d.symbol == r.symbol)
+                })
             {
                 summaries.push(r);
                 continue;
@@ -468,10 +487,18 @@ fn compact(
             if kind.ends_with(['←', '→']) {
                 kind.push('l');
             }
-            if matches!(
-                r.kind.as_str(),
-                "flow?effectgraph" | "peer-flow?effectgraph" | "shared?effectgraph"
-            ) {
+            if flow_row(&r.kind) {
+                if !shared.is_empty()
+                    && let Some((_, true, id)) = shared.get_mut(&edge_key(r))
+                {
+                    if *id != 0 {
+                        groups.push((format!("{kind} #{id}"), Vec::new()));
+                        continue;
+                    }
+                    *id = next_id;
+                    next_id += 1;
+                    write!(kind, " #{id}")?;
+                }
                 groups.push((
                     format!(
                         "{kind} {file}:{} {} {}",
@@ -509,7 +536,10 @@ fn compact(
                     "{kind} {}",
                     r.tauri.as_ref().map_or(&r.detail, |t| &t.command)
                 );
-                groups.push((k, vec![(&r.symbol, format!("{file}:{coords}"))]));
+                groups.push((
+                    k,
+                    vec![(Entry::Symbol(&r.symbol), format!("{file}:{coords}"))],
+                ));
                 continue;
             }
             let (detail, mark) = edge_detail(r);
@@ -527,25 +557,44 @@ fn compact(
                 None if matches!(r.kind.as_str(), "ref" | "impl?") => "",
                 None => detail,
             };
-            let header = if relation.is_empty() {
-                format!("{kind} {file}")
+            let (header, entry) = if agent
+                && r.detail.starts_with("depth=")
+                && let Some(op) = r.kind.strip_suffix("?effectgraph")
+                && language(Path::new(path)) == Some("python")
+            {
+                (
+                    format!("{} {file} {}", r.detail, r.symbol),
+                    Entry::Effect(op),
+                )
             } else {
-                format!("{kind} {relation} {file}")
+                let header = if relation.is_empty() {
+                    format!("{kind} {file}")
+                } else {
+                    format!("{kind} {relation} {file}")
+                };
+                (header, Entry::Symbol(&r.symbol))
             };
             let idx = *positions.entry(header.clone()).or_insert_with(|| {
                 groups.push((header, Vec::new()));
                 groups.len() - 1
             });
             let entries = &mut groups[idx].1;
-            if let Some((_, sites)) = entries.iter_mut().find(|(name, _)| *name == r.symbol) {
+            if let Some((_, sites)) = entries.iter_mut().find(|(name, _)| *name == entry) {
                 write!(sites, ",{coords}{mark}")?;
             } else {
-                entries.push((&r.symbol, format!("{coords}{mark}")));
+                entries.push((entry, format!("{coords}{mark}")));
             }
         }
         for (header, entries) in groups {
             write!(text, "{header}")?;
             for (index, (name, sites)) in entries.into_iter().enumerate() {
+                let name = match name {
+                    Entry::Effect(op) => {
+                        write!(text, " {op}?{sites}")?;
+                        continue;
+                    }
+                    Entry::Symbol(name) => name,
+                };
                 if index > 0 {
                     text.push_str(" |");
                 }

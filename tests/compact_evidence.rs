@@ -220,3 +220,91 @@ fn agent_groups_equal_excerpts_per_file_with_all_line_numbers() {
     );
     assert!(out.contains("4,5 a()"), "{out}");
 }
+
+#[test]
+fn python_agent_folds_only_adjacent_plain_ranges_and_reuses_shared_flows() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("app.py"),
+        r#"def save():
+    for item in data:
+        if first:
+            continue
+        if second:
+            continue
+        if third:
+            continue
+        if last:
+            continue
+        item.unlink()
+def one():
+    save()
+def two():
+    save()
+"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(d.path())
+        .env("HOME", d.path())
+        .env("TMPDIR", d.path())
+        .args(["impact", "one", "two", "--agent", "--effects", "--safe"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("if→continue@3-4 [first] if→continue@5-6,7-8 if→continue@9-10 [last]"),
+        "{text}"
+    );
+    assert_eq!(text.matches("if→continue@3-4").count(), 1, "{text}");
+    let anchor = text
+        .lines()
+        .find(|l| l.starts_with("flow? #") && l.contains(" save "))
+        .unwrap();
+    let reference = anchor.split_whitespace().nth(1).unwrap();
+    assert!(
+        text.lines().any(|l| l == format!("flow? {reference}")),
+        "{text}"
+    );
+}
+
+#[test]
+fn python_agent_shares_identical_evidence_without_losing_call_sites() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("app.py"),
+        "def save(): pass\ndef go():\n    save()\n    save()\n    if allowed:\n        save()\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(d.path())
+        .env("HOME", d.path())
+        .env("TMPDIR", d.path())
+        .args(["impact", "save", "--agent", "--effects", "--safe"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("3,4 save()") && text.contains("6 if allowed ⇒ save()"),
+        "{text}"
+    );
+}
+
+#[test]
+fn agent_groups_python_effects_by_depth_file_and_owner() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("app.py"),"import os\ndef save():\n    os.unlink(tmp)\n    os.replace(tmp, dst)\n    os.unlink(dst)\n    flush()\ndef flush():\n    os.fsync(fd)\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(d.path())
+        .env("HOME", d.path())
+        .env("TMPDIR", d.path())
+        .args(["impact", "save", "--effects", "--safe", "--agent"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("depth=0 app.py save delete?3:8,5:8 write?4:8"),
+        "{text}"
+    );
+    assert!(text.contains("depth=1 app.py flush write?8:8"), "{text}");
+}
