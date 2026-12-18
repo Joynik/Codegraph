@@ -403,7 +403,7 @@ fn edge_detail(r: &Row) -> (&str, &str) {
         .unwrap_or((&r.detail, ""))
 }
 
-fn flow_row(kind: &str) -> bool {
+pub(super) fn flow_row(kind: &str) -> bool {
     matches!(
         kind,
         "guard?effectgraph" | "flow?effectgraph" | "peer-flow?effectgraph" | "shared?effectgraph"

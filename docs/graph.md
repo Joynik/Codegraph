@@ -185,13 +185,18 @@ check coverage explicitly if the index is unavailable or a workspace is nested.
 marks indicate syntax candidates. Examples include fs::write, os.remove, fetch, db.query,
 localStorage.setItem, app.emit and subprocess.run. A process builder can be discarded before
 execution. Receiver names may be shadowed. Unresolved wrappers, aliases, dynamic dispatch and
-callbacks can hide operations. No matches cannot prove purity. Effect records omit arguments. Rust
+callbacks can hide operations. No matches cannot prove purity. Effect records omit general argument values. Rust
 calls to `write_all` and `persist` can also indicate writes, including writes to memory.
 
 For Python, `flow?` highlights guards, context managers, writes and exception handlers in source
 order. Read `except@20-25` as lines 20 through 25. Agent mode adds selected conditions with
-abbreviated calls and masked strings. `shared?` identifies a separate caller of the same helper.
-`peer-flow?` describes that caller separately. Inspect the cited lines to verify branch conditions
+abbreviated calls and masked strings. In agent mode, `shared?` pairs the other caller with the
+original call site when available. `peer-flow?` describes the other caller separately.
+`guard?` marks a call used as a Python context manager. Verify whether it acquires a lock.
+`folder.chmod@12(0o700)` shows a literal permission argument. Only recognized positions in
+`mkdir`, `chmod` and `atomic_write` qualify. Confirm the receiver and signature in source.
+When space runs short, agent mode favors direct links, guards, mutations and recovery over
+secondary paths. Inspect the cited lines to verify branch conditions
 and runtime order. Summaries select up to eight functions, three peers and 16 steps per function.
 
 In agent mode, `delete?12:4,20:4` lists candidate sites for one function and depth. Consecutive

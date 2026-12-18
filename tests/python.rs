@@ -743,3 +743,30 @@ def atomic_write(path, data, mode): pass
         assert!(!text.contains(hidden), "{text}");
     }
 }
+
+#[test]
+fn agent_budget_preserves_direct_callers_and_guards_before_secondary_edges() {
+    let source = r#"def outer():
+    run()
+def run():
+    publish()
+def publish():
+    with lock():
+        file.unlink()
+        file.unlink()
+        file.unlink()
+def lock():
+    yield
+"#;
+    for flags in [["--max-results", "3"], ["--max-tokens", "66"]] {
+        let text = compact_effects(source, &flags);
+        assert!(
+            text.contains("run ") && text.contains("publish with lock"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("outer ") && text.contains("omitted"),
+            "{text}"
+        );
+    }
+}

@@ -993,7 +993,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
         // Capture traversal boundaries before result and token budgets trim rows.
         e.data["depth_limit_reached"] = json!(report.depth_limit_reached());
     }
-    report.limit(args.batch_limit());
+    report.limit_query(args);
     if args.agent {
         report.evidence(&base, args)?;
     }

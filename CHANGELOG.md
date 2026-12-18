@@ -4,6 +4,8 @@
 
 ### Added
 
+- Show paired Python call sites, context managers and octal permission arguments in agent
+  effect reports. Prioritize key evidence when output is limited.
 - Prefer indexed queries in the bundled skill and suggest a retry for conflicting index flags.
 - Allow metadata-only safe query diagnostics with `CODEGRAPH_JOURNAL_SAFE=1` and local journaling.
 - Combine global and project exclusions. Skip Python virtual environments and generated caches.

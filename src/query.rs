@@ -47,6 +47,34 @@ struct Row {
     tauri: Option<IpcDestination>,
 }
 impl Row {
+    // Keep rows intact and in source order. Rank only when a limit forces selection.
+    fn effect_priority(&self) -> u8 {
+        match self.kind.as_str() {
+            "guard?effectgraph" => 4,
+            "shared?effectgraph" => 5,
+            "flow?effectgraph" | "peer-flow?effectgraph" => {
+                if self.detail.contains("if→") {
+                    6
+                } else if self.detail.contains("(0o") {
+                    7
+                } else if self.detail.contains("except@") || self.detail.contains("finally@") {
+                    9
+                } else {
+                    10
+                }
+            }
+            "write?effectgraph"
+            | "delete?effectgraph"
+            | "state?effectgraph"
+            | "database?effectgraph"
+            | "event?effectgraph"
+            | "network?effectgraph"
+            | "process?effectgraph" => 8,
+            _ if self.kind.contains('?') => 12,
+            _ => 11,
+        }
+    }
+
     fn focused(&self, args: &Args) -> bool {
         args.focus.as_deref().is_none_or(|name| {
             self.symbol == name || (self.symbol.is_empty() && self.target == name)
@@ -98,6 +126,12 @@ impl Report {
     pub fn limit(&mut self, limit: usize) {
         self.select(limit, None)
     }
+    pub fn limit_query(&mut self, args: &Args) {
+        self.select(
+            args.batch_limit(),
+            (args.agent && args.effects).then_some(args),
+        );
+    }
     fn select(&mut self, limit: usize, priority: Option<&Args>) {
         if self.rows.len() <= limit {
             return;
@@ -111,15 +145,20 @@ impl Report {
                 .first()
                 .is_some_and(|first| self.rows.iter().any(|r| r.target != first.target));
         if let Some(args) = priority {
+            let effects = args.agent && args.effects;
             ranked.sort_by_key(|(_, r)| {
                 if matches!(r.kind.as_str(), "def" | "variantgraph") {
                     0
                 } else if args.focus.as_ref() == Some(&r.symbol) {
                     1
-                } else if batch && (r.kind.starts_with("1←") || r.kind.starts_with("1→")) {
+                } else if (batch || effects)
+                    && (r.kind.starts_with("1←") || r.kind.starts_with("1→"))
+                {
                     2
                 } else if r.kind.ends_with("ipc") {
                     3
+                } else if effects {
+                    r.effect_priority()
                 } else if r.kind.contains('?') {
                     5
                 } else {
@@ -166,7 +205,14 @@ impl Report {
             *self.tests.entry(target.into()).or_default() += 1;
             return;
         }
-        if self.rows.len() >= args.max_results as usize {
+        // Reserve a bounded pool for Python evidence gathered after the effect walk.
+        // The final query limit still applies after merging direct and indirect paths.
+        let reserve = if args.agent && args.effects && output::flow_row(kind) {
+            48
+        } else {
+            0
+        };
+        if self.rows.len() >= args.max_results as usize + reserve {
             self.omitted += 1;
             return;
         }
