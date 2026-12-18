@@ -27,6 +27,19 @@ One executable includes the indexer. Run `codegraph` for a short menu, `codegrap
 `codegraph -V`, `codegraph -v`, `codegraph --version` for the version. See the
 [complete command reference](docs/commands.md).
 
+### Short commands for agents
+
+```sh
+cg init
+cg impact ExampleClass.exampleMethod
+cg refs exampleFunction
+```
+
+The next release includes `cg` alongside `codegraph`. For text queries, `cg impact`, `cg callers`,
+`cg callees` and `cg refs` group results and aim for at most 2,000 tokens. Use `--max-tokens` to
+change the limit. Use `codegraph` for the standard output. If another tool owns `cg`, install from
+source with `cargo install --path . --locked --bin codegraph`.
+
 ## Dependencies
 
 Choose one option per language you use. Skip servers you already have.

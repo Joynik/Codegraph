@@ -677,7 +677,13 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     args.elapsed("output", clock);
     status
 }
+const SHORT_HELP: &str = "cg defaults to --compact --max-tokens 2000 for impact, callers, callees and refs in text mode. Use codegraph for regular output.";
+
 fn main() -> std::process::ExitCode {
+    let short = std::env::args_os()
+        .next()
+        .is_some_and(|s| Path::new(&s).file_name().is_some_and(|n| n == "cg"));
+    let name = if short { "cg" } else { "codegraph" };
     let _ = codegraph::source::WARNING
         .set(|| logging::error("source_skipped", &anyhow::anyhow!("incomplete coverage")));
     if std::env::args_os()
@@ -696,9 +702,12 @@ fn main() -> std::process::ExitCode {
     }
     if std::env::args_os().len() == 1 {
         println!(
-            "Codegraph {}  ·  codegraph COMMAND [TARGETS] [OPTIONS]",
+            "Codegraph {}  ·  {name} COMMAND [TARGETS] [OPTIONS]",
             env!("CARGO_PKG_VERSION")
         );
+        if short {
+            println!("{SHORT_HELP}");
+        }
         for mode in Mode::value_variants() {
             if let Some(v) = mode.to_possible_value() {
                 println!(
@@ -713,15 +722,30 @@ fn main() -> std::process::ExitCode {
         );
         return 0.into();
     }
+    use clap::{CommandFactory, FromArgMatches};
+    let command = || {
+        let cmd = Args::command().bin_name(name);
+        if short {
+            cmd.after_help(SHORT_HELP)
+        } else {
+            cmd
+        }
+    };
     if std::env::args_os().nth(1).is_some_and(|a| a == "-h") {
-        use clap::CommandFactory;
-        if Args::command().print_long_help().is_err() {
+        if command().print_long_help().is_err() {
             return 1.into();
         }
         return 0.into();
     }
-    let mut args = Args::parse();
-    if args.agent {
+    let mut args =
+        Args::from_arg_matches_mut(&mut command().get_matches()).unwrap_or_else(|e| e.exit());
+    let compact_default = short
+        && !args.json
+        && matches!(
+            args.mode,
+            Mode::Impact | Mode::Callers | Mode::Callees | Mode::Refs
+        );
+    if args.agent || compact_default {
         args.compact = true;
         args.max_tokens.get_or_insert(2000);
     }
@@ -733,8 +757,7 @@ fn main() -> std::process::ExitCode {
         Mode::Start | Mode::Init | Mode::Index | Mode::Ipc | Mode::Relations
     ) && args.targets.is_empty()
     {
-        use clap::CommandFactory;
-        Args::command()
+        command()
             .error(
                 clap::error::ErrorKind::MissingRequiredArgument,
                 "specify at least one target",

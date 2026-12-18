@@ -44,10 +44,12 @@ jobs:
           codesign --force --sign - "$binary"
           codesign --verify --strict "$binary"
           archive="codegraph-$VERSION-macos-arm64.tar.gz"
-          tar -czf "$archive" -C target/release codegraph -C "$GITHUB_WORKSPACE" LICENSE README.md
+          ln -s codegraph target/release/cg
+          tar -czf "$archive" -C target/release codegraph cg -C "$GITHUB_WORKSPACE" LICENSE README.md
           staging=$(mktemp -d)
           tar -xzf "$archive" -C "$staging"
           test "$("$staging/codegraph" -V)" = "codegraph $VERSION"
+          test "$("$staging/cg" -V)" = "codegraph $VERSION"
           mkdir "$staging/example"
           echo 'fn example() {}' > "$staging/example/lib.rs"
           HOME="$staging" "$staging/codegraph" init --index-only --root "$staging/example"

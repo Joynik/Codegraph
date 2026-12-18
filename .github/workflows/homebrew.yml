@@ -75,10 +75,12 @@ jobs:
 
             def install
               bin.install "codegraph"
+              bin.install_symlink "codegraph" => "cg"
             end
 
             test do
               assert_match "codegraph #{version}", shell_output("#{bin}/codegraph -V")
+              assert_match "codegraph #{version}", shell_output("#{bin}/cg -V")
             end
           end
           FORMULA

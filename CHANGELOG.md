@@ -4,6 +4,7 @@
 
 ### Added
 
+- Use `cg` for compact impact, caller, callee and reference queries with a 2,000-token estimate.
 - Persist Rust and JS/TS function references and call targets for offline queries.
 - Inspect index coverage with `index --status` and skip language servers with `index --syntax-only`.
 - Separate Rust trait implementations, qualified callbacks and calls inside expression macros.
