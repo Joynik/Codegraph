@@ -56,7 +56,18 @@ pub struct Function {
     parent: Option<usize>,
     #[serde(default)]
     invokes_first: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flow: Vec<Landmark>,
     pub calls: Vec<Call>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Landmark {
+    pub role: Box<str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<Box<str>>,
+    pub line: usize,
+    pub end: usize,
 }
 #[derive(Serialize, Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]

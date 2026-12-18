@@ -32,6 +32,7 @@ impl Report {
         starts: Vec<(codegraph::graph::Id, u64)>,
     ) {
         let mut root = None;
+        let mut flows = Vec::new();
         let mut seen = HashSet::new();
         let mut queue = VecDeque::from_iter(starts.into_iter().filter(|(id, _)| seen.insert(*id)));
         while let Some((id, d)) = queue.pop_front() {
@@ -41,6 +42,9 @@ impl Report {
             }
             if d == 0 {
                 root = Some(id);
+            }
+            if language(&g.files[id.0].path) == Some("python") && !f.flow.is_empty() {
+                flows.push((id, d));
             }
             for call in f.calls.iter().filter(|c| !c.callback) {
                 if let Some(next) = call.to {
@@ -65,6 +69,9 @@ impl Report {
                 }
             }
         }
+        if !flows.is_empty() {
+            self.python_flow(g, target, args, flows, &seen);
+        }
         // Summary rows must not displace the operations they describe.
         if let Some(id) = root {
             let f = g.function(id);
@@ -84,6 +91,171 @@ impl Report {
             }
         }
     }
+}
+
+// A second caller is related evidence, not another step along the execution path.
+impl Report {
+    fn python_flow(
+        &mut self,
+        g: &Graph,
+        target: &str,
+        args: &Args,
+        mut flows: Vec<(codegraph::graph::Id, u64)>,
+        seen: &HashSet<codegraph::graph::Id>,
+    ) {
+        flows.sort_by_cached_key(|&(id, d)| {
+            let f = g.function(id);
+            let has = |kind: &str| f.flow.iter().any(|m| m.role.as_ref() == kind);
+            let critical = has("finally")
+                || has("with")
+                || has("if→return None")
+                || (has("except") && (has("yield") || f.calls.iter().any(|c| c.effect.is_some())));
+            let validation = has("if→raise") && has("if→return");
+            (d != 0, !critical, !validation, d)
+        });
+        let mut peers = HashSet::new();
+        for (id, d) in flows.into_iter().take(8) {
+            let f = g.function(id);
+            let site = format!("{}:{}:{}", g.files[id.0].path.display(), f.line, f.col);
+            self.add(
+                args,
+                target,
+                "flow?effectgraph",
+                &f.label(),
+                site,
+                flow_steps(f, args.agent),
+            );
+            if d == 0 || d >= args.depth || peers.len() >= 3 {
+                continue;
+            }
+            // Avoid utility hubs with many unrelated callers.
+            let callers: Vec<_> = g
+                .incoming(id)
+                .filter(|(from, _)| !g.function(*from).test)
+                .take(3)
+                .collect();
+            if callers.len() > 2 {
+                continue;
+            }
+            for (from, call) in callers {
+                if peers.len() >= 3 || seen.contains(&from) || !peers.insert(from) {
+                    continue;
+                }
+                let other = g.function(from);
+                self.add(
+                    args,
+                    target,
+                    "shared?effectgraph",
+                    &other.label(),
+                    format!(
+                        "{}:{}:{}",
+                        g.files[from.0].path.display(),
+                        call.line,
+                        call.col
+                    ),
+                    format!("also calls {}", f.label()),
+                );
+                if other
+                    .flow
+                    .iter()
+                    .any(|m| matches!(&*m.role, "with" | "finally"))
+                {
+                    self.add(
+                        args,
+                        target,
+                        "peer-flow?effectgraph",
+                        &other.label(),
+                        format!(
+                            "{}:{}:{}",
+                            g.files[from.0].path.display(),
+                            other.line,
+                            other.col
+                        ),
+                        flow_steps(other, args.agent),
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn flow_steps(f: &codegraph::graph::Function, agent: bool) -> String {
+    // Prefer control boundaries and mutations over ordinary calls in long functions.
+    let marks = f.flow.iter().map(|m| {
+        let priority = if m.role.as_ref() == "if→continue" {
+            1
+        } else {
+            0
+        };
+        (
+            priority,
+            m.line,
+            m.end,
+            m.role.as_ref(),
+            m.condition.as_deref(),
+        )
+    });
+    let last_context = f.flow.iter().rev().find(|m| m.role.as_ref() == "with");
+    let calls = f.calls.iter().filter(|c| !c.callback).filter_map(|c| {
+        let priority = if (c.to.is_some()
+            && last_context.is_some_and(|m| (m.line..=m.end).contains(&c.line)))
+            || c.effect.is_some()
+            || matches!(
+                c.name.as_str(),
+                "reversed" | "mkdir" | "chmod" | "flock" | "unlink" | "rmdir" | "replace" | "fsync"
+            ) {
+            0
+        } else if c.name == "append" || c.to.is_some() {
+            2
+        } else {
+            return None;
+        };
+        Some((
+            priority,
+            c.line,
+            c.line,
+            c.operation.as_deref().unwrap_or(&c.name),
+            None,
+        ))
+    });
+    let mut steps = Vec::with_capacity(17);
+    let mut skipped = 0;
+    for step in marks.chain(calls) {
+        steps.push(step);
+        if steps.len() > 16 {
+            // Drop the earliest low-priority step, never the final checks by default.
+            let mut drop = 0;
+            for i in 1..steps.len() {
+                if steps[i].0 > steps[drop].0 {
+                    drop = i;
+                }
+            }
+            steps.remove(drop);
+            skipped += 1;
+        }
+    }
+    steps.sort_by_key(|s| s.1);
+    let guards = || steps.iter().filter(|s| s.4.is_some()).map(|s| s.1);
+    let first = guards().next();
+    let last = guards().next_back();
+    let mut parts = Vec::new();
+    for (_, line, end, name, guard) in steps {
+        let mut token = format!("{}@{line}", name.chars().take(48).collect::<String>());
+        if line != end {
+            token.push_str(&format!("-{end}"));
+        }
+        if agent
+            && (Some(line) == first || Some(line) == last)
+            && let Some(check) = guard
+        {
+            token.push_str(&format!(" [{check}]"));
+        }
+        parts.push(token);
+    }
+    if skipped > 0 {
+        parts.push(format!("…(+{skipped})"));
+    }
+    parts.join(" ")
 }
 
 // Preserve repeated checks. A source position says nothing about which branch runs.

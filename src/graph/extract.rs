@@ -781,7 +781,7 @@ pub(crate) fn extract(
     let local_imports = LocalImports::collect(path, text, tree);
     let file_test = crate::is_test_file(path);
     let rust = language(path) == Some("rust");
-    let mut scopes = HashMap::new();
+    let mut scopes: HashMap<usize, usize> = HashMap::new();
     let mut arms = HashMap::new();
     let mut block_bindings = BlockBindings::new();
     let mut handled = BTreeSet::new();
@@ -808,6 +808,18 @@ pub(crate) fn extract(
                 });
             }
             arms.insert(value.id(), (from, names));
+        }
+        if python.is_some()
+            && let Some(mark) = python::landmark(text, n)
+            && let Some(scope) = ancestors(n).find(|a| {
+                matches!(
+                    a.kind(),
+                    "function_definition" | "class_definition" | "lambda"
+                )
+            })
+            && let Some(&i) = scopes.get(&scope.id())
+        {
+            module.functions[i].flow.push(mark);
         }
         let qualified_callback = n.kind() == "identifier"
             && n.parent().is_some_and(|p| {
@@ -882,6 +894,7 @@ pub(crate) fn extract(
                 end: n.end_position().row + 1,
                 test,
                 parent,
+                flow: vec![],
                 invokes_first: python.is_some() && python::invokes_first(text, n),
                 calls: vec![],
             });
@@ -973,6 +986,25 @@ pub(crate) fn extract(
                 immediate: false,
                 operation: if rust && n.kind() == "call_expression" {
                     rust_operation(text, n, name)
+                } else if python.is_some()
+                    && !callback
+                    && (effect.is_some()
+                        || matches!(
+                            name,
+                            "append"
+                                | "replace"
+                                | "mkdir"
+                                | "chmod"
+                                | "flock"
+                                | "unlink"
+                                | "rmdir"
+                                | "fsync"
+                        ))
+                    && let Some(fun) = n.child_by_field_name("function")
+                    && let Some(obj) = fun.child_by_field_name("object")
+                    && obj.kind() == "identifier"
+                {
+                    Some(format!("{}.{name}", raw(text, obj)).into())
                 } else {
                     None
                 },

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Show Python guards, shared helpers and recovery paths in `impact --effects`.
 - Surface indirect Python lambda paths when a local function or constructor invokes its first
   argument.
 - Show callback candidates in outgoing calls with `callees --include-possible`.

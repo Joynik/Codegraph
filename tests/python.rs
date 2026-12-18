@@ -457,3 +457,154 @@ fn immediate_lambda_paths_stay_indirect() {
         );
     }
 }
+
+#[test]
+fn python_effects_show_guards_cleanup_and_shared_helpers() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(
+        p.join("app.py"),
+        r#"def save():
+    with lock():
+        commit()
+def commit():
+    if stale():
+        raise ValueError("secret")
+    try:
+        output.write_bytes(b"secret")
+    except OSError:
+        for path in reversed(paths):
+            path.unlink()
+        raise
+    finally:
+        release()
+def undo():
+    with lock():
+        commit()
+def lock(): pass
+def other():
+    subscribe(lambda: commit())
+"#,
+    )
+    .unwrap();
+    let report = static_rows(p, &["impact", "save", "--effects", "--depth", "2"]);
+    let rows = report["rows"].as_array().unwrap();
+    let detail = |name: &str| {
+        rows.iter()
+            .find(|r| r["kind"] == "flow?effectgraph" && r["symbol"] == name)
+            .and_then(|r| r["detail"].as_str())
+            .unwrap_or("")
+    };
+    assert!(detail("save").contains("with@2-3"), "{report}");
+    let steps = detail("commit");
+    for token in [
+        "if→raise@5-6",
+        "except@9-12",
+        "reversed@10",
+        "finally@13-14",
+    ] {
+        assert!(steps.contains(token), "{steps}");
+    }
+    assert!(
+        rows.iter().any(|r| r["kind"] == "shared?effectgraph"
+            && r["symbol"] == "undo"
+            && r["detail"] == "also calls commit"
+            && r["site"] == "app.py:17:9"),
+        "{report}"
+    );
+    assert!(!report.to_string().contains("secret"));
+    assert!(!rows.iter().any(|r| r["symbol"] == "other"));
+    let short = static_rows(p, &["impact", "save", "--effects", "--depth", "1"]);
+    assert!(!short.to_string().contains("also calls commit"));
+}
+
+#[test]
+fn python_effects_keep_early_returns_inside_their_owner() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(p.join("a.py"),"def parse():\n    def inner():\n        if missing:\n            raise ValueError()\n    if invalid:\n        return None\n    return data\n").unwrap();
+    let v = static_rows(p, &["impact", "parse", "--effects"]);
+    assert!(v.to_string().contains("if→return None@5-6"), "{v}");
+    assert!(!v.to_string().contains("raise@"));
+}
+
+#[test]
+fn agent_flow_highlights_shared_validation_without_literal_values() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(p.join("a.py"),"def run():\n    with lock():\n        stage()\ndef stage():\n    if bad:\n        raise ValueError()\n    return transform()\ndef preview(): return transform()\ndef transform():\n    if invalid():\n        raise ValueError()\n    return data\ndef invalid():\n    if len(parts) != 2 or token == 'redacted_data':\n        return None\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args([
+            "impact",
+            "run",
+            "--effects",
+            "--agent",
+            "--depth",
+            "4",
+            "--safe",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("also calls transform") && text.contains("preview"),
+        "{text}"
+    );
+    assert!(
+        text.contains("!= 2") && text.contains("token ==") && !text.contains("redacted_data"),
+        "{text}"
+    );
+}
+
+#[test]
+fn long_python_flow_retains_final_guard_and_context_writes() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    let mut src = "def run():\n".to_owned();
+    src.push_str(&"    if pending:\n        raise OSError()\n    log()\n".repeat(24));
+    src.push_str("    if stale:\n        raise ValueError()\n    with protect():\n        flush()\ndef log(): pass\ndef protect(): pass\ndef flush(): pass\n");
+    fs::write(p.join("app.py"), src).unwrap();
+    let report = static_rows(p, &["impact", "run", "--effects"]);
+    let detail = report["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["kind"] == "flow?effectgraph")
+        .unwrap()["detail"]
+        .as_str()
+        .unwrap();
+    assert!(
+        detail.contains("if→raise@74-75") && detail.contains("protect@76 flush@77"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn python_flow_preserves_simple_mutation_receivers() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(p.join("a.py"),"def update():\n    try:\n        created.append(path)\n        attempted.append(path)\n        os.replace(tmp, path)\n    except OSError:\n        path.unlink()\n").unwrap();
+    let report = static_rows(p, &["impact", "update", "--effects"]);
+    assert!(
+        report
+            .to_string()
+            .contains("created.append@3 attempted.append@4 os.replace@5"),
+        "{report}"
+    );
+}
+
+#[test]
+fn python_permission_steps_identify_the_receiver_without_assuming_its_type() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(p.join("a.py"),"def protect():\n    if denied:\n        raise ValueError()\n    folder.mkdir()\n    folder.chmod(0o700)\n").unwrap();
+    let v = static_rows(p, &["impact", "protect", "--effects"]);
+    assert!(
+        v.to_string().contains("folder.mkdir@4 folder.chmod@5"),
+        "{v}"
+    );
+    assert!(!v.to_string().contains("write?effectgraph"));
+}

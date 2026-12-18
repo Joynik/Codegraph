@@ -137,10 +137,12 @@ pub(super) fn effect(
     };
     Some(match (owner, method) {
         ("os", "remove" | "unlink" | "rmdir") | ("shutil", "rmtree") => Delete,
-        ("os", "mkdir" | "makedirs" | "rename" | "replace")
+        ("os", "mkdir" | "makedirs" | "rename" | "replace" | "chmod" | "fsync" | "symlink")
         | ("shutil", "copy" | "copy2" | "copyfile" | "move" | "copytree") => Write,
         (_, "read_text" | "read_bytes") if path() => Read,
-        (_, "write_text" | "write_bytes" | "touch" | "mkdir" | "rename" | "replace") if path() => {
+        (_, "write_text" | "write_bytes" | "touch" | "mkdir" | "rename" | "replace" | "chmod")
+            if path() =>
+        {
             Write
         }
         (_, "unlink" | "rmdir") if path() => Delete,
@@ -318,4 +320,80 @@ pub(super) fn lambda_argument(n: Node) -> Option<Node> {
     }
     let fun = args.parent()?.child_by_field_name("function")?;
     (fun.kind() == "identifier").then_some(fun)
+}
+
+// Only exits directly in a guarded suite inherit its condition.
+pub(super) fn landmark(text: &str, n: Node) -> Option<super::Landmark> {
+    let mut start = n;
+    let role = match n.kind() {
+        "with_statement" => "with",
+        "except_clause" => "except",
+        "finally_clause" => "finally",
+        "yield" => "yield",
+        "continue_statement" | "raise_statement" | "return_statement" | "break_statement" => {
+            let guard = n
+                .parent()
+                .filter(|a| a.kind() == "block")
+                .and_then(|a| a.parent())
+                .filter(|a| matches!(a.kind(), "if_statement" | "elif_clause"));
+            if let Some(g) = guard {
+                start = g;
+            }
+            match (n.kind(), guard.is_some()) {
+                ("continue_statement", true) => "if→continue",
+                ("break_statement", true) => "if→break",
+                ("raise_statement", true) => "if→raise",
+                ("raise_statement", false) => "raise",
+                ("return_statement", true)
+                    if n.named_child(0).is_some_and(|v| v.kind() == "none") =>
+                {
+                    "if→return None"
+                }
+                ("return_statement", true) => "if→return",
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    Some(super::Landmark {
+        role: role.into(),
+        condition: predicate(text, start),
+        line: start.start_position().row + 1,
+        end: n.end_position().row + 1,
+    })
+}
+
+// Preserve comparisons and single digits. Omit strings and ordinary argument lists.
+// A bounded cursor also avoids recursion for deeply nested expressions.
+fn predicate(text: &str, n: Node) -> Option<Box<str>> {
+    let condition = n.child_by_field_name("condition")?;
+    let mut cursor = condition.walk();
+    let mut out = String::new();
+    loop {
+        let part = cursor.node();
+        let token = match part.kind() {
+            "string" | "concatenated_string" | "comment" | "float" => "…",
+            "argument_list" => "(…)",
+            "integer" if part.byte_range().len() > 1 => "…",
+            _ if cursor.goto_first_child() => continue,
+            _ => raw(text, part),
+        };
+        if out.len() + token.len() > 96 {
+            out.push('…');
+            break;
+        }
+        if !out.is_empty()
+            && !matches!(token, "(…)" | "." | "[" | "]" | ")" | ",")
+            && !out.ends_with(['.', '[', '('])
+        {
+            out.push(' ');
+        }
+        out.push_str(token);
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return Some(out.into());
+            }
+        }
+    }
+    Some(out.into())
 }

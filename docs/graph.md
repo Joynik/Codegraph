@@ -188,6 +188,12 @@ execution. Receiver names may be shadowed. Unresolved wrappers, aliases, dynamic
 callbacks can hide operations. No matches cannot prove purity. Effect records omit arguments. Rust
 calls to `write_all` and `persist` can also indicate writes, including writes to memory.
 
+For Python, `flow?` highlights guards, context managers, writes and exception handlers in source
+order. Read `except@20-25` as lines 20 through 25. Agent mode adds selected conditions with
+abbreviated calls and masked strings. `shared?` identifies a separate caller of the same helper.
+`peer-flow?` describes that caller separately. Inspect the cited lines to verify branch conditions
+and runtime order. Summaries select up to eight functions, three peers and 16 steps per function.
+
 For a target with at least three direct call sites, `source-order?` lists names and line numbers. It
 preserves repeated calls and sorts by source position. For more than 32 sites, it keeps the first 24
 and last eight with a gap count. Each name uses at most 48 characters plus an ellipsis. Use these

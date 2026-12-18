@@ -468,6 +468,21 @@ fn compact(
             if kind.ends_with(['←', '→']) {
                 kind.push('l');
             }
+            if matches!(
+                r.kind.as_str(),
+                "flow?effectgraph" | "peer-flow?effectgraph" | "shared?effectgraph"
+            ) {
+                groups.push((
+                    format!(
+                        "{kind} {file}:{} {} {}",
+                        coords.split(':').next().unwrap_or(coords),
+                        r.symbol,
+                        r.detail
+                    ),
+                    Vec::new(),
+                ));
+                continue;
+            }
             if r.kind == "def" {
                 writeln!(text, "def {file}:{coords}")?;
                 continue;
