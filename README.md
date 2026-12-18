@@ -9,7 +9,7 @@ can trace a Rust command back to the React components that use it. Swift support
 
 ## Install
 
-Install Rust and Cargo. From the Codegraph source directory, run
+Install [Rust and Cargo](https://rustup.rs/). From the Codegraph source directory, run
 
 ```sh
 cargo install --path . --locked
@@ -18,11 +18,25 @@ codegraph --help
 
 Cargo installs both Codegraph and its indexer. Keep both commands on your `PATH`.
 
-## Set up your project
+## Dependencies
 
-Install the language server for the code you want to explore. Use `rust-analyzer` for Rust, `ty` for
-Python or `typescript-language-server` with TypeScript for web projects. Codegraph also recognizes a
-project's native TypeScript 7 server.
+Choose one option per language you use. Skip servers you already have.
+
+| Language | Recommended setup | Homebrew alternative |
+| --- | --- | --- |
+| Rust | `rustup component add rust-analyzer` | `brew install rust-analyzer` |
+| Python | `uv tool install ty@latest` | `brew install ty` |
+| JavaScript / TypeScript | `npm install -g typescript-language-server typescript@6` | `brew install typescript-language-server` |
+| Swift | Install [Xcode](https://developer.apple.com/xcode/) and check `xcrun --find sourcekit-lsp` | `brew install swiftly && swiftly init` |
+
+Cargo installs Codegraph. Rustup installs the Rust language server. For Swift, both Xcode and the
+Swift toolchain installed by Swiftly include SourceKit-LSP.
+
+If your project has a local TypeScript 7 installation, Codegraph uses its built-in server. You can
+skip the JavaScript row. Otherwise, prefer npm. The Homebrew server can fail with TypeScript 7. See
+[server setup](docs/servers.md#javascript-and-typescript).
+
+## Set up your project
 
 Most projects need no configuration. If your server has a different name or location, set its path
 in [the server settings](docs/servers.md).
