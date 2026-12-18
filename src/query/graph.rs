@@ -27,6 +27,9 @@ impl Report {
         let Some(mut extra) = route(index, base, ws, target, args, None, false) else {
             return false;
         };
+        if extra.rows.is_empty() && extra.tests.is_empty() && extra.omitted == 0 {
+            return false;
+        }
         extra.rows.retain(|row| {
             !self.rows.iter().any(|r| {
                 r.target == target
@@ -155,8 +158,8 @@ pub(super) fn route(
             }
         }
     }
-    let baseline = if strict { before } else { 0 };
-    if report.rows.len() == baseline && report.omitted == 0 && report.tests.is_empty() {
+    // A completed saved traversal can legitimately have no edges.
+    if strict && report.rows.len() == before && report.omitted == 0 && report.tests.is_empty() {
         return None;
     }
     Some(report)
@@ -224,6 +227,10 @@ impl Traversal<'_> {
             let node = g.function(id);
             let module = &g.files[id.0];
             if module.incomplete && !strict {
+                if out.errors.is_empty() {
+                    out.errors
+                        .push(format!("{}: incomplete graph traversal", self.target));
+                }
                 continue;
             }
             if module.incomplete {
@@ -273,6 +280,10 @@ impl Traversal<'_> {
                 let source = if outgoing { id } else { next };
                 let src = &g.files[source.0];
                 if src.incomplete && !strict {
+                    if out.errors.is_empty() {
+                        out.errors
+                            .push(format!("{}: incomplete graph traversal", self.target));
+                    }
                     continue;
                 }
                 if src.incomplete {

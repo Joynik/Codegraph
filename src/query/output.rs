@@ -9,7 +9,27 @@ pub(super) fn zero(n: &usize) -> bool {
 impl Report {
     fn render(&self, args: &Args) -> Result<String> {
         if args.json {
-            return Ok(serde_json::to_string(self)? + "\n");
+            #[derive(Serialize)]
+            struct Response<'a> {
+                status: &'static str,
+                #[serde(flatten)]
+                report: &'a Report,
+            }
+            let found = self.rows.iter().any(|r| r.kind != "none") || !self.tests.is_empty();
+            let status = if !found && !self.errors.is_empty() {
+                "error"
+            } else if !self.errors.is_empty() || self.omitted > 0 || self.omitted_context_lines > 0
+            {
+                "partial"
+            } else if found {
+                "found"
+            } else {
+                "none"
+            };
+            return Ok(serde_json::to_string(&Response {
+                status,
+                report: self,
+            })? + "\n");
         }
         let mut text = String::new();
         for (requested, actual) in &self.corrections {
@@ -275,7 +295,7 @@ impl Report {
             rendered = with_lines(n)?;
             if rendered.len() > cap {
                 rendered = if args.json {
-                    json!({"rows":[],"truncated":true,"omitted":self.rows.len()+self.omitted,"error_count":self.errors.len()}).to_string()+"\n"
+                    json!({"status":"partial","rows":[],"truncated":true,"omitted":self.rows.len()+self.omitted,"error_count":self.errors.len()}).to_string()+"\n"
                 } else {
                     format!(
                         "budget exhausted; {} rows omitted\n",

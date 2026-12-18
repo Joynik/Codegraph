@@ -497,7 +497,14 @@ impl Layer {
                 }
             }
             _ => {
-                out = graph::route(i, base, ws, &def.site(), args, None, false).unwrap_or_default();
+                if body.is_some() {
+                    match graph::route(i, base, ws, &def.site(), args, None, false) {
+                        Some(report) => out = report,
+                        None => out.errors.push(format!(
+                            "{target}: indexed traversal unavailable, refresh the index"
+                        )),
+                    }
+                }
                 for row in &mut out.rows {
                     row.target = target.into();
                 }
@@ -663,4 +670,43 @@ pub(crate) fn poll_key(base: &Path, args: &Args, index: &Index) -> Option<u64> {
             .hash(&mut hash);
     }
     Some(hash.finish())
+}
+
+#[cfg(test)]
+mod saved_answers {
+    use super::*;
+    use clap::Parser;
+
+    fn snapshot() -> (tempfile::TempDir, workspace::Workspace, Index, Layer) {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        fs::write(base.join("app.py"), "def run(): pass\n").unwrap();
+        Index::refresh(&base).unwrap();
+        let i = Index::current(&base).unwrap();
+        let g = i.graph().unwrap();
+        let definitions = g.definitions().map(|(id, _)| Point::of(g, id)).collect();
+        (
+            dir,
+            (base, "python".into()),
+            i,
+            Layer {
+                definitions,
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn missing_impact_source_is_not_an_empty_result() {
+        let (_dir, ws, i, l) = snapshot();
+        let callers = Args::parse_from(["cg", "callers", "run"]);
+        let empty = l.answer(&i, &ws.0, &ws, "run", &callers).unwrap();
+        assert!(empty.errors.is_empty());
+        assert_eq!(empty.rows[0].kind, "none");
+        fs::remove_file(ws.0.join("app.py")).unwrap();
+        let impact = Args::parse_from(["cg", "impact", "run"]);
+        let report = l.answer(&i, &ws.0, &ws, "run", &impact).unwrap();
+        assert!(!report.errors.is_empty());
+        assert!(report.rows.is_empty());
+    }
 }

@@ -32,6 +32,7 @@
 
 ### Fixed
 
+- Distinguish failed graph lookups from empty results. JSON reports include a status.
 - Count summarized test callers as matches in the query journal.
 - Reserve context for focused symbols and honor the compact batch budget in live queries.
 - Keep valid results when source context for a dependency is unavailable.
