@@ -299,3 +299,38 @@ fn server_creating_cargo_lock_during_initialization_publishes_valid_layer() {
         serde_json::from_str(&run(p, &["index", "--status", "--json"])).unwrap();
     assert_eq!(status["languages"]["rust"]["state"], "current");
 }
+
+#[test]
+fn indexed_qualified_method_wins_over_unrelated_declarations() {
+    let d = fixture();
+    let root = d.path();
+    fs::write(root.join("other.ts"), "export function emit() {}").unwrap();
+    run(root, &["index", "--lang", "rust"]);
+    let before = fs::read(root.join("events")).unwrap();
+    let answer = run(root, &["impact", "A.emit", "--effects"]);
+    assert!(answer.contains("send"), "{answer}");
+    assert_eq!(fs::read(root.join("events")).unwrap(), before);
+}
+
+#[test]
+fn cold_rust_project_reuses_live_server_unless_explicitly_disabled() {
+    let d = fixture();
+    let root = d.path();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='example'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    for line in ["lib.rs:2:12", "lib.rs:3:16"] {
+        assert!(run(root, &["def", line]).contains("lib.rs:2:12"));
+    }
+    let starts = || {
+        fs::read_to_string(root.join("events"))
+            .unwrap()
+            .matches("initialize ")
+            .count()
+    };
+    assert_eq!(starts(), 1);
+    run(root, &["def", "lib.rs:2:12", "--idle", "0"]);
+    assert_eq!(starts(), 2);
+}

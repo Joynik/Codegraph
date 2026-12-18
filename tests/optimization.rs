@@ -280,3 +280,62 @@ fn index_checksum_covers_multiple_writer_buffers() {
     let index = codegraph::Index::current(&root).unwrap();
     assert_eq!(index.graph().unwrap().definitions().count(), 40);
 }
+
+#[test]
+fn effects_show_repeated_checks_and_persistence_in_source_order() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("lib.rs"), "fn verify() {}\nfn change() {\n verify();\n stage();\n verify();\n file.write_all(bytes);\n}\nfn caller() { change(); }").unwrap();
+    let out = ok(run(
+        d.path(),
+        &["impact", "change", "--effects", "--safe", "--compact"],
+    ));
+    assert!(
+        out.contains("source-order?") && out.contains("verify@3 stage@4 verify@5 write_all@6"),
+        "{out}"
+    );
+    assert!(out.contains("write?"), "{out}");
+}
+
+#[test]
+fn qualified_methods_in_two_languages_still_require_disambiguation() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("lib.rs"),
+        "struct A; impl A { fn save(&self) {} fn caller(&self) { self.save(); } }",
+    )
+    .unwrap();
+    fs::write(d.path().join("other.ts"), "class A { save() {} }").unwrap();
+    let out = run(d.path(), &["impact", "A.save", "--safe"]);
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        !out.status.success() && error.contains("multiple candidate workspaces"),
+        "{error}"
+    );
+    let rust = ok(run(
+        d.path(),
+        &["impact", "A.save", "--safe", "--lang", "rust"],
+    ));
+    assert!(
+        rust.contains("lib.rs") && !rust.contains("other.ts"),
+        "{rust}"
+    );
+}
+
+#[test]
+fn long_source_order_marks_gap_and_keeps_final_calls() {
+    let d = tempfile::tempdir().unwrap();
+    let calls = "    verify();\n".repeat(34);
+    fs::write(
+        d.path().join("lib.rs"),
+        format!("fn save() {{\n{calls}    finish();\n}}\nfn caller() {{ save(); }}"),
+    )
+    .unwrap();
+    let out = ok(run(
+        d.path(),
+        &["impact", "save", "--safe", "--effects", "--compact"],
+    ));
+    assert!(
+        out.contains("verify@25 …(+3) verify@29") && out.contains("finish@36"),
+        "{out}"
+    );
+}

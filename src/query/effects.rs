@@ -38,6 +38,18 @@ impl Report {
             if f.test && !args.tests {
                 continue;
             }
+            if d == 0
+                && let Some(order) = source_order(f)
+            {
+                self.add(
+                    args,
+                    target,
+                    "source-order?effectgraph",
+                    &f.label(),
+                    format!("{}:{}:{}", g.files[id.0].path.display(), f.line, f.col),
+                    order,
+                );
+            }
             for call in f.calls.iter().filter(|c| !c.callback) {
                 if let Some(next) = call.to {
                     if d < args.depth && seen.insert(next) {
@@ -62,4 +74,32 @@ impl Report {
             }
         }
     }
+}
+
+// Preserve repeated checks. A source position says nothing about which branch runs.
+fn source_order(f: &codegraph::graph::Function) -> Option<String> {
+    let mut calls: Vec<_> = f
+        .calls
+        .iter()
+        .filter(|c| !c.callback && !c.render)
+        .collect();
+    if calls.len() < 3 {
+        return None;
+    }
+    calls.sort_unstable_by_key(|c| (c.line, c.col));
+    let mut steps = Vec::new();
+    for (i, c) in calls.iter().enumerate() {
+        if i >= 24 && i + 8 < calls.len() {
+            if i == 24 {
+                steps.push(format!("…(+{})", calls.len() - 32));
+            }
+            continue;
+        }
+        let mut name: String = c.name.chars().take(48).collect();
+        if name.len() < c.name.len() {
+            name.push('…');
+        }
+        steps.push(format!("{name}@{}", c.line));
+    }
+    Some(steps.join(" "))
 }

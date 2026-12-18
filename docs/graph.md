@@ -17,7 +17,11 @@ as ordinary scans. Use `codegraph index --watch` for standalone monitoring until
 changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
 writer lock. After initialization, `.codegraph/cache/` holds paths, metadata, call graphs, Tauri
 edges and binary filters. Treat these as sensitive project data. Without initialization, the OS can
-evict the temporary `codegraph-index-v21-*` cache.
+evict the temporary `codegraph-index-v22-*` cache.
+
+For a qualified target such as `Example.save`, the first indexed query waits for the syntax
+snapshot. Routing prefers an exact owner and method over unrelated declarations of `save`. If
+several workspaces define the same method, specify a language, root or position.
 
 ## Semantic coverage
 
@@ -169,7 +173,14 @@ check coverage explicitly if the index is unavailable or a workspace is nested.
 marks indicate syntax candidates. Examples include fs::write, os.remove, fetch, db.query,
 localStorage.setItem, app.emit and subprocess.run. A process builder can be discarded before
 execution. Receiver names may be shadowed. Unresolved wrappers, aliases, dynamic dispatch and
-callbacks can hide operations. No matches cannot prove purity. Effect records omit arguments.
+callbacks can hide operations. No matches cannot prove purity. Effect records omit arguments. Rust
+calls to `write_all` and `persist` can also indicate writes, including writes to memory.
+
+For a target with at least three direct call sites, `source-order?` lists names and line numbers. It
+preserves repeated calls and sorts by source position. For more than 32 sites, it keeps the first 24
+and last eight with a gap count. Each name uses at most 48 characters plus an ellipsis. Use these
+sites to check validation, staging and writes. Branches, nested calls, loops and closures can change
+runtime order. Verify the source before inferring execution or durable changes.
 
 The indexer streams the header, filters and graph through a 64 KiB buffer into a temporary file and
 patches the checksum before atomic publication. Queries validate the entire snapshot, keep the

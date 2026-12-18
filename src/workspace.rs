@@ -140,6 +140,52 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
             args.root.is_some(),
         ));
     }
+    // Prefer indexed owners over unrelated declarations of the same short name.
+    if let Some(index) = index
+        && let Some((owner, method)) = target.rsplit_once('.')
+        && !owner.is_empty()
+    {
+        let graph = index.graph()?;
+        let mut exact = std::collections::BTreeSet::new();
+        let mut workspace = None;
+        let mut conflict = false;
+        for (id, f) in graph
+            .definitions()
+            .filter(|(_, f)| f.name == method && f.owner == owner)
+        {
+            let module = &graph.files[id.0];
+            let Some(lang) = language(&module.path) else {
+                continue;
+            };
+            if args.lang.as_deref().is_some_and(|l| l != lang) {
+                continue;
+            }
+            let path = base.join(&module.path);
+            let ws = nearest(
+                path.parent().unwrap_or(base),
+                base,
+                lang,
+                args.safe || args.root.is_some(),
+            );
+            conflict |= workspace.as_ref().is_some_and(|first| *first != ws);
+            workspace = Some(ws);
+            exact.insert(format!(
+                "{target} {}:{}:{}",
+                module.path.display(),
+                f.line,
+                f.col
+            ));
+            if exact.len() > 3 {
+                exact.pop_last();
+            }
+        }
+        if conflict {
+            return Err(Ambiguous(exact.into_iter().collect()).into());
+        }
+        if let Some(ws) = workspace {
+            return Ok(ws);
+        }
+    }
     let name = target.rsplit('.').next().unwrap_or(target);
     let mut roots = HashSet::new();
     let mut declarations = HashSet::new();

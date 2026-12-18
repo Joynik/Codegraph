@@ -199,14 +199,14 @@ modules. Configuration records describe the whole project.
 | `--no-index` | Bypass the index, saved trees and automatic refresh |
 | `--rpc-timeout N` | Per LSP request after initialization, 1–600 seconds, default 5. The overall deadline still applies |
 | `--timeout N` | Server wait in seconds, 1–600, default 45 |
-| `--idle N` | Reuse for 1–300 idle seconds. Start defaults to 30. Queries join the default session if present. Use 0 for one-shot queries |
+| `--idle N` | Reuse for 1–300 idle seconds. Start defaults to 30. Live indexed Rust and JS/TS project queries can start the default session. Use 0 for one-shot queries |
 | `--depth N` | Maximum call distance, 1–16, default 4 |
 | `--max-results N` | Row limit across targets, 1–2,000, default 60 |
 | `--context N` | Surrounding lines per side, 0–20, default 0 |
 | `--focus SYMBOL` | Restrict excerpts to one label. Enables one context line by default |
 | `--tests` | Expand test callers instead of reporting counts |
 | `--include-possible` | Show supported candidate callbacks and implementations |
-| `--effects` | Add possible effects to named impact queries, following resolved calls to the requested depth |
+| `--effects` | Show possible effects and direct calls in source order for named impact targets |
 | `--agent` | Compact impact, callers or callees with signatures, calls and positive if guards. Default budget 2,000 |
 | `--compact` | Group repeated paths and calls in text |
 | `--json` | Return JSON. Incompatible with `--compact` |

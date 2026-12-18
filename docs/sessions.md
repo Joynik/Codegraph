@@ -29,8 +29,10 @@ The watcher refreshes syntax. Started language workers check new publications an
 semantic layer. After 15 idle seconds a worker can release the language server and keep watching
 until the session expires. A later edit can start it again.
 
-Live queries without `--idle` join an active default 30-second session if available, otherwise they
-run once. Use `--idle 0` to disable process reuse. Use the same custom `--idle N` on start and
+Live queries without `--idle` join an active default 30-second session when available. With indexing
+enabled, a cold live query in a Rust or JS/TS project with a recognized manifest starts a reusable
+30-second session automatically. This path skips watcher startup. Other live queries run once when
+no session exists. Use `--idle 0` to disable reuse. Use the same custom `--idle N` on start and
 subsequent queries. An ordinary query with positive `--idle` also creates a reusable session. The
 workers share one watcher per project cache. On macOS it uses FSEvents and groups bursts of writes.
 It exits after the last worker releases its lease. Queries still validate file metadata in case

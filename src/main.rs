@@ -381,9 +381,16 @@ fn query_group(
         if deferred && (ws.1 != "rust" || !base.join("src-tauri").is_dir()) {
             drop(Index::automatic(base));
         }
-        let idle = args
-            .idle
-            .unwrap_or_else(|| session::active_idle(root, lang, &cmd));
+        let idle = args.idle.unwrap_or_else(|| {
+            if !args.no_index
+                && matches!(lang.as_str(), "rust" | "typescript")
+                && workspace::marker(root, lang)
+            {
+                session::DEFAULT_IDLE
+            } else {
+                session::active_idle(root, lang, &cmd)
+            }
+        });
         let live = if idle == 0 {
             session::once(root, lang, &cmd, &request)
         } else {
@@ -538,7 +545,18 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     } else if args.effects {
         Some(Index::require(&base)?)
     } else if !args.no_index && !swift_only {
-        Index::automatic(&base)
+        if args
+            .targets
+            .iter()
+            .any(|t| t.contains('.') && position(t).is_none())
+        {
+            // The first qualified query also needs owner information for routing.
+            Index::require(&base)
+                .inspect_err(|e| logging::error("index", e))
+                .ok()
+        } else {
+            Index::automatic(&base)
+        }
     } else {
         None
     };

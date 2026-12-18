@@ -343,6 +343,7 @@ fn effect(path: &Path, text: &str, node: Node) -> Option<Effect> {
     use Effect::*;
     let callee = field(text, node, "function")?;
     Some(match (language(path)?, callee) {
+        ("rust", name) if name.ends_with(".write_all") || name.ends_with(".persist") => Write,
         ("rust", "std::fs::write" | "fs::write" | "std::fs::File::create" | "File::create")
         | ("typescript", "fs.writeFile" | "fs.writeFileSync" | "fs.promises.writeFile") => Write,
         (

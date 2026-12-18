@@ -592,6 +592,7 @@ pub fn serve() -> Result<()> {
         }
         let response = (|| -> Result<_> {
             if !args.no_index
+                && (args.mode == Mode::Start || args.idle.is_some())
                 && setup.lang != "swift"
                 && let Some(base) = args.root.as_deref()
                 && watch
