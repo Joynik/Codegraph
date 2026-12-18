@@ -245,3 +245,27 @@ fn suggest_compound_names_without_matching_single_words_or_reordering() {
         assert_eq!(data["rows"], serde_json::json!([]));
     }
 }
+
+#[test]
+fn agent_reports_retry_on_cold_and_indexed_misses_without_executing_it() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(
+        p.join("lib.rs"),
+        "struct Store; impl Store { fn remove_item(&self){} }",
+    )
+    .unwrap();
+    for effects in [false, true] {
+        let mut args = vec!["impact", "remove_item_entry", "--agent"];
+        if effects {
+            args.push("--effects");
+        }
+        let out = run(p, &args);
+        assert_eq!(out.status.code(), Some(2));
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.starts_with("try impact Store.remove_item "), "{text}");
+        assert_eq!(text.contains("--effects"), effects);
+        assert!(text.contains("lib.rs:1:"), "{text}");
+        assert_eq!(text.lines().count(), 1);
+    }
+}

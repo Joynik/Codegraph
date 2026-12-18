@@ -16,7 +16,20 @@ impl Report {
             writeln!(text, "owner: {requested} → {actual}")?;
         }
         for (name, hints) in &self.suggestions {
-            writeln!(text, "try {name}: {}", hints.join(" | "))?;
+            if args.agent
+                && args.targets.len() == 1
+                && let [hint] = hints.as_slice()
+                && let Some((symbol, site)) = hint.split_once(' ')
+                && symbol
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+                && let Some(mode) = args.mode.to_possible_value()
+            {
+                let effects = if args.effects { " --effects" } else { "" };
+                writeln!(text, "try {} {symbol}{effects} ({site})", mode.get_name())?;
+            } else {
+                writeln!(text, "try {name}: {}", hints.join(" | "))?;
+            }
         }
         let mut counts = std::collections::BTreeMap::new();
         for r in &self.rows {

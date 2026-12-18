@@ -753,8 +753,24 @@ fn execute(
                     report
                         .suggestions
                         .insert(target.clone(), conflict.0.clone());
-                } else if let Some(i) = &index {
-                    report.suggest(i, args, target);
+                } else {
+                    // A cold, unqualified lookup can miss while automatic indexing runs.
+                    // Join that worker once, only for hints, without retrying the query.
+                    if index.is_none()
+                        && !args.no_index
+                        && !swift_only
+                        && !args.safe
+                        && !target.contains('.')
+                        && position(target).is_none()
+                        && args.lang.is_none()
+                    {
+                        index = Index::require(&base)
+                            .inspect_err(|err| logging::error("index", err))
+                            .ok();
+                    }
+                    if let Some(i) = &index {
+                        report.suggest(i, args, target);
+                    }
                 }
                 report.errors.push(format!("{target}: {e:#}"));
             }
