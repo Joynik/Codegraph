@@ -65,7 +65,32 @@ pub enum Effect {
     State,
     Database,
 }
+/// File-based Rust module qualifier for free functions.
+pub fn rust_file_module(path: &Path) -> Option<&str> {
+    if path.extension()? != "rs" {
+        return None;
+    }
+    match path.file_stem()?.to_str()? {
+        "mod" => path.parent()?.file_name()?.to_str(),
+        "main" | "lib" => None,
+        stem => Some(stem),
+    }
+}
+
 impl Function {
+    pub fn matches_target(&self, path: &Path, target: &str) -> bool {
+        if self.name == target {
+            return true;
+        }
+        let Some((owner, name)) = target.rsplit_once('.') else {
+            return false;
+        };
+        !owner.is_empty()
+            && name == self.name
+            && (self.owner == owner
+                || (self.owner.is_empty() && rust_file_module(path) == Some(owner)))
+    }
+
     pub fn label(&self) -> String {
         if self.owner.is_empty() {
             self.name.clone()

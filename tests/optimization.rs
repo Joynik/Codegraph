@@ -416,3 +416,51 @@ fn caller(){ apply(); }"#,
     }
     assert!(!out.contains("private"));
 }
+
+#[test]
+fn rust_file_module_selects_free_function_and_its_effects() {
+    for path in ["storage.rs", "storage/mod.rs"] {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(
+            &file,
+            "fn persist(){check(); stage(); disk.write_all(data);}\nfn save(){persist();}",
+        )
+        .unwrap();
+        fs::write(d.path().join("other.rs"), "fn persist(){}").unwrap();
+        let out = ok(run(
+            d.path(),
+            &[
+                "impact",
+                "storage.persist",
+                "--agent",
+                "--effects",
+                "--safe",
+            ],
+        ));
+        assert!(
+            out.contains(path) && out.contains("save") && out.contains("writes@1"),
+            "{out}"
+        );
+        assert!(!out.contains("other.rs"), "{out}");
+    }
+}
+
+#[test]
+fn identical_rust_module_names_require_an_explicit_choice() {
+    let d = tempfile::tempdir().unwrap();
+    for dir in ["first", "second"] {
+        let folder = d.path().join(dir);
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("storage.rs"), "fn save(){}").unwrap();
+    }
+    let out = run(d.path(), &["impact", "storage.save", "--agent", "--safe"]);
+    let hints = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        !out.status.success()
+            && hints.contains("first/storage.rs")
+            && hints.contains("second/storage.rs"),
+        "{hints}"
+    );
+}

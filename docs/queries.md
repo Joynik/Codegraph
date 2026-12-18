@@ -99,6 +99,9 @@ both sources supplied a count.
 
 ## Qualified methods
 
+For Rust, `example.save` can also name a free function in `example.rs` or `example/mod.rs`.
+This uses the file name. For ambiguous names, use an exact definition position.
+
 For indexed impact, callers and callees, an unknown owner can resolve to a single method with the
 exact requested name. Text prints the correction. JSON includes a `corrections` map. A known owner
 or a second definition prevents this substitution.

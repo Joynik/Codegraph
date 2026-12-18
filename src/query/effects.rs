@@ -12,7 +12,7 @@ impl Report {
     ) {
         let mut matches = g.definitions().filter(|(id, f)| {
             let path = &g.files[id.0].path;
-            (f.name == target || f.label() == target)
+            f.matches_target(path, target)
                 && language(path) == Some(ws.1.as_str())
                 && base.join(path).starts_with(&ws.0)
         });

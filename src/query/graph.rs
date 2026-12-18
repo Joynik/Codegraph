@@ -64,7 +64,7 @@ pub(super) fn route(
         let matched = if let Some((file, line, col)) = position(target) {
             base.join(file) == base.join(path) && (line, col) == (f.line, f.col)
         } else {
-            f.name == target || f.label() == target
+            f.matches_target(path, target)
         };
         matched && language(path) == Some(lang) && base.join(path).starts_with(root)
     });

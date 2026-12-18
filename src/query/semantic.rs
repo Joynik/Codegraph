@@ -390,7 +390,7 @@ impl Layer {
         } else {
             for (id, _) in g
                 .definitions()
-                .filter(|(_, f)| f.name == target || f.label() == target)
+                .filter(|(id, f)| f.matches_target(&g.files[id.0].path, target))
             {
                 let point = Point::of(g, id);
                 if self.definitions.contains(&point) {

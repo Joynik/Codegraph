@@ -19,7 +19,7 @@ pub fn variant(index: &Index, args: &Args, target: &str) -> Option<Report> {
     let (module, def) = defs.next()?;
     if defs.next().is_some()
         || g.definitions().any(|(id, f)| {
-            f.label() == target
+            f.matches_target(&g.files[id.0].path, target)
                 && args
                     .lang
                     .as_deref()

@@ -142,7 +142,7 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
     }
     // Prefer indexed owners over unrelated declarations of the same short name.
     if let Some(index) = index
-        && let Some((owner, method)) = target.rsplit_once('.')
+        && let Some((owner, _)) = target.rsplit_once('.')
         && !owner.is_empty()
     {
         let graph = index.graph()?;
@@ -151,7 +151,7 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
         let mut conflict = false;
         for (id, f) in graph
             .definitions()
-            .filter(|(_, f)| f.name == method && f.owner == owner)
+            .filter(|(id, f)| f.matches_target(&graph.files[id.0].path, target))
         {
             let module = &graph.files[id.0];
             let Some(lang) = language(&module.path) else {

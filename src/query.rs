@@ -484,7 +484,8 @@ impl Project {
                 "textDocument/documentSymbol",
                 json!({"textDocument":{"uri":uri}}),
             )?;
-            symbols(&items, "", owner, name, &uri, &mut matches);
+            let module = codegraph::graph::rust_file_module(&p).unwrap_or("");
+            symbols(&items, module, owner, name, &uri, &mut matches);
         }
         ensure!(
             !matches.is_empty(),
