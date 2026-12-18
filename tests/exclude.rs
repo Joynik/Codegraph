@@ -284,5 +284,7 @@ while h:=sys.stdin.buffer.readline():
         String::from_utf8(out.stdout).unwrap()
     };
     assert!(query("", "").contains("legacy/api.py"));
+    assert!(query(",'link'", "").contains("legacy/api.py"));
+    assert!(!query(",'link'", "[exclude]\npaths=['legacy/']").contains("legacy/api.py"));
     assert!(!query("", "[exclude]\npaths=['legacy/']").contains("legacy/api.py"));
 }

@@ -166,6 +166,42 @@ impl LocalImports {
             return result;
         }
         walk(tree, |item| {
+            // A for target is local throughout its function, including after the loop.
+            if item.kind() == "for_statement"
+                && let Some(left) = item.child_by_field_name("left")
+                && let Some(scope) = ancestors(item)
+                    .find(|s| matches!(s.kind(), "function_definition" | "class_definition"))
+                && scope.kind() == "function_definition"
+            {
+                let names = result.0.entry(scope.id()).or_default();
+                walk(left, |part| {
+                    if part.kind() == "identifier"
+                        && (part == left
+                            || ancestors(part)
+                                .take_while(|a| a.id() != item.id())
+                                .all(|a| {
+                                    matches!(
+                                        a.kind(),
+                                        "pattern_list"
+                                            | "tuple_pattern"
+                                            | "list_pattern"
+                                            | "list_splat_pattern"
+                                            | "parenthesized_expression"
+                                    )
+                                }))
+                    {
+                        names.insert(
+                            raw(text, part).into(),
+                            LocalImport {
+                                end: 0,
+                                receiver: Receiver::Unknown,
+                                replaced: None,
+                            },
+                        );
+                    }
+                });
+                return;
+            }
             if item.kind() == "function_definition"
                 && let Some(name) = field(text, item, "name")
                 && let Some(scope) = ancestors(item)
@@ -228,28 +264,97 @@ impl LocalImports {
         });
         result
     }
+    fn rust_scope(&mut self, text: &str, scope: Node) {
+        let mut cursor = scope.walk();
+        for decl in scope
+            .named_children(&mut cursor)
+            .filter(|n| n.kind() == "use_declaration")
+        {
+            let Some(item) = decl.child_by_field_name("argument") else {
+                continue;
+            };
+            rust_paths(text, item, |part, full| {
+                let Some((src, name)) = full.rsplit_once("::") else {
+                    return;
+                };
+                if name == "*" {
+                    return;
+                }
+                let key = field(text, part, "alias").unwrap_or(name);
+                // Relative external imports cannot establish a same-file destination.
+                let receiver = if src == "crate"
+                    || src.starts_with("crate::")
+                    || src == "super"
+                    || src.starts_with("super::")
+                {
+                    match rust_receiver(src, decl) {
+                        Receiver::Named(path) => Receiver::Imported(path, name.into()),
+                        _ => Receiver::Unknown,
+                    }
+                } else {
+                    Receiver::Unknown
+                };
+                self.0
+                    .entry(scope.id())
+                    .or_default()
+                    .entry(key.into())
+                    .and_modify(|old| old.receiver = Receiver::Unknown)
+                    .or_insert(LocalImport {
+                        end: 0,
+                        receiver,
+                        replaced: None,
+                    });
+            });
+        }
+    }
     fn lookup(&self, call: Node, name: &str) -> Option<Receiver> {
         if self.0.is_empty() {
             return None;
         }
-        ancestors(call).find_map(|n| {
-            let binding = self.0.get(&n.id())?.get(name)?;
-            Some(
-                if let Some((end, receiver)) = &binding.replaced
-                    && *end <= call.start_byte()
-                {
-                    receiver.clone()
-                } else if binding.end <= call.start_byte() {
-                    binding.receiver.clone()
-                } else {
-                    Receiver::Unknown
-                },
-            )
-        })
+        ancestors(call)
+            .take_while(|n| n.kind() != "mod_item")
+            .find_map(|n| {
+                let binding = self.0.get(&n.id())?.get(name)?;
+                Some(
+                    if let Some((end, receiver)) = &binding.replaced
+                        && *end <= call.start_byte()
+                    {
+                        receiver.clone()
+                    } else if binding.end <= call.start_byte() {
+                        binding.receiver.clone()
+                    } else {
+                        Receiver::Unknown
+                    },
+                )
+            })
     }
 }
 
 fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
+    rust_paths(text, node, |part, full| {
+        if part.kind() == "use_wildcard" {
+            m.globs.push(full);
+            return;
+        }
+        if let Some((module, name)) = full.rsplit_once("::") {
+            let key = field(text, part, "alias").unwrap_or(name).to_owned();
+            let binding = (module.into(), name.into());
+            if public {
+                m.exports.insert(key.clone(), binding.clone());
+            }
+            let (line, column) = coordinates(text, part);
+            m.relations.push(Relation {
+                kind: if public { "export" } else { "import" }.into(),
+                symbol: key.clone(),
+                detail: full,
+                line,
+                column,
+            });
+            m.imports.insert(key, binding);
+        }
+    });
+}
+fn rust_paths(text: &str, node: Node, mut visit: impl FnMut(Node, String)) {
     // Reuse the path buffer across nested lists. Restore the parent prefix for siblings.
     let mut prefix = String::new();
     let mut pending = vec![(node, 0)];
@@ -275,7 +380,7 @@ fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
                 pending[start..].reverse();
             }
             "use_wildcard" => {
-                m.globs.push(format!("{prefix}{}", raw(text, node)));
+                visit(node, format!("{prefix}{}", raw(text, node)));
             }
             "self" | "identifier" | "scoped_identifier" | "use_as_clause" => {
                 let path = if node.kind() == "use_as_clause" {
@@ -288,22 +393,7 @@ fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
                 } else {
                     format!("{prefix}{path}")
                 };
-                if let Some((module, name)) = full.rsplit_once("::") {
-                    let key = field(text, node, "alias").unwrap_or(name);
-                    let binding = (module.to_owned(), name.to_owned());
-                    if public {
-                        m.exports.insert(key.into(), binding.clone());
-                    }
-                    let (line, column) = coordinates(text, node);
-                    m.relations.push(Relation {
-                        kind: if public { "export" } else { "import" }.into(),
-                        symbol: key.into(),
-                        detail: full.clone(),
-                        line,
-                        column,
-                    });
-                    m.imports.insert(key.into(), binding);
-                }
+                visit(node, full);
             }
             _ => {}
         }
@@ -778,7 +868,7 @@ pub(crate) fn extract(
         indirect: vec![],
     };
     let python = (language(path) == Some("python")).then(|| python::Bindings::collect(text, tree));
-    let local_imports = LocalImports::collect(path, text, tree);
+    let mut local_imports = LocalImports::collect(path, text, tree);
     let file_test = crate::is_test_file(path);
     let rust = language(path) == Some("rust");
     let mut scopes: HashMap<usize, usize> = HashMap::new();
@@ -787,6 +877,12 @@ pub(crate) fn extract(
     let mut handled = BTreeSet::new();
     let mut indirect = BTreeSet::new();
     walk(tree, |n| {
+        if rust
+            && n.kind() == "declaration_list"
+            && n.parent().is_some_and(|p| p.kind() == "mod_item")
+        {
+            local_imports.rust_scope(text, n);
+        }
         bindings(&mut module, text, n);
         relations::record(&mut module, text, n);
         if n.kind() == "match_arm"

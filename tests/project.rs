@@ -853,3 +853,64 @@ fn init_ignores_legacy_settings_and_preserves_old_files() {
         old
     );
 }
+
+#[test]
+fn inline_imports_do_not_fall_back_to_file_level_functions() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::create_dir(p.join("src")).unwrap();
+    fs::write(
+        p.join("src/lib.rs"),
+        r#"
+        fn save(){}
+        fn outer(){ save(); }
+        mod nested { use other::{save, handle as save_as}; fn wrong(){save(); save_as();} }
+        fn save_as(){}
+        mod sibling { use super::save; fn correct(){save();} }
+        mod alias { use super::save as persist; fn good(){persist();} }
+    "#,
+    )
+    .unwrap();
+    let mut actual = pairs(p);
+    actual.sort();
+    assert_eq!(
+        actual,
+        [
+            ("correct".into(), "save".into()),
+            ("good".into(), "save".into()),
+            ("outer".into(), "save".into())
+        ]
+    );
+}
+
+#[test]
+fn python_loop_bindings_shadow_calls_in_the_function_only() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(
+        p.join("sample.py"),
+        r#"
+def work(): pass
+def direct(): work()
+def run(items):
+    for work in items: work()
+    work()
+def nested(items):
+    if items:
+        for _, work in items: work()
+    work()
+def attribute(obj, items):
+    for obj.work in items: work()
+"#,
+    )
+    .unwrap();
+    let mut actual = pairs(p);
+    actual.sort();
+    assert_eq!(
+        actual,
+        [
+            ("attribute".into(), "work".into()),
+            ("direct".into(), "work".into())
+        ]
+    );
+}

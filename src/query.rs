@@ -244,7 +244,7 @@ fn utf16(line: &str, col: usize) -> Result<usize> {
     );
     Ok(line.chars().take(col - 1).map(char::len_utf16).sum())
 }
-fn definition_site(item: &Value) -> (&Value, &Value) {
+pub(crate) fn definition_site(item: &Value) -> (&Value, &Value) {
     if item["targetUri"].is_string() {
         (&item["targetUri"], &item["targetSelectionRange"]["start"])
     } else {

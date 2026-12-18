@@ -106,7 +106,8 @@ impl Project {
             None => &defs,
             _ => return Ok(vec![]),
         };
-        let Some(dest) = def["uri"].as_str() else {
+        let (uri, pos) = query::definition_site(def);
+        let Some(dest) = uri.as_str() else {
             return Ok(vec![]);
         };
         if self.excluded_uri(dest)
@@ -116,7 +117,7 @@ impl Project {
         {
             return Ok(vec![]);
         }
-        let n = def["range"]["start"]["line"]
+        let n = pos["line"]
             .as_u64()
             .context("invalid callback definition")? as usize;
         let signature = self
