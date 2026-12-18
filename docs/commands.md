@@ -87,7 +87,8 @@ indexer then asks language servers for function definitions, references and call
 `--lang` to limit enrichment. Use `--syntax-only` to avoid launching servers. Use `--status` with
 optional `--json` to inspect freshness, skipped files and confirmed counts without a rebuild. Use
 the same `--config` as during indexing. The status describes local function coverage. It cannot
-prove runtime dispatch.
+prove runtime dispatch. If one language has multiple workspaces, `index` reports partial coverage
+and continues with the others. Narrow `--root` for the ambiguous language.
 
 A synchronized server reuses unaffected references after trailing blank lines or an isolated
 function addition or removal at the end of a file. Changes to imports, shared names and settings

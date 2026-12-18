@@ -1035,3 +1035,56 @@ fn shared_start_releases_idle_server_with_pending_enrichment() {
     run(p, &["stop", "--all"]);
     assert_eq!(after["servers"]["rust"], "idle");
 }
+
+#[test]
+fn ambiguous_language_does_not_suppress_other_semantic_layers() {
+    let d = fixture();
+    let p = d.path();
+    for dir in ["one", "two"] {
+        fs::create_dir(p.join(dir)).unwrap();
+        fs::write(p.join(dir).join("Cargo.toml"), "[workspace]").unwrap();
+        fs::write(p.join(dir).join("lib.rs"), "fn local() {}").unwrap();
+    }
+    fs::write(p.join("server.toml"), "python=['python3','peer.py']").unwrap();
+    fs::write(
+        p.join("main.py"),
+        "\ndef one(): pass\ndef two():     one()\n",
+    )
+    .unwrap();
+    let events = run(p, &["index", "--events"]);
+    assert!(events.contains("index.partial"), "{events}");
+    let status: serde_json::Value =
+        serde_json::from_str(&run(p, &["index", "--status", "--json"])).unwrap();
+    assert_eq!(
+        status["languages"]["python"]["state"], "current",
+        "{status}"
+    );
+    assert_ne!(status["languages"]["rust"]["state"], "current");
+}
+
+#[test]
+fn transient_initial_warmup_retries_without_file_changes() {
+    let d = fixture();
+    let p = d.path();
+    let peer = p.join("peer.py");
+    let script=fs::read_to_string(&peer).unwrap().replace(" r=[]",r#" if m=='textDocument/references' and not globals().get('failed'):
+  failed=True
+  b=json.dumps(dict(jsonrpc='2.0',id=q['id'],error=dict(code=-32603,message='temporary failure'))).encode()
+  sys.stdout.buffer.write(f'Content-Length: {len(b)}\r\n\r\n'.encode()+b);sys.stdout.buffer.flush()
+  continue
+ r=[]"#);
+    fs::write(peer, script).unwrap();
+    let events = run(p, &["start", "--lang", "rust", "--events", "--idle", "6"]);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let status = loop {
+        let v: serde_json::Value = serde_json::from_str(&run(p, &["status", "--json"])).unwrap();
+        if v["partial"] == false || std::time::Instant::now() >= until {
+            break v;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    };
+    run(p, &["stop", "--all"]);
+    assert!(events.contains("index.partial"), "{events}");
+    assert_eq!(status["languages"]["rust"]["state"], "current", "{status}");
+    assert_eq!(status["partial"], false);
+}

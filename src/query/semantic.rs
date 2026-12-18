@@ -72,10 +72,20 @@ pub fn refresh(base: &Path, args: &Args) -> bool {
     if args.syntax_only {
         return true;
     }
-    let Ok(roots) = workspace::for_start(base, args) else {
-        return true;
+    let (roots, ambiguous) = match workspace::grouped(base, args) {
+        Ok(grouped) => grouped,
+        Err(e) => {
+            logging::error("semantic_index", &e);
+            eprintln!("semantic discovery failed: {e:#}");
+            return false;
+        }
     };
-    let mut complete = true;
+    for lang in &ambiguous {
+        let e = anyhow::anyhow!("multiple workspaces for {lang}: specify a narrower --root");
+        logging::error("semantic_index", &e);
+        eprintln!("semantic index unavailable: {e}");
+    }
+    let mut complete = ambiguous.is_empty();
     for result in parallel(&roots, |(root, lang)| {
         if !matches!(lang.as_str(), "rust" | "typescript" | "python")
             || !(workspace::marker(root, lang)
@@ -610,7 +620,7 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
         let g = i.graph()?;
         let mut roots = args.clone();
         roots.root = Some(base.to_owned());
-        let workspaces = workspace::for_start(base, &roots).unwrap_or_default();
+        let (workspaces, ambiguous) = workspace::grouped(base, &roots)?;
         for lang in ["rust", "typescript", "python"] {
             if args.lang.as_deref().is_some_and(|v| v != lang) {
                 continue;
@@ -621,7 +631,9 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
             }
             let file = path(base, lang)?;
             let mut row = json!({"files":files,"state":"missing"});
-            if file.try_exists()? {
+            if ambiguous.iter().any(|l| l == lang) {
+                row["state"] = json!("ambiguous");
+            } else if file.try_exists()? {
                 match read(&file) {
                     Err(_) => row["state"] = json!("invalid"),
                     Ok(layer) => {
@@ -700,7 +712,7 @@ pub fn status(base: &Path, args: &Args) -> Result<bool> {
 // Check dependencies independently of syntax changes when native events are unavailable.
 pub(crate) fn poll_key(base: &Path, args: &Args, index: &Index) -> Option<u64> {
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
-    for (root, lang) in workspace::for_start(base, args).ok()? {
+    for (root, lang) in workspace::grouped(base, args).ok()?.0 {
         (
             root.as_path(),
             &lang,

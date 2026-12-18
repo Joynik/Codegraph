@@ -143,7 +143,8 @@ pub fn serve() -> Result<()> {
             dirty |= state.clients.len() != current.len();
             state.clients = current;
         }
-        let due = changes.ready(&base, &args) || retry.is_some_and(|t| Instant::now() >= t);
+        let retry_due = retry.is_some_and(|t| Instant::now() >= t);
+        let due = changes.ready(&base, &args) || retry_due;
         if first || dirty || due {
             let mut wanted: Vec<_> = state
                 .clients
@@ -187,6 +188,10 @@ pub fn serve() -> Result<()> {
             }
             let mut refreshed = false;
             for (lang, slot) in &mut slots {
+                // A failed first publication still has the current syntax generation.
+                if retry_due && slot.partial {
+                    slot.monitor.generation = None;
+                }
                 slot.monitor.next = Instant::now();
                 match slot.monitor.update(&slot.setup, &mut slot.cache) {
                     Ok(true) => {
@@ -197,7 +202,9 @@ pub fn serve() -> Result<()> {
                     }
                     Err(e) => {
                         logging::error("semantic_refresh", &e);
-                        state.errors.insert(lang.clone(), format!("{e:#}"));
+                        if slot.cache.is_none() {
+                            state.errors.insert(lang.clone(), format!("{e:#}"));
+                        }
                         slot.partial = true;
                     }
                     Ok(false) => {}

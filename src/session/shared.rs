@@ -314,6 +314,18 @@ pub fn start(base: &Path, args: &Args, roots: &[workspace::Workspace], idle: u64
     result
 }
 
+fn incomplete(state: &State) -> bool {
+    state.failed || state.partial || !state.errors.is_empty()
+}
+#[test]
+fn failed_index_is_incomplete_even_with_ready_servers() {
+    let state = State {
+        failed: true,
+        ..State::default()
+    };
+    assert!(incomplete(&state));
+}
+
 fn report(args: &Args, roots: &[workspace::Workspace], idle: u64, state: &State) -> Result<bool> {
     let idle = if args.detach {
         idle.min(15)
@@ -322,7 +334,7 @@ fn report(args: &Args, roots: &[workspace::Workspace], idle: u64, state: &State)
     };
     let watching = !args.detach && roots.iter().any(|(_, l)| !state.errors.contains_key(l));
     if watching {
-        args.indexed(false, None, state.partial || !state.errors.is_empty());
+        args.indexed(false, None, incomplete(state));
     }
     let mut rows = vec![];
     let mut ok = true;

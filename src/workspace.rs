@@ -274,7 +274,7 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
     Ok(nearest(base, base, lang, args.root.is_some()))
 }
 
-pub fn for_start(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
+pub fn grouped(base: &Path, args: &Args) -> Result<(Vec<Workspace>, Vec<String>)> {
     let mut candidates = HashSet::new();
     visit(base, &mut |p| {
         if let Some(lang) = language(p)
@@ -290,19 +290,26 @@ pub fn for_start(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
         }
         Ok(())
     })?;
-    ensure!(
-        !candidates.is_empty(),
-        "no Rust, Python or JS/TS workspace found"
-    );
     let mut roots: Vec<_> = candidates.into_iter().collect();
     roots.sort_by(|a, b| a.1.cmp(&b.1));
-    for pair in roots.windows(2) {
-        ensure!(
-            pair[0].1 != pair[1].1,
-            "multiple workspaces for {}: specify a narrower --root",
-            pair[0].1
-        );
+    let ambiguous: Vec<_> = roots
+        .chunk_by(|a, b| a.1 == b.1)
+        .filter(|group| group.len() > 1)
+        .map(|group| group[0].1.clone())
+        .collect();
+    roots.retain(|(_, lang)| !ambiguous.contains(lang));
+    Ok((roots, ambiguous))
+}
+
+pub fn for_start(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
+    let (roots, ambiguous) = grouped(base, args)?;
+    if let Some(lang) = ambiguous.first() {
+        bail!("multiple workspaces for {lang}: specify a narrower --root");
     }
+    ensure!(
+        !roots.is_empty(),
+        "no Rust, Python or JS/TS workspace found"
+    );
     Ok(roots)
 }
 
