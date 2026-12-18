@@ -104,3 +104,30 @@ fn short_refs_and_callees_match_explicit_compact_queries() {
         assert_eq!(actual, invoke(p, LONG, &args));
     }
 }
+
+#[test]
+fn conflict_hint_keeps_safe_and_quotes_targets_without_running_a_query() {
+    let root = tempfile::tempdir().unwrap();
+    for (bin, flags, expected) in [
+        (
+            LONG,
+            vec!["--safe", "--no-index"],
+            "codegraph impact 'a b' --effects --safe",
+        ),
+        (SHORT, vec!["--no-index"], "cg impact 'a b' --effects"),
+    ] {
+        let output = Command::new(bin)
+            .current_dir(root.path())
+            .env("HOME", root.path())
+            .env("TMPDIR", root.path())
+            .args(["impact", "a b", "--effects"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let err = String::from_utf8(output.stderr).unwrap();
+        assert!(err.contains(&format!("Try: {expected}\n")), "{err}");
+        assert!(output.stdout.is_empty());
+        assert!(!root.path().join(".codegraph").exists());
+    }
+}

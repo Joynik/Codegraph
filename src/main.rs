@@ -1005,6 +1005,45 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
 }
 const SHORT_HELP: &str = "cg defaults to --compact --max-tokens 2000 for impact, callers, callees and refs in text mode. Use codegraph for regular output.";
 
+// Only suggest a syntactically valid retry. Never silently switch out of safe mode.
+fn index_retry(name: &str) -> Option<String> {
+    use clap::CommandFactory;
+    let mut words = std::env::args_os()
+        .skip(1)
+        .map(|s| s.into_string().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let flags = words.split(|s| s == "--").next()?;
+    if !flags
+        .iter()
+        .any(|s| matches!(s.as_str(), "--effects" | "--safe"))
+    {
+        return None;
+    }
+    let pos = flags.iter().position(|s| s == "--no-index")?;
+    words.remove(pos);
+    Args::command()
+        .no_binary_name(true)
+        .try_get_matches_from(&words)
+        .ok()?;
+    let mut retry = name.to_owned();
+    for word in words {
+        if word.chars().any(char::is_control) {
+            return None;
+        }
+        retry.push(' ');
+        if !word.is_empty()
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_./:=".contains(&b))
+        {
+            retry.push_str(&word);
+        } else {
+            retry.push_str(&format!("'{}'", word.replace('\'', "'\\''")));
+        }
+    }
+    Some(retry)
+}
+
 fn main() -> std::process::ExitCode {
     let short = std::env::args_os()
         .next()
@@ -1073,7 +1112,17 @@ fn main() -> std::process::ExitCode {
         }
         return 0.into();
     }
-    let mut matches = command().get_matches();
+    let mut matches = command().try_get_matches().unwrap_or_else(|err| {
+        if err.kind() == clap::error::ErrorKind::ArgumentConflict
+            && let Some(retry) = index_retry(name)
+        {
+            let _ = err.print();
+            eprintln!("Try: {retry}");
+            eprintln!("--effects needs an index. --safe builds one in memory without LSP or the saved graph.");
+            std::process::exit(2);
+        }
+        err.exit()
+    });
     let default_rows =
         matches.value_source("max_results") == Some(clap::parser::ValueSource::DefaultValue);
     let mut args = Args::from_arg_matches_mut(&mut matches).unwrap_or_else(|e| e.exit());
