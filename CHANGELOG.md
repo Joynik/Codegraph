@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- Count summarized test callers as matches in the query journal.
 - Reserve context for focused symbols and honor the compact batch budget in live queries.
 - Keep valid results when source context for a dependency is unavailable.
 - Respect local Python constructor bindings and encoding declarations with editor options.

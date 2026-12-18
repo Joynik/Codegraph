@@ -283,10 +283,12 @@ impl Report {
         }
         if let Some(e) = entry {
             let hits = selected.rows.iter().filter(|r| r.kind != "none").count();
+            let test_sites: usize = selected.tests.values().sum();
+            let has_matches = hits > 0 || test_sites > 0;
             let lost = dropped + lines.len() - shown;
             let (assessment, reason) = if !selected.errors.is_empty() {
                 (
-                    if hits > 0 { "partial" } else { "failed" },
+                    if has_matches { "partial" } else { "failed" },
                     if !selected.suggestions.is_empty() {
                         "lookup_needs_review"
                     } else {
@@ -295,7 +297,7 @@ impl Report {
                 )
             } else if !complete || lost > 0 {
                 ("partial", "output_limit")
-            } else if hits == 0 {
+            } else if !has_matches {
                 ("empty", "no_matches")
             } else if selected.rows.iter().any(|r| r.kind == "none") {
                 ("partial", "missing_targets")
@@ -305,6 +307,7 @@ impl Report {
             e.data["assessment"] = json!(assessment);
             e.data["reason"] = json!(reason);
             e.data["result_rows"] = json!(hits);
+            e.data["test_sites"] = json!(test_sites);
             e.data["omitted_rows"] = json!(selected.omitted);
             e.data["omitted_context_lines"] = json!(lost);
             e.data["error_count"] = json!(selected.errors.len());

@@ -131,10 +131,11 @@ Entries contain target names, query options, elapsed microseconds, output bytes 
 queries also report index availability and routing timings. When CODEGRAPH_SESSION is set, its hash
 helps correlate requests. Counts include human and automated CLI calls. The assessment describes the
 query only. An answered query returned evidence, partial means coverage was limited, empty means no
-matches, and failed means no usable result after an error. Check `reason` for details.
-`depth_limit_reached` records whether a graph edge reached the requested depth. This alone does not
-make the response partial or prove that more edges exist beyond that depth. `task_success` stays
-null because the CLI cannot observe the final task.
+matches, and failed means no usable result after an error. Check `reason` for details. `test_sites`
+counts test locations summarized separately from `result_rows`. A positive count contributes to the
+assessment even when all callers are tests. `depth_limit_reached` records whether a graph edge
+reached the requested depth. This alone does not make the response partial or prove that more edges
+exist beyond that depth. `task_success` stays null because the CLI cannot observe the final task.
 
 Enable `include_responses` only when needed. It stores the rendered query report up to 256 KiB.
 Larger reports get an omission flag. Symbol names alone can be confidential. Review the journal

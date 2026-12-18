@@ -160,3 +160,22 @@ fn depth_boundary_is_independent_of_report_coverage() {
     assert_eq!(e[2]["assessment"], "partial");
     assert_eq!(e[2]["reason"], "output_limit");
 }
+
+#[test]
+fn test_only_callers_count_as_matches() {
+    let d = project();
+    let p = d.path();
+    fs::write(
+        p.join("lib.rs"),
+        "fn leaf(){}\n#[test]\nfn check(){leaf();}",
+    )
+    .unwrap();
+    fs::write(p.join(".codegraph/config.toml"), "[journal]\nenabled=true").unwrap();
+    let out = run(p, &["callers", "leaf", "--json"]);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["tests"]["leaf"], 1, "{report}");
+    let e = events(p);
+    assert_eq!(e[0]["assessment"], "answered");
+    assert_eq!(e[0]["result_rows"], 0);
+    assert_eq!(e[0]["test_sites"], 1);
+}
