@@ -45,3 +45,20 @@ fn compact_owner_is_inherited_only_for_unique_methods() {
     );
     assert!(out.contains("Store.apply"), "{out}");
 }
+
+#[test]
+fn stages_keep_checks_and_failures_distinct_from_mutation_and_write() {
+    let out = impact(
+        "fn save(){\n if entries.is_empty(){return Err(e);}\n entries.remove(key);\n verify_source()?;\n disk.write_all(data)?;\n}\nfn run(){save();}",
+        &["save", "--effects"],
+    );
+    for label in [
+        "checks@2,4",
+        "mutations@3",
+        "writes@5",
+        "errors@2",
+        "source-order?",
+    ] {
+        assert!(out.contains(label), "{out}");
+    }
+}

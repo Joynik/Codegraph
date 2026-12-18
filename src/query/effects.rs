@@ -68,22 +68,26 @@ impl Report {
         // Summary rows must not displace the operations they describe.
         if let Some(id) = root {
             let f = g.function(id);
-            if let Some(order) = source_order(f) {
+            if let Some((order, stages)) = source_order(f) {
+                let site = format!("{}:{}:{}", g.files[id.0].path.display(), f.line, f.col);
                 self.add(
                     args,
                     target,
                     "source-order?effectgraph",
                     &f.label(),
-                    format!("{}:{}:{}", g.files[id.0].path.display(), f.line, f.col),
+                    site.clone(),
                     order,
                 );
+                if !stages.is_empty() {
+                    self.add(args, target, "stages?effectgraph", &f.label(), site, stages);
+                }
             }
         }
     }
 }
 
 // Preserve repeated checks. A source position says nothing about which branch runs.
-fn source_order(f: &codegraph::graph::Function) -> Option<String> {
+fn source_order(f: &codegraph::graph::Function) -> Option<(String, String)> {
     const HEAD: usize = 24;
     const KEEP: usize = HEAD + 8;
     let direct = || f.calls.iter().filter(|c| !c.callback && !c.render);
@@ -115,6 +119,7 @@ fn source_order(f: &codegraph::graph::Function) -> Option<String> {
     if count < 3 {
         return None;
     }
+    let stages = classify(&calls);
     let mut steps = Vec::with_capacity(calls.len() + 1);
     for (i, c) in calls.into_iter().enumerate() {
         if count > KEEP && i == HEAD {
@@ -127,5 +132,63 @@ fn source_order(f: &codegraph::graph::Function) -> Option<String> {
         }
         steps.push(format!("{name}@{}", c.line));
     }
-    Some(steps.join(" "))
+    Some((steps.join(" "), stages))
+}
+
+// Candidate roles for the displayed sites only. A name cannot prove persistence.
+fn classify(calls: &[&codegraph::graph::Call]) -> String {
+    use codegraph::graph::Effect;
+    let mut groups = [
+        ("checks", Vec::new()),
+        ("mutations", Vec::new()),
+        ("writes", Vec::new()),
+        ("errors", Vec::new()),
+    ];
+    for c in calls {
+        let name = c.name.as_str();
+        let category = if matches!(c.effect, Some(Effect::Write | Effect::Delete))
+            || name.ends_with("_write")
+        {
+            2
+        } else if matches!(name, "Err" | "ok_or" | "ok_or_else" | "map_err") {
+            3
+        } else if matches!(c.effect, Some(Effect::State))
+            || matches!(
+                name,
+                "remove" | "insert" | "update" | "replace" | "push" | "clear" | "set"
+            )
+        {
+            1
+        } else if c.operation.as_deref().is_some_and(|s| s.starts_with("if "))
+            || matches!(
+                name.split('_').next(),
+                Some("check" | "verify" | "validate" | "ensure")
+            )
+        {
+            0
+        } else {
+            continue;
+        };
+        let lines = &mut groups[category].1;
+        if lines.last() != Some(&c.line) {
+            lines.push(c.line);
+        }
+    }
+    let parts: Vec<_> = groups
+        .into_iter()
+        .filter(|(_, lines)| !lines.is_empty())
+        .map(|(role, lines)| {
+            let sites = lines
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("{role}@{sites}")
+        })
+        .collect();
+    if parts.len() < 2 {
+        String::new()
+    } else {
+        parts.join(" ")
+    }
 }
