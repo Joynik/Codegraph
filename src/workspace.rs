@@ -129,3 +129,29 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
         .context("no matching source; specify --lang or FILE:LINE:COLUMN")?;
     Ok(nearest(base, base, lang, args.root.is_some()))
 }
+
+pub fn for_start(base: &Path, args: &Args) -> Result<Workspace> {
+    let mut candidates = HashSet::new();
+    visit(base, &mut |p| {
+        if let Some(lang) = language(p)
+            && lang != "swift"
+            && args.lang.as_deref().is_none_or(|l| l == lang)
+        {
+            candidates.insert(nearest(
+                p.parent().unwrap_or(base),
+                base,
+                lang,
+                args.root.is_some(),
+            ));
+        }
+        Ok(())
+    })?;
+    ensure!(
+        candidates.len() <= 1,
+        "multiple workspaces: specify --lang or a narrower --root"
+    );
+    candidates
+        .into_iter()
+        .next()
+        .context("no Rust, Python or JS/TS workspace found")
+}

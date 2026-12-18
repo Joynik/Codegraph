@@ -17,6 +17,8 @@ use url::Url;
 
 #[derive(Clone, Copy, serde::Serialize, Deserialize, ValueEnum, PartialEq)]
 enum Mode {
+    /// Prewarm the selected language server and watch the source tree.
+    Start,
     Def,
     Refs,
     Callers,
@@ -31,7 +33,6 @@ enum Mode {
 struct Args {
     #[arg(value_enum)]
     mode: Mode,
-    #[arg(required = true)]
     targets: Vec<String>,
     #[arg(long)]
     root: Option<PathBuf>,
@@ -50,8 +51,8 @@ struct Args {
     #[arg(long,default_value_t=45,value_parser=clap::value_parser!(u64).range(1..=600))]
     timeout: u64,
     /// Keep a private language server for subsequent queries (seconds).
-    #[arg(long,default_value_t=0,value_parser=clap::value_parser!(u64).range(0..=300))]
-    idle: u64,
+    #[arg(long,value_parser=clap::value_parser!(u64).range(0..=300))]
+    idle: Option<u64>,
     #[arg(long)]
     json: bool,
     /// Expand test sites instead of counting them in call trees.
@@ -60,6 +61,9 @@ struct Args {
     /// Skip the local source index and its background refresh.
     #[arg(long)]
     no_index: bool,
+    /// Start in the background independently of the terminal (start only).
+    #[arg(long)]
+    detach: bool,
     #[arg(long)]
     config: Option<PathBuf>,
 }
@@ -170,6 +174,38 @@ fn run(args: &Args) -> Result<bool> {
         .as_deref()
         .unwrap_or(Path::new("."))
         .canonicalize()?;
+    if args.mode == Mode::Start {
+        ensure!(
+            args.targets.is_empty(),
+            "start takes --lang and --root, not symbols"
+        );
+        let (root, lang) = workspace::for_start(&base, args)?;
+        let cmd = Config::load(args.config.as_deref())?.command(&lang, &root);
+        let mut request = args.clone();
+        request.root = Some(base);
+        let idle = args.idle.unwrap_or(session::DEFAULT_IDLE);
+        ensure!(idle > 0, "start requires a nonzero idle timeout");
+        session::prewarm(&root, &lang, &cmd, &request, idle)?;
+        if args.detach {
+            if args.json {
+                println!(
+                    "{}",
+                    json!({"requested":true,"root":root,"lang":lang,"idle":idle})
+                );
+            } else {
+                println!("requested {lang} {} idle={idle}s", root.display());
+            }
+        } else if args.json {
+            println!(
+                "{}",
+                json!({"ready":true,"root":root,"lang":lang,"idle":idle})
+            );
+        } else {
+            println!("ready {lang} {} idle={idle}s", root.display())
+        }
+        return Ok(true);
+    }
+    ensure!(!args.detach, "--detach requires start");
     let mut groups = std::collections::BTreeMap::<workspace::Workspace, Vec<String>>::new();
     let mut report = query::Report::default();
     let swift_only = args.lang.as_deref() == Some("swift")
@@ -196,10 +232,13 @@ fn run(args: &Args) -> Result<bool> {
         let mut request = args.clone();
         request.targets = targets;
         request.root = Some(base.clone());
-        let result = if args.idle == 0 {
+        let idle = args
+            .idle
+            .unwrap_or_else(|| session::active_idle(&root, &lang, &cmd));
+        let result = if idle == 0 {
             Project::start(&root, &lang, &cmd, args.timeout, None).map(|mut p| p.batch(&request))
         } else {
-            session::request(&root, &lang, &cmd, &request)
+            session::request(&root, &lang, &cmd, &request, idle)
         };
         match result {
             Ok(r) => report.merge(
@@ -231,6 +270,15 @@ fn main() -> std::process::ExitCode {
         return 0.into();
     }
     let args = Args::parse();
+    if args.mode != Mode::Start && args.targets.is_empty() {
+        use clap::CommandFactory;
+        Args::command()
+            .error(
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "specify at least one target",
+            )
+            .exit();
+    }
     match run(&args) {
         Ok(true) => std::process::ExitCode::SUCCESS,
         Ok(false) => 2.into(),

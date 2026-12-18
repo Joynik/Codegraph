@@ -385,3 +385,83 @@ fn warm_session_changes_context_without_restarting() {
     }
     check_exit(&d);
 }
+
+#[test]
+fn terminal_hangup_stops_prewarmed_session_before_idle_expiry() {
+    let (dir, _) = fixture("normal");
+    let output = Command::new("python3")
+        .current_dir(dir.path())
+        .env("TMPDIR", dir.path())
+        .args([
+            "-c",
+            r#"
+import os, pty, subprocess, sys
+pid, master = pty.fork()
+if not pid:
+    result = subprocess.run([sys.argv[1], 'start', '--config', 'config.toml', '--idle', '30'])
+    if result.returncode:
+        os._exit(2)
+    print('initialized', flush=True)
+    os.read(0, 1)
+    os._exit(3)
+try:
+    data = b''
+    while b'initialized' not in data:
+        chunk = os.read(master, 4096)
+        if not chunk:
+            raise RuntimeError(data)
+        data += chunk
+finally:
+    os.close(master)
+    os.waitpid(pid, 0)
+"#,
+            env!("CARGO_BIN_EXE_codegraph"),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    check_exit(&dir);
+}
+
+#[test]
+fn detached_hook_can_exit_before_the_first_query() {
+    let (dir, mut query) = fixture("normal");
+    let result = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(dir.path())
+        .env("TMPDIR", dir.path())
+        .args([
+            "start",
+            "--detach",
+            "--config",
+            "config.toml",
+            "--idle",
+            "1",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()["requested"],
+        true
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !dir.path().join("starts").is_file() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let reply = query
+        .env("TMPDIR", dir.path())
+        .args(["refs", "sample.py:1:2", "--idle", "1"])
+        .output()
+        .unwrap();
+    assert!(reply.status.success(), "{reply:?}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("starts"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    check_exit(&dir);
+}

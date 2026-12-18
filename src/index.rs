@@ -48,6 +48,13 @@ impl Snapshot {
                     .map(|s| s.trim().to_owned())
             })
             .flatten();
+        Ok(Self {
+            root: root.to_owned(),
+            head,
+            files: Self::sources(root)?,
+        })
+    }
+    fn sources(root: &Path) -> Result<BTreeMap<PathBuf, u64>> {
         let mut files = BTreeMap::new();
         visit(root, &mut |p| {
             if language(p).is_some() {
@@ -59,11 +66,7 @@ impl Snapshot {
             }
             Ok(())
         })?;
-        Ok(Self {
-            root: root.to_owned(),
-            head,
-            files,
-        })
+        Ok(files)
     }
 }
 pub struct Index {
@@ -106,7 +109,10 @@ impl Index {
     }
     pub fn current(root: &Path) -> Result<Self> {
         let index = Self::load(root)?;
-        ensure!(index.snapshot == Snapshot::read(root)?, "outdated index");
+        ensure!(
+            index.snapshot.files == Snapshot::sources(root)?,
+            "outdated index"
+        );
         Ok(index)
     }
     pub fn automatic(root: &Path) -> Option<Self> {

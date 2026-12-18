@@ -4,6 +4,9 @@
 
 ### Added
 
+- Prewarm a reusable language server with `codegraph start`. Watch saved files during indexed
+  sessions or with `codegraph-index --watch`. Only the indexer launches Git.
+- Close terminal sessions on hangup. Use `start --detach` for nonblocking agent hooks.
 - Prewarm source searches with `codegraph-index` or let Codegraph refresh the index in the
   background. Use `--no-index` for a direct scan.
 - Query JavaScript, JSX, MJS and CJS files through the TypeScript server.

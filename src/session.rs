@@ -20,11 +20,13 @@ struct Setup {
     lang: String,
     cmd: Vec<String>,
     idle: u64,
+    terminal: Option<libc::pid_t>,
 }
+pub const DEFAULT_IDLE: u64 = 30;
 const POLL: Duration = Duration::from_millis(20);
 type Reply = std::result::Result<query::Report, String>;
 
-fn endpoint(setup: &Setup) -> Result<PathBuf> {
+fn address(setup: &Setup) -> Result<PathBuf> {
     let mut hash = DefaultHasher::new();
     let exe = std::env::current_exe()?;
     (exe.metadata()?.modified()?, exe, setup).hash(&mut hash);
@@ -50,7 +52,10 @@ fn endpoint(setup: &Setup) -> Result<PathBuf> {
     ] {
         std::env::var_os(key).hash(&mut hash);
     }
-    let dir = std::env::temp_dir().join(format!(".codegraph-{:016x}", hash.finish()));
+    Ok(std::env::temp_dir().join(format!(".codegraph-{:016x}", hash.finish())))
+}
+fn endpoint(setup: &Setup) -> Result<PathBuf> {
+    let dir = address(setup)?;
     match fs::DirBuilder::new().mode(0o700).create(&dir) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
         _ => {}
@@ -88,15 +93,31 @@ fn discard_job(job: &Path) {
     }
     let _ = fs::remove_dir(job);
 }
-fn start(setup: &Setup) -> Result<()> {
-    let mut child = Command::new(std::env::current_exe()?)
+fn start(setup: &Setup, initial: Option<&Args>) -> Result<()> {
+    let mut command = Command::new(std::env::current_exe()?);
+    if initial.is_some() {
+        // SAFETY: setsid is async-signal-safe. This child is not a process group leader.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    } else {
+        command.process_group(0);
+    }
+    let mut child = command
         .arg("--session-worker")
-        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
-    serde_json::to_writer(child.stdin.take().context("worker stdin")?, setup)?;
+    serde_json::to_writer(
+        child.stdin.take().context("worker stdin")?,
+        &(setup, initial),
+    )?;
     let mut line = String::new();
     BufReader::new(child.stdout.take().context("worker stdout")?).read_line(&mut line)?;
     ensure!(
@@ -134,7 +155,7 @@ fn submit(setup: &Setup, args: &Args) -> Result<Reply> {
                 !started && request.try_exists()?,
                 "worker exited during request"
             );
-            start(setup)?;
+            start(setup, None)?;
             started = true;
         }
         if Instant::now() >= deadline {
@@ -143,13 +164,69 @@ fn submit(setup: &Setup, args: &Args) -> Result<Reply> {
         thread::sleep(POLL);
     }
 }
-pub fn request(root: &Path, lang: &str, cmd: &[String], args: &Args) -> Result<query::Report> {
-    let setup = Setup {
+// The controlling terminal survives redirected stdio. Its session leader
+// distinguishes terminal tabs without tying an agent to a short-lived shell.
+fn terminal_session() -> Option<libc::pid_t> {
+    let _tty = File::open("/dev/tty").ok()?;
+    // SAFETY: zero requests the calling process's session ID.
+    let id = unsafe { libc::getsid(0) };
+    (id > 0).then_some(id)
+}
+
+fn terminal_closed(leader: libc::pid_t) -> bool {
+    // SAFETY: signal zero only tests whether the session leader still exists.
+    if unsafe { libc::kill(leader, 0) } < 0
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    {
+        return true;
+    }
+    File::open("/dev/tty").is_err_and(|e| matches!(e.raw_os_error(), Some(libc::ENXIO | libc::EIO)))
+}
+
+fn setup(root: &Path, lang: &str, cmd: &[String], idle: u64) -> Setup {
+    Setup {
         root: root.into(),
         lang: lang.into(),
         cmd: cmd.to_vec(),
-        idle: args.idle,
-    };
+        idle,
+        terminal: terminal_session(),
+    }
+}
+
+fn running(setup: &Setup) -> bool {
+    address(setup).is_ok_and(|path| path.is_dir())
+        && endpoint(setup)
+            .and_then(|dir| locked(&File::open(dir)?))
+            .unwrap_or(false)
+}
+fn available(mut local: Setup) -> Option<Setup> {
+    if running(&local) {
+        return Some(local);
+    }
+    local.terminal.take()?;
+    running(&local).then_some(local)
+}
+pub fn active_idle(root: &Path, lang: &str, cmd: &[String]) -> u64 {
+    available(setup(root, lang, cmd, DEFAULT_IDLE)).map_or(0, |s| s.idle)
+}
+pub fn prewarm(root: &Path, lang: &str, cmd: &[String], args: &Args, idle: u64) -> Result<()> {
+    let mut target = setup(root, lang, cmd, idle);
+    if args.detach {
+        target.terminal = None;
+        return start(&target, Some(args));
+    }
+    submit(&target, args)?.map_err(anyhow::Error::msg)?;
+    Ok(())
+}
+pub fn request(
+    root: &Path,
+    lang: &str,
+    cmd: &[String],
+    args: &Args,
+    idle: u64,
+) -> Result<query::Report> {
+    let setup =
+        available(setup(root, lang, cmd, idle)).unwrap_or_else(|| setup(root, lang, cmd, idle));
     match submit(&setup, args) {
         Ok(response) => response.map_err(anyhow::Error::msg),
         Err(e) => {
@@ -204,8 +281,44 @@ fn next_job(dir: &Path) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
+// Dropping this pipe stops the watcher even when the session is killed.
+struct Watch {
+    base: PathBuf,
+    child: std::process::Child,
+}
+impl Watch {
+    fn start(base: &Path, wait: bool) -> Result<Self> {
+        let mut child = Command::new(std::env::current_exe()?.with_file_name("codegraph-index"))
+            .args(["--watch", "--follow-session", "--root"])
+            .arg(base)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut output = BufReader::new(child.stdout.take().context("watcher stdout")?);
+        let mut line = String::new();
+        if wait && output.read_line(&mut line)? == 0 {
+            let status = child.wait()?;
+            bail!("watcher failed ({status})")
+        }
+        thread::spawn(move || {
+            let _ = std::io::copy(&mut output, &mut std::io::sink());
+        });
+        Ok(Self {
+            base: base.into(),
+            child,
+        })
+    }
+}
+impl Drop for Watch {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
+    }
+}
+
 pub fn serve() -> Result<()> {
-    let setup: Setup = serde_json::from_reader(std::io::stdin().lock())?;
+    let (setup, initial): (Setup, Option<Args>) = serde_json::from_reader(std::io::stdin().lock())?;
     ensure!((1..=300).contains(&setup.idle), "invalid idle period");
     let dir = endpoint(&setup)?;
     let owner = File::open(&dir)?;
@@ -222,9 +335,21 @@ pub fn serve() -> Result<()> {
     }
     let _cleanup = SessionDir(dir.clone());
     let idle = Duration::from_secs(setup.idle);
-    let mut since = Instant::now();
+
     let mut cached: Option<(u64, Project)> = None;
-    while since.elapsed() < idle {
+    let mut watch: Option<Watch> = None;
+    if let Some(args) = initial {
+        if !args.no_index
+            && let Some(base) = args.root.as_deref()
+        {
+            watch = Watch::start(base, false).ok();
+        }
+        let stamp = workspace::stamp(&setup.root)?;
+        let project = Project::start(&setup.root, &setup.lang, &setup.cmd, args.timeout, None)?;
+        cached = Some((stamp, project));
+    }
+    let mut since = Instant::now();
+    while since.elapsed() < idle && !setup.terminal.is_some_and(terminal_closed) {
         if cached.as_ref().is_some_and(|(_, p)| p.server.cancelled()) {
             break;
         }
@@ -240,7 +365,25 @@ pub fn serve() -> Result<()> {
             discard_job(&job);
             continue;
         }
-        let response = execute(&setup, &mut cached, &client, &args).map_err(|e| format!("{e:#}"));
+        let response = (|| -> Result<_> {
+            if !args.no_index
+                && setup.lang != "swift"
+                && let Some(base) = args.root.as_deref()
+                && watch
+                    .as_mut()
+                    .is_none_or(|w| w.base != base || !matches!(w.child.try_wait(), Ok(None)))
+            {
+                match Watch::start(base, args.mode == Mode::Start) {
+                    Ok(w) => watch = Some(w),
+                    Err(e) if args.mode == Mode::Start => {
+                        return Err(e.context("cannot watch project, use --no-index for LSP only"));
+                    }
+                    Err(_) => {}
+                }
+            }
+            execute(&setup, &mut cached, &client, &args)
+        })()
+        .map_err(|e| format!("{e:#}"));
         if !locked(&client)? {
             discard_job(&job);
             break;

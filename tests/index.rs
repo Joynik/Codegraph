@@ -150,3 +150,82 @@ fn concurrent_workers_publish_one_complete_snapshot() {
     assert_eq!(writes, 1);
     assert!(f.index().starts_with("current"));
 }
+
+#[test]
+fn start_watches_saved_sources_and_reuses_initialized_server() {
+    let f = Fixture::new();
+    let sample = f.root.join("sample.py");
+    fs::write(&sample, "😀a\n😀b\n😀c\n😀d\n").unwrap();
+    fs::write(
+        f.root.join("config.toml"),
+        format!(
+            "python = ['python3', '{}/tests/server.py', 'normal']",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let result = f
+            .cmd(env!("CARGO_BIN_EXE_codegraph"))
+            .args(["--config", "config.toml", "--idle", "3"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    };
+    run(&["start"]);
+    let before = fs::read(f.cache().unwrap()).unwrap();
+    let starts = f.root.join("starts");
+    let first = fs::read_to_string(&starts).unwrap();
+    run(&["refs", "sample.py:1:2"]);
+    assert_eq!(first, fs::read_to_string(&starts).unwrap());
+    fs::write(&sample, "😀a\n😀b\n😀c\n😀d\n# edited\n").unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while fs::read(f.cache().unwrap()).unwrap() == before {
+        assert!(
+            Instant::now() < until,
+            "watcher did not publish changed sources"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    run(&["refs", "sample.py:1:2"]);
+    assert_eq!(fs::read_to_string(starts).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn indexed_lookup_does_not_run_git() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    f.git(&["init"]);
+    fs::write(f.root.join("lib.rs"), "fn example() {}").unwrap();
+    f.index();
+    let git = f.dir.path().join("git");
+    fs::write(&git, "#!/bin/sh\necho called >> invoked\nexit 1\n").unwrap();
+    fs::set_permissions(git, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = f
+        .cmd(env!("CARGO_BIN_EXE_codegraph"))
+        .env("PATH", f.dir.path())
+        .args(["def", "missing"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!f.root.join("invoked").exists());
+}
+#[test]
+fn start_requires_disambiguation_for_mixed_workspaces() {
+    let f = Fixture::new();
+    fs::write(f.root.join("lib.rs"), "fn example() {}").unwrap();
+    fs::write(f.root.join("example.py"), "def example(): pass").unwrap();
+    let result = f
+        .cmd(env!("CARGO_BIN_EXE_codegraph"))
+        .arg("start")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8(result.stderr)
+            .unwrap()
+            .contains("multiple workspaces")
+    );
+    assert!(f.cache().is_none());
+}
