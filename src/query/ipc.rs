@@ -163,7 +163,7 @@ impl Report {
             }
         }
         for (file, centers) in wanted {
-            let source = fs::read_to_string(base.join(file))?;
+            let source = codegraph::source::read(base, &base.join(file))?;
             let lines = self.context.entry(file.into()).or_default();
             let all: Vec<_> = source.lines().collect();
             for center in centers {

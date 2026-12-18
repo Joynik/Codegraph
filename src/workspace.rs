@@ -23,7 +23,7 @@ fn nearest(start: &Path, base: &Path, lang: &str, explicit: bool) -> Workspace {
     }
     (base.to_owned(), lang.into())
 }
-pub use codegraph::{skip, visit};
+pub use codegraph::visit;
 // Use metadata only to invalidate a warm session, never to infer code relationships.
 pub fn explicit_files(base: &Path, targets: &[String]) -> Vec<PathBuf> {
     targets
@@ -74,7 +74,9 @@ pub fn stamp(root: &Path, explicit: &[PathBuf]) -> Result<Stamp> {
                     )
                 })
             {
-                record(p, p.metadata()?)?;
+                if let Some(m) = codegraph::source::optional(p.metadata()) {
+                    record(p, m)?;
+                }
             }
             Ok(())
         },
@@ -155,7 +157,9 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
         if args.lang.as_deref().is_some_and(|l| l != lang) {
             return Ok(());
         }
-        let text = fs::read_to_string(p)?;
+        let Some(text) = codegraph::source::optional(codegraph::source::read(base, p)) else {
+            return Ok(());
+        };
         if !text.contains(name) {
             return Ok(());
         }

@@ -16,9 +16,22 @@ pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
     };
     let mut parser = Parser::new();
     parser.set_language(&grammar.into())?;
+    let started = std::time::Instant::now();
+    let mut progress = |_: &tree_sitter::ParseState| {
+        if started.elapsed().as_secs() >= 2 {
+            std::ops::ControlFlow::Break(())
+        } else {
+            std::ops::ControlFlow::Continue(())
+        }
+    };
+    let options = tree_sitter::ParseOptions::new().progress_callback(&mut progress);
     Ok(Some(
         parser
-            .parse(text, None)
+            .parse_with_options(
+                &mut |offset, _| text.as_bytes().get(offset..).unwrap_or_default(),
+                None,
+                Some(options),
+            )
             .context("source parse interrupted")?,
     ))
 }

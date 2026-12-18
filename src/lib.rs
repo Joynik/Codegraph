@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 mod index;
+pub mod source;
 pub use index::Index;
 pub fn language(file: &Path) -> Option<&'static str> {
     match file.extension()?.to_str()? {
@@ -32,12 +33,19 @@ pub fn visit_with_apps(
     f: &mut impl FnMut(&Path) -> Result<()>,
     apps: &mut std::collections::BTreeSet<PathBuf>,
 ) -> Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+    let Some(entries) = source::optional(fs::read_dir(dir)) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let Some(entry) = source::optional(entry) else {
+            continue;
+        };
         if skip(&entry.file_name().to_string_lossy()) {
             continue;
         }
-        let kind = entry.file_type()?;
+        let Some(kind) = source::optional(entry.file_type()) else {
+            continue;
+        };
         if kind.is_dir() {
             if entry.file_name() == "src-tauri" {
                 apps.insert(dir.to_owned());

@@ -608,6 +608,8 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     status
 }
 fn main() -> std::process::ExitCode {
+    let _ = codegraph::source::WARNING
+        .set(|| logging::error("source_skipped", &anyhow::anyhow!("incomplete coverage")));
     if std::env::args_os()
         .nth(1)
         .is_some_and(|s| s == "--session-worker")

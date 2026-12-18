@@ -82,7 +82,7 @@ fn route(
         } else {
             &module.path
         };
-        let source = fs::read_to_string(&path).ok()?;
+        let source = codegraph::source::read(base, &path).ok()?;
         let snippet = source
             .lines()
             .nth(f.line - 1)?

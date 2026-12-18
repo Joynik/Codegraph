@@ -13,7 +13,7 @@ use std::{
 };
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 16;
+const VERSION: u32 = 17;
 
 // Stream serialization into the atomic temporary file. Hash only bytes
 // successfully written, outside the serializer's small writes.
@@ -115,10 +115,20 @@ impl Snapshot {
             } else {
                 return Ok(());
             };
-            let m = p.metadata()?;
+            let Some(m) = source::optional(p.metadata()) else {
+                return Ok(());
+            };
             dest.insert(
                 relative.to_owned(),
-                digest((m.ino(), m.len(), m.modified()?, m.ctime(), m.ctime_nsec())),
+                digest((
+                    source::limit(),
+                    source::budget(),
+                    m.ino(),
+                    m.len(),
+                    m.modified()?,
+                    m.ctime(),
+                    m.ctime_nsec(),
+                )),
             );
             Ok(())
         };
@@ -133,9 +143,14 @@ impl Snapshot {
         if github.symlink_metadata().is_ok_and(|m| m.is_dir())
             && workflows.symlink_metadata().is_ok_and(|m| m.is_dir())
         {
-            for entry in fs::read_dir(workflows)? {
-                let entry = entry?;
-                if entry.file_type()?.is_file()
+            for entry in source::optional(fs::read_dir(workflows))
+                .into_iter()
+                .flatten()
+            {
+                let Some(entry) = source::optional(entry) else {
+                    continue;
+                };
+                if source::optional(entry.file_type()).is_some_and(|t| t.is_file())
                     && graph::config::supported(entry.path().strip_prefix(root)?)
                 {
                     collect(&entry.path())?;
@@ -148,11 +163,13 @@ impl Snapshot {
 #[derive(Serialize, Deserialize)]
 struct Header {
     version: u32,
+    incomplete: bool,
     snapshot: Snapshot,
     facts: Vec<tauri::Fact>,
     edges: Vec<tauri::Edge>,
 }
 pub struct Index {
+    incomplete: bool,
     facts: Vec<tauri::Fact>,
     pub edges: Vec<tauri::Edge>,
     snapshot: Snapshot,
@@ -223,6 +240,7 @@ impl Index {
             .position(|&x| x == b'\n')
             .context("missing header")?;
         let Header {
+            incomplete,
             version,
             snapshot,
             facts,
@@ -236,6 +254,7 @@ impl Index {
         );
         Ok(Self {
             offset: end + 9,
+            incomplete,
             snapshot,
             graph: std::sync::OnceLock::new(),
             data,
@@ -261,6 +280,9 @@ impl Index {
     }
     pub fn current(root: &Path) -> Result<Self> {
         let index = Self::load(root)?;
+        if index.incomplete {
+            source::warn();
+        }
         let (files, configs, apps) = Snapshot::sources(root)?;
         ensure!(
             index.snapshot.files == files
@@ -336,6 +358,7 @@ impl Index {
         let (header, data, graph, _) = Self::build(root, snapshot, None, true)?;
         Ok(Self {
             snapshot: header.snapshot,
+            incomplete: header.incomplete,
             facts: header.facts,
             edges: header.edges,
             data,
@@ -350,7 +373,7 @@ impl Index {
         isolated: bool,
     ) -> Result<(Header, Vec<u8>, graph::Graph, usize)> {
         let mut previous = BTreeMap::new();
-        if let Some(index) = old {
+        if let Some(index) = old.filter(|i| !i.incomplete) {
             for ((path, stamp), filter) in index
                 .snapshot
                 .files
@@ -362,7 +385,7 @@ impl Index {
         }
         let mut graph = graph::Graph::default();
         let mut facts = Vec::new();
-        if let Some(index) = old {
+        if let Some(index) = old.filter(|i| !i.incomplete) {
             let modules: graph::Graph = serde_json::from_slice(
                 &index.data[index.offset + index.snapshot.files.len() * WIDTH..],
             )?;
@@ -380,6 +403,8 @@ impl Index {
         }
         let mut filters = Vec::with_capacity(snapshot.files.len() * WIDTH);
         let mut updated = 0;
+        let mut incomplete = false;
+        let mut remaining = source::budget();
         for (path, stamp) in &snapshot.files {
             if let Some((_, filter)) = previous.get(path).filter(|(s, _)| *s == stamp) {
                 filters.extend_from_slice(*filter);
@@ -394,8 +419,19 @@ impl Index {
                         "unsafe or oversized source"
                     );
                 }
-                let text = fs::read_to_string(file)?;
-                if let Some(tree) = syntax::parse(path, &text)? {
+                let Some(text) = source::optional(source::read(root, &file).and_then(|s| {
+                    remaining = remaining
+                        .checked_sub(s.len() as u64)
+                        .context("index input budget exceeded")?;
+                    Ok(s)
+                })) else {
+                    incomplete = true;
+                    filters.extend_from_slice(&filter);
+                    continue;
+                };
+                let tree = source::optional(syntax::parse(path, &text));
+                incomplete |= tree.is_none();
+                if let Some(Some(tree)) = tree {
                     let start = facts.len();
                     tauri::extract(path, &text, tree.root_node(), &mut facts);
                     let registrations = facts[start..]
@@ -437,6 +473,7 @@ impl Index {
         Ok((
             Header {
                 version: VERSION,
+                incomplete,
                 snapshot,
                 facts,
                 edges,
@@ -455,13 +492,22 @@ impl Index {
         lock.lock()?;
         let old = Self::load(root).ok();
         let snapshot = Snapshot::read(root)?;
-        if old.as_ref().is_some_and(|o| o.snapshot == snapshot) {
+        if old
+            .as_ref()
+            .is_some_and(|o| !o.incomplete && o.snapshot == snapshot)
+        {
             if verbose {
                 println!("current files={} updated=0", snapshot.files.len());
             }
             return Ok(());
         }
-        let (header, filters, graph, updated) = Self::build(root, snapshot, old.as_ref(), false)?;
+        let (header, filters, graph, updated) =
+            match Self::build(root, snapshot, old.as_ref(), false) {
+                Err(e) if e.to_string() == "sources changed during indexing" => {
+                    Self::build(root, Snapshot::read(root)?, old.as_ref(), false)?
+                }
+                other => other?,
+            };
         drop(old);
         let snapshot = &header.snapshot;
         let mut file = tempfile::NamedTempFile::new_in(&dir)?;

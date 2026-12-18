@@ -157,26 +157,16 @@ fn scan(
     name: &str,
     out: &mut Vec<PathBuf>,
 ) -> Result<()> {
-    for e in fs::read_dir(dir)? {
+    codegraph::visit(dir, &mut |p| {
         server.check()?;
-        let e = e?;
-        let p = e.path();
-        let t = e.file_type()?;
-        let n = e.file_name();
-        let n = n.to_string_lossy();
-        if workspace::skip(&n) {
-            continue;
-        }
-        if t.is_dir() {
-            scan(server, &p, lang, name, out)?
-        } else if t.is_file()
-            && language(&p) == Some(lang)
-            && fs::read_to_string(&p)?.contains(name)
+        if language(p) == Some(lang)
+            && codegraph::source::optional(codegraph::source::read(dir, p))
+                .is_some_and(|text| text.contains(name))
         {
-            out.push(p)
+            out.push(p.to_owned())
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 fn symbols(items: &Value, parent: &str, owner: &str, name: &str, uri: &str, out: &mut Vec<Value>) {
     for item in items.as_array().into_iter().flatten() {
@@ -282,7 +272,7 @@ impl Project {
                 "workspace input changed"
             );
             let before = &self.files[&uri];
-            let text = fs::read_to_string(path)?;
+            let text = codegraph::source::read(&self.root, path)?;
             let bytes = self.file_bytes - before.capacity() + text.capacity();
             ensure!(bytes <= 8 * 1024 * 1024, "document cache full");
             let mut change = json!({"text":text});
@@ -328,7 +318,7 @@ impl Project {
             let p = Url::parse(uri)?
                 .to_file_path()
                 .map_err(|_| anyhow::anyhow!("invalid URI"))?;
-            let text = fs::read_to_string(p)?;
+            let text = codegraph::source::read(&self.root, &p)?;
             self.trim_files(text.capacity())?;
             self.file_bytes += text.capacity();
             self.file_order.push_back(uri.into());
@@ -369,6 +359,9 @@ impl Project {
             .to_string();
         let row = pos["line"].as_u64().context("missing line")? as usize;
         let ch = pos["character"].as_u64().context("missing column")? as usize;
+        if !file.starts_with(&self.root) || file.canonicalize().ok().as_ref() != Some(&file) {
+            return Ok((format!("{}:{}:{}", path, row + 1, ch + 1), String::new()));
+        }
         self.source(uri)?;
         let source = &self.files[uri];
         let line = source.lines().nth(row).context("line outside file")?;
@@ -418,7 +411,10 @@ impl Project {
         if let Some(index) = index {
             index.visit(&self.root, name, &mut |p| {
                 self.server.check()?;
-                if language(p) == Some(&self.lang) && fs::read_to_string(p)?.contains(name) {
+                if language(p) == Some(&self.lang)
+                    && codegraph::source::optional(codegraph::source::read(&self.root, p))
+                        .is_some_and(|s| s.contains(name))
+                {
                     files.push(p.to_owned());
                 }
                 Ok(())

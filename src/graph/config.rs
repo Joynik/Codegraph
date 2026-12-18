@@ -60,7 +60,7 @@ fn property<'a>(node: Node<'a>, text: &str, key: &str) -> Option<Node<'a>> {
 impl ConfigFile {
     // Parse JSON with comments and trailing commas using the existing TS grammar.
     pub(crate) fn read(path: &Path) -> Option<Self> {
-        let text = format!("({}\n)", std::fs::read_to_string(path).ok()?);
+        let text = format!("({}\n)", crate::source::read(path.parent()?, path).ok()?);
         let tree = parse(Path::new("config.ts"), &text).ok()??;
         let root = tree.root_node();
         if root.has_error() {

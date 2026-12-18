@@ -133,7 +133,9 @@ impl Report {
             let disk;
             let buffer = if let Some(buffer) = project.files.get(&uri) {
                 buffer
-            } else if let Ok(text) = fs::read_to_string(project.root.join(file)) {
+            } else if let Ok(text) =
+                codegraph::source::read(&project.root, &project.root.join(file))
+            {
                 disk = text;
                 &disk
             } else {
@@ -406,7 +408,7 @@ impl Report {
             {
                 continue;
             }
-            let text = fs::read_to_string(&path)?;
+            let text = codegraph::source::read(base, &path)?;
             let evidence = codegraph::evidence(&path, &text, &sites)?;
             for ((line, _, _), piece) in sites.into_iter().zip(evidence) {
                 if let Some(piece) = piece {
