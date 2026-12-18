@@ -332,6 +332,30 @@ fn load(base: &Path, explicit: Option<&Path>) -> Result<(toml::Table, Options)> 
     }
     Ok((table, options))
 }
+// Safe queries never inherit execution options. Only a session opt-in permits
+// reading the private project journal policy, and invalid settings disable capture.
+pub fn safe_journal_days(base: &Path) -> Option<u64> {
+    if std::env::var_os("CODEGRAPH_JOURNAL_SAFE")?.as_os_str() != "1" {
+        return None;
+    }
+    let mut local = read(&base.join(".codegraph/config.toml"), true).ok()?;
+    let policy: Journal = local.remove("journal")?.try_into().ok()?;
+    if policy.enabled != Some(true) {
+        return None;
+    }
+    if let Some(days) = policy.retention_days {
+        return Some(days.get());
+    }
+    if let Some(path) = codegraph::global_settings()
+        && path.try_exists().ok()?
+        && let Some(table) = read(&path, false).ok()?.remove("journal")
+    {
+        let defaults: Journal = table.try_into().ok()?;
+        return Some(defaults.retention_days.map_or(7, |days| days.get()));
+    }
+    Some(7)
+}
+
 pub fn options(base: &Path, explicit: Option<&Path>) -> Result<Options> {
     Ok(load(base, explicit)?.1)
 }

@@ -163,7 +163,7 @@ struct Args {
     /// Include possible callback registrations and LSP impact implementations as leaves.
     #[arg(long)]
     include_possible: bool,
-    /// Static analysis in memory without Git, project settings, disk caches or servers.
+    /// Static analysis in memory without Git, server settings, disk caches or servers.
     #[arg(long, conflicts_with_all=["no_index","config","detach","foreground"])]
     safe: bool,
     /// Warm up to eight impact trees during idle time (start only).
@@ -776,7 +776,9 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
     let mut layers = HashMap::new();
     if let Some(e) = entry.as_deref_mut() {
         e.phase("index_us", clock);
-        e.data["index"] = json!(if args.no_index {
+        e.data["index"] = json!(if args.safe {
+            "memory"
+        } else if args.no_index {
             "disabled"
         } else if deferred {
             "deferred"

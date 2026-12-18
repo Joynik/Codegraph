@@ -16,6 +16,25 @@ pub struct Entry {
 }
 impl Entry {
     pub fn begin(base: &Path, args: &Args, opts: &settings::Options) -> Option<Self> {
+        if args.safe {
+            if !matches!(
+                args.mode,
+                Mode::Impact | Mode::Callers | Mode::Callees | Mode::Ipc | Mode::Relations
+            ) {
+                return None;
+            }
+            return Some(Self {
+                base: base.into(),
+                start: Instant::now(),
+                include_response: false,
+                retention_days: settings::safe_journal_days(base)?,
+                data: json!({
+                    "version": env!("CARGO_PKG_VERSION"), "command": args.mode.to_possible_value()?.get_name(),
+                    "safe": true, "index": "memory", "agent": args.agent, "effects": args.effects,
+                    "task_success": null, "assessment": "failed"
+                }),
+            });
+        }
         if !opts.journal
             || matches!(
                 args.mode,
@@ -60,7 +79,7 @@ impl Entry {
             retention_days: opts.retention_days.map_or(7, |n| n.get()),
             data: json!({
                 "session_hash":session,"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"command":mode.get_name(),"targets":targets,
-                "operation_id":args.operation,"agent":args.agent,"effects":args.effects,"compact":args.compact,"json":args.json,
+                "safe":false,"operation_id":args.operation,"agent":args.agent,"effects":args.effects,"compact":args.compact,"json":args.json,
                 "lang":args.lang,"depth":args.depth,"max_tokens":args.max_tokens,"max_results":args.max_results,
                 "context":args.context,"tests":args.tests,"include_possible":args.include_possible,
                 "task_success":null,"assessment":"failed"
@@ -93,7 +112,14 @@ impl Entry {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
         self.data["timestamp_ms"] = json!(now.as_millis());
         let day = now.as_secs() / 86400;
-        let dir = settings::state(&self.base)?.join("journal");
+        let state = if self.data["safe"] == true {
+            let path = self.base.join(".codegraph");
+            settings::private_dir(&path)?;
+            path
+        } else {
+            settings::state(&self.base)?
+        };
+        let dir = state.join("journal");
         settings::private_dir(&dir)?;
         let lock = fs::OpenOptions::new()
             .read(true)

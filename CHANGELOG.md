@@ -4,6 +4,8 @@
 
 ### Added
 
+- Prefer indexed queries in the bundled skill and suggest a retry for conflicting index flags.
+- Allow metadata-only safe query diagnostics with `CODEGRAPH_JOURNAL_SAFE=1` and local journaling.
 - Combine global and project exclusions. Skip Python virtual environments and generated caches.
 - Share one watcher across terminals, editors and hooks. Add `status` and `stop`.
 - Replace `index --watch` with `start --foreground`. Configure hook inactivity in minutes.

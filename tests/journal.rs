@@ -179,3 +179,47 @@ fn test_only_callers_count_as_matches() {
     assert_eq!(e[0]["result_rows"], 0);
     assert_eq!(e[0]["test_sites"], 1);
 }
+
+#[test]
+fn safe_diagnostics_require_session_and_project_consent_and_omit_content() {
+    let d = project();
+    let p = d.path();
+    let cfg = p.join(".codegraph/config.toml");
+    let query = || {
+        Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(p)
+            .env("HOME", p)
+            .env("TMPDIR", p)
+            .env("CODEGRAPH_JOURNAL_SAFE", "1")
+            .args(["impact", "leaf", "--safe", "--effects"])
+            .output()
+            .unwrap()
+    };
+    let baseline = query();
+    assert!(baseline.status.success());
+    assert!(!p.join(".codegraph/journal").exists());
+    fs::write(
+        &cfg,
+        "agent=true\n[journal]\nenabled=true\ninclude_responses=true",
+    )
+    .unwrap();
+    let out = query();
+    assert_eq!(out.stdout, baseline.stdout);
+    assert!(
+        p.join(".codegraph/journal").is_dir(),
+        "missing safe diagnostics"
+    );
+    let rows = events(p);
+    assert_eq!(rows.len(), 1);
+    let e = &rows[0];
+    assert_eq!(e["safe"], true);
+    assert_eq!(e["index"], "memory");
+    assert_eq!(e["agent"], false);
+    assert_eq!(e["assessment"], "answered");
+    assert_eq!(e["exit_code"], 0);
+    assert!(e.get("response").is_none() && e.get("targets").is_none());
+    assert!(!e.to_string().contains("leaf") && !e.to_string().contains("hidden_caller"));
+    fs::write(&cfg, "malformed config").unwrap();
+    assert_eq!(query().stdout, baseline.stdout);
+    assert_eq!(events(p).len(), 1);
+}

@@ -133,10 +133,15 @@ retention_days = 7
 Each query writes one JSON line under `.codegraph/journal/`. Files use the UTC day number since the
 Unix epoch. Set `retention_days` to a positive integer including today. The default is seven. The
 next enabled query deletes earlier daily files. Each day has an 8 MiB limit. A busy or unsafe
-destination can drop events. The journal excludes setup commands, safe mode and failures before
-option parsing.
+destination can drop events. Setup commands and CLI parsing failures are excluded.
 
-Entries contain target names, query options, elapsed microseconds, output bytes and exit code. Graph
+`--safe` skips the journal by default. For a diagnostic session, set
+`export CODEGRAPH_JOURNAL_SAFE=1` and enable `[journal]` with `enabled = true` in the private
+project config. Use `unset CODEGRAPH_JOURNAL_SAFE` to stop capture. Safe entries report
+`safe: true`, `index: "memory"`, timing and outcome. They omit targets and responses even
+with response capture enabled. Analysis still ignores the saved graph and LSP.
+
+Regular entries contain target names, query options, elapsed microseconds, output bytes and exit code. Graph
 queries also report index availability and routing timings. When CODEGRAPH_SESSION is set, its hash
 helps correlate requests. Counts include human and automated CLI calls. The assessment describes the
 query only. An answered query returned evidence, partial means coverage was limited, empty means no
