@@ -53,19 +53,37 @@ fn main() -> anyhow::Result<()> {
         });
     }
     let base = root.clone();
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+    let events = tx.clone();
+    let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if res.map_or(true, |e| {
             e.need_rescan() || e.paths.is_empty() || e.paths.iter().any(|p| relevant(&base, p))
         }) {
-            let _ = tx.try_send(true);
+            let _ = events.try_send(true);
         }
-    })?;
-    watcher.watch(&root, RecursiveMode::Recursive)?;
+    })
+    .and_then(|mut watcher| {
+        watcher.watch(&root, RecursiveMode::Recursive)?;
+        Ok(watcher)
+    });
+    if let Err(e) = &watcher {
+        eprintln!("Native notifications unavailable ({e}), checking source metadata every 2s");
+    }
     Index::refresh(&root)?;
-    while let Ok(true) = rx.recv() {
-        thread::sleep(Duration::from_millis(100));
-        if let Ok(false) = rx.try_recv() {
-            break;
+    loop {
+        if watcher.is_ok() {
+            if !matches!(rx.recv(), Ok(true)) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+            if let Ok(false) = rx.try_recv() {
+                break;
+            }
+        } else {
+            match rx.recv_timeout(Duration::from_secs(2)) {
+                Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) if Index::current(&root).is_ok() => continue,
+                _ => {}
+            }
         }
         if let Err(e) = Index::refresh(&root) {
             eprintln!("refresh: {e:#}");

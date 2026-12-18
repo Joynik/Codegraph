@@ -4,6 +4,7 @@
 
 ### Added
 
+- Fall back to background metadata checks when native notifications are unavailable.
 - Prewarm a reusable language server with `codegraph start`. Watch saved files during indexed
   sessions or with `codegraph-index --watch`. Only the indexer launches Git.
 - Close terminal sessions on hangup. Use `start --detach` for nonblocking agent hooks.

@@ -124,6 +124,10 @@ The worker initializes independently of the terminal and stops after idle expiry
 detached one. Repeated detached starts can join an existing worker without extending its timeout.
 The host must permit background processes.
 
+When a sandbox denies native file events, the watcher checks source metadata every two seconds. A
+source change schedules a rebuild. Git-only revision changes without source changes do not
+invalidate lookups in this mode.
+
 ## Servers
 
 Defaults are embedded from [servers.toml](servers.toml). Override individual keys in
