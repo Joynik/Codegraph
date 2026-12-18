@@ -13,6 +13,7 @@ use std::{
 };
 
 const WIDTH: usize = 2048;
+const VERSION: u32 = 7;
 fn digest(value: impl Hash) -> u64 {
     let mut hash = DefaultHasher::new();
     value.hash(&mut hash);
@@ -97,6 +98,7 @@ impl Snapshot {
 }
 #[derive(Serialize, Deserialize)]
 struct Header {
+    version: u32,
     snapshot: Snapshot,
     facts: Vec<tauri::Fact>,
     edges: Vec<tauri::Edge>,
@@ -114,7 +116,7 @@ fn directory(root: &Path) -> Result<PathBuf> {
         private_dir(&state)?;
         state.join("cache")
     } else {
-        std::env::temp_dir().join(format!("codegraph-index-v6-{:016x}", digest(root)))
+        std::env::temp_dir().join(format!("codegraph-index-v{VERSION}-{:016x}", digest(root)))
     };
     private_dir(&path)?;
     Ok(path)
@@ -149,12 +151,15 @@ impl Index {
             .position(|&x| x == b'\n')
             .context("missing header")?;
         let Header {
+            version,
             snapshot,
             facts,
             edges,
         } = serde_json::from_slice(&body[..end])?;
         ensure!(
-            snapshot.root == root && body.len() - end - 1 > snapshot.files.len() * WIDTH,
+            version == VERSION
+                && snapshot.root == root
+                && body.len() - end - 1 > snapshot.files.len() * WIDTH,
             "invalid index layout"
         );
         data.drain(..end + 9);
@@ -334,6 +339,7 @@ impl Index {
         graph.link();
         let edges = tauri::link(&facts);
         let header = Header {
+            version: VERSION,
             snapshot,
             facts,
             edges,
@@ -348,17 +354,29 @@ impl Index {
         file.write_all(&body)?;
         file.persist(dir.join("sources"))?;
         let configs = snapshot.configs.len();
+        let mut pairs = std::collections::HashSet::new();
+        let mut calls = 0;
+        let mut callbacks = 0;
+        for (from, f) in graph.definitions() {
+            for site in &f.calls {
+                if let Some(to) = site.to {
+                    if site.callback {
+                        callbacks += 1;
+                    } else {
+                        calls += 1;
+                        pairs.insert((from, to));
+                    }
+                }
+            }
+        }
         println!(
-            "ready files={} updated={} bytes={} git={} symbols={} calls={} configs={configs}",
+            "ready files={} updated={} bytes={} git={} symbols={} calls={calls} pairs={} callbacks={callbacks} configs={configs}",
             snapshot.files.len(),
             updated,
             body.len() + 8,
             snapshot.head.as_deref().unwrap_or("none"),
             graph.definitions().count(),
-            graph
-                .definitions()
-                .map(|(_, f)| f.calls.iter().filter(|c| c.to.is_some()).count())
-                .sum::<usize>()
+            pairs.len()
         );
         Ok(())
     }

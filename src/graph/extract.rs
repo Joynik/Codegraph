@@ -46,6 +46,7 @@ fn definition<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<Node<'a>> {
 fn class<'a>(text: &'a str, n: Node) -> Option<&'a str> {
     ancestors(n).find_map(|a| match a.kind() {
         "impl_item" => field(text, a, "type"),
+        "trait_item" => field(text, a, "name"),
         "class_definition" | "class_declaration" => field(text, a, "name"),
         _ => None,
     })
@@ -114,13 +115,20 @@ fn rust_use(m: &mut Module, text: &str, node: Node, prefix: &str, public: bool) 
                 rust_use(m, text, child, prefix, public);
             }
         }
-        "identifier" | "scoped_identifier" | "use_as_clause" => {
+        "use_wildcard" => {
+            m.globs.push(format!("{prefix}{}", raw(text, node)));
+        }
+        "self" | "identifier" | "scoped_identifier" | "use_as_clause" => {
             let path = if node.kind() == "use_as_clause" {
                 field(text, node, "path").unwrap_or("")
             } else {
                 raw(text, node)
             };
-            let full = format!("{prefix}{path}");
+            let full = if path == "self" && !prefix.is_empty() {
+                prefix.trim_end_matches("::").to_owned()
+            } else {
+                format!("{prefix}{path}")
+            };
             if let Some((module, name)) = full.rsplit_once("::") {
                 let key = field(text, node, "alias").unwrap_or(name);
                 let binding = (module.to_owned(), name.to_owned());
@@ -147,6 +155,20 @@ fn bindings(m: &mut Module, text: &str, n: Node) {
         m.imports.insert(binding, source);
     }
     match n.kind() {
+        "mod_item"
+            if n.parent().is_some_and(|p| p.kind() == "source_file")
+                && n.child_by_field_name("body").is_none() =>
+        {
+            if let Some(name) = field(text, n, "name") {
+                let custom =
+                    std::iter::successors(n.prev_named_sibling(), |v| v.prev_named_sibling())
+                        .take_while(|v| v.kind() == "attribute_item")
+                        .any(|v| raw(text, v).contains("path"));
+                if !custom {
+                    m.children.push(name.into());
+                }
+            }
+        }
         "use_declaration" if n.parent().is_some_and(|p| p.kind() == "source_file") => {
             if let Some(item) = n.child_by_field_name("argument") {
                 rust_use(m, text, item, "", raw(text, n).starts_with("pub"));
@@ -188,6 +210,28 @@ fn bindings(m: &mut Module, text: &str, n: Node) {
     }
 }
 
+// super first exits any modules declared inside this source file.
+fn rust_receiver(mut qualifier: &str, call: Node) -> Receiver {
+    if qualifier == "Self" {
+        return Receiver::This;
+    }
+    if qualifier == "super" || qualifier.starts_with("super::") {
+        for _ in ancestors(call).filter(|a| a.kind() == "mod_item") {
+            if qualifier == "super" {
+                qualifier = "self";
+            } else if let Some(rest) = qualifier.strip_prefix("super::") {
+                qualifier = rest;
+                if !rest.starts_with("super::") && rest != "super" {
+                    return Receiver::Named(format!("self::{rest}"));
+                }
+            } else {
+                return Receiver::Unknown;
+            }
+        }
+    }
+    Receiver::Named(qualifier.into())
+}
+
 fn call_target<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<(Node<'a>, Receiver, bool)> {
     let render = matches!(n.kind(), "jsx_opening_element" | "jsx_self_closing_element");
     let mut fun = if render {
@@ -212,11 +256,7 @@ fn call_target<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<(Node<'a>, Rec
             let qualifier = field(text, fun, "path")?;
             (
                 fun.child_by_field_name("name")?,
-                if qualifier == "Self" {
-                    Receiver::This
-                } else {
-                    Receiver::Named(qualifier.into())
-                },
+                rust_receiver(qualifier, n),
             )
         }
         "member_expression" | "field_expression" | "attribute" => {
@@ -244,14 +284,78 @@ fn call_target<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<(Node<'a>, Rec
     Some((id, receiver, render))
 }
 
+// A type annotation such as Props<typeof Button> does not bind Button.
+fn parameter_binds(text: &str, params: Node, name: &str) -> bool {
+    if params.kind() == "formal_parameters" {
+        let mut cursor = params.walk();
+        return params
+            .named_children(&mut cursor)
+            .any(|p| parameter_binds(text, p, name));
+    }
+    let binding = params.child_by_field_name("pattern").unwrap_or(params);
+    raw(text, binding)
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+        .any(|word| word == name)
+}
+
+// Rust macro arguments are token trees. Accept simple unqualified calls inside
+// standard expression macros only. Opaque token streams remain LSP candidates.
+fn macro_call(text: &str, id: Node) -> bool {
+    if id.kind() != "identifier"
+        || !id.parent().is_some_and(|p| p.kind() == "token_tree")
+        || !id
+            .next_sibling()
+            .is_some_and(|next| next.kind() == "token_tree" && raw(text, next).starts_with('('))
+        || id
+            .prev_sibling()
+            .is_some_and(|prev| matches!(prev.kind(), "." | "::" | "!"))
+    {
+        return false;
+    }
+    for node in ancestors(id) {
+        if node.kind() == "macro_invocation" {
+            return matches!(
+                field(text, node, "macro"),
+                Some(
+                    "assert"
+                        | "assert_eq"
+                        | "assert_ne"
+                        | "debug_assert"
+                        | "debug_assert_eq"
+                        | "debug_assert_ne"
+                        | "format"
+                        | "format_args"
+                        | "println"
+                        | "eprintln"
+                        | "vec"
+                )
+            );
+        }
+        if node.kind() != "token_tree"
+            || node.prev_sibling().is_some_and(|p| {
+                p.kind() == "!" && node.parent().is_some_and(|v| v.kind() == "token_tree")
+            })
+        {
+            return false;
+        }
+    }
+    false
+}
+
 fn shadowed(m: &Module, text: &str, n: Node, name: &str) -> bool {
     ancestors(n).any(|a| {
         if let Some(params) = a
             .child_by_field_name("parameters")
             .or_else(|| a.child_by_field_name("parameter"))
-            && raw(text, params)
-                .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
-                .any(|s| s == name)
+            && parameter_binds(text, params, name)
+        {
+            return true;
+        }
+        if a.kind() == "for_expression"
+            && a.child_by_field_name("body")
+                .is_some_and(|body| body.start_byte() <= n.start_byte())
+            && a.child_by_field_name("pattern")
+                .is_some_and(|pat| parameter_binds(text, pat, name))
         {
             return true;
         }
@@ -268,7 +372,9 @@ fn shadowed(m: &Module, text: &str, n: Node, name: &str) -> bool {
                 return true;
             }
             if s.kind() == "let_declaration" {
-                return field(text, s, "pattern") == Some(name);
+                return s.end_byte() <= n.start_byte()
+                    && s.child_by_field_name("pattern")
+                        .is_some_and(|pat| parameter_binds(text, pat, name));
             }
             if !matches!(s.kind(), "lexical_declaration" | "variable_declaration") {
                 return false;
@@ -291,6 +397,8 @@ pub(crate) fn extract(
         functions: vec![],
         relations: vec![],
         imports: BTreeMap::new(),
+        globs: vec![],
+        children: vec![],
         exports: BTreeMap::new(),
         bases: BTreeMap::new(),
         incomplete: tree.has_error(),
@@ -313,10 +421,13 @@ pub(crate) fn extract(
             && n.parent()
                 .is_some_and(|p| matches!(p.kind(), "arguments" | "jsx_expression"))
             && matches!(language(path), Some("rust" | "typescript"));
-        let parent = if matches!(
-            n.kind(),
-            "call_expression" | "call" | "jsx_opening_element" | "jsx_self_closing_element"
-        ) || definition(&module, text, n).is_some()
+        let in_macro = macro_call(text, n);
+        let parent = if in_macro
+            || matches!(
+                n.kind(),
+                "call_expression" | "call" | "jsx_opening_element" | "jsx_self_closing_element"
+            )
+            || definition(&module, text, n).is_some()
             || callback
         {
             ancestors(n).find_map(|a| scopes.get(&a.id()).copied())
@@ -352,7 +463,7 @@ pub(crate) fn extract(
             });
         }
         if let Some((id, mut receiver, render)) = call_target(&module, text, n)
-            .or_else(|| callback.then_some((n, Receiver::Local, false)))
+            .or_else(|| (callback || in_macro).then_some((n, Receiver::Local, false)))
             && let Some(from) = parent
         {
             let name = raw(text, id);

@@ -54,8 +54,9 @@ codegraph index --root ./example --watch
 ```
 
 Build file filters and static relationships, including calls, imports and Tauri links. Reuse
-unchanged files. Exit after printing a summary. Add `--watch` to keep monitoring until Ctrl+C.
-Supports `--root` and `--timings`. This command does not launch a language server.
+unchanged files. Exit after printing an [index summary](graph.md#reading-the-index-summary). Add
+`--watch` to keep monitoring until Ctrl+C. Supports `--root` and `--timings`. This command does not
+launch a language server.
 
 ### start
 

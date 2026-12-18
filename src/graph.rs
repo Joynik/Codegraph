@@ -32,6 +32,8 @@ pub struct Module {
     pub path: PathBuf,
     pub functions: Vec<Function>,
     pub relations: Vec<Relation>,
+    globs: Vec<String>,
+    children: Vec<String>,
     imports: BTreeMap<String, (String, String)>,
     exports: BTreeMap<String, (String, String)>,
     bases: BTreeMap<String, String>,
@@ -324,6 +326,59 @@ impl Graph {
         }
     }
 
+    // A parent glob exposes names from its own scope, not every same-named
+    // function in the crate. Stop at competing globs or a missing module.
+    fn rust_binding(
+        &self,
+        mut file: usize,
+        qualifier: Option<&str>,
+        name: &str,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<Id> {
+        let (head, suffix) = qualifier
+            .map(|q| q.split_once("::").unwrap_or((q, "")))
+            .unwrap_or((name, ""));
+        loop {
+            let module = &self.files[file];
+            if module.incomplete {
+                return None;
+            }
+            if let Some((src, key)) = module.imports.get(head) {
+                if qualifier.is_none() {
+                    return self.imported(file, src, key, paths);
+                }
+                let mut path = format!("{src}::{key}");
+                if !suffix.is_empty() {
+                    path.push_str("::");
+                    path.push_str(suffix);
+                }
+                return self.imported(file, &path, name, paths);
+            }
+            if let Some(path) = qualifier
+                && module.children.iter().any(|child| child == head)
+            {
+                return self.imported(file, &format!("self::{path}"), name, paths);
+            }
+            if module.globs.len() != 1 || module.globs[0] != "super::*" {
+                return None;
+            }
+            let parent = rust_module(&module.path, "super", paths)?;
+            let outer = &self.files[parent];
+            if outer.incomplete {
+                return None;
+            }
+            if qualifier.is_none()
+                && outer
+                    .functions
+                    .iter()
+                    .any(|f| f.name == name && f.owner.is_empty())
+            {
+                return self.imported(file, "super", name, paths);
+            }
+            file = parent;
+        }
+    }
+
     fn resolve(
         &self,
         from: Id,
@@ -349,14 +404,8 @@ impl Graph {
             {
                 self.imported(from.0, source, &call.name, paths)
             }
-            Receiver::Named(source)
-                if lang == "rust"
-                    && module.imports.contains_key(source)
-                    && source.starts_with(char::is_lowercase) =>
-            {
-                let (prefix, original) = module.imports.get(source)?;
-                let path = format!("{prefix}::{original}");
-                self.imported(from.0, &path, &call.name, paths)
+            Receiver::Named(source) if lang == "rust" && source.starts_with(char::is_lowercase) => {
+                self.rust_binding(from.0, Some(source), &call.name, paths)
             }
             Receiver::This | Receiver::Super | Receiver::Named(_) => {
                 let mut owner = match &call.receiver {
@@ -401,7 +450,14 @@ impl Graph {
                     if let Some(hit) = hits.next() {
                         return hits.next().is_none().then_some(hit);
                     }
-                    scope = local((from.0, scope?)).parent;
+                    let Some(current) = scope else {
+                        return if lang == "rust" {
+                            self.rust_binding(from.0, None, &call.name, paths)
+                        } else {
+                            None
+                        };
+                    };
+                    scope = local((from.0, current)).parent;
                 }
             }
         }

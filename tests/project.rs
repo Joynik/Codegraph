@@ -310,3 +310,140 @@ fn version_aliases_match_and_are_discoverable() {
         }
     }
 }
+
+#[test]
+fn rust_resolves_declared_modules_and_explicit_parent_globs_only() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::create_dir_all(root.join("src/api")).unwrap();
+    for (path, text) in [
+        ("lib.rs", "mod io; mod api;"),
+        ("io.rs", "pub fn save(){}"),
+        (
+            "api.rs",
+            "mod child; use crate::io; fn helper(){} fn execute(){child::run()}",
+        ),
+        (
+            "api/child.rs",
+            "use super::*; pub fn run(){helper(); io::save();}",
+        ),
+    ] {
+        fs::write(root.join("src").join(path), text).unwrap();
+    }
+    let mut actual = pairs(root);
+    actual.sort();
+    assert_eq!(
+        actual,
+        [
+            ("execute".into(), "run".into()),
+            ("run".into(), "helper".into()),
+            ("run".into(), "save".into())
+        ]
+    );
+    for imports in [
+        "",
+        "use super::*; use other::*;",
+        "use super::*; use other::{io,helper};",
+    ] {
+        fs::write(
+            root.join("src/api/child.rs"),
+            format!("{imports} pub fn run(){{helper(); io::save();}}"),
+        )
+        .unwrap();
+        assert_eq!(pairs(root), [("execute".into(), "run".into())], "{imports}");
+    }
+}
+
+#[test]
+fn binding_scope_excludes_initializers_and_parameter_types() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::write(
+        root.join("lib.rs"),
+        "fn item(){} fn build(){let item=item(); item();} fn ignore(item:fn()){item();}",
+    )
+    .unwrap();
+    fs::write(root.join("app.tsx"),"function Button(){} function View({id}:Props<typeof Button>){return <Button/>} function Wrapper({Button}:Props){return <Button/>}").unwrap();
+    let mut actual = pairs(root);
+    actual.sort();
+    assert_eq!(
+        actual,
+        [
+            ("View".into(), "Button".into()),
+            ("build".into(), "item".into())
+        ]
+    );
+}
+
+#[test]
+fn default_trait_methods_link_without_guessing_concrete_dispatch() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("lib.rs"),"trait Run {fn tick(&self){} fn start(&self){self.tick()} } struct Worker; impl Run for Worker {fn tick(&self){}}").unwrap();
+    let snapshot = index(d.path());
+    let g = snapshot.graph().unwrap();
+    let (_, f) = g.definitions().find(|(_, f)| f.name == "start").unwrap();
+    assert_eq!(g.function(f.calls[0].to.unwrap()).label(), "Run.tick");
+}
+
+#[test]
+fn rust_macro_expressions_exclude_opaque_macros_and_methods() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("lib.rs"),"fn ready()->bool{true} fn run(){assert!(ready()); assert_eq!(ready(),true); custom!(ready()); assert!(obj.ready()); assert!(other::ready());}").unwrap();
+    assert_eq!(
+        pairs(d.path()),
+        [
+            ("run".into(), "ready".into()),
+            ("run".into(), "ready".into())
+        ]
+    );
+}
+
+#[test]
+fn rust_loop_and_tuple_bindings_are_not_imported_callbacks() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "mod child; fn file(){}").unwrap();
+    fs::write(root.join("src/child.rs"),"use super::*; fn build(){for (file, id) in entries {path.join(file);} let (file, n) = entry; path.join(file);}").unwrap();
+    assert!(pairs(root).is_empty());
+}
+
+#[test]
+fn rust_super_counts_inline_modules_before_external_parents() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::create_dir_all(root.join("src/outer")).unwrap();
+    fs::write(root.join("src/lib.rs"), "mod outer; fn target(){}").unwrap();
+    fs::write(root.join("src/outer.rs"), "mod child; fn target(){}").unwrap();
+    fs::write(
+        root.join("src/outer/child.rs"),
+        "mod inner { fn inspect(){super::super::target();} }",
+    )
+    .unwrap();
+    let snapshot = index(root);
+    let g = snapshot.graph().unwrap();
+    let (_, f) = g.definitions().find(|(_, f)| f.name == "inspect").unwrap();
+    assert_eq!(
+        g.files[f.calls[0].to.unwrap().0].path,
+        std::path::Path::new("src/outer.rs")
+    );
+}
+
+#[test]
+fn index_separates_repeated_calls_from_callback_candidates() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("app.ts"),
+        "function target(){} function run(){target(); target(); register(target)}",
+    )
+    .unwrap();
+    let out = cli(d.path()).arg("index").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let summary = String::from_utf8(out.stdout).unwrap();
+    for expected in ["calls=2", "pairs=1", "callbacks=1"] {
+        assert!(
+            summary.split_whitespace().any(|word| word == expected),
+            "{summary}"
+        );
+    }
+}

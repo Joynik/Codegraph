@@ -54,6 +54,9 @@
 
 ### Fixed
 
+- Resolve additional Rust module, trait and macro calls. Distinguish a local binding from the
+  function in its initializer. Keep TypeScript parameter types separate from value bindings.
+- Report unique directed pairs and callback candidates separately in the index summary.
 - Keep fast language servers alive while foreground startup waits for slower servers.
 - Detect system TypeScript 7+ even when the temporary directory is read-only.
 - Include JavaScript and TypeScript imports in language server reference results without repeating

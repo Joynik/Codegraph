@@ -17,7 +17,16 @@ as ordinary scans. Use `codegraph index --watch` for standalone monitoring until
 changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
 writer lock. After initialization, `.codegraph/cache/` holds paths, metadata, call graphs, Tauri
 edges and binary filters. Treat these as sensitive project data. Without initialization, the OS can
-evict the temporary `codegraph-index-v6-*` cache.
+evict the temporary `codegraph-index-v7-*` cache.
+
+## Reading the index summary
+
+A fresh build prints `symbols` for indexed definitions with bodies. `calls` counts resolved call
+sites, including JSX renders. `pairs` counts distinct directed caller and callee pairs. Two calls
+from the same function to the same target add two sites and one pair. Recursion contributes one
+pair. `callbacks` counts resolved function arguments and JSX handler candidates separately. Passing
+a function does not prove it runs. These counts include tests and exclude Tauri bridges and saved
+LSP trees. A current snapshot reports `updated=0` without decoding the graph.
 
 ## Configuration and structural relationships
 
@@ -52,6 +61,11 @@ rows carry a `graph` suffix. JSX rendering is labeled separately. Missing or amb
 unresolved candidate calls and potentially indirect impact references can send the entire target to
 LSP. Other targets in the same batch can still use the graph. File positions, definitions and
 references use LSP. Use `--no-index` for a direct LSP check.
+
+Rust follows declared file modules and unambiguous parent imports through `use super::*`. Competing
+wildcard imports require server resolution. Default trait methods carry the trait name. Simple
+unqualified calls in common assertion, formatting and vector macros are static candidates. The
+indexer does not expand macros. Local bindings and dynamic dispatch can require server checks.
 
 Rust supports grouped crate imports, parent modules, imported module aliases and explicit public
 renames. TypeScript supports relative named re-exports, named default functions, namespace calls,
