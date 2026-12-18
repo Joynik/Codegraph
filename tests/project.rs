@@ -555,3 +555,48 @@ fn graph_recognizes_singular_test_directories() {
             .test
     );
 }
+
+#[test]
+fn split_impl_uses_the_declaring_type_through_parent_globs() {
+    let d = tempfile::tempdir().unwrap();
+    fs::create_dir(d.path().join("src")).unwrap();
+    fs::write(
+        d.path().join("src/lib.rs"),
+        "mod child; mod other; struct Store; impl Store {fn open(&self){self.save()}}",
+    )
+    .unwrap();
+    fs::write(
+        d.path().join("src/child.rs"),
+        "use super::*; impl Store {fn save(&self){}}",
+    )
+    .unwrap();
+    fs::write(
+        d.path().join("src/other.rs"),
+        "struct Store; impl Store {fn save(&self){}}",
+    )
+    .unwrap();
+    let i = index(d.path());
+    let g = i.graph().unwrap();
+    let f = g.definitions().find(|(_, f)| f.name == "open").unwrap().1;
+    assert_eq!(
+        g.files[f.calls[0].to.unwrap().0].path,
+        std::path::Path::new("src/child.rs")
+    );
+}
+
+#[test]
+fn crate_root_can_import_a_type_from_a_declared_module() {
+    let d = tempfile::tempdir().unwrap();
+    fs::create_dir(d.path().join("src")).unwrap();
+    fs::write(
+        d.path().join("src/main.rs"),
+        "mod data; use data::Store; fn main(){Store::open()}",
+    )
+    .unwrap();
+    fs::write(
+        d.path().join("src/data.rs"),
+        "pub struct Store; impl Store {pub fn open(){}}",
+    )
+    .unwrap();
+    assert_eq!(pairs(d.path()), [("main".into(), "open".into())]);
+}

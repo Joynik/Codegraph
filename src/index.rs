@@ -13,7 +13,7 @@ use std::{
 };
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 fn digest(value: impl Hash) -> u64 {
     let mut hash = DefaultHasher::new();
     value.hash(&mut hash);

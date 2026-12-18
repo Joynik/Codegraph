@@ -397,6 +397,45 @@ impl Graph {
         }
     }
 
+    // Multiple impl blocks can share a type through an import or a parent
+    // glob. Require both sides to reach the same declaration across files.
+    fn rust_type<'a>(
+        &'a self,
+        mut file: usize,
+        mut name: &'a str,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<(usize, &'a str)> {
+        let mut seen = std::collections::HashSet::new();
+        while seen.insert((file, name)) {
+            let module = &self.files[file];
+            if module.incomplete {
+                return None;
+            }
+            let mut declarations = module.relations.iter().filter(|r| {
+                r.symbol == name && matches!(r.kind.as_str(), "struct" | "enum" | "trait")
+            });
+            if declarations.next().is_some() {
+                return declarations.next().is_none().then_some((file, name));
+            }
+            if let Some((source, original)) = module.imports.get(name) {
+                let head = source.split("::").next()?;
+                file = if matches!(module.path.file_name()?.to_str()?, "lib.rs" | "main.rs")
+                    && module.children.iter().any(|m| m == head)
+                {
+                    rust_module(&module.path, &format!("self::{source}"), paths)?
+                } else {
+                    rust_module(&module.path, source, paths)?
+                };
+                name = original;
+            } else if module.globs.len() == 1 && module.globs[0] == "super::*" {
+                file = rust_module(&module.path, "super", paths)?;
+            } else {
+                return None;
+            }
+        }
+        None
+    }
+
     fn resolve(
         &self,
         from: Id,
@@ -433,19 +472,20 @@ impl Graph {
                 };
                 let mut seen = std::collections::HashSet::new();
                 while !owner.is_empty() && seen.insert(owner) {
-                    // Accept a method only in the receiver's module. Foreign types,
-                    // re-exports and split implementations require a server check.
-                    let (file, ty) = if lang == "rust"
-                        && let Some((source, original)) = module.imports.get(owner)
-                    {
-                        (rust_module(&module.path, source, paths)?, original)
-                    } else {
-                        (from.0, owner)
-                    };
+                    let origin = (lang == "rust")
+                        .then(|| self.rust_type(from.0, owner, paths))
+                        .flatten();
                     let mut hits = names.get(&call.name)?.iter().copied().filter(|&id| {
-                        id.0 == file
-                            && language(&self.files[id.0].path) == Some(lang)
-                            && local(id).owner == *ty
+                        let candidate = &local(id).owner;
+                        if candidate.is_empty() {
+                            return false;
+                        }
+                        if id.0 == from.0 && candidate == owner {
+                            return true;
+                        }
+                        origin.is_some()
+                            && language(&self.files[id.0].path) == Some("rust")
+                            && self.rust_type(id.0, candidate, paths) == origin
                     });
                     if let Some(hit) = hits.next() {
                         return hits.next().is_none().then_some(hit);
