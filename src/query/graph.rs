@@ -332,14 +332,8 @@ impl Project {
             Some(_) => return None,
             None => &reply,
         };
-        let (uri, pos) = if def["targetUri"].is_string() {
-            (
-                def["targetUri"].as_str()?,
-                &def["targetSelectionRange"]["start"],
-            )
-        } else {
-            (def["uri"].as_str()?, &def["range"]["start"])
-        };
+        let (uri, pos) = definition_site(def);
+        let uri = uri.as_str()?;
         let file = Url::parse(uri).ok()?.to_file_path().ok()?;
         if !file.starts_with(&self.root) || language(&file) != Some(&self.lang) {
             return None;

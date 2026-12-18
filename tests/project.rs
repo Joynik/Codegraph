@@ -697,3 +697,39 @@ fn rust_cfg_classifies_only_conditions_requiring_test() {
         .collect();
     assert_eq!(names, ["check", "both"]);
 }
+
+#[test]
+fn nested_imports_keep_sibling_paths_and_long_patterns_keep_both_ends() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    let levels = 400;
+    let branches = (0..400)
+        .map(|i| format!("Choice::V{i}"))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let source = format!(
+        "use crate::{{{}leaf{},sibling}};\nfn run(x:Choice){{match x{{{branches}=> apply()}}}}",
+        "part::{".repeat(levels),
+        "}".repeat(levels)
+    );
+    fs::write(root.join("lib.rs"), source).unwrap();
+    let index = codegraph::Index::isolated(&root).unwrap();
+    let relations = &index.graph().unwrap().files[0].relations;
+    for (symbol, detail) in [
+        ("leaf", format!("crate::{}leaf", "part::".repeat(levels))),
+        ("sibling", "crate::sibling".to_owned()),
+    ] {
+        assert!(
+            relations
+                .iter()
+                .any(|r| r.kind == "import" && r.symbol == symbol && r.detail == detail)
+        );
+    }
+    let matches: Vec<_> = relations
+        .iter()
+        .filter(|r| r.kind == "match")
+        .map(|r| r.symbol.as_str())
+        .collect();
+    assert_eq!(matches.len(), 400);
+    assert_eq!((matches[0], matches[399]), ("Choice.V0", "Choice.V399"));
+}

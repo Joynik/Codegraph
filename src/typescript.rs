@@ -24,12 +24,20 @@ fn supported(version: &str) -> bool {
 
 pub(super) fn project(root: &Path) -> Option<String> {
     let bin = root.join("node_modules/.bin/tsc");
+    let bin = bin.canonicalize().ok()?;
+    if !bin.starts_with(root) {
+        return None;
+    }
     let meta = bin.metadata().ok()?;
     if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
         return None;
     }
-    let data =
-        codegraph::source::read(root, &root.join("node_modules/typescript/package.json")).ok()?;
+    // Trusted pnpm packages may link into a project-local store.
+    let manifest = root
+        .join("node_modules/typescript/package.json")
+        .canonicalize()
+        .ok()?;
+    let data = codegraph::source::read(root, &manifest).ok()?;
     let package: Value = serde_json::from_str(&data).ok()?;
     supported(package["version"].as_str()?).then(|| bin.display().to_string())
 }

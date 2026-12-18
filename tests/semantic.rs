@@ -382,3 +382,16 @@ fn live_refs_skip_source_reads_for_omitted_sites() {
     assert_eq!(v["omitted"], 1);
     assert_eq!(o.status.code(), Some(2));
 }
+
+#[test]
+fn warm_start_accepts_first_cargo_lock_from_new_server() {
+    let d = fixture();
+    let p = d.path();
+    let peer = p.join("peer.py");
+    let script = fs::read_to_string(&peer).unwrap();
+    fs::write(peer, format!("open('Cargo.lock','a').close()\n{script}")).unwrap();
+    run(p, &["start", "--lang", "rust", "--idle", "1"]);
+    let status: serde_json::Value =
+        serde_json::from_str(&run(p, &["index", "--status", "--json"])).unwrap();
+    assert_eq!(status["languages"]["rust"]["state"], "current", "{status}");
+}

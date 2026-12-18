@@ -206,56 +206,66 @@ impl LocalImports {
     }
 }
 
-fn rust_use(m: &mut Module, text: &str, node: Node, prefix: &str, public: bool) {
-    match node.kind() {
-        "scoped_use_list" => {
-            if let (Some(path), Some(list)) =
-                (field(text, node, "path"), node.child_by_field_name("list"))
-            {
-                rust_use(m, text, list, &format!("{prefix}{path}::"), public);
-            }
-        }
-        "use_list" => {
-            let mut cursor = node.walk();
-            for child in node.named_children(&mut cursor) {
-                rust_use(m, text, child, prefix, public);
-            }
-        }
-        "use_wildcard" => {
-            m.globs.push(format!("{prefix}{}", raw(text, node)));
-        }
-        "self" | "identifier" | "scoped_identifier" | "use_as_clause" => {
-            let path = if node.kind() == "use_as_clause" {
-                field(text, node, "path").unwrap_or("")
-            } else {
-                raw(text, node)
-            };
-            let full = if path == "self" && !prefix.is_empty() {
-                prefix.trim_end_matches("::").to_owned()
-            } else {
-                format!("{prefix}{path}")
-            };
-            if let Some((module, name)) = full.rsplit_once("::") {
-                let key = field(text, node, "alias").unwrap_or(name);
-                let binding = (module.to_owned(), name.to_owned());
-                if public {
-                    m.exports.insert(key.into(), binding.clone());
+fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
+    // Reuse the path buffer across nested lists. Restore the parent prefix for siblings.
+    let mut prefix = String::new();
+    let mut pending = vec![(node, 0)];
+    while let Some((node, len)) = pending.pop() {
+        prefix.truncate(len);
+        match node.kind() {
+            "scoped_use_list" => {
+                if let (Some(path), Some(list)) =
+                    (field(text, node, "path"), node.child_by_field_name("list"))
+                {
+                    prefix.push_str(path);
+                    prefix.push_str("::");
+                    pending.push((list, prefix.len()));
                 }
-                let (line, column) = coordinates(text, node);
-                m.relations.push(Relation {
-                    kind: if public { "export" } else { "import" }.into(),
-                    symbol: key.into(),
-                    detail: full.clone(),
-                    line,
-                    column,
-                });
-                m.imports.insert(key.into(), binding);
             }
+            "use_list" => {
+                let mut cursor = node.walk();
+                let start = pending.len();
+                pending.extend(
+                    node.named_children(&mut cursor)
+                        .map(|child| (child, prefix.len())),
+                );
+                pending[start..].reverse();
+            }
+            "use_wildcard" => {
+                m.globs.push(format!("{prefix}{}", raw(text, node)));
+            }
+            "self" | "identifier" | "scoped_identifier" | "use_as_clause" => {
+                let path = if node.kind() == "use_as_clause" {
+                    field(text, node, "path").unwrap_or("")
+                } else {
+                    raw(text, node)
+                };
+                let full = if path == "self" && !prefix.is_empty() {
+                    prefix.trim_end_matches("::").to_owned()
+                } else {
+                    format!("{prefix}{path}")
+                };
+                if let Some((module, name)) = full.rsplit_once("::") {
+                    let key = field(text, node, "alias").unwrap_or(name);
+                    let binding = (module.to_owned(), name.to_owned());
+                    if public {
+                        m.exports.insert(key.into(), binding.clone());
+                    }
+                    let (line, column) = coordinates(text, node);
+                    m.relations.push(Relation {
+                        kind: if public { "export" } else { "import" }.into(),
+                        symbol: key.into(),
+                        detail: full.clone(),
+                        line,
+                        column,
+                    });
+                    m.imports.insert(key.into(), binding);
+                }
+            }
+            _ => {}
         }
-        _ => {}
     }
 }
-
 fn bindings(m: &mut Module, text: &str, n: Node) {
     if let Some((binding, source)) = import(text, n) {
         m.imports.insert(binding, source);
@@ -277,7 +287,7 @@ fn bindings(m: &mut Module, text: &str, n: Node) {
         }
         "use_declaration" if n.parent().is_some_and(|p| p.kind() == "source_file") => {
             if let Some(item) = n.child_by_field_name("argument") {
-                rust_use(m, text, item, "", raw(text, n).starts_with("pub"));
+                rust_use(m, text, item, raw(text, n).starts_with("pub"));
             }
         }
         "export_specifier" => {
@@ -560,34 +570,36 @@ fn shadowed(m: &Module, text: &str, n: Node, name: &str) -> bool {
 // Match only top-level qualified patterns. Guards and nested patterns are
 // not dispatchers for the outer enum.
 fn variants(text: &str, pattern: Node, output: &mut Vec<String>) {
-    match pattern.kind() {
-        "match_pattern" => {
-            if let Some(inner) = pattern.named_child(0) {
-                variants(text, inner, output);
+    let mut pending = vec![pattern];
+    while let Some(pattern) = pending.pop() {
+        match pattern.kind() {
+            "match_pattern" => {
+                if let Some(inner) = pattern.named_child(0) {
+                    pending.push(inner);
+                }
             }
-        }
-        "or_pattern" => {
-            let mut cursor = pattern.walk();
-            for child in pattern.named_children(&mut cursor) {
-                variants(text, child, output);
+            "or_pattern" => {
+                let mut cursor = pattern.walk();
+                let start = pending.len();
+                pending.extend(pattern.named_children(&mut cursor));
+                pending[start..].reverse();
             }
-        }
-        "struct_pattern" | "tuple_struct_pattern" => {
-            if let Some(ty) = pattern.child_by_field_name("type") {
-                variants(text, ty, output);
+            "struct_pattern" | "tuple_struct_pattern" => {
+                if let Some(ty) = pattern.child_by_field_name("type") {
+                    pending.push(ty);
+                }
             }
-        }
-        "scoped_identifier" | "scoped_type_identifier" => {
-            if let Some((owner, name)) = raw(text, pattern).split_once("::")
-                && !name.contains("::")
-            {
-                output.push(format!("{owner}.{name}"));
+            "scoped_identifier" | "scoped_type_identifier" => {
+                if let Some((owner, name)) = raw(text, pattern).split_once("::")
+                    && !name.contains("::")
+                {
+                    output.push(format!("{owner}.{name}"));
+                }
             }
+            _ => {}
         }
-        _ => {}
     }
 }
-
 pub(crate) fn extract(
     path: &Path,
     text: &str,

@@ -214,6 +214,13 @@ fn utf16(line: &str, col: usize) -> Result<usize> {
     );
     Ok(line.chars().take(col - 1).map(char::len_utf16).sum())
 }
+fn definition_site(item: &Value) -> (&Value, &Value) {
+    if item["targetUri"].is_string() {
+        (&item["targetUri"], &item["targetSelectionRange"]["start"])
+    } else {
+        (&item["uri"], &item["range"]["start"])
+    }
+}
 fn key(item: &Value) -> String {
     format!("{}:{}", item["uri"], item["selectionRange"]["start"])
 }
@@ -471,10 +478,11 @@ impl Project {
                 let Some([def]) = result.as_array().map(Vec::as_slice) else {
                     break;
                 };
-                let Some(uri) = def["uri"].as_str() else {
+                let (uri, pos) = definition_site(def);
+                let Some(uri) = uri.as_str() else {
                     break;
                 };
-                definitions.push(location(uri, &def["range"]["start"]));
+                definitions.push(location(uri, pos));
             }
             if definitions.len() == matches.len()
                 && definitions.iter().all(|v| v == &definitions[0])
@@ -512,11 +520,7 @@ impl Project {
                 .as_array()
                 .map_or(std::slice::from_ref(&reply), Vec::as_slice)
             {
-                let (uri, start) = if d["targetUri"].is_string() {
-                    (&d["targetUri"], &d["targetSelectionRange"]["start"])
-                } else {
-                    (&d["uri"], &d["range"]["start"])
-                };
+                let (uri, start) = definition_site(d);
                 if uri.is_string() && start.is_object() {
                     definitions.push((uri.clone(), start.clone()));
                 }
@@ -582,10 +586,8 @@ impl Project {
                     .iter()
                     .filter(|v| !v.is_null())
                 {
-                    let (site, text) = self.site(
-                        d["uri"].as_str().context("definition URI")?,
-                        &d["range"]["start"],
-                    )?;
+                    let (uri, pos) = definition_site(d);
+                    let (site, text) = self.site(uri.as_str().context("definition URI")?, pos)?;
                     out.add(args, target, "def", "", site, text);
                 }
             }
@@ -650,11 +652,7 @@ impl Project {
             .iter()
             .filter(|i| !i.is_null())
         {
-            let (uri, pos) = if item["targetUri"].is_string() {
-                (&item["targetUri"], &item["targetSelectionRange"]["start"])
-            } else {
-                (&item["uri"], &item["range"]["start"])
-            };
+            let (uri, pos) = definition_site(item);
             if *uri == loc["textDocument"]["uri"] && *pos == loc["position"] {
                 continue;
             }

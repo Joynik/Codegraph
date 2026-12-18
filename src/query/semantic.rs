@@ -159,8 +159,15 @@ fn build(
     let mut config = config;
     let initial_lock = lang == "rust" && !root.join("Cargo.lock").try_exists()?;
     let p = if let Some((p, stamp)) = existing {
+        let mut current = workspace::stamp(root, &[])?;
+        // A new rust-analyzer can create the first lockfile while initializing.
+        // Never excuse changes to an existing lockfile or any open document.
+        let lock = root.join("Cargo.lock");
+        if lang == "rust" && p.opened.is_empty() && !stamp.files.contains_key(&lock) {
+            current.files.remove(&lock);
+        }
         ensure!(
-            workspace::stamp(root, &[])? == *stamp,
+            current == *stamp,
             "workspace changed before semantic indexing"
         );
         ensure!(
@@ -273,11 +280,7 @@ fn build(
                 Some(_) => continue,
                 None => &reply,
             };
-            let (u, pos) = if d["targetUri"].is_string() {
-                (&d["targetUri"], &d["targetSelectionRange"]["start"])
-            } else {
-                (&d["uri"], &d["range"]["start"])
-            };
+            let (u, pos) = definition_site(d);
             if let (Some(u), Some(row), Some(col)) =
                 (u.as_str(), pos["line"].as_u64(), pos["character"].as_u64())
                 && let Some(target) = defs.get(&(u.to_owned(), row as usize, col as usize))

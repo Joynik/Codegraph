@@ -232,3 +232,47 @@ fn system_tsc_works_without_a_writable_temp_directory() {
         "system --lsp --stdio"
     );
 }
+
+#[test]
+fn trusted_project_accepts_only_internal_package_links() {
+    let w = Workspace::new();
+    let root = w.0.path().canonicalize().unwrap();
+    w.server("node_modules/.bin/tsc", "project", "7.1.0");
+    w.write(
+        "node_modules/.pnpm/ts/package.json",
+        r#"{"version":"7.1.0"}"#,
+    );
+    w.write(
+        "config.toml",
+        &format!("trusted_projects=['{}']", root.display()),
+    );
+    let package = root.join("node_modules/typescript");
+    std::os::unix::fs::symlink(".pnpm/ts", &package).unwrap();
+    assert_eq!(w.selected(), "project --lsp --stdio");
+    fs::remove_file(&package).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(
+        outside.path().join("package.json"),
+        r#"{"version":"7.1.0"}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(outside.path(), package).unwrap();
+    fs::remove_file(root.join("selected")).unwrap();
+    w.unavailable();
+}
+
+#[test]
+fn live_definition_uses_location_link_selection() {
+    let w = Workspace::new();
+    w.server("bin/tsc", "system", "7.0.2");
+    let bin = w.0.path().join("bin/tsc");
+    let script=fs::read_to_string(&bin).unwrap().replace("    msg=json",r#"    if req["method"]=="textDocument/definition":
+        result=[dict(targetUri=req["params"]["textDocument"]["uri"],targetSelectionRange=dict(start=dict(line=0,character=0)))]
+    msg=json"#);
+    fs::write(bin, script).unwrap();
+    let o = w.query();
+    assert!(
+        o.status.success() && String::from_utf8_lossy(&o.stdout).contains("app.ts:1:1"),
+        "{o:?}"
+    );
+}
