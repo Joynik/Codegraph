@@ -473,3 +473,54 @@ fn cargo_config_without_extension_invalidates_saved_edges() {
     run(p, &["index"]);
     assert_eq!(status()["languages"]["rust"]["state"], "current");
 }
+
+#[test]
+fn dev_diff_includes_current_semantic_edges_and_drops_stale_ones() {
+    let d = fixture();
+    let p = d.path();
+    let config = p.join(".config/codegraph");
+    fs::create_dir_all(&config).unwrap();
+    fs::copy(p.join("server.toml"), config.join("config.toml")).unwrap();
+    fs::write(p.join("lib.rs"),"struct A;\nimpl A {fn emit(&self){}}\nfn send(a:A){a.emit()}\nstruct B; impl B {fn emit(&self){}}").unwrap();
+    fs::write(
+        p.join("graph.json"),
+        serde_json::json!({"nodes":[
+      {"id":"a","label":"emit()","source_file":"lib.rs","source_location":"L2"},
+      {"id":"b","label":"send()","source_file":"lib.rs","source_location":"L3"}
+    ],"links":[{"source":"b","target":"a","relation":"calls"}]})
+        .to_string(),
+    )
+    .unwrap();
+    let dev = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(p)
+            .env("HOME", p)
+            .env("TMPDIR", p)
+            .arg("dev")
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let diff = || dev(&["diff", "difference", "--graph", "graph.json"]);
+    assert_eq!(diff()["shared"]["pairs"], 0);
+    run(p, &["index", "--lang", "rust"]);
+    let before = fs::read(p.join("events")).unwrap();
+    let current = diff();
+    assert_eq!(current["shared"]["pairs"], 1, "{current}");
+    assert_eq!(current["codegraph"]["syntax_pairs"], 0);
+    assert_eq!(current["codegraph"]["confirmed_pairs"], 1);
+    assert_eq!(current["shared"]["confirmed_pairs"], 1);
+    assert_eq!(
+        current["details"]["pairs"]["graphify_only"],
+        serde_json::json!([])
+    );
+    assert_eq!(dev(&["stats"])["codegraph"]["pairs"], 1);
+    fs::write(p.join("Cargo.lock"), "version = 4").unwrap();
+    let stale = diff();
+    assert_eq!(stale["shared"]["pairs"], 0);
+    assert!(!stale["warnings"].as_array().unwrap().is_empty());
+    assert_eq!(fs::read(p.join("events")).unwrap(), before);
+}

@@ -25,7 +25,7 @@ pub(crate) struct Layer {
     references: Option<Vec<(Point, Point, bool)>>,
     calls: Vec<(Point, Point)>,
 }
-fn path(base: &Path, lang: &str) -> Result<PathBuf> {
+pub(crate) fn path(base: &Path, lang: &str) -> Result<PathBuf> {
     ensure!(
         matches!(lang, "rust" | "typescript" | "python"),
         "unsupported semantic language"
@@ -360,6 +360,12 @@ impl Point {
     }
 }
 impl Layer {
+    pub(crate) fn into_call_sites(self) -> impl Iterator<Item = (PathBuf, usize, usize)> {
+        self.calls
+            .into_iter()
+            .map(|(Point(file, line, col), _)| (file, line, col))
+    }
+
     fn resolve(&self, g: &Graph, base: &Path, target: &str) -> Option<Point> {
         let mut matches = HashSet::new();
         if let Some((p, row, ch)) = position(target) {

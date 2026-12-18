@@ -27,6 +27,8 @@ struct Options {
     #[arg(long)]
     graph: Option<PathBuf>,
     #[arg(long)]
+    config: Option<PathBuf>,
+    #[arg(long)]
     json: bool,
 }
 
@@ -105,7 +107,13 @@ impl Inventory {
         }
         counts
     }
-    fn local(index: &Index, base: &Path) -> Result<Self> {
+    fn local(
+        index: &mut Index,
+        base: &Path,
+        args: &mut crate::Args,
+        layers: &mut Vec<String>,
+        warnings: &mut Vec<String>,
+    ) -> Result<Self> {
         let graph = index.graph()?;
         let mut result = Self::new();
         let cache = Index::cache_dir(base)?;
@@ -158,7 +166,7 @@ impl Inventory {
                 result.add(kind, key);
             }
         }
-        let mut directed = BTreeSet::new();
+
         let mut names = HashMap::new();
         let mut seen = BTreeSet::new();
         for (id, f) in graph.definitions() {
@@ -177,8 +185,54 @@ impl Inventory {
             result.add("functions", label.clone());
             names.insert(id, label);
         }
+        // Preserve the syntax baseline before applying the same validated layers as queries.
+        let mut syntax = BTreeSet::new();
+        for (id, f) in graph.definitions() {
+            for to in f.calls.iter().filter(|c| !c.callback).filter_map(|c| c.to) {
+                syntax.insert((id.min(to), id.max(to)));
+            }
+        }
+        for (a, b) in syntax {
+            result.add(
+                "syntax_pairs",
+                pair(
+                    names.get(&a).context("invalid caller")?,
+                    names.get(&b).context("invalid callee")?,
+                ),
+            );
+        }
+        result.entries.entry("syntax_pairs").or_default();
+        let mut confirmed = HashMap::<PathBuf, BTreeSet<(usize, usize)>>::new();
+        for lang in ["rust", "python", "typescript"] {
+            if !crate::query::semantic::path(base, lang)?.try_exists()? {
+                continue;
+            }
+            args.lang = Some(lang.to_owned());
+            // An unrelated language may have several workspace roots.
+            let loaded = crate::workspace::for_start(base, args)
+                .ok()
+                .and_then(|roots| {
+                    roots
+                        .iter()
+                        .find_map(|ws| crate::query::semantic::load(index, base, ws, args))
+                });
+            if let Some(layer) = loaded {
+                for (file, line, col) in layer.into_call_sites() {
+                    confirmed.entry(file).or_default().insert((line, col));
+                }
+                layers.push(lang.to_owned());
+            } else {
+                warnings.push(format!(
+                    "Ignoring stale or unavailable {lang} semantic index"
+                ));
+            }
+        }
+        let graph = index.graph()?;
+        let mut directed = BTreeSet::new();
+        result.entries.entry("confirmed_pairs").or_default();
         let (mut calls, mut callbacks, mut renders) = (0, 0, 0);
         for (id, f) in graph.definitions() {
+            let sites = confirmed.get(&graph.files[id.0].path);
             for site in &f.calls {
                 let Some(to) = site.to else { continue };
                 if site.callback {
@@ -187,6 +241,15 @@ impl Inventory {
                 }
                 calls += 1;
                 renders += usize::from(site.render);
+                if sites.is_some_and(|sites| sites.contains(&(site.line, site.col))) {
+                    result.add(
+                        "confirmed_pairs",
+                        pair(
+                            &names[&id],
+                            names.get(&to).context("invalid confirmed destination")?,
+                        ),
+                    );
+                }
                 if directed.insert((id, to)) {
                     result.add(
                         "pairs",
@@ -373,12 +436,26 @@ impl Options {
         } else {
             None
         };
-        let index = Index::require(&base)?;
-        let local = Inventory::local(&index, &base)?;
+        let mut index = Index::require(&base)?;
+        let mut warnings = Vec::new();
+        let mut layers = Vec::new();
+        let mut args = crate::Args::try_parse_from(["codegraph", "index"])?;
+        args.root = Some(base.clone());
+        args.config = self.config.clone();
+        let local = Inventory::local(&mut index, &base, &mut args, &mut layers, &mut warnings)?;
         let counts = local.totals();
-        let mut data = json!({"codegraph":counts,"indexed_commit":index.indexed_commit()});
+        let mut data = json!({"codegraph":counts,"indexed_commit":index.indexed_commit(),"semantic_layers":layers});
+        if !self.json {
+            println!(
+                "Semantic layers: {}",
+                if layers.is_empty() {
+                    "none (syntax only)".to_owned()
+                } else {
+                    layers.join(", ")
+                }
+            );
+        }
         if let Some(export) = export {
-            let mut warnings = Vec::new();
             if graph.with_file_name("needs_update").exists() {
                 warnings.push("Graphify has a needs_update marker".into());
             }
@@ -392,18 +469,24 @@ impl Options {
             let other = export.compare(&base, &local, &mut warnings)?;
             data["graphify"] = json!(other.totals());
             data["graphify_commit"] = json!(export.built_at_commit);
-            data["warnings"] = json!(warnings);
             if !self.json {
-                for warning in warnings {
-                    eprintln!("Warning: {warning}");
-                }
                 println!(
                     "{:<15} {:>10} {:>10} {:>9} {:>9} {:>9}",
                     "Metric", "Codegraph", "Graphify", "Shared", "CG only", "GF only"
                 );
             }
-            for kind in METRICS {
-                let (a, b) = (&local.entries[kind], &other.entries[kind]);
+            // Both baselines use the same undirected Graphify call set.
+            let baselines = ["syntax_pairs", "confirmed_pairs"]
+                .into_iter()
+                .filter(|kind| *kind == "syntax_pairs" || !layers.is_empty());
+            for kind in METRICS.into_iter().chain(baselines) {
+                let other_kind = if kind.ends_with("_pairs") {
+                    "pairs"
+                } else {
+                    kind
+                };
+                let (a, b) = (&local.entries[kind], &other.entries[other_kind]);
+                data["graphify"][kind] = json!(b.len());
                 let shared = a.intersection(b).count();
                 data["shared"][kind] = json!(shared);
                 if !self.json {
@@ -415,7 +498,7 @@ impl Options {
                         b.len() - shared
                     );
                 }
-                if self.detail.is_some() {
+                if self.detail.is_some() && !kind.ends_with("_pairs") {
                     data["details"][kind] = json!({
                         "codegraph_only":local.differences(&other,kind),
                         "graphify_only":other.differences(&local,kind)
@@ -447,7 +530,12 @@ impl Options {
             }
         }
         if self.json {
+            data["warnings"] = json!(warnings);
             println!("{data}");
+        } else {
+            for warning in warnings {
+                eprintln!("Warning: {warning}");
+            }
         }
         Ok(())
     }
