@@ -55,4 +55,5 @@ target/
 # <user>
 # Rules here are preserved during KitFlow updates.
 # Rules in the kitflow block are replaced automatically during updates.
+/benchmarks/results/
 # </user>
