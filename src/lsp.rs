@@ -16,6 +16,32 @@ use std::{
 use url::Url;
 
 #[derive(Debug)]
+pub(crate) enum Failure {
+    Disconnected(&'static str),
+    Cancelled,
+    Timeout(bool),
+}
+impl Failure {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Disconnected(_) => "disconnect",
+            Self::Cancelled => "cancelled",
+            Self::Timeout(_) => "timeout",
+        }
+    }
+}
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Disconnected(reason) => reason,
+            Self::Cancelled => "cancelled",
+            Self::Timeout(false) => "timeout",
+            Self::Timeout(true) => "timeout: indexing incomplete",
+        })
+    }
+}
+impl std::error::Error for Failure {}
+#[derive(Debug)]
 struct RpcError(String);
 impl std::fmt::Display for RpcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -31,7 +57,7 @@ fn frame(input: &mut impl BufRead) -> Result<Value> {
     loop {
         let mut s = String::new();
         let n = input.by_ref().take(remaining).read_line(&mut s)?;
-        ensure!(n > 0, "server closed stdout");
+        ensure!(n > 0, Failure::Disconnected("server closed stdout"));
         remaining -= n as u64;
         ensure!(remaining > 0, "oversize LSP header");
         if s.trim().is_empty() {
@@ -256,7 +282,9 @@ impl Server {
                     msg = pending;
                     thread::sleep(Duration::from_millis(1));
                 }
-                Err(mpsc::TrySendError::Disconnected(_)) => bail!("server disconnected"),
+                Err(mpsc::TrySendError::Disconnected(_)) => {
+                    bail!(Failure::Disconnected("server disconnected"))
+                }
             }
         }
     }
@@ -268,15 +296,14 @@ impl Server {
     }
     pub fn check(&self) -> Result<()> {
         if let Some(client) = &self.client {
-            ensure!(crate::session::locked(client)?, "client disconnected");
+            ensure!(
+                crate::session::locked(client)?,
+                Failure::Disconnected("client disconnected")
+            );
         }
-        ensure!(!self.cancel.load(Ordering::Relaxed), "cancelled");
+        ensure!(!self.cancel.load(Ordering::Relaxed), Failure::Cancelled);
         if Instant::now() >= self.deadline {
-            bail!(if !self.indexing() {
-                "timeout"
-            } else {
-                "timeout: indexing incomplete"
-            })
+            bail!(Failure::Timeout(self.indexing()));
         }
         Ok(())
     }
@@ -288,7 +315,7 @@ impl Server {
         match self.output.recv_timeout(Duration::from_millis(10)) {
             Ok(msg) => msg.map(Some),
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
-            Err(_) => bail!("server disconnected"),
+            Err(_) => bail!(Failure::Disconnected("server disconnected")),
         }
     }
     fn log_rpc(

@@ -32,10 +32,38 @@ fn path(base: &Path, lang: &str) -> Result<PathBuf> {
     );
     Ok(Index::cache_dir(base)?.join(format!("semantic-1-{lang}")))
 }
-fn settings(base: &Path, root: &Path, args: &Args) -> Result<u64> {
+fn settings(base: &Path, root: &Path, lang: &str, args: &Args) -> Result<u64> {
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
     (root, Config::load(base, args.config.as_deref())?).hash(&mut hash);
     workspace::hash_environment(&mut hash);
+    use std::os::unix::fs::MetadataExt;
+    let inputs: &[&str] = if lang == "rust" {
+        &[
+            "Cargo.lock",
+            "rust-toolchain",
+            "rust-toolchain.toml",
+            ".cargo/config.toml",
+        ]
+    } else {
+        &[
+            "package-lock.json",
+            "yarn.lock",
+            "pnpm-lock.yaml",
+            "node_modules/typescript/package.json",
+        ]
+    };
+    for name in inputs.iter().copied().chain([".codegraph/index.toml"]) {
+        if let Ok(meta) = root.join(name).symlink_metadata() {
+            (
+                name,
+                meta.ino(),
+                meta.len(),
+                meta.ctime(),
+                meta.ctime_nsec(),
+            )
+                .hash(&mut hash);
+        }
+    }
     Ok(hash.finish())
 }
 fn read(file: &Path) -> Result<Layer> {
@@ -104,7 +132,7 @@ fn build(
 ) -> Result<()> {
     let index = Index::require(base)?;
     let key = index.semantic_key(lang);
-    let config = settings(base, root, args)?;
+    let config = settings(base, root, lang, args)?;
     let file = path(base, lang)?;
     let previous = read(&file).ok().filter(|l| l.settings == config);
     if previous.as_ref().is_some_and(|l| l.key == key) {
@@ -124,11 +152,21 @@ fn build(
         return Ok(());
     }
     let mut owned;
+    let mut config = config;
+    let initial_lock = lang == "rust" && !root.join("Cargo.lock").try_exists()?;
     let p = if let Some(p) = existing {
         p
     } else {
         let cmd = Config::load(base, args.config.as_deref())?.command(lang, root)?;
         owned = Project::start(root, lang, &cmd, args.timeout, None)?;
+        // Cargo metadata can create the first lockfile before quiescence.
+        if initial_lock && root.join("Cargo.lock").is_file() {
+            ensure!(
+                Config::load(base, args.config.as_deref())?.command(lang, root)? == cmd,
+                "server changed during startup"
+            );
+            config = settings(base, root, lang, args)?;
+        }
         &mut owned
     };
     let caps = &p.server.caps["definitionProvider"];
@@ -138,6 +176,13 @@ fn build(
         key,
         settings: config,
         ..Default::default()
+    };
+    let mut budget = LIMIT as usize;
+    let mut charge = |a: &Point, b: &Point| -> Result<()> {
+        budget = budget
+            .checked_sub(a.0.as_os_str().len() + b.0.as_os_str().len() + 64)
+            .context("semantic layer exceeds memory budget")?;
+        Ok(())
     };
     let mut defs = HashMap::new();
     let references = &p.server.caps["referencesProvider"];
@@ -154,6 +199,7 @@ fn build(
             .context("missing definition")?;
         let ch = utf16(line, f.col)?;
         let target = Point::of(g, id);
+        charge(&target, &target)?;
         layer.definitions.push(target.clone());
         if let Some(refs) = &mut layer.references {
             let loc = location(&uri, &json!({"line":f.line-1,"character":ch}));
@@ -169,6 +215,7 @@ fn build(
                 if files.contains(path) {
                     let source = Point(path.to_owned(), line, col);
                     if source != target {
+                        charge(&source, &target)?;
                         refs.push((source, target.clone(), test));
                     }
                 }
@@ -201,6 +248,7 @@ fn build(
         for c in f.calls.iter().filter(|c| names.contains(c.name.as_str())) {
             let site = Point(path.clone(), c.line, c.col);
             if let Some(to) = reusable.get(&site) {
+                charge(&site, to)?;
                 layer.calls.push((site, (*to).clone()));
                 continue;
             }
@@ -227,16 +275,15 @@ fn build(
                 (u.as_str(), pos["line"].as_u64(), pos["character"].as_u64())
                 && let Some(target) = defs.get(&(u.to_owned(), row as usize, col as usize))
             {
-                layer
-                    .calls
-                    .push((Point(path.clone(), c.line, c.col), target.clone()));
+                charge(&site, target)?;
+                layer.calls.push((site, target.clone()));
             }
         }
     }
     ensure!(
         !p.server.indexing()
             && Index::current(base)?.semantic_key(lang) == key
-            && settings(base, root, args)? == config,
+            && settings(base, root, lang, args)? == config,
         "changed during semantic indexing"
     );
     let bytes = serde_json::to_vec(&layer)?;
@@ -268,7 +315,9 @@ pub fn load(
     args: &Args,
 ) -> Option<Layer> {
     let layer = read(&path(base, lang).ok()?).ok()?;
-    if layer.key != index.semantic_key(lang) || layer.settings != settings(base, root, args).ok()? {
+    if layer.key != index.semantic_key(lang)
+        || layer.settings != settings(base, root, lang, args).ok()?
+    {
         return None;
     }
     let graph = index.graph_mut().ok()?;
@@ -466,4 +515,102 @@ impl Layer {
         }
         Ok(out)
     }
+}
+
+pub fn status(base: &Path, args: &Args) -> Result<bool> {
+    let snapshot = Index::current(base);
+    let state = if snapshot.is_ok() {
+        "current"
+    } else if Index::generation(base).is_ok() {
+        "stale-or-invalid"
+    } else {
+        "missing"
+    };
+    let mut result = json!({"index":state,"languages":{}});
+    if let Ok(i) = snapshot {
+        result["skipped"] = json!(i.skipped().len());
+        result["examples"] = json!(i.skipped().iter().take(5).collect::<Vec<_>>());
+        let g = i.graph()?;
+        let mut roots = args.clone();
+        roots.root = Some(base.to_owned());
+        let workspaces = workspace::for_start(base, &roots).unwrap_or_default();
+        for lang in ["rust", "typescript"] {
+            if args.lang.as_deref().is_some_and(|v| v != lang) {
+                continue;
+            }
+            let files = i.sources().filter(|f| language(f) == Some(lang)).count();
+            if files == 0 {
+                continue;
+            }
+            let file = path(base, lang)?;
+            let mut row = json!({"files":files,"state":"missing"});
+            if file.try_exists()? {
+                match read(&file) {
+                    Err(_) => row["state"] = json!("invalid"),
+                    Ok(layer) => {
+                        let root = workspaces.iter().find(|(_, l)| l == lang);
+                        if layer.key == i.semantic_key(lang)
+                            && root.is_some_and(|(r, _)| {
+                                settings(base, r, lang, args).ok() == Some(layer.settings)
+                            })
+                        {
+                            let targets: HashMap<_, _> =
+                                layer.calls.iter().map(|(s, t)| (s, t)).collect();
+                            let mut direct = 0;
+                            let mut callbacks = 0;
+                            let mut pairs = HashSet::new();
+                            for (id, f) in g.definitions() {
+                                let m = &g.files[id.0];
+                                if language(&m.path) != Some(lang) {
+                                    continue;
+                                }
+                                for c in &f.calls {
+                                    if let Some(to) =
+                                        targets.get(&Point(m.path.clone(), c.line, c.col))
+                                    {
+                                        if c.callback {
+                                            callbacks += 1;
+                                        } else {
+                                            direct += 1;
+                                            pairs.insert((id, *to));
+                                        }
+                                    }
+                                }
+                            }
+                            row = json!({"files":files,"state":"current","definitions":layer.definitions.len(),"references":layer.references.as_ref().map(Vec::len),"confirmed_calls":direct,"confirmed_pairs":pairs.len(),"confirmed_callbacks":callbacks});
+                        } else {
+                            row["state"] = json!("stale");
+                        }
+                    }
+                }
+            }
+            result["languages"][lang] = row;
+        }
+    }
+    if args.json {
+        println!("{result}");
+    } else {
+        println!(
+            "index={state} skipped={}",
+            result["skipped"].as_u64().unwrap_or_default()
+        );
+        for file in result["examples"].as_array().into_iter().flatten() {
+            println!("skipped {file}");
+        }
+        if let Some(langs) = result["languages"].as_object() {
+            for (lang, row) in langs {
+                print!("{lang} {}", row["state"].as_str().unwrap_or("unknown"));
+                for (k, v) in row
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter(|(k, _)| *k != "state")
+                {
+                    print!(" {k}={v}");
+                }
+                println!();
+            }
+        }
+    }
+    Ok(true)
 }

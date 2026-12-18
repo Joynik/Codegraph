@@ -520,6 +520,20 @@ pub fn serve() -> Result<()> {
         if !warming.is_empty() {
             since = Instant::now();
         } else if since.elapsed() >= idle {
+            // A native event or the polling fallback can arrive after a short idle
+            // lease. Check the publication once before releasing the last watcher.
+            if let Some(m) = &mut monitor
+                && let Some(base) = m.args.root.as_deref()
+            {
+                if Index::current(base).is_err() {
+                    Index::refresh_with_output(base, false)?;
+                }
+                m.next = Instant::now();
+                if m.update(&setup, &mut cached)? {
+                    since = Instant::now();
+                    continue;
+                }
+            }
             break;
         }
         if cached.as_ref().is_some_and(|(_, p)| p.server.cancelled()) {

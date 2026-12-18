@@ -48,6 +48,16 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
         });
         Some(owner)
     } else {
+        // The LSP client installs process-wide cancellation handlers. Also wake
+        // the watcher while no RPC is outstanding, including after server exit.
+        let mut signals =
+            signal_hook::iterator::Signals::new([libc::SIGINT, libc::SIGTERM, libc::SIGHUP])?;
+        let stop = tx.clone();
+        thread::spawn(move || {
+            if signals.forever().next().is_some() {
+                let _ = stop.send(false);
+            }
+        });
         None
     };
     let base = root.to_owned();

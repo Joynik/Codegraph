@@ -66,8 +66,10 @@ further so you can decide which files to review and which tests to run.
 
 Run `codegraph init` once to keep the index and local settings in `.codegraph/`. This also starts
 the language servers. On later visits, use `codegraph start` to warm them again. For a one-time
-graph update without servers, run `codegraph index`. You can also query directly with a temporary
-index. See [settings](docs/servers.md) and [sessions](docs/sessions.md).
+update run `codegraph index`. Check coverage with `codegraph index --status`. Use
+`codegraph index --syntax-only` to skip servers. A current semantic index answers local Rust and
+JS/TS function queries after the servers exit. See [settings](docs/servers.md) and
+[sessions](docs/sessions.md).
 
 See the [user guide](docs/README.md) for more examples. To give your agent the
 [Codegraph skill](skills/codegraph/SKILL.md), import the local folder `skills/codegraph` in Skills

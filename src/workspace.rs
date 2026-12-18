@@ -260,6 +260,7 @@ pub fn for_start(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
 pub fn hash_environment(hash: &mut impl Hasher) {
     for key in [
         "CODEGRAPH_MAX_FILE_MIB",
+        "CODEGRAPH_PARSE_TIMEOUT_MS",
         "CODEGRAPH_INDEX_INPUT_MIB",
         "VIRTUAL_ENV",
         "RUSTUP_TOOLCHAIN",

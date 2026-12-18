@@ -125,6 +125,7 @@ impl Snapshot {
                 digest((
                     source::limit(),
                     source::budget(),
+                    syntax::timeout_ms(),
                     m.ino(),
                     m.len(),
                     m.modified()?,

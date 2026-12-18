@@ -15,13 +15,30 @@ pub(crate) struct Settings {
     enabled: bool,
     directory: Option<PathBuf>,
 }
+#[derive(PartialEq)]
+struct Revision(PathBuf, u64, u64, i64, i64);
+struct CachedSettings(Revision, Option<PathBuf>);
 fn directory() -> Option<PathBuf> {
+    static CACHE: std::sync::Mutex<Option<CachedSettings>> = std::sync::Mutex::new(None);
     let config = settings::global()?;
+    let m = config.metadata().ok()?;
+    let revision = Revision(config.clone(), m.dev(), m.ino(), m.ctime(), m.ctime_nsec());
+    let mut cache = CACHE.lock().ok()?;
+    if let Some(CachedSettings(previous, value)) = cache.as_ref()
+        && *previous == revision
+    {
+        return value.clone();
+    }
+    let value = read_directory(&config);
+    *cache = Some(CachedSettings(revision, value.clone()));
+    value
+}
+fn read_directory(config: &Path) -> Option<PathBuf> {
     let mut text = String::new();
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
-        .open(&config)
+        .open(config)
         .ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
@@ -38,9 +55,7 @@ fn directory() -> Option<PathBuf> {
     if !options.enabled {
         return None;
     }
-    let path = options
-        .directory
-        .unwrap_or_else(|| config.parent().unwrap().join("logs"));
+    let path = options.directory.unwrap_or(config.parent()?.join("logs"));
     let path = if let Ok(tail) = path.strip_prefix("~") {
         PathBuf::from(std::env::var_os("HOME")?).join(tail)
     } else {
@@ -65,10 +80,11 @@ fn kind(error: &anyhow::Error) -> &'static str {
     if error.downcast_ref::<toml::de::Error>().is_some() {
         return "configuration";
     }
+    if let Some(failure) = error.downcast_ref::<crate::lsp::Failure>() {
+        return failure.kind();
+    }
     match error.root_cause().to_string().as_str() {
-        "timeout" | "timeout: indexing incomplete" | "session timeout" => "timeout",
-        "client disconnected" | "server disconnected" | "server closed stdout" => "disconnect",
-        "cancelled" => "cancelled",
+        "session timeout" => "timeout",
         "multiple candidate workspaces: use --lang, --root or FILE:LINE:COLUMN" => {
             "ambiguous_workspace"
         }

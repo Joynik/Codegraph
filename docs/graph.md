@@ -17,7 +17,24 @@ as ordinary scans. Use `codegraph index --watch` for standalone monitoring until
 changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
 writer lock. After initialization, `.codegraph/cache/` holds paths, metadata, call graphs, Tauri
 edges and binary filters. Treat these as sensitive project data. Without initialization, the OS can
-evict the temporary `codegraph-index-v16-*` cache.
+evict the temporary `codegraph-index-v21-*` cache.
+
+## Semantic coverage
+
+Explicit indexing and startup store Rust and JS/TS function positions, references and resolved calls
+in separate checksummed files. Each file has a 32 MiB limit. The CLI checks source metadata and
+server settings before reading the layer. With a current layer, a local function query uses the
+graph, including exact indexed positions. Use `--no-index` for other symbols, external targets and
+live dispatch checks. Missing or stale layers allow the usual syntax and live fallback. Automatic
+source refresh and `init --index-only` only build syntax. Run `index` to refresh semantics.
+
+Run `codegraph index --status` for confirmed direct sites, distinct directed pairs and callbacks.
+These counts exclude unresolved calls and external definitions. A null reference count means the
+server did not advertise reference support. Unreadable or skipped files reduce coverage. The first
+five skipped paths appear only in the status report. Change `CODEGRAPH_PARSE_TIMEOUT_MS` to adjust
+the per-file parse deadline (10–60000, default 2000). Use `relations implements-method` to list Rust
+method implementations and `impact ExampleTrait.example_method --include-possible` for candidate
+implementations.
 
 ## Reading the index summary
 
@@ -76,9 +93,10 @@ conditional builds may be incomplete.
 Use `callers NAME --include-possible` with the `codegraph` command to see possible function
 arguments and JSX handlers in local graph results. A `callback?graph` row records a passed function.
 Traversal stops there. A bare arrow represents a language server result. The `graph` label
-identifies static analysis. The `lspgraph` label marks a call site resolved by the language server.
-An index cannot prove runtime execution. Use a larger depth to follow callers beyond a bridge.
-Frontend continuation uses known static edges only and skips unparsed modules.
+identifies a local edge, which may include a saved semantic resolution. The `lspgraph` label marks a
+call site resolved by the language server. An index cannot prove runtime execution. Use a larger
+depth to follow callers beyond a bridge. Frontend continuation uses known static edges only and
+skips unparsed modules.
 
 For trait or interface methods, try `codegraph impact Store.save --include-possible`. During full
 Rust and TypeScript impact queries, servers with implementation support can return method bodies as

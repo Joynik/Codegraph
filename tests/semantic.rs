@@ -224,3 +224,78 @@ fn start_reindexes_edits_and_closes_idle_server() {
     assert!(run(p, &["callers", "emit"]).contains("changed"));
     assert_eq!(before, events());
 }
+
+#[test]
+fn status_reports_stale_and_corrupt_data_without_server_start() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["init", "--index-only"]);
+    run(p, &["index"]);
+    let status = || {
+        serde_json::from_str::<serde_json::Value>(&run(p, &["index", "--status", "--json"]))
+            .unwrap()
+    };
+    let before = fs::read(p.join("events")).unwrap();
+    assert_eq!(status()["languages"]["rust"]["confirmed_pairs"], 1);
+    fs::write(p.join(".codegraph/cache/semantic-1-rust"), "broken").unwrap();
+    assert_eq!(status()["languages"]["rust"]["state"], "invalid");
+    fs::write(p.join("lib.rs"), "fn other(){}").unwrap();
+    assert_eq!(status()["index"], "stale-or-invalid");
+    assert_eq!(before, fs::read(p.join("events")).unwrap());
+}
+
+#[test]
+fn index_watch_honors_interrupt_after_server_shutdown() {
+    use std::process::Stdio;
+    let d = fixture();
+    let p = d.path();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args([
+            "index",
+            "--watch",
+            "--config",
+            "server.toml",
+            "--lang",
+            "rust",
+        ])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !fs::read_to_string(p.join("events")).is_ok_and(|s| s.ends_with("exit False\n")) {
+        if std::time::Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("missing server shutdown");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    // SAFETY: the test owns this unreaped child.
+    unsafe {
+        libc::kill(child.id() as i32, libc::SIGINT);
+    }
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("watch ignored SIGINT");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn server_creating_cargo_lock_during_initialization_publishes_valid_layer() {
+    let d = fixture();
+    let p = d.path();
+    let peer = p.join("peer.py");
+    let code = fs::read_to_string(&peer).unwrap();
+    fs::write(peer, format!("open('Cargo.lock','a').close()\n{code}")).unwrap();
+    run(p, &["index"]);
+    let status: serde_json::Value =
+        serde_json::from_str(&run(p, &["index", "--status", "--json"])).unwrap();
+    assert_eq!(status["languages"]["rust"]["state"], "current");
+}

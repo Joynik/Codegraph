@@ -6,7 +6,7 @@ handles queries, indexing and background workers.
 | Command | Purpose | What stays running |
 | --- | --- | --- |
 | [init](#init) | Set up the project, build the graph and run start | Watcher and language servers |
-| [index](#index) | Create or refresh the static graph | Nothing unless you use `--watch` |
+| [index](#index) | Create or refresh the local graph | Nothing unless you use `--watch` |
 | [start](#start) | Reuse or refresh the graph and warm detected servers | Watcher and language servers |
 | [def](#def) | Find definitions | Uses the session if available |
 | [refs](#refs) | Find references, including uses outside calls | Uses the session if available |
@@ -50,13 +50,19 @@ with `--detach`.
 
 ```sh
 codegraph index
+codegraph index --syntax-only
+codegraph index --status --json
 codegraph index --root ./example --watch
 ```
 
 Build file filters and static relationships, including calls, imports and Tauri links. Reuse
-unchanged files. Exit after printing an [index summary](graph.md#reading-the-index-summary). Add
-`--watch` to keep monitoring until Ctrl+C. Supports `--root` and `--timings`. This command does not
-launch a language server.
+unchanged files. The [index summary](graph.md#reading-the-index-summary) describes syntax. In Rust
+and JS/TS projects with a manifest, local initialization or explicit server settings, the indexer
+then asks language servers for function definitions, references and call targets. Use `--lang` to
+limit enrichment. Use `--syntax-only` to avoid launching servers. Add `--watch` to monitor until
+Ctrl+C. Use `--status` with optional `--json` to inspect freshness, skipped files and confirmed
+counts without a rebuild. Use the same `--config` as during indexing. The status describes local
+function coverage. It cannot prove runtime dispatch.
 
 ### start
 
@@ -177,6 +183,8 @@ modules. Configuration records describe the whole project.
 | `--lang LANG` | Choose `rust`, `python`, `typescript` (includes JS) or experimental `swift` for queries |
 | `--config FILE` | Select a trusted TOML server configuration |
 | `--index-only` | Initialize without launching servers |
+| `--syntax-only` | Build syntax and IPC without launching language servers |
+| `--status` | Inspect index freshness and semantic coverage without refreshing |
 | `--watch` | Keep a standalone indexer running |
 | `--enrich` | On start, warm up to eight impact trees. Optionally supply named targets or positions |
 | `--detach` | Start independently of the terminal |

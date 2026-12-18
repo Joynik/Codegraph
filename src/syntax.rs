@@ -4,6 +4,16 @@ use anyhow::{Context, Result};
 use std::path::Path;
 use tree_sitter::{Node, Parser, Tree};
 
+pub(crate) fn timeout_ms() -> u64 {
+    static LIMIT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        std::env::var("CODEGRAPH_PARSE_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(2000)
+            .clamp(10, 60000)
+    })
+}
 pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
     let grammar = match language(path) {
         Some("rust") => tree_sitter_rust::LANGUAGE,
@@ -16,9 +26,10 @@ pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
     };
     let mut parser = Parser::new();
     parser.set_language(&grammar.into())?;
+    let timeout = std::time::Duration::from_millis(timeout_ms());
     let started = std::time::Instant::now();
     let mut progress = |_: &tree_sitter::ParseState| {
-        if started.elapsed().as_secs() >= 2 {
+        if started.elapsed() >= timeout {
             std::ops::ControlFlow::Break(())
         } else {
             std::ops::ControlFlow::Continue(())

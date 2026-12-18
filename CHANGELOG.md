@@ -4,6 +4,12 @@
 
 ### Added
 
+- Persist Rust and JS/TS function references and call targets for offline queries.
+- Inspect index coverage with `index --status` and skip language servers with `index --syntax-only`.
+- Separate Rust trait implementations, qualified callbacks and calls inside expression macros.
+- Reuse unchanged sources in partial indexes and keep local aliases when a parent config is missing.
+- Preserve valid ignore patterns when a neighboring pattern is invalid.
+- Release idle language servers during longer sessions and refresh semantic data on edits.
 - Correct unknown method owners when a unique match exists and suggest locations on lookup errors.
 - Trace qualified Rust enum variants through match arms and inspect their branch calls.
 - Keep resolved graph evidence on server failures and mark partial results as incomplete.

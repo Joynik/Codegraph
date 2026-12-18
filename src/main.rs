@@ -65,6 +65,9 @@ struct Args {
     /// Build only syntax and IPC facts without launching language servers.
     #[arg(long)]
     syntax_only: bool,
+    /// Inspect freshness and coverage without building an index (index).
+    #[arg(long,conflicts_with_all=["syntax_only","watch"])]
+    status: bool,
     /// Keep refreshing on file changes (index).
     #[arg(long)]
     watch: bool,
@@ -428,6 +431,10 @@ fn run(args: &Args) -> Result<bool> {
 }
 fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     ensure!(
+        !args.status || args.mode == Mode::Index,
+        "--status requires index"
+    );
+    ensure!(
         !args.syntax_only || args.mode == Mode::Index,
         "--syntax-only requires index"
     );
@@ -466,6 +473,9 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
             args.targets.is_empty() && !args.no_index,
             "index and init require indexing and take no targets"
         );
+        if args.mode == Mode::Index && args.status {
+            return query::semantic::status(&base, args);
+        }
         if args.mode == Mode::Index {
             ensure!(
                 !args.detach && !args.json,

@@ -24,8 +24,13 @@ In a read-only sandbox, omit `--idle` and batch targets in one query. Each works
 shares one server within the query. Reuse across commands requires a writable temporary directory
 for the session queue. A prepared index can still serve read-only queries.
 
-Queries without `--idle` join an active default 30-second session if available, otherwise they run
-once. Use `--idle 0` to disable process reuse. Use the same custom `--idle N` on start and
+Current Rust and JS/TS semantic layers answer local function queries without contacting the session.
+The watcher refreshes syntax. Started language workers check new publications and refresh their own
+semantic layer. After 15 idle seconds a worker can release the language server and keep watching
+until the session expires. A later edit can start it again.
+
+Live queries without `--idle` join an active default 30-second session if available, otherwise they
+run once. Use `--idle 0` to disable process reuse. Use the same custom `--idle N` on start and
 subsequent queries. An ordinary query with positive `--idle` also creates a reusable session. The
 workers share one watcher per project cache. On macOS it uses FSEvents and groups bursts of writes.
 It exits after the last worker releases its lease. Queries still validate file metadata in case
