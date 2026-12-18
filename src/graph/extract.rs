@@ -626,6 +626,66 @@ fn variants(text: &str, pattern: Node, output: &mut Vec<String>) {
         }
     }
 }
+// Only keep syntax that clarifies a branch or fallible step. Never copy argument text.
+fn rust_operation(text: &str, n: Node, name: &str) -> Option<Box<str>> {
+    let parent = n.parent()?;
+    let propagate = parent.kind() == "try_expression";
+    let returns = parent.kind() == "return_expression";
+    let guard = parent.child_by_field_name("condition") == Some(n);
+    let chained = parent.kind() == "field_expression";
+    let args = n.child_by_field_name("arguments")?;
+    let count = args.named_child_count();
+    let mut absent = None;
+    if count <= 8 {
+        let mut cursor = args.walk();
+        for (i, arg) in args.named_children(&mut cursor).enumerate() {
+            if arg.is_extra() {
+                absent = None;
+                break;
+            }
+            if arg.kind() == "identifier" && raw(text, arg) == "None" {
+                *absent.get_or_insert(0u8) |= 1 << i;
+            }
+        }
+    }
+    if !(propagate || returns || guard || chained || absent.is_some()) || name.len() > 48 {
+        return None;
+    }
+    let fun = n.child_by_field_name("function")?;
+    let mut label = String::new();
+    if returns {
+        label.push_str("return ");
+    } else if guard && parent.kind() == "if_expression" {
+        label.push_str("if ");
+    }
+    let (field, separator) = match fun.kind() {
+        "scoped_identifier" => ("path", "::"),
+        _ => ("value", "."),
+    };
+    if let Some(owner) = fun.child_by_field_name(field)
+        && matches!(owner.kind(), "identifier" | "self" | "type_identifier")
+        && owner.byte_range().len() <= 32
+    {
+        label.push_str(raw(text, owner));
+        label.push_str(separator);
+    }
+    label.push_str(name);
+    if let Some(mask) = absent {
+        label.push('(');
+        for i in 0..count {
+            if i > 0 {
+                label.push(',');
+            }
+            label.push_str(if mask & (1 << i) == 0 { "_" } else { "None" });
+        }
+        label.push(')');
+    }
+    if propagate {
+        label.push('?');
+    }
+    (label != name).then(|| label.into_boxed_str())
+}
+
 pub(crate) fn extract(
     path: &Path,
     text: &str,
@@ -646,6 +706,7 @@ pub(crate) fn extract(
     };
     let local_imports = LocalImports::collect(path, text, tree);
     let file_test = crate::is_test_file(path);
+    let rust = language(path) == Some("rust");
     let mut scopes = HashMap::new();
     let mut arms = HashMap::new();
     let mut block_bindings = BlockBindings::new();
@@ -774,6 +835,11 @@ pub(crate) fn extract(
                 }
             }
             module.functions[from].calls.push(Call {
+                operation: if rust && n.kind() == "call_expression" {
+                    rust_operation(text, n, name)
+                } else {
+                    None
+                },
                 effect: effect(path, text, n),
                 name: name.into(),
                 line,

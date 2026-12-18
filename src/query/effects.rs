@@ -120,8 +120,9 @@ fn source_order(f: &codegraph::graph::Function) -> Option<String> {
         if count > KEEP && i == HEAD {
             steps.push(format!("…(+{})", count - KEEP));
         }
-        let mut name: String = c.name.chars().take(48).collect();
-        if name.len() < c.name.len() {
+        let operation = c.operation.as_deref().unwrap_or(&c.name);
+        let mut name: String = operation.chars().take(48).collect();
+        if name.len() < operation.len() {
             name.push('…');
         }
         steps.push(format!("{name}@{}", c.line));

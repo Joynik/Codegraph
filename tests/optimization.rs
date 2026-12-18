@@ -381,3 +381,38 @@ fn source_order_handles_nested_receiver_calls() {
     ));
     assert!(text.contains("factory@1 save@1 done@1"), "{text}");
 }
+
+#[test]
+fn rust_operation_order_distinguishes_guards_propagation_and_absent_arguments() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("lib.rs"),
+        r#"fn apply() {
+ if items.is_empty() { return Err("private"); }
+ let handler = registry::get(key)?;
+ let item = items.remove(key).ok_or("private")?;
+ handler.update(key, None)?;
+ if handler.read()? != expected { return Err("private"); }
+ store.write_all(bytes);
+}
+fn caller(){ apply(); }"#,
+    )
+    .unwrap();
+    let out = ok(run(
+        d.path(),
+        &["impact", "apply", "--safe", "--effects", "--compact"],
+    ));
+    for step in [
+        "items.is_empty@2",
+        "return Err@2",
+        "registry::get?@3",
+        "items.remove@4",
+        "ok_or?@4",
+        "handler.update(_,None)?@5",
+        "handler.read?@6",
+        "return Err@6",
+    ] {
+        assert!(out.contains(step), "{step}: {out}");
+    }
+    assert!(!out.contains("private"));
+}

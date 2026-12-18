@@ -28,7 +28,8 @@
 ### Changed
 
 - Reuse saved semantic data across Codex network modes while keeping live servers separate.
-
+- Show Rust guard calls, early returns, error propagation and explicit `None` positions in
+  `impact --effects` source order.
 - Stream index publication and reject symlinked, non-regular and oversized snapshots (over 1 GiB).
 
 ## 0.1.0 — 2026-12-18

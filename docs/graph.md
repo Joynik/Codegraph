@@ -19,7 +19,7 @@ as ordinary scans. Use `codegraph index --watch` for standalone monitoring until
 changed or new files need fresh filters. The worker replaces the entire snapshot atomically under a
 writer lock. After initialization, `.codegraph/cache/` holds paths, metadata, call graphs, Tauri
 edges and binary filters. Treat these as sensitive project data. Without initialization, the OS can
-evict the temporary `codegraph-index-v23-*` cache.
+evict the temporary `codegraph-index-v24-*` cache.
 
 For a qualified target such as `Example.save`, the first indexed query waits for the syntax
 snapshot. Routing prefers an exact owner and method over unrelated declarations of `save`. If
@@ -33,6 +33,10 @@ server settings before reading the layer. With a current layer, a local function
 graph, including exact indexed positions. Use `--no-index` for other symbols, external targets and
 live dispatch checks. Missing or stale layers allow the usual syntax and live fallback. Automatic
 source refresh and `init --index-only` only build syntax. Run `index` to refresh semantics.
+
+The Codex network restriction flag separates live language server sessions. A change to that
+flag alone does not invalidate saved semantic layers or call trees. Changes to compilation
+settings such as `RUSTFLAGS` still invalidate them.
 
 Run `codegraph index --status` for confirmed direct sites, distinct directed pairs and callbacks.
 These counts exclude unresolved calls and external definitions. A null reference count means the
@@ -181,13 +185,17 @@ calls to `write_all` and `persist` can also indicate writes, including writes to
 For a target with at least three direct call sites, `source-order?` lists names and line numbers. It
 preserves repeated calls and sorts by source position. For more than 32 sites, it keeps the first 24
 and last eight with a gap count. Each name uses at most 48 characters plus an ellipsis. Use these
-sites to check validation, staging and writes. Branches, nested calls, loops and closures can change
+sites to check validation, staging and writes. In Rust, selected steps show simple receivers,
+direct `if` and `return` calls and the propagation operator `?` before the line marker. A call
+such as `store.update(_,None)?@42` shows a literal identifier `None` in argument position two.
+Other arguments stay hidden. This notation applies to at most eight arguments without comments.
+It does not prove the meaning of `None` or whether an error occurred. Branches, nested calls, loops and closures can change
 runtime order. Verify the source before inferring execution or durable changes.
 
 The indexer streams the header, filters and graph through a 64 KiB buffer into a temporary file and
 patches the checksum before atomic publication. Queries validate the entire snapshot, keep the
 original bytes and decode the graph on demand. The reader rejects symlinks and files over 1 GiB.
-Version 15 rebuilds older snapshots on demand.
+Version 24 rebuilds older syntax snapshots on demand.
 
 ## Rust variant dispatch
 
