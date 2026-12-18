@@ -418,27 +418,66 @@ pub(super) fn landmark(text: &str, n: Node) -> Option<super::Landmark> {
     })
 }
 
+// Reconstruct only known path operands. Never echo a raw argument list.
+fn path_arguments(text: &str, args: Node) -> Option<String> {
+    let method = args.parent()?.child_by_field_name("function")?;
+    let name = field(text, method, "attribute")?;
+    match (name, args.named_child_count()) {
+        ("resolve" | "is_absolute" | "is_symlink" | "is_dir" | "is_file" | "exists", 0) => {
+            Some("()".into())
+        }
+        ("is_relative_to" | "relative_to" | "samefile", 1) => {
+            let arg = args.named_child(0)?;
+            let (root, suffix) = match arg.kind() {
+                "identifier" => (arg, ""),
+                "call" if arg.child_by_field_name("arguments")?.named_child_count() == 0 => {
+                    let fun = arg.child_by_field_name("function")?;
+                    if field(text, fun, "attribute")? != "resolve" {
+                        return None;
+                    }
+                    (fun.child_by_field_name("object")?, ".resolve()")
+                }
+                _ => return None,
+            };
+            if root.kind() != "identifier" || root.byte_range().len() > 48 {
+                return None;
+            }
+            Some(format!("({}{suffix})", raw(text, root)))
+        }
+        _ => None,
+    }
+}
+
 // Preserve comparisons and single digits. Omit strings and ordinary argument lists.
 // A bounded cursor also avoids recursion for deeply nested expressions.
 fn predicate(text: &str, n: Node) -> Option<Box<str>> {
     let condition = n.child_by_field_name("condition")?;
     let mut cursor = condition.walk();
     let mut out = String::new();
+    let mut limit = 96;
     loop {
         let part = cursor.node();
+        let path_args;
         let token = match part.kind() {
             "string" | "concatenated_string" | "comment" | "float" => "…",
-            "argument_list" => "(…)",
+            "argument_list" => {
+                path_args = path_arguments(text, part);
+                if path_args.is_some() {
+                    limit = 144;
+                }
+                path_args.as_deref().unwrap_or("(…)")
+            }
             "integer" if part.byte_range().len() > 1 => "…",
             _ if cursor.goto_first_child() => continue,
             _ => raw(text, part),
         };
-        if out.len() + token.len() > 96 {
+        if out.len() + token.len() > limit {
             out.push('…');
             break;
         }
         if !out.is_empty()
-            && !matches!(token, "(…)" | "." | "[" | "]" | ")" | ",")
+            && part.kind() != "argument_list"
+            && !matches!(token, "." | "[" | "]" | ")" | ",")
             && !out.ends_with(['.', '[', '('])
         {
             out.push(' ');

@@ -281,10 +281,29 @@ fn flow_steps(f: &codegraph::graph::Function, agent: bool) -> String {
     let guards = || steps.iter().filter(|s| s.4.is_some()).map(|s| s.1);
     let first = guards().next();
     let last = guards().next_back();
+    // Keep one extra path boundary when ordinary guards surround it.
+    let boundary = steps.iter().find_map(|step| {
+        if Some(step.1) == first || Some(step.1) == last {
+            return None;
+        }
+        let condition = step.4?;
+        [
+            ".is_relative_to(",
+            ".relative_to(",
+            ".samefile(",
+            ".is_absolute(",
+            ".is_symlink(",
+        ]
+        .iter()
+        .any(|name| condition.contains(name))
+        .then_some(step.1)
+    });
     let mut parts = Vec::<String>::new();
     let mut previous = None;
     for (_, line, end, name, guard, mode) in steps {
-        let check = guard.filter(|_| agent && (Some(line) == first || Some(line) == last));
+        let check = guard.filter(|_| {
+            agent && (Some(line) == first || Some(line) == last || Some(line) == boundary)
+        });
         // Keep guarded steps separate. Only consecutive identical names share a range list.
         if agent
             && mode.is_none()

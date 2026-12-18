@@ -770,3 +770,45 @@ def lock():
         );
     }
 }
+
+#[test]
+fn path_checks_keep_the_compared_root_even_between_other_guards() {
+    let text = compact_effects(
+        r#"def publish():
+    if skip:
+        return
+    if (not folder.is_absolute() or folder.resolve().is_relative_to(root.resolve()) or folder.is_symlink()):
+        raise ValueError("outside only")
+    if invalid:
+        raise ValueError()
+"#,
+        &[],
+    );
+    assert!(text.contains("not folder.is_absolute() or folder.resolve().is_relative_to(root.resolve()) or folder.is_symlink()"), "{text}");
+}
+
+#[test]
+fn path_check_arguments_keep_identifiers_but_mask_literals_and_expressions() {
+    for (arg, expected) in [
+        ("workspace", "workspace"),
+        ("'/private/example'", "…"),
+        ("other.resolve(strict=hidden)", "…"),
+        ("parent / 'private'", "…"),
+        ("get_root(hidden)", "…"),
+    ] {
+        let text = compact_effects(
+            &format!(
+                "def publish():\n    if not dest.is_relative_to({arg}):\n        raise ValueError()\n"
+            ),
+            &[],
+        );
+        assert!(
+            text.contains(&format!("not dest.is_relative_to({expected})")),
+            "{text}"
+        );
+        assert!(
+            !text.contains("private") && !text.contains("hidden"),
+            "{text}"
+        );
+    }
+}

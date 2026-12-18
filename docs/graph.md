@@ -190,7 +190,9 @@ calls to `write_all` and `persist` can also indicate writes, including writes to
 
 For Python, `flow?` highlights guards, context managers, writes and exception handlers in source
 order. Read `except@20-25` as lines 20 through 25. Agent mode adds selected conditions with
-abbreviated calls and masked strings. In agent mode, `shared?` pairs the other caller with the
+abbreviated calls and masked strings. Path checks can preserve a simple comparison root, such as
+`dest.resolve().is_relative_to(root.resolve())`. Literal paths and computed arguments stay masked.
+In agent mode, `shared?` pairs the other caller with the
 original call site when available. `peer-flow?` describes the other caller separately.
 `guard?` marks a call used as a Python context manager. Verify whether it acquires a lock.
 `folder.chmod@12(0o700)` shows a literal permission argument. Only recognized positions in

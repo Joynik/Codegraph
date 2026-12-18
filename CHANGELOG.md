@@ -4,6 +4,8 @@
 
 ### Added
 
+- Keep the comparison root visible in Python path checks and highlight shared protections
+  in the bundled skill.
 - Show paired Python call sites, context managers and octal permission arguments in agent
   effect reports. Prioritize key evidence when output is limited.
 - Prefer indexed queries in the bundled skill and suggest a retry for conflicting index flags.
