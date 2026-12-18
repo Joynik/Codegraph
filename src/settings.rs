@@ -134,12 +134,14 @@ struct Switch {
 struct Journal {
     enabled: Option<bool>,
     include_responses: Option<bool>,
+    retention_days: Option<std::num::NonZeroU64>,
 }
 #[derive(Default)]
 pub struct Options {
     pub agent: bool,
     pub logging: bool,
     pub journal: bool,
+    pub retention_days: Option<std::num::NonZeroU64>,
     pub include_responses: bool,
 }
 fn load(base: &Path, explicit: Option<&Path>) -> Result<(toml::Table, Options)> {
@@ -160,6 +162,7 @@ fn load(base: &Path, explicit: Option<&Path>) -> Result<(toml::Table, Options)> 
         }
         if let Some(v) = entries.remove("journal") {
             let cfg: Journal = v.try_into().context("invalid journal settings")?;
+            options.retention_days = cfg.retention_days.or(options.retention_days);
             options.journal = cfg.enabled.unwrap_or(options.journal);
             options.include_responses = cfg.include_responses.unwrap_or(options.include_responses);
         }

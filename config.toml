@@ -16,8 +16,10 @@
 # [logging]
 # enabled = false
 #
-# Query history under .codegraph/journal/ for seven UTC days.
+# Query history under .codegraph/journal/ for seven UTC days by default.
 # Responses can contain source and secrets. Keep them off unless needed.
 # [journal]
 # enabled = false
 # include_responses = false
+# Positive number of UTC days, including today.
+# retention_days = 7

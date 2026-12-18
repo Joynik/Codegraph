@@ -11,6 +11,7 @@ pub struct Entry {
     base: PathBuf,
     start: Instant,
     include_response: bool,
+    retention_days: u64,
     pub data: Value,
 }
 impl Entry {
@@ -45,6 +46,7 @@ impl Entry {
             base: base.into(),
             start: Instant::now(),
             include_response: opts.include_responses,
+            retention_days: opts.retention_days.map_or(7, |n| n.get()),
             data: json!({
                 "session_hash":session,"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"command":mode.get_name(),"targets":targets,
                 "agent":args.agent,"effects":args.effects,"compact":args.compact,"json":args.json,
@@ -95,7 +97,7 @@ impl Entry {
                     .strip_suffix(".jsonl")?
                     .parse::<u64>()
                     .ok()
-            }) && day.saturating_sub(n) >= 7
+            }) && day.saturating_sub(n) >= self.retention_days
                 && entry.file_type()?.is_file()
             {
                 fs::remove_file(entry.path())?;

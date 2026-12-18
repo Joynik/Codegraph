@@ -104,3 +104,29 @@ fn redirected_journal_cannot_capture_answers() {
     assert!(run(p, &["impact", "leaf"]).status.success());
     assert_eq!(fs::read_dir(other.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn retention_uses_project_then_global_then_seven_utc_days() {
+    let d = project();
+    let p = d.path();
+    let local = p.join(".codegraph/config.toml");
+    let global = p.join(".config/codegraph/config.toml");
+    let query = || run(p, &["impact", "leaf", "--agent"]);
+    fs::write(&global, "[journal]\nenabled=true").unwrap();
+    assert!(query().status.success());
+    let day = events(p)[0]["timestamp_ms"].as_u64().unwrap() / 86_400_000;
+    let bucket = |ago: u64| p.join(format!(".codegraph/journal/queries-{}.jsonl", day - ago));
+    for ago in [1, 2, 3, 4, 6, 7] {
+        fs::write(bucket(ago), "").unwrap();
+    }
+    assert!(query().status.success());
+    assert!(bucket(6).exists() && !bucket(7).exists());
+    fs::write(&global, "[journal]\nenabled=true\nretention_days=4").unwrap();
+    assert!(query().status.success());
+    assert!(bucket(3).exists() && !bucket(4).exists());
+    fs::write(&local, "[journal]\nretention_days=2").unwrap();
+    assert!(query().status.success());
+    assert!(bucket(1).exists() && !bucket(2).exists());
+    fs::write(&local, "[journal]\nretention_days=0").unwrap();
+    assert!(!query().status.success() && bucket(1).exists());
+}

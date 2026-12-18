@@ -94,19 +94,21 @@ Enable the journal locally in `.codegraph/config.toml` or set global defaults.
 [journal]
 enabled = true
 include_responses = false
+retention_days = 7
 ```
 
-Each query writes one JSON line under `.codegraph/journal/`. Files use the UTC day number
-since the Unix epoch. The next enabled query removes buckets older than today and the six
-previous UTC days. Each day has an 8 MiB limit. A busy or unsafe destination can drop events.
-The journal excludes setup commands, safe mode and failures before option parsing.
+Each query writes one JSON line under `.codegraph/journal/`. Files use the UTC day number since the
+Unix epoch. Set `retention_days` to a positive integer including today. The default is seven. The
+next enabled query deletes earlier daily files. Each day has an 8 MiB limit. A busy or unsafe
+destination can drop events. The journal excludes setup commands, safe mode and failures before
+option parsing.
 
-Entries contain target names, query options, elapsed microseconds, output bytes and exit code.
-Graph queries also report index availability and routing timings. When CODEGRAPH_SESSION is set,
-its hash helps correlate requests. Counts include human and automated CLI calls.
-The assessment describes the query only. An answered query returned evidence, partial means
-coverage was limited, empty means no matches, and failed means no usable result after an error.
-Check `reason` for details. `task_success` stays null because the CLI cannot observe the final task.
+Entries contain target names, query options, elapsed microseconds, output bytes and exit code. Graph
+queries also report index availability and routing timings. When CODEGRAPH_SESSION is set, its hash
+helps correlate requests. Counts include human and automated CLI calls. The assessment describes the
+query only. An answered query returned evidence, partial means coverage was limited, empty means no
+matches, and failed means no usable result after an error. Check `reason` for details.
+`task_success` stays null because the CLI cannot observe the final task.
 
 Enable `include_responses` only when needed. It stores the rendered query report up to 256 KiB.
 Larger reports get an omission flag. Symbol names alone can be confidential. Review the journal
