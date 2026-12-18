@@ -1,0 +1,4 @@
+interface:
+  display_name: "Codegraph"
+  short_description: "Trace callers and assess the impact of code changes"
+  default_prompt: "Use $codegraph to trace callers and assess the risks of changing this symbol."

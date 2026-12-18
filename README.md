@@ -57,8 +57,9 @@ further so you can decide which files to review and which tests to run.
 
 The first query can take a few seconds. Codegraph prepares its index automatically.
 
-See the [user guide](docs/README.md) for more examples or the [agent guide](AGENT-GUIDE.md) for a
-short instruction you can give your AI assistant.
+See the [user guide](docs/README.md) for more examples. To give your agent the
+[Codegraph skill](skills/codegraph/SKILL.md), import the local folder `skills/codegraph` in Skills
+Manager. The agent needs `codegraph` on its PATH.
 
 ## License
 

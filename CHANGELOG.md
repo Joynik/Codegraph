@@ -4,6 +4,7 @@
 
 ### Added
 
+- Import the bundled Codegraph skill from `skills/codegraph` in Skills Manager.
 - Distinguish Rust trait declarations from methods on implementing types. Inspect potential Rust and
   TypeScript implementations with `impact --include-possible` through LSP.
 - Group call sites with `--compact`, prioritize IPC links under a response budget and use
