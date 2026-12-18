@@ -361,6 +361,21 @@ impl Graph {
             if m.incomplete || language(&m.path) != Some(lang) || !seen.insert((file, name)) {
                 return None;
             }
+            if lang == "python"
+                && let Some((src, original)) = m.imports.get(name)
+            {
+                if original == "*"
+                    || src.is_empty()
+                    || m.functions
+                        .iter()
+                        .any(|f| f.parent.is_none() && f.owner.is_empty() && f.name == name)
+                {
+                    return None;
+                }
+                source = src;
+                name = original;
+                continue;
+            }
             if let Some((src, original)) = m.exports.get(name) {
                 if !src.is_empty() {
                     if m.functions

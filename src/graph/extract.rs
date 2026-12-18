@@ -76,7 +76,12 @@ pub(super) fn import(text: &str, n: Node) -> Option<(String, (String, String))> 
             };
             Some((raw(text, id).into(), (src.into(), name.into())))
         }
-        "aliased_import" | "dotted_name" if n.parent()?.kind() == "import_from_statement" => {
+        "aliased_import" | "dotted_name"
+            if matches!(
+                n.parent()?.kind(),
+                "import_from_statement" | "import_statement"
+            ) =>
+        {
             let statement = n.parent()?;
             if statement.parent()?.kind() != "module"
                 || statement.child_by_field_name("module_name") == Some(n)
@@ -91,6 +96,13 @@ pub(super) fn import(text: &str, n: Node) -> Option<(String, (String, String))> 
 
 fn python_import(text: &str, n: Node) -> Option<(String, (String, String))> {
     let statement = n.parent()?;
+    if statement.kind() == "import_statement" {
+        let module = field(text, n, "name").unwrap_or(raw(text, n));
+        return Some((
+            field(text, n, "alias").unwrap_or(module).into(),
+            (module.replace('.', "/"), "*".into()),
+        ));
+    }
     let module = field(text, statement, "module_name")?;
     let item = n;
     let name = field(text, item, "name").unwrap_or(raw(text, item));
@@ -268,7 +280,19 @@ fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
 }
 fn bindings(m: &mut Module, text: &str, n: Node) {
     if let Some((binding, source)) = import(text, n) {
-        m.imports.insert(binding, source);
+        if language(&m.path) == Some("python") {
+            // Repeated bindings with competing sources require server resolution.
+            m.imports
+                .entry(binding)
+                .and_modify(|old| {
+                    if *old != source {
+                        *old = (String::new(), String::new());
+                    }
+                })
+                .or_insert(source);
+        } else {
+            m.imports.insert(binding, source);
+        }
     }
     match n.kind() {
         "mod_item"
@@ -453,7 +477,7 @@ fn call_target<'a>(
                     Receiver::Super
                 } else if let Some(obj) = receiver.filter(|s| {
                     m.imports.get(*s).is_some_and(|(_, v)| v == "*")
-                        && !shadowed(m, text, n, s, bindings)
+                        && !shadowed(m, text, n, s.split('.').next().unwrap_or(s), bindings)
                 }) {
                     Receiver::Namespace(obj.into())
                 } else {
@@ -804,6 +828,20 @@ pub(crate) fn extract(
                     .and_then(|p| field(text, p, "path"))
                     .map(|p| Receiver::Named(p.into()))
                     .unwrap_or(Receiver::Unknown);
+            }
+            if n.kind() == "call"
+                && let Some(fun) = n.child_by_field_name("function")
+                && let Some(obj) = field(text, fun, "object")
+                && let Some(local) = local_imports.lookup(n, obj)
+            {
+                receiver = match local {
+                    Receiver::Imported(src, key)
+                        if key == "*" && !shadowed(&module, text, n, obj, &mut block_bindings) =>
+                    {
+                        Receiver::Imported(src, name.into())
+                    }
+                    _ => Receiver::Unknown,
+                };
             }
             if receiver == Receiver::Local {
                 if shadowed(&module, text, n, name, &mut block_bindings) {

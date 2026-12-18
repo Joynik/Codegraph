@@ -106,3 +106,40 @@ fn index(p: &Path) {
         .unwrap();
     assert!(o.status.success(), "{o:?}");
 }
+
+fn targets(root: &Path, function: &str) -> Vec<Option<String>> {
+    let index = codegraph::Index::isolated(&root.canonicalize().unwrap()).unwrap();
+    let graph = index.graph().unwrap();
+    let f = graph
+        .definitions()
+        .find(|(_, f)| f.label() == function)
+        .unwrap()
+        .1;
+    f.calls
+        .iter()
+        .map(|c| c.to.map(|id| graph.function(id).label()))
+        .collect()
+}
+#[test]
+fn module_aliases_package_exports_and_cycles() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::create_dir_all(p.join("src/pkg")).unwrap();
+    fs::write(p.join("src/pkg/core.py"), "def save(): pass").unwrap();
+    fs::write(
+        p.join("src/pkg/__init__.py"),
+        "from .core import save as publish\nfrom pkg import cycle",
+    )
+    .unwrap();
+    fs::write(p.join("app.py"),"import pkg.core as db\nfrom pkg import publish as post, cycle\nimport pkg.core\ndef run():\n db.save()\n post()\n pkg.core.save()\n cycle()\ndef shadow(db): db.save()").unwrap();
+    assert_eq!(
+        targets(p, "run"),
+        [
+            Some("save".into()),
+            Some("save".into()),
+            Some("save".into()),
+            None
+        ]
+    );
+    assert_eq!(targets(p, "shadow"), [None]);
+}

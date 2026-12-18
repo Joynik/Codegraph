@@ -19,7 +19,7 @@ Queries check source paths and metadata. Only the indexer checks Git HEAD. See
 fresh filters. The worker replaces the entire snapshot atomically under a writer lock. After
 initialization, `.codegraph/cache/` holds paths, metadata, call graphs, Tauri edges and binary
 filters. Treat these as sensitive project data. Without initialization, the OS can evict the
-temporary `codegraph-index-v24-*` cache.
+temporary `codegraph-index-v*-*` cache.
 
 For a qualified target such as `Example.save`, the first indexed query waits for the syntax
 snapshot. Routing prefers an exact owner and method over unrelated declarations of `save`. If

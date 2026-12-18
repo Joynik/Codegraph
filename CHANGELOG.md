@@ -4,6 +4,8 @@
 
 ### Added
 
+- Follow Python module aliases and explicit package re-exports across local files.
+
 - Save Python function references and calls during indexing for offline queries.
 
 ### Fixed

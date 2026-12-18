@@ -271,7 +271,11 @@ fn build(
     for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
         let path = &g.files[id.0].path;
         let uri = p.open(&base.join(path))?;
-        for c in f.calls.iter().filter(|c| names.contains(c.name.as_str())) {
+        for c in f
+            .calls
+            .iter()
+            .filter(|c| names.contains(c.name.as_str()) || lang == "python" && c.to.is_some())
+        {
             let site = Point(path.clone(), c.line, c.col);
             if let Some(to) = reusable.get(&site) {
                 charge(&site, to)?;
