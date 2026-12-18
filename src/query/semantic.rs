@@ -478,16 +478,30 @@ impl Layer {
                     // Read each file once without changing the server's reference order.
                     for (path, mut sites) in by_file {
                         sites.sort_unstable();
-                        let text = codegraph::source::read(base, &base.join(path))?;
+                        let text = match codegraph::source::read(base, &base.join(path)) {
+                            Ok(text) => text,
+                            Err(e) => {
+                                logging::error("reference_source", &e);
+                                out.errors.push(format!(
+                                    "{target}: reference source unavailable: {}",
+                                    path.display()
+                                ));
+                                continue;
+                            }
+                        };
                         let mut lines = text.lines().enumerate().peekable();
                         for (line, idx) in sites {
                             while lines.peek().is_some_and(|(n, _)| *n + 1 < line) {
                                 lines.next();
                             }
-                            let (_, text) = lines
-                                .peek()
-                                .filter(|(n, _)| *n + 1 == line)
-                                .context("missing reference line")?;
+                            let Some((_, text)) = lines.peek().filter(|(n, _)| *n + 1 == line)
+                            else {
+                                out.errors.push(format!(
+                                    "{target}: stale reference: {}:{line}",
+                                    path.display()
+                                ));
+                                break;
+                            };
                             out.rows[idx].detail = text.trim().chars().take(140).collect();
                         }
                     }
@@ -708,5 +722,23 @@ mod saved_answers {
         let report = l.answer(&i, &ws.0, &ws, "run", &impact).unwrap();
         assert!(!report.errors.is_empty());
         assert!(report.rows.is_empty());
+    }
+
+    #[test]
+    fn stale_reference_snippets_keep_sites_and_other_files() {
+        let (_dir, ws, i, mut l) = snapshot();
+        let def = l.definitions[0].clone();
+        l.references = Some(vec![
+            (Point("gone.py".into(), 1, 1), def.clone(), false),
+            (Point("app.py".into(), 8, 1), def.clone(), false),
+            (Point("app.py".into(), 1, 5), def, false),
+        ]);
+        let args = Args::parse_from(["cg", "refs", "run"]);
+        let report = l.answer(&i, &ws.0, &ws, "run", &args).unwrap();
+        assert_eq!(report.rows.len(), 3);
+        assert_eq!(report.rows[0].site, "gone.py:1:1");
+        assert_eq!(report.rows[1].site, "app.py:8:1");
+        assert_eq!(report.rows[2].detail, "def run(): pass");
+        assert_eq!(report.errors.len(), 2);
     }
 }
