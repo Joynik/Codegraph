@@ -52,13 +52,21 @@ pub fn run() -> ExitCode {
 }
 
 type Set = BTreeSet<String>;
-const METRICS: [&str; 6] = [
+const METRICS: [&str; 8] = [
     "sources",
     "configs",
     "functions",
     "signatures",
     "types",
     "pairs",
+    "main_pairs",
+    "test_pairs",
+];
+const CALLBACKS: [&str; 4] = [
+    "callback_pairs",
+    "passed_pairs",
+    "lambda_pairs",
+    "immediate_pairs",
 ];
 #[derive(Default)]
 struct Inventory {
@@ -66,6 +74,7 @@ struct Inventory {
     counts: BTreeMap<String, usize>,
     type_kinds: BTreeMap<String, String>,
     collisions: Set,
+    tests: Set,
 }
 fn symbol(file: &Path, line: usize, name: &str) -> String {
     format!("{}:{line} {name}", file.display())
@@ -86,6 +95,16 @@ impl Inventory {
     }
     fn add(&mut self, kind: &'static str, value: String) {
         self.entries.entry(kind).or_default().insert(value);
+    }
+    fn direct(&mut self, a: &str, b: &str) {
+        let partition = if self.tests.contains(a) || self.tests.contains(b) {
+            "test_pairs"
+        } else {
+            "main_pairs"
+        };
+        let key = pair(a, b);
+        self.add(partition, key.clone());
+        self.add("pairs", key);
     }
     fn differences(&self, other: &Self, kind: &str) -> Vec<String> {
         self.entries[kind]
@@ -183,6 +202,9 @@ impl Inventory {
                 label = format!("{}:{}:{} {}", path.display(), f.line, f.col, f.label());
             }
             result.add("functions", label.clone());
+            if f.test {
+                result.tests.insert(label.clone());
+            }
             names.insert(id, label);
         }
         // Preserve the syntax baseline before applying the same validated layers as queries.
@@ -228,6 +250,9 @@ impl Inventory {
             }
         }
         let graph = index.graph()?;
+        for kind in CALLBACKS {
+            result.entries.entry(kind).or_default();
+        }
         let mut directed = BTreeSet::new();
         result.entries.entry("confirmed_pairs").or_default();
         let (mut calls, mut callbacks, mut renders) = (0, 0, 0);
@@ -237,6 +262,22 @@ impl Inventory {
                 let Some(to) = site.to else { continue };
                 if site.callback {
                     callbacks += 1;
+                    let key = pair(
+                        &names[&id],
+                        names.get(&to).context("invalid callback target")?,
+                    );
+                    result.add("callback_pairs", key.clone());
+                    if site.immediate {
+                        result.add("immediate_pairs", key.clone());
+                    }
+                    result.add(
+                        if site.lambda_body {
+                            "lambda_pairs"
+                        } else {
+                            "passed_pairs"
+                        },
+                        key,
+                    );
                     continue;
                 }
                 calls += 1;
@@ -251,16 +292,18 @@ impl Inventory {
                     );
                 }
                 if directed.insert((id, to)) {
-                    result.add(
-                        "pairs",
-                        pair(
-                            &names[&id],
-                            names.get(&to).context("invalid destination in snapshot")?,
-                        ),
+                    result.direct(
+                        &names[&id],
+                        names.get(&to).context("invalid destination in snapshot")?,
                     );
                 }
             }
         }
+        let effective = result.entries["pairs"]
+            .union(&result.entries["immediate_pairs"])
+            .cloned()
+            .collect();
+        result.entries.insert("effective_pairs", effective);
         for (key, value) in [
             ("call_sites", calls),
             ("callback_sites", callbacks),
@@ -388,6 +431,9 @@ impl Export {
                 } else {
                     label
                 };
+                if codegraph::is_test_file(path) || local.tests.contains(&label) {
+                    result.tests.insert(label.clone());
+                }
                 functions.insert(&node.id, label.clone());
                 result.add("functions", label);
             }
@@ -401,7 +447,7 @@ impl Export {
                 "dangling call edge in Graphify graph"
             );
             if let (Some(a), Some(b)) = (functions.get(&link.source), functions.get(&link.target)) {
-                result.add("pairs", pair(a, b));
+                result.direct(a, b);
             }
         }
         if skipped > 0 {
@@ -476,11 +522,11 @@ impl Options {
                 );
             }
             // Both baselines use the same undirected Graphify call set.
-            let baselines = ["syntax_pairs", "confirmed_pairs"]
+            let baselines = ["effective_pairs", "syntax_pairs", "confirmed_pairs"]
                 .into_iter()
-                .filter(|kind| *kind == "syntax_pairs" || !layers.is_empty());
+                .filter(|kind| *kind != "confirmed_pairs" || !layers.is_empty());
             for kind in METRICS.into_iter().chain(baselines) {
-                let other_kind = if kind.ends_with("_pairs") {
+                let other_kind = if !METRICS.contains(&kind) {
                     "pairs"
                 } else {
                     kind
@@ -498,11 +544,23 @@ impl Options {
                         b.len() - shared
                     );
                 }
-                if self.detail.is_some() && !kind.ends_with("_pairs") {
+                if self.detail.is_some() && METRICS.contains(&kind) {
                     data["details"][kind] = json!({
                         "codegraph_only":local.differences(&other,kind),
                         "graphify_only":other.differences(&local,kind)
                     });
+                }
+            }
+            // Graphify indirect_call is not a registration or a lambda body.
+            if !self.json {
+                println!("\nCodegraph callbacks (overlapping sets)");
+            }
+            for kind in CALLBACKS {
+                if !self.json {
+                    println!("{kind:<15} {:>10}", local.entries[kind].len());
+                }
+                if self.detail.is_some() {
+                    data["callbacks"][kind] = json!(local.entries[kind]);
                 }
             }
             if !self.json && self.detail.is_some() {
@@ -511,7 +569,7 @@ impl Options {
                     ("graphify_only", "Graphify"),
                 ] {
                     println!("\nOnly in {title}");
-                    for kind in METRICS {
+                    for kind in METRICS.into_iter().filter(|k| *k != "pairs") {
                         for item in data["details"][kind][side]
                             .as_array()
                             .into_iter()

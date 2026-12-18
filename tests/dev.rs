@@ -185,3 +185,41 @@ fn commonjs_functions_own_their_calls() {
         assert_eq!(v["codegraph"]["pairs"], 1, "case {i}");
     }
 }
+
+#[test]
+fn diff_separates_test_pairs_and_indirect_paths() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(
+        p.join("app.py"),
+        "def a(): pass\ndef now(cb): return cb()\ndef b(): now(lambda: a())\n",
+    )
+    .unwrap();
+    fs::write(
+        p.join("test_app.py"),
+        "from app import a\ndef check(): a()\n",
+    )
+    .unwrap();
+    fs::write(p.join("g.json"),json!({"nodes":[
+ {"id":"a","label":"a()","source_file":"app.py","source_location":"L1"},
+ {"id":"b","label":"b()","source_file":"app.py","source_location":"L3"},
+ {"id":"t","label":"check()","source_file":"test_app.py","source_location":"L2"}],
+ "links":[{"source":"a","target":"t","relation":"calls"},{"source":"b","target":"a","relation":"calls"}]}).to_string()).unwrap();
+    let v = read(
+        p,
+        &["dev", "diff", "difference", "--graph", "g.json", "--json"],
+    );
+    assert_eq!(v["shared"]["test_pairs"], 1);
+    assert_eq!(v["shared"]["main_pairs"], 0);
+    assert_eq!(v["shared"]["pairs"], 1);
+    assert_eq!(v["shared"]["effective_pairs"], 2);
+    assert_eq!(v["codegraph"]["immediate_pairs"], 1);
+    assert_eq!(v["codegraph"]["callback_pairs"], 1);
+    assert_eq!(
+        v["details"]["main_pairs"]["graphify_only"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
