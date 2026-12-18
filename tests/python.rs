@@ -663,3 +663,41 @@ def recover():
         "{text}"
     );
 }
+
+fn compact_effects(source: &str, extra: &[&str]) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("actions.py"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(dir.path())
+        .env("HOME", dir.path())
+        .env("TMPDIR", dir.path())
+        .args([
+            "impact",
+            "actions.publish",
+            "--effects",
+            "--agent",
+            "--safe",
+        ])
+        .args(extra)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() || out.status.code() == Some(2),
+        "{out:?}"
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn shared_python_helper_identifies_both_call_sites() {
+    let text = compact_effects(
+        "def publish():\n    stage()\ndef stage():\n    transform()\ndef preview():\n    transform()\ndef transform():\n    if invalid:\n        raise ValueError()\n",
+        &[],
+    );
+    assert!(
+        text.lines().any(
+            |line| line.contains(":6 preview also calls transform") && line.contains("stage:4")
+        ),
+        "{text}"
+    );
+}

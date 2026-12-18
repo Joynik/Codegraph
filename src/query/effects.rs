@@ -137,11 +137,30 @@ impl Report {
             if callers.len() > 2 {
                 continue;
             }
+            let primary = callers
+                .iter()
+                .find(|(caller, site)| seen.contains(caller) && !site.callback)
+                .copied();
             for (from, call) in callers {
                 if peers.len() >= 3 || seen.contains(&from) || !peers.insert(from) {
                     continue;
                 }
                 let other = g.function(from);
+                let mut detail = format!("also calls {}", f.label());
+                if args.agent
+                    && let Some((caller, site)) = primary
+                {
+                    let label = g.function(caller).label();
+                    if caller.0 == from.0 {
+                        detail.push_str(&format!(" ← {label}:{}", site.line));
+                    } else {
+                        detail.push_str(&format!(
+                            " ← {label} {}:{}",
+                            g.files[caller.0].path.display(),
+                            site.line
+                        ));
+                    }
+                }
                 self.add(
                     args,
                     target,
@@ -153,7 +172,7 @@ impl Report {
                         call.line,
                         call.col
                     ),
-                    format!("also calls {}", f.label()),
+                    detail,
                 );
                 if other
                     .flow
