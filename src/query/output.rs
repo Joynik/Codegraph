@@ -344,11 +344,14 @@ fn compact(text: &mut String, rows: &[Row], aliases: &HashMap<&str, String>) -> 
             };
             let file = aliases.get(path).map_or(path, String::as_str);
             let coords = &r.site[path.len() + 1..];
-            let kind = r
+            let mut kind = r
                 .kind
                 .replace("?effectgraph", "?")
                 .replace("lspgraph", "l")
                 .replace("graph", "g");
+            if kind.ends_with(['←', '→']) {
+                kind.push('l');
+            }
             if r.kind == "def" {
                 writeln!(text, "def {file}:{coords}")?;
                 continue;
@@ -507,4 +510,24 @@ fn context_budget_counts_overlaps_once_and_skips_oversized_lines() {
     assert_eq!(dropped, 1);
     assert_eq!(remaining, 0);
     assert_eq!(lines, BTreeMap::from([(1, "α".into()), (3, "β".into())]));
+}
+
+#[test]
+fn compact_live_and_indexed_edges_use_the_same_layout() {
+    let args = Args::parse_from(["cg", "impact", "Store.save", "--compact"]);
+    for (kind, marker) in [("1←", "l"), ("1←lspgraph", "l"), ("1←graph", "g")] {
+        let mut report = Report::default();
+        report.add(
+            &args,
+            "Store.save",
+            kind,
+            "Store.run",
+            "lib.rs:3:4".into(),
+            "calls Store.save shared".into(),
+        );
+        assert_eq!(
+            report.render(&args).unwrap(),
+            format!("Store.save\n1←{marker} lib.rs run 3:4*\n")
+        );
+    }
 }

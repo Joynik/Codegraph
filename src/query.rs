@@ -56,7 +56,12 @@ fn split_site(site: &str) -> Option<(&str, &str)> {
 }
 impl Report {
     pub fn order_by_targets(&mut self, targets: &[String]) {
-        let order: HashMap<_, _> = targets.iter().enumerate().map(|(n, t)| (t, n)).collect();
+        let order: HashMap<_, _> = targets
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(n, t)| (t, n))
+            .collect();
         self.rows.sort_by_key(|r| order.get(&r.target).copied());
     }
     pub fn merge(&mut self, other: Self, prefix: &Path) {

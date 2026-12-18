@@ -743,6 +743,22 @@ fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     }
     let clock = Instant::now();
     report.merge(effects, Path::new(""));
+    if args.compact {
+        // Graph, live and effect batches may finish in different orders.
+        let order: Vec<_> = args
+            .targets
+            .iter()
+            .map(|t| {
+                report
+                    .corrections
+                    .get(t)
+                    .or_else(|| aliases.get(t).copied().flatten())
+                    .unwrap_or(t)
+                    .clone()
+            })
+            .collect();
+        report.order_by_targets(&order);
+    }
     report.limit(args.max_results as usize);
     if args.agent {
         report.evidence(&base)?;
