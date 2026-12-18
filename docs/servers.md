@@ -86,6 +86,32 @@ mode 0600. At 1 MiB, the previous file becomes `errors.1.jsonl`. Logging is best
 settings, a busy writer or unsafe permissions can drop an event. The CLI keeps its normal output and
 exit status.
 
+## Query journal
+
+Enable the journal locally in `.codegraph/config.toml` or set global defaults.
+
+```toml
+[journal]
+enabled = true
+include_responses = false
+```
+
+Each query writes one JSON line under `.codegraph/journal/`. Files use the UTC day number
+since the Unix epoch. The next enabled query removes buckets older than today and the six
+previous UTC days. Each day has an 8 MiB limit. A busy or unsafe destination can drop events.
+The journal excludes setup commands, safe mode and failures before option parsing.
+
+Entries contain target names, query options, elapsed microseconds, output bytes and exit code.
+Graph queries also report index availability and routing timings. When CODEGRAPH_SESSION is set,
+its hash helps correlate requests. Counts include human and automated CLI calls.
+The assessment describes the query only. An answered query returned evidence, partial means
+coverage was limited, empty means no matches, and failed means no usable result after an error.
+Check `reason` for details. `task_success` stays null because the CLI cannot observe the final task.
+
+Enable `include_responses` only when needed. It stores the rendered query report up to 256 KiB.
+Larger reports get an omission flag. Symbol names alone can be confidential. Review the journal
+before sharing it. Disabling capture does not erase existing files.
+
 ## Diagnosing a slow query
 
 Use `--timings` for group startup and query durations. When error logging is enabled, a failed RPC

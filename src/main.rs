@@ -2,6 +2,7 @@ use codegraph::{Index, language};
 mod callback;
 mod dev;
 mod indexer;
+mod journal;
 mod logging;
 mod lsp;
 mod query;
@@ -472,7 +473,14 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
             .saturating_mul(args.targets.len())
             .clamp(batch_limit, 2000);
     }
-    execute(args, base, batch_limit).inspect_err(|e| {
+    let mut entry = journal::Entry::begin(&base, args, &options);
+    let result = execute(args, base, batch_limit, entry.as_mut());
+    if let Some(entry) = entry {
+        let _ = entry
+            .finish(&result)
+            .inspect_err(|e| logging::error("journal", e));
+    }
+    result.inspect_err(|e| {
         logging::error(
             match args.mode {
                 Mode::Start => "start",
@@ -490,7 +498,12 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         )
     })
 }
-fn execute(args: &Args, base: PathBuf, batch_limit: usize) -> Result<bool> {
+fn execute(
+    args: &Args,
+    base: PathBuf,
+    batch_limit: usize,
+    mut entry: Option<&mut journal::Entry>,
+) -> Result<bool> {
     ensure!(
         !args.status || args.mode == Mode::Index,
         "--status requires index"
@@ -569,11 +582,11 @@ fn execute(args: &Args, base: PathBuf, batch_limit: usize) -> Result<bool> {
     ensure!(!args.detach, "--detach requires start");
     if args.mode == Mode::Relations {
         ensure!(!args.no_index, "relations requires the index");
-        return query::relations(&base, args)?.print(args);
+        return query::relations(&base, args)?.print(args, entry);
     }
     if args.mode == Mode::Ipc {
         ensure!(!args.no_index, "ipc requires the local index");
-        return query::ipc(&base, args)?.print(args);
+        return query::ipc(&base, args)?.print(args, entry);
     }
     let mut groups = std::collections::BTreeMap::<workspace::Workspace, Vec<String>>::new();
     let mut report = query::Report::default();
@@ -615,6 +628,18 @@ fn execute(args: &Args, base: PathBuf, batch_limit: usize) -> Result<bool> {
         None
     };
     let mut layers = HashMap::new();
+    if let Some(e) = entry.as_deref_mut() {
+        e.phase("index_us", clock);
+        e.data["index"] = json!(if args.no_index {
+            "disabled"
+        } else if deferred {
+            "deferred"
+        } else if index.is_some() {
+            "loaded"
+        } else {
+            "unavailable"
+        });
+    }
     args.elapsed("index", clock);
     let clock = Instant::now();
     let mut targets = Vec::new();
@@ -728,6 +753,11 @@ fn execute(args: &Args, base: PathBuf, batch_limit: usize) -> Result<bool> {
     // LSP startup can take seconds. Revalidate in the executing process before resolution.
     let indexed = index.is_some() || deferred;
     drop(index);
+    if let Some(e) = entry.as_deref_mut() {
+        e.phase("route_us", clock);
+        e.data["live_groups"] = json!(groups.len());
+        e.data["semantic_layers"] = json!(layers.values().flatten().count());
+    }
     args.elapsed("route_graph", clock);
     let groups: Vec<_> = groups.into_iter().collect();
     let results = parallel(&groups, |(ws, targets)| {
@@ -799,7 +829,10 @@ fn execute(args: &Args, base: PathBuf, batch_limit: usize) -> Result<bool> {
         report.evidence(&base)?;
     }
     report.capture_index(&base, args)?;
-    let status = report.print(args);
+    if let Some(e) = entry.as_deref_mut() {
+        e.phase("evidence_us", clock);
+    }
+    let status = report.print(args, entry);
     args.elapsed("output", clock);
     status
 }

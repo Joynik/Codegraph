@@ -211,7 +211,7 @@ impl Report {
         }
     }
 
-    pub(crate) fn print(mut self, args: &Args) -> Result<bool> {
+    pub(crate) fn print(mut self, args: &Args, entry: Option<&mut journal::Entry>) -> Result<bool> {
         let source = std::mem::take(&mut self.context);
         let cap = args.max_tokens.map_or(usize::MAX, |n| n as usize * 3);
         // Prefer whole relationships over excerpts. Keep balanced coverage across roots.
@@ -245,11 +245,13 @@ impl Report {
             report.omitted_context_lines = dropped + lines.len() - n;
             report.render(args)
         };
+        let mut shown = lines.len();
         let mut rendered = with_lines(lines.len())?;
         let mut complete = dropped == 0 && selected.errors.is_empty() && selected.omitted == 0;
         if rendered.len() > cap {
             complete = false;
             let n = largest_prefix(lines.len(), |count| Ok(with_lines(count)?.len() <= cap))?;
+            shown = n;
             rendered = with_lines(n)?;
             if rendered.len() > cap {
                 rendered = if args.json {
@@ -261,6 +263,41 @@ impl Report {
                     )
                 };
             }
+        }
+        if let Some(e) = entry {
+            let hits = selected.rows.iter().filter(|r| r.kind != "none").count();
+            let lost = dropped + lines.len() - shown;
+            let (assessment, reason) = if !selected.errors.is_empty() {
+                (
+                    if hits > 0 { "partial" } else { "failed" },
+                    if !selected.suggestions.is_empty() {
+                        "lookup_needs_review"
+                    } else {
+                        "query_error"
+                    },
+                )
+            } else if !complete || lost > 0 {
+                ("partial", "output_limit")
+            } else if hits == 0 {
+                ("empty", "no_matches")
+            } else if selected.rows.iter().any(|r| r.kind == "none") {
+                ("partial", "missing_targets")
+            } else if selected
+                .rows
+                .iter()
+                .any(|r| r.detail.ends_with(" depth-limit"))
+            {
+                ("partial", "depth_limit")
+            } else {
+                ("answered", "results_returned")
+            };
+            e.data["assessment"] = json!(assessment);
+            e.data["reason"] = json!(reason);
+            e.data["result_rows"] = json!(hits);
+            e.data["omitted_rows"] = json!(selected.omitted);
+            e.data["omitted_context_lines"] = json!(lost);
+            e.data["error_count"] = json!(selected.errors.len());
+            e.response(&rendered);
         }
         print!("{rendered}");
         if !args.json {

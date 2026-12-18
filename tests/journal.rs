@@ -1,0 +1,106 @@
+use serde_json::Value;
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::Path,
+    process::{Command, Output},
+};
+
+fn run(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .env("HOME", root)
+        .env("TMPDIR", root)
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+fn project() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("lib.rs"),
+        "fn leaf(){}\nfn hidden_caller(){leaf();}",
+    )
+    .unwrap();
+    assert!(run(d.path(), &["init", "--index-only"]).status.success());
+    d
+}
+fn events(p: &Path) -> Vec<Value> {
+    let mut result = Vec::new();
+    for f in fs::read_dir(p.join(".codegraph/journal")).unwrap() {
+        let path = f.unwrap().path();
+        if path.extension().is_some_and(|s| s == "jsonl") {
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+            result.extend(
+                fs::read_to_string(path)
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str::<Value>(line).unwrap()),
+            );
+        }
+    }
+    result
+}
+
+#[test]
+fn history_and_responses_require_independent_opt_ins() {
+    let d = project();
+    let p = d.path();
+    let file = p.join(".codegraph/config.toml");
+    let query = || run(p, &["impact", "leaf", "--agent"]);
+    let baseline = query();
+    assert!(baseline.status.success());
+    fs::write(&file, "[journal]\ninclude_responses=true").unwrap();
+    assert_eq!(query().stdout, baseline.stdout);
+    assert!(!p.join(".codegraph/journal").exists());
+    fs::write(&file, "[journal]\nenabled=true").unwrap();
+    assert_eq!(query().stdout, baseline.stdout);
+    let e = events(p);
+    assert_eq!(e[0]["assessment"], "answered");
+    assert_eq!(e[0]["targets"][0], "leaf");
+    assert!(!e[0].to_string().contains("hidden_caller") && e[0].get("response").is_none());
+    fs::write(&file, "[journal]\nenabled=true\ninclude_responses=true").unwrap();
+    let out = query();
+    let e = events(p);
+    assert_eq!(e[1]["response"], String::from_utf8(out.stdout).unwrap());
+    assert!(!p.join(".codegraph/logs").exists());
+    assert!(run(p, &["impact", "leaf", "--safe"]).status.success());
+    assert_eq!(events(p).len(), 2);
+}
+#[test]
+fn journal_marks_partial_and_failed_queries_and_prunes_only_old_buckets() {
+    let d = project();
+    let p = d.path();
+    fs::write(p.join(".codegraph/config.toml"), "[journal]\nenabled=true").unwrap();
+    let dir = p.join(".codegraph/journal");
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(dir.join("queries-1.jsonl"), "old").unwrap();
+    fs::write(dir.join("keep.txt"), "keep").unwrap();
+    let out = run(p, &["impact", "leaf", "unknown", "--agent"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!dir.join("queries-1.jsonl").exists() && dir.join("keep.txt").exists());
+    assert_eq!(events(p)[0]["assessment"], "partial");
+    assert_eq!(
+        run(p, &["impact", "leaf", "--effects", "--no-index"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(run(p, &["def", "leaf", "--effects"]).status.code(), Some(1));
+    assert_eq!(events(p)[1]["assessment"], "failed");
+}
+#[test]
+fn redirected_journal_cannot_capture_answers() {
+    let d = project();
+    let p = d.path();
+    let other = tempfile::tempdir().unwrap();
+    fs::write(
+        p.join(".codegraph/config.toml"),
+        "[journal]\nenabled=true\ninclude_responses=true",
+    )
+    .unwrap();
+    symlink(other.path(), p.join(".codegraph/journal")).unwrap();
+    assert!(run(p, &["impact", "leaf"]).status.success());
+    assert_eq!(fs::read_dir(other.path()).unwrap().count(), 0);
+}
