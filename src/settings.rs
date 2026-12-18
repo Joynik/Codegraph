@@ -85,12 +85,7 @@ fn read(path: &Path, local: bool) -> Result<toml::Table> {
     let mut text = String::new();
     file.take(1048577).read_to_string(&mut text)?;
     ensure!(text.len() <= 1048576, "settings too large");
-    let mut entries = parse_config(path, &text)?;
-    if path.ends_with("servers.toml")
-        && let Some(log) = entries.get_mut("logging").and_then(|v| v.as_table_mut())
-    {
-        log.remove("directory");
-    }
+    let entries = parse_config(path, &text)?;
     validate(&entries, local)
         .with_context(|| format!("Configuration error in {}", path.display()))?;
     Ok(entries)
@@ -195,42 +190,6 @@ const LOCAL: &str = r#"
 # paths = ["/legacy/", "/src/old.rs", "generated/", "*.generated.ts"]
 "#;
 
-fn template(local: bool, mut entries: toml::Table) -> Result<String> {
-    let mut text = String::new();
-    if local {
-        text.push_str("# Local values override global settings one key at a time.\n");
-    }
-    let sections = if local {
-        format!("{TEMPLATE}{LOCAL}")
-    } else {
-        TEMPLATE.to_owned()
-    };
-    let mut blocks = Vec::new();
-    for line in sections.lines() {
-        if let Some(key) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            let vals = entries.remove(key);
-            blocks.push((line, vals));
-        }
-    }
-    // Migrated top-level commands must precede every TOML table.
-    text.push_str(&toml::to_string(&entries)?);
-    for line in sections.lines() {
-        // Local files inherit the global value. Migration keeps the previous behavior.
-        if line == "agent = true" {
-            if entries.contains_key("agent") {
-                continue;
-            }
-            text.push_str("# ");
-        }
-        text.push_str(line);
-        text.push('\n');
-        if let Some((_, Some(values))) = blocks.iter().find(|(header, _)| *header == line) {
-            text.push_str(&toml::to_string(values)?);
-        }
-    }
-    Ok(text)
-}
-
 fn initialize_file(dir: &Path, local: bool) -> Result<()> {
     let path = dir.join("config.toml");
     if path.try_exists()? {
@@ -245,11 +204,6 @@ fn initialize_file(dir: &Path, local: bool) -> Result<()> {
             return Ok(());
         }
         let mut updated = old.clone();
-        if let Some((body, tail)) =
-            old.split_once("# Migrated from servers.toml. The original file is unchanged.")
-        {
-            updated = format!("{}\n{}", tail.trim(), body);
-        }
         for section in ["logging", "journal", "index", "exclude"] {
             updated = updated.replace(&format!("\n# [{section}]\n"), &format!("\n[{section}]\n"));
         }
@@ -274,15 +228,14 @@ fn initialize_file(dir: &Path, local: bool) -> Result<()> {
         tmp.persist(path)?;
         return Ok(());
     }
-    let legacy = dir.join("servers.toml");
-    let entries = if legacy.try_exists()? {
-        read(&legacy, local)?
-    } else if !local {
+    if !local {
         return create(&path, TEMPLATE);
-    } else {
-        toml::Table::new()
-    };
-    create(&path, &template(local, entries)?)
+    }
+    let inherited = TEMPLATE.replacen("agent = true", "# agent = true", 1);
+    create(
+        &path,
+        &format!("# Local values override global settings one key at a time.\n{inherited}{LOCAL}"),
+    )
 }
 pub fn initialize(base: &Path) -> Result<()> {
     let dir = state(base)?;
@@ -349,12 +302,9 @@ fn load(base: &Path, explicit: Option<&Path>) -> Result<(toml::Table, Options)> 
     } else {
         for (dir, local) in [(global_dir(), false), (Some(base.join(".codegraph")), true)] {
             let Some(dir) = dir else { continue };
-            for name in ["config.toml", "servers.toml"] {
-                let file = dir.join(name);
-                if file.try_exists()? {
-                    merge(&file, local)?;
-                    break;
-                }
+            let file = dir.join("config.toml");
+            if file.try_exists()? {
+                merge(&file, local)?;
             }
         }
     }

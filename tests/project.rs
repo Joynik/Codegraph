@@ -809,12 +809,22 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
 }
 
 #[test]
-fn init_migrates_legacy_settings_without_activating_new_options() {
+fn init_ignores_legacy_settings_and_preserves_old_files() {
     let d = tempfile::tempdir().unwrap();
     let global = d.path().join(".config/codegraph");
     fs::create_dir_all(&global).unwrap();
     let old = "prefer_project_tsc=false\n[logging]\nenabled=true\ndirectory='~/old'\n";
     fs::write(global.join("servers.toml"), old).unwrap();
+    let local = d.path().join(".codegraph");
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(&local).unwrap();
+    fs::write(local.join("servers.toml"), "invalid = [").unwrap();
+    fs::write(d.path().join("main.rs"), "fn main(){}").unwrap();
+    let before = cli(d.path()).args(["doctor", "--json"]).output().unwrap();
+    let info: serde_json::Value =
+        serde_json::from_slice(&before.stdout).unwrap_or_else(|_| panic!("{before:?}"));
+    assert_eq!(info["logging"], false);
+
     assert!(
         cli(d.path())
             .args(["init", "--index-only"])
@@ -826,9 +836,18 @@ fn init_migrates_legacy_settings_without_activating_new_options() {
         .unwrap()
         .parse::<toml::Table>()
         .unwrap();
-    assert_eq!(table["prefer_project_tsc"].as_bool(), Some(false));
-    assert!(table["logging"].get("directory").is_none());
-    assert!(table.get("agent").is_none());
+    assert!(!table.contains_key("prefer_project_tsc"));
+    assert!(table["logging"].as_table().unwrap().is_empty());
+    assert_eq!(table["agent"].as_bool(), Some(true));
+    let project = fs::read_to_string(local.join("config.toml"))
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    assert!(!project.contains_key("agent"));
+    assert_eq!(
+        fs::read_to_string(local.join("servers.toml")).unwrap(),
+        "invalid = ["
+    );
     assert_eq!(
         fs::read_to_string(global.join("servers.toml")).unwrap(),
         old

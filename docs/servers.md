@@ -19,13 +19,12 @@ python = ["/path/to/ty", "server"]
 
 New [global settings](../config.toml) enable `agent = true` for impact, callers and callees. Local
 files inherit this setting. To disable it for one project, set `agent = false` above all sections in
-`.codegraph/config.toml`. Existing and migrated settings keep their previous behavior. Without a
-setting, agent mode is off. Explicit `--agent`, `--no-agent`, `--json` or `--context` takes
-precedence. Safe mode skips user settings.
+`.codegraph/config.toml`. Existing settings keep their previous behavior. Without a setting, agent
+mode is off. Explicit `--agent`, `--no-agent`, `--json` or `--context` takes precedence. Safe mode
+skips user settings.
 
-If `config.toml` is missing, Codegraph still reads `servers.toml` at that level. Run
-`codegraph init --index-only` to copy existing values into the new file. The original remains
-unchanged. Old log directory overrides are discarded.
+Codegraph discovers only `config.toml`. Run `codegraph init --index-only` to create missing settings
+files. Existing `servers.toml` files are ignored and left untouched.
 
 ## Project exclusions
 

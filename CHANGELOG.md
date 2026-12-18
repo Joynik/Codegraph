@@ -18,6 +18,10 @@
 
 - Enable agent mode in newly created global settings. Projects inherit it unless overridden.
 
+### Removed
+
+- Stop automatically loading or importing `servers.toml` for global and project settings.
+
 ### Fixed
 
 - Count summarized test callers as matches in the query journal.
