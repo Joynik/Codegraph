@@ -44,11 +44,14 @@ and indirect calls can be missed. Check IPC, dynamic dispatch and other language
 ## Optional reuse
 
 Use the same `--idle 30` on consecutive queries to reuse one server per workspace and language. The
-default is zero. A private Unix socket in the temporary directory connects local requests. The
-worker stops after 1–300 idle seconds, a failed query or a client disconnect during a request. If
-the socket cannot be opened, Codegraph warns and runs once. A source or manifest metadata change
-triggers a fresh server on the next request. External dependencies and environment changes may
-escape detection. Use one-shot mode after such changes. No project files are required.
+default is zero. A private temporary directory carries requests and responses using atomic file
+renames. No socket or network permission is required. Only the initiating command supplies the
+server executable. Use the flag on the first invocation too. Sessions are isolated by workspace,
+tool environment and Codex thread when available. The worker stops after 1–300 idle seconds, a
+failed query or a client disconnect during a request. If the session is unavailable, Codegraph warns
+and runs once. A source or manifest metadata change triggers a fresh server on the next request.
+External dependencies and environment changes may escape detection. Use one-shot mode after such
+changes. No project files are required.
 
 ## Servers
 

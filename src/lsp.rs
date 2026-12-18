@@ -37,7 +37,7 @@ fn frame(input: &mut impl BufRead) -> Result<Value> {
 }
 
 pub struct Server {
-    pub client: Option<std::os::unix::net::UnixStream>,
+    pub client: Option<std::fs::File>,
     child: Child,
     input: Sender<Value>,
     output: Receiver<Result<Value>>,
@@ -65,7 +65,7 @@ impl Server {
         root: &Path,
         rust: bool,
         seconds: u64,
-        client: Option<std::os::unix::net::UnixStream>,
+        client: Option<std::fs::File>,
     ) -> Result<Self> {
         let cancel = Arc::new(AtomicBool::new(false));
         for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
@@ -166,18 +166,7 @@ impl Server {
     }
     pub fn check(&self) -> Result<()> {
         if let Some(client) = &self.client {
-            use std::os::fd::AsRawFd;
-            let mut byte = 0u8;
-            // SAFETY: the socket is borrowed and the buffer has room for one byte.
-            let n = unsafe {
-                libc::recv(
-                    client.as_raw_fd(),
-                    std::ptr::from_mut(&mut byte).cast(),
-                    1,
-                    libc::MSG_PEEK | libc::MSG_DONTWAIT,
-                )
-            };
-            ensure!(n != 0, "client disconnected");
+            ensure!(crate::session::locked(client)?, "client disconnected");
         }
         ensure!(!self.cancel.load(Ordering::Relaxed), "cancelled");
         if Instant::now() >= self.deadline {

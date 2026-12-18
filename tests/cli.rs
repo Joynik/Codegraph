@@ -192,3 +192,80 @@ fn closing_the_client_stops_a_blocked_warm_server() {
     cli.wait().unwrap();
     check_exit(&d);
 }
+
+#[test]
+fn reuse_works_without_a_unix_socket_path() {
+    let (d, mut cmd) = fixture("normal");
+    let temp = d.path().join("private-session-directory-".repeat(5));
+    fs::create_dir(&temp).unwrap();
+    cmd.env("TMPDIR", &temp)
+        .args(["refs", "sample.py:1:2", "--idle", "1"]);
+    for _ in 0..2 {
+        let o = cmd.output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        assert!(
+            o.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    check_exit(&d);
+    assert_eq!(
+        fs::read_to_string(d.path().join("starts"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn codex_temporary_path_changes_do_not_split_sessions() {
+    let (d, mut cmd) = fixture("normal");
+    cmd.args(["refs", "sample.py:1:2", "--idle", "1"]);
+    let path = std::env::var_os("PATH").unwrap();
+    for name in ["codex-arg0one", "codex-arg0two"] {
+        let prefix = d.path().join(".codex/tmp/arg0-macos").join(name);
+        fs::create_dir_all(&prefix).unwrap();
+        cmd.env(
+            "PATH",
+            std::env::join_paths(std::iter::once(prefix).chain(std::env::split_paths(&path)))
+                .unwrap(),
+        );
+        let o = cmd.output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+    }
+    assert_eq!(
+        fs::read_to_string(d.path().join("starts"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    check_exit(&d);
+}
+
+#[test]
+fn concurrent_clients_receive_distinct_responses() {
+    let (d, mut cmd) = fixture("normal");
+    cmd.args(["refs", "--idle", "1"])
+        .stdout(std::process::Stdio::piped());
+    let mut clients = Vec::new();
+    for line in 1..=3 {
+        let target = format!("sample.py:{line}:2");
+        let mut client = Command::new(cmd.get_program());
+        client
+            .args(cmd.get_args())
+            .arg(&target)
+            .current_dir(d.path())
+            .stdout(std::process::Stdio::piped());
+        clients.push((target, client.spawn().unwrap()));
+    }
+    for (target, client) in clients {
+        let o = client.wait_with_output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(v["rows"][0]["target"], target);
+    }
+    check_exit(&d);
+}

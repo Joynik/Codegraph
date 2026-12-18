@@ -128,7 +128,7 @@ impl Project {
         lang: &str,
         cmd: &[String],
         timeout: u64,
-        client: Option<std::os::unix::net::UnixStream>,
+        client: Option<std::fs::File>,
     ) -> Result<Self> {
         let server = lsp::Server::start(cmd, root, lang == "rust", timeout, client)?;
         Ok(Self {
@@ -200,11 +200,11 @@ fn main() -> std::process::ExitCode {
         .nth(1)
         .is_some_and(|s| s == "--session-worker")
     {
-        return if session::serve().is_ok() {
-            0.into()
-        } else {
-            1.into()
-        };
+        if let Err(e) = session::serve() {
+            println!("{e:#}");
+            return 1.into();
+        }
+        return 0.into();
     }
     let args = Args::parse();
     match run(&args) {
