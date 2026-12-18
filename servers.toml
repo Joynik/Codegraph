@@ -6,3 +6,8 @@ swift = ["sourcekit-lsp"]
 # Set false to skip project discovery. An optional command replaces PATH discovery.
 # typescript = ["/opt/homebrew/bin/tsc", "--lsp", "--stdio"]
 prefer_project_tsc = true
+
+# Global settings only. Uncomment the section and set enabled to true to record errors.
+# [logging]
+# enabled = false
+# directory = "~/.config/codegraph/logs"

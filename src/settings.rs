@@ -8,7 +8,7 @@ use std::{
 };
 
 const DEFAULTS: &str = include_str!("../servers.toml");
-fn global() -> Option<PathBuf> {
+pub(crate) fn global() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(|h| PathBuf::from(h).join(".config/codegraph/servers.toml"))
@@ -47,22 +47,25 @@ pub fn initialize(base: &Path) -> Result<()> {
 impl Config {
     pub(super) fn load(base: &Path, explicit: Option<&Path>) -> Result<Self> {
         let mut table = toml::from_str::<toml::Table>(DEFAULTS)?;
-        let mut merge = |path: &Path| -> Result<()> {
+        let mut merge = |path: &Path, global_settings: bool| -> Result<()> {
             let text =
                 fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
-            table.extend(
-                toml::from_str::<toml::Table>(&text)
-                    .with_context(|| format!("parse {}", path.display()))?,
-            );
+            let mut entries = toml::from_str::<toml::Table>(&text)
+                .with_context(|| format!("parse {}", path.display()))?;
+            if let Some(value) = entries.remove("logging") {
+                ensure!(global_settings, "logging is global only");
+                let _: crate::logging::Settings = value.try_into()?;
+            }
+            table.extend(entries);
             Ok(())
         };
         if let Some(file) = explicit {
-            merge(file)?;
+            merge(file, false)?;
         } else {
             if let Some(file) = global()
                 && file.try_exists()?
             {
-                merge(&file)?;
+                merge(&file, true)?;
             }
             let dir = base.join(".codegraph");
             let file = dir.join("servers.toml");
@@ -79,7 +82,7 @@ impl Config {
                         path.display()
                     );
                 }
-                merge(&file)?;
+                merge(&file, false)?;
             }
         }
         Ok(table.try_into()?)

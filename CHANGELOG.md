@@ -4,17 +4,13 @@
 
 ### Added
 
+- Enable private rotating JSON error logs through global settings.
 - Inspect potential file, network, process, event, state and database operations with
   `impact --effects`.
-
 - Request syntax-selected evidence and compact call trees together with `--agent`.
-
 - Warm impact trees in idle sessions with `start --enrich`.
-
 - Reuse saved call trees across unrelated language edits. Rust and JS/TS stay linked for Tauri.
-
 - Keep compatible language servers running when editing open source documents.
-
 - Analyze named static relationships in memory with `--safe` without launching external tools.
 
 ### Changed

@@ -281,6 +281,7 @@ pub fn request(
     match submit(&setup, args) {
         Ok((response, _)) => Ok(response.map_err(anyhow::Error::msg)?.finish(args, lang)),
         Err(e) => {
+            logging::error("session_fallback", &e);
             eprintln!("session unavailable ({e:#}); using one-shot server");
             once(root, lang, cmd, args)
         }
@@ -304,13 +305,8 @@ fn execute(
         project.server.reset_deadline(args.timeout);
         if *old == stamp {
             true
-        } else if project.synchronize(old, &stamp).is_ok() {
-            if args.timings {
-                eprintln!("codegraph documents=synchronized");
-            }
-            true
         } else {
-            false
+            project.synchronize(old, &stamp).is_ok()
         }
     } else {
         false
@@ -515,6 +511,7 @@ pub fn serve() -> Result<()> {
             }
             execute(&setup, &mut cached, &client, &args)
         })()
+        .inspect_err(|e| logging::error("worker_request", e))
         .map_err(|e| format!("{e:#}"));
         if !locked(&client)? {
             discard_job(&job);

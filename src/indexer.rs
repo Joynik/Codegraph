@@ -59,6 +59,7 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
         Ok(watcher)
     });
     if let Err(e) = &watcher {
+        crate::logging::error("watch_fallback", &anyhow::anyhow!("watcher unavailable"));
         eprintln!("Native notifications unavailable ({e}), checking source metadata every 2s");
     }
     Index::refresh(root)?;
@@ -79,6 +80,7 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
             }
         }
         if let Err(e) = Index::refresh_with_output(root, !options.follow_session) {
+            crate::logging::error("index_refresh", &e);
             eprintln!("refresh: {e:#}");
         }
     }

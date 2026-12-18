@@ -28,7 +28,9 @@ impl Plan {
             return true;
         }
         self.next = Instant::now() + Duration::from_millis(250);
-        self.try_step(setup, stamp, project).unwrap_or(false)
+        self.try_step(setup, stamp, project)
+            .inspect_err(|e| logging::error("enrichment", e))
+            .unwrap_or(false)
     }
     fn try_step(
         &mut self,

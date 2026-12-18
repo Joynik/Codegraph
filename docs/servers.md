@@ -58,3 +58,25 @@ project setup is required.
 | ty | [Astral](https://docs.astral.sh/ty/installation/) | [ty](https://formulae.brew.sh/formula/ty) |
 | Microsoft TypeScript | [TypeScript](https://github.com/microsoft/TypeScript) | [typescript](https://formulae.brew.sh/formula/typescript) |
 | SourceKit-LSP | [Swift toolchains](https://www.swift.org/install/macos/) | [Swiftly](https://formulae.brew.sh/formula/swiftly) |
+
+## Error logs
+
+Logging is disabled by default. Add this section at the end of the global
+`~/.config/codegraph/servers.toml` file. The directory entry is optional.
+
+```toml
+[logging]
+enabled = true
+directory = "~/.config/codegraph/logs"
+```
+
+Use an absolute directory or a path starting with `~/`. Set `enabled = false` to stop logging.
+Workers read this section on each error. Project overrides and explicit server files cannot
+configure logging. For isolated tests, use a temporary HOME and a dedicated directory.
+
+Each line of `errors.jsonl` contains a Unix timestamp in milliseconds, PID, CLI version, stage and
+error category. Raw messages, arguments, environment, source and paths are excluded. A process can
+report a failure at more than one stage. Invalid CLI syntax is handled before logging. Files use
+mode 0600. At 1 MiB, the previous file becomes `errors.1.jsonl`. Logging is best effort. Invalid
+settings, a busy writer or unsafe permissions can drop an event. The CLI keeps its normal output and
+exit status.

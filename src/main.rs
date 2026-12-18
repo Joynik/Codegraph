@@ -2,6 +2,7 @@ use codegraph::{Index, language};
 mod callback;
 mod dev;
 mod indexer;
+mod logging;
 mod lsp;
 mod query;
 mod session;
@@ -216,6 +217,7 @@ impl Project {
         for target in &args.targets {
             let mut per_target = query::Report::default();
             if let Err(e) = self.query(target, args, &mut per_target, index.as_ref()) {
+                logging::error("lsp_query", &e);
                 report.errors.push(format!("{target}: {e:#}"));
             }
             report.merge(per_target, Path::new(""));
@@ -286,6 +288,7 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
             }
             Err(e) if roots.len() == 1 => bail!("{e:#}"),
             Err(e) => {
+                logging::error("warmup", e);
                 ok = false;
                 row["error"] = json!(format!("{e:#}"));
                 if !args.json {
@@ -367,7 +370,28 @@ fn run(args: &Args) -> Result<bool> {
         .root
         .as_deref()
         .unwrap_or(Path::new("."))
-        .canonicalize()?;
+        .canonicalize()
+        .map_err(anyhow::Error::from)
+        .inspect_err(|e| logging::error("workspace", e))?;
+    execute(args, base).inspect_err(|e| {
+        logging::error(
+            match args.mode {
+                Mode::Start => "start",
+                Mode::Init => "init",
+                Mode::Index => "index",
+                Mode::Ipc => "ipc",
+                Mode::Relations => "relations",
+                Mode::Impact => "impact",
+                Mode::Def => "definition",
+                Mode::Refs => "references",
+                Mode::Callers => "callers",
+                Mode::Callees => "callees",
+            },
+            e,
+        )
+    })
+}
+fn execute(args: &Args, base: PathBuf) -> Result<bool> {
     ensure!(
         !args.watch || args.mode == Mode::Index,
         "--watch requires index"
@@ -484,7 +508,10 @@ fn run(args: &Args) -> Result<bool> {
                     groups.entry(ws).or_default().push(target.clone())
                 }
             }
-            Err(e) => report.errors.push(format!("{target}: {e:#}")),
+            Err(e) => {
+                logging::error("routing", &e);
+                report.errors.push(format!("{target}: {e:#}"));
+            }
         }
     }
 
@@ -507,6 +534,7 @@ fn run(args: &Args) -> Result<bool> {
                 },
             ),
             Err(e) if !report.errors.is_empty() || args.targets.len() > 1 => {
+                logging::error("query_group", &e);
                 report.errors.push(format!("{lang}: {e:#}"))
             }
             Err(e) => return Err(e),
@@ -529,6 +557,7 @@ fn main() -> std::process::ExitCode {
         .is_some_and(|s| s == "--session-worker")
     {
         if let Err(e) = session::serve() {
+            logging::error("worker", &e);
             println!("{e:#}");
             return 1.into();
         }

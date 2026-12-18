@@ -38,6 +38,7 @@ pub fn run() -> ExitCode {
     match args.execute() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            crate::logging::error("diagnostics", &error);
             if args.json {
                 println!("{}", json!({"error":format!("{error:#}")}));
             } else {
