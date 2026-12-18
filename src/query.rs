@@ -243,12 +243,33 @@ impl Project {
         Ok(result)
     }
 
+    // FIFO eviction also bounds the number of documents retained by the server.
+    // An oversized document can live through its current use only.
+    pub(crate) fn trim_files(&mut self, incoming: usize) -> Result<()> {
+        while self.file_bytes + incoming > 8 * 1024 * 1024 || self.files.len() >= 128 {
+            let Some(uri) = self.file_order.pop_front() else {
+                break;
+            };
+            if let Some(buffer) = self.files.remove(&uri) {
+                self.file_bytes -= buffer.capacity();
+            }
+            if self.opened.remove(&uri) {
+                self.server
+                    .notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))?;
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn source(&mut self, uri: &str) -> Result<&str> {
         if !self.files.contains_key(uri) {
             let p = Url::parse(uri)?
                 .to_file_path()
                 .map_err(|_| anyhow::anyhow!("invalid URI"))?;
-            self.files.insert(uri.into(), fs::read_to_string(p)?);
+            let text = fs::read_to_string(p)?;
+            self.trim_files(text.capacity())?;
+            self.file_bytes += text.capacity();
+            self.file_order.push_back(uri.into());
+            self.files.insert(uri.into(), text);
         }
         Ok(&self.files[uri])
     }
@@ -258,19 +279,19 @@ impl Project {
             "target outside workspace or wrong language"
         );
         let uri = uri_of(file)?;
-        if self.opened.insert(uri.clone()) {
+        if !self.opened.contains(&uri) {
+            self.source(&uri)?;
             let id = match file.extension().and_then(|x| x.to_str()) {
                 Some("jsx") => "javascriptreact",
                 Some("js" | "cjs" | "mjs") => "javascript",
                 Some("tsx") => "typescriptreact",
-                _ => &self.lang,
+                _ => self.lang.as_str(),
             };
-            let text = fs::read_to_string(file)?;
-            self.server.notify(
-                "textDocument/didOpen",
-                json!({"textDocument":{"uri":uri,"version":1,"languageId":id,"text":text}}),
-            )?;
-            self.files.insert(uri.clone(), text);
+            let text = &self.files[&uri];
+            let params =
+                json!({"textDocument":{"uri":uri,"version":1,"languageId":id,"text":text}});
+            self.server.notify("textDocument/didOpen", params)?;
+            self.opened.insert(uri.clone());
         }
         Ok(uri)
     }

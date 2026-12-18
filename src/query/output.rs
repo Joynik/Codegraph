@@ -124,7 +124,13 @@ impl Report {
             let Ok(uri) = uri_of(&project.root.join(file)) else {
                 continue;
             };
-            let Some(buffer) = project.files.get(&uri) else {
+            let disk;
+            let buffer = if let Some(buffer) = project.files.get(&uri) {
+                buffer
+            } else if let Ok(text) = fs::read_to_string(project.root.join(file)) {
+                disk = text;
+                &disk
+            } else {
                 self.errors.push(format!("context unavailable: {file}"));
                 continue;
             };

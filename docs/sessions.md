@@ -27,9 +27,9 @@ for the session queue. A prepared index can still serve read-only queries.
 Queries without `--idle` join an active default 30-second session if available, otherwise they run
 once. Use `--idle 0` to disable process reuse. Use the same custom `--idle N` on start and
 subsequent queries. An ordinary query with positive `--idle` also creates a reusable session. The
-session starts a companion watcher for indexed queries. On macOS it uses FSEvents and groups bursts
-of writes. It exits with the session. Queries still validate file metadata in case events arrive
-late. The next query restarts the LSP if workspace inputs changed.
+workers share one watcher per project cache. On macOS it uses FSEvents and groups bursts of writes.
+It exits after the last worker releases its lease. Queries still validate file metadata in case
+events arrive late. The next query restarts the LSP if workspace inputs changed.
 
 A private temporary directory carries requests and responses using atomic file renames. No socket or
 network permission is required. Only the initiating command supplies the server executable. Sessions
@@ -39,10 +39,10 @@ unavailable, Codegraph warns and runs once. A source or manifest metadata change
 server on the next request. External dependencies and environment changes may escape detection. Use
 `--idle 0 --no-index` after such changes. No project files are required.
 
-In a terminal the session belongs to that terminal. Closing it ends the worker, language server and
-companion watcher. Without a controlling terminal, the idle timeout bounds the session. A detached
-agent hook must share the same workspace, environment, temporary directory and thread or session key
-as subsequent queries to reuse it.
+In a terminal the session belongs to that terminal. Closing it ends the worker and language server
+and releases the watcher lease. Without a controlling terminal, the idle timeout bounds the session.
+A detached agent hook must share the same workspace, environment, temporary directory and thread or
+session key as subsequent queries to reuse it.
 
 ## Optional hook
 

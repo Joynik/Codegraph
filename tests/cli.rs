@@ -662,3 +662,67 @@ fn changed_pythonpath_never_reuses_an_old_server() {
         2
     );
 }
+
+#[test]
+fn idle_server_receives_configuration_and_documents_are_evicted() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("config.toml"), "python=['python3','.peer.py']").unwrap();
+    fs::write(
+        root.join(".peer.py"),
+        r#"import json,sys,pathlib
+def send(msg):
+    body=json.dumps(dict(jsonrpc='2.0',**msg)).encode()
+    sys.stdout.buffer.write(f'Content-Length: {len(body)}\r\n\r\n'.encode()+body)
+    sys.stdout.buffer.flush()
+stream=sys.stdin.buffer
+while line:=stream.readline():
+    n=int(line.split(b':')[1])
+    stream.readline()
+    msg=json.loads(stream.read(n))
+    method=msg.get('method')
+    if method=='initialize':
+        send(dict(id=msg['id'],result={'capabilities':{}}))
+    elif method=='initialized':
+        send(dict(id='cfg',method='workspace/configuration',params={'items':[{}]}))
+    elif msg.get('id')=='cfg' and msg.get('result')==[None]:
+        pathlib.Path('configured').touch()
+    elif method=='textDocument/didClose':
+        pathlib.Path('closed').touch()
+    elif method=='textDocument/definition':
+        send(dict(id=msg['id'],result=None))
+"#,
+    )
+    .unwrap();
+    let mut targets = Vec::new();
+    for i in 0..12 {
+        fs::write(
+            root.join(format!("doc{i}.py")),
+            format!("v=0\n#{}", "x".repeat(1024 * 1024)),
+        )
+        .unwrap();
+        targets.push(format!("doc{i}.py:1:1"));
+    }
+    let run = |mode: &str, targets: &[String]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(root)
+            .env("TMPDIR", root)
+            .args([mode, "--idle", "5", "--config", "config.toml", "--no-index"])
+            .args(targets)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    run("start", &[]);
+    let end = Instant::now() + Duration::from_secs(2);
+    while !root.join("configured").exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let configured = root.join("configured").exists();
+    run("def", &targets);
+    assert!(
+        configured && root.join("closed").exists(),
+        "idle reply={configured}, didClose={}",
+        root.join("closed").exists()
+    );
+}

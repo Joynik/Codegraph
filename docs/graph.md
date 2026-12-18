@@ -112,8 +112,10 @@ dependencies, ignored directories and changes behind toolchain shims may escape 
 `--idle 0 --no-index` for a fresh LSP check.
 
 The session caches nonempty definition arrays and call hierarchy edges in memory, up to 1,024
-entries and 4 MiB of serialized keys and values. A workspace stamp change replaces the session's
-server and cache. For changes outside the workspace use `--idle 0 --no-index`.
+entries and 4 MiB of serialized keys and values. Source buffers use a separate FIFO cache of up to
+128 documents and 8 MiB per worker. An oversized document can exceed this temporarily. Eviction
+closes open documents in the server. A workspace stamp change replaces the session's server and
+cache. For changes outside the workspace use `--idle 0 --no-index`.
 
 ## Tauri command graph
 

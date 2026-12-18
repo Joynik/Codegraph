@@ -264,13 +264,18 @@ impl Index {
         Ok(())
     }
     pub fn refresh(root: &Path) -> Result<()> {
+        Self::refresh_with_output(root, true)
+    }
+    pub fn refresh_with_output(root: &Path, verbose: bool) -> Result<()> {
         let dir = directory(root)?;
         let lock = fs::File::open(&dir)?;
         lock.lock()?;
         let old = Self::load(root).ok();
         let snapshot = Snapshot::read(root)?;
         if old.as_ref().is_some_and(|o| o.snapshot == snapshot) {
-            println!("current files={} updated=0", snapshot.files.len());
+            if verbose {
+                println!("current files={} updated=0", snapshot.files.len());
+            }
             return Ok(());
         }
         let mut previous = BTreeMap::new();
@@ -287,9 +292,11 @@ impl Index {
         let mut graph = graph::Graph::default();
         let mut facts = Vec::new();
         if let Some(index) = &old {
-            for module in &index.graph()?.files {
+            let modules: graph::Graph =
+                serde_json::from_slice(&index.data[index.snapshot.files.len() * WIDTH..])?;
+            for module in modules.files {
                 if snapshot.files.get(&module.path) == index.snapshot.files.get(&module.path) {
-                    graph.files.push(module.clone());
+                    graph.files.push(module);
                 }
             }
             for fact in &index.facts {
@@ -331,6 +338,7 @@ impl Index {
             }
             filters.extend_from_slice(&filter);
         }
+        drop(old);
         for file in snapshot.configs.keys() {
             let info = if file.ends_with("tsconfig.json") || file.ends_with("jsconfig.json") {
                 graph::config::ConfigFile::read(&root.join(file)).unwrap_or_default()
@@ -354,12 +362,16 @@ impl Index {
         let mut body = serde_json::to_vec(&header)?;
         body.push(b'\n');
         body.extend_from_slice(&filters);
+        drop(filters);
         serde_json::to_writer(&mut body, &graph)?;
         let snapshot = &header.snapshot;
         let mut file = tempfile::NamedTempFile::new_in(&dir)?;
         file.write_all(&digest(body.as_slice()).to_le_bytes())?;
         file.write_all(&body)?;
         file.persist(dir.join("sources"))?;
+        if !verbose {
+            return Ok(());
+        }
         let configs = snapshot.configs.len();
         let mut pairs = std::collections::HashSet::new();
         let mut calls = 0;

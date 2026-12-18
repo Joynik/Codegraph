@@ -2,7 +2,7 @@
 
 use codegraph::Index;
 use notify::{RecursiveMode, Watcher};
-use std::{io::Read, path::Path, sync::mpsc, thread, time::Duration};
+use std::{path::Path, sync::mpsc, thread, time::Duration};
 
 fn relevant(root: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else {
@@ -27,14 +27,24 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
         return Index::refresh(root);
     }
     let (tx, rx) = mpsc::sync_channel(1);
-    if options.follow_session {
-        // The parent owns the only write end. EOF also covers abrupt termination.
+    let (shutdown, hold) = mpsc::channel::<()>();
+    let _session = if options.follow_session {
+        let owner = super::session::watch_file(root, "watch-owner")?;
+        owner.try_lock()?;
+        let clients = super::session::watch_file(root, "watch-clients")?;
         let stop = tx.clone();
+        // Hold the final exclusive lease until the owner lock is dropped.
         thread::spawn(move || {
-            let _ = std::io::stdin().read(&mut [0]);
+            while let Err(std::fs::TryLockError::WouldBlock) = clients.try_lock() {
+                thread::sleep(Duration::from_millis(100));
+            }
             let _ = stop.send(false);
+            let _ = hold.recv();
         });
-    }
+        Some(owner)
+    } else {
+        None
+    };
     let base = root.to_owned();
     let events = tx.clone();
     let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -68,9 +78,11 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
                 _ => {}
             }
         }
-        if let Err(e) = Index::refresh(root) {
+        if let Err(e) = Index::refresh_with_output(root, !options.follow_session) {
             eprintln!("refresh: {e:#}");
         }
     }
+    drop(_session);
+    drop(shutdown);
     Ok(())
 }

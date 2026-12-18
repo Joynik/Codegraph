@@ -54,6 +54,9 @@
 
 ### Fixed
 
+- Share one file watcher across language sessions using the same project cache.
+- Reduce memory during index updates, bound retained sources and LSP queues, and answer server
+  requests during idle periods.
 - Resolve dotted TypeScript modules, Python package imports and Rust receivers more accurately.
 - Preserve IPC details across cached output formats. Isolate server sessions by tool environment and
   avoid accumulating signal handlers after edits.

@@ -334,39 +334,61 @@ fn next_job(dir: &Path) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
-// Dropping this pipe stops the watcher even when the session is killed.
+// Shared locks survive individual language exits and are released by the OS
+// even when a worker is killed. Serialize startup through the readiness message.
+pub fn watch_file(base: &Path, name: &str) -> Result<File> {
+    Ok(File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(Index::cache_dir(base)?.join(name))?)
+}
 struct Watch {
     base: PathBuf,
-    child: std::process::Child,
+    _lease: File,
+    owner: File,
 }
 impl Watch {
     fn start(base: &Path, wait: bool) -> Result<Self> {
-        let mut child = Command::new(std::env::current_exe()?)
-            .args(["index", "--watch", "--follow-session", "--root"])
-            .arg(base)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let mut output = BufReader::new(child.stdout.take().context("watcher stdout")?);
-        let mut line = String::new();
-        if wait && output.read_line(&mut line)? == 0 {
-            let status = child.wait()?;
-            bail!("watcher failed ({status})")
+        let gate = watch_file(base, "watch-start")?;
+        gate.lock()?;
+        let lease = watch_file(base, "watch-clients")?;
+        lease.lock_shared()?;
+        let owner = watch_file(base, "watch-owner")?;
+        if !locked(&owner)? {
+            let mut child = Command::new(std::env::current_exe()?)
+                .args(["index", "--watch", "--follow-session", "--root"])
+                .arg(base)
+                .process_group(0)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()?;
+            let mut output = BufReader::new(child.stdout.take().context("watcher stdout")?);
+            let ready = move || -> Result<()> {
+                let mut line = String::new();
+                let result = output.read_line(&mut line);
+                drop(gate);
+                thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                ensure!(result? > 0, "watcher failed before initialization");
+                Ok(())
+            };
+            if wait {
+                ready()?;
+            } else {
+                thread::spawn(ready);
+            }
+        } else if wait {
+            Index::require(base)?;
         }
-        thread::spawn(move || {
-            let _ = std::io::copy(&mut output, &mut std::io::sink());
-        });
         Ok(Self {
             base: base.into(),
-            child,
+            _lease: lease,
+            owner,
         })
-    }
-}
-impl Drop for Watch {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
     }
 }
 
@@ -436,7 +458,7 @@ pub fn serve() -> Result<()> {
                 && let Some(base) = args.root.as_deref()
                 && watch
                     .as_mut()
-                    .is_none_or(|w| w.base != base || !matches!(w.child.try_wait(), Ok(None)))
+                    .is_none_or(|w| w.base != base || !locked(&w.owner).unwrap_or(false))
             {
                 if args.mode == Mode::Start {
                     // Foreground start needs both readiness signals. LSP initialization

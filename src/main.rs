@@ -150,6 +150,8 @@ struct Project {
     edges: HashMap<String, Vec<u8>>,
     cache_bytes: usize,
     files: HashMap<String, String>,
+    file_order: std::collections::VecDeque<String>,
+    file_bytes: usize,
 }
 impl Project {
     fn start(
@@ -168,6 +170,8 @@ impl Project {
             edges: HashMap::new(),
             cache_bytes: 0,
             files: HashMap::new(),
+            file_order: Default::default(),
+            file_bytes: 0,
         })
     }
     fn batch(&mut self, args: &Args) -> query::Report {
@@ -198,6 +202,9 @@ impl Project {
             report.merge(per_target, Path::new(""));
         }
         report.capture(self, args.context as usize);
+        if let Err(e) = self.trim_files(0) {
+            report.errors.push(e.to_string());
+        }
         report
     }
 }
