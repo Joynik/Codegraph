@@ -524,3 +524,21 @@ fn dev_diff_includes_current_semantic_edges_and_drops_stale_ones() {
     assert!(!stale["warnings"].as_array().unwrap().is_empty());
     assert_eq!(fs::read(p.join("events")).unwrap(), before);
 }
+
+#[test]
+fn coverage_warning_points_to_skipped_file_examples() {
+    let dir = fixture();
+    let p = dir.path();
+    fs::write(p.join("bad.rs"), [255]).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args(["index", "--syntax-only"])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let err = String::from_utf8(result.stderr).unwrap();
+    assert!(err.contains("codegraph index --status"), "{err}");
+    assert!(run(p, &["index", "--status"]).contains("bad.rs"));
+}

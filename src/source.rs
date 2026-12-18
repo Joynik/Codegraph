@@ -12,7 +12,9 @@ static SKIPPED: AtomicUsize = AtomicUsize::new(0);
 pub static WARNING: OnceLock<fn()> = OnceLock::new();
 pub fn warn() {
     if SKIPPED.fetch_add(1, Ordering::Relaxed) == 0 {
-        eprintln!("codegraph: incomplete coverage (unreadable, unsupported or oversized input)");
+        eprintln!(
+            "codegraph: incomplete coverage (unreadable, unsupported or oversized input). Run codegraph index --status for skipped files."
+        );
         if let Some(log) = WARNING.get() {
             log()
         }
