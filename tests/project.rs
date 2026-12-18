@@ -733,3 +733,25 @@ fn nested_imports_keep_sibling_paths_and_long_patterns_keep_both_ends() {
     assert_eq!(matches.len(), 400);
     assert_eq!((matches[0], matches[399]), ("Choice.V0", "Choice.V399"));
 }
+
+#[test]
+fn repeated_names_respect_rust_binding_positions() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    let calls = "other();".repeat(128);
+    fs::write(
+        root.join("lib.rs"),
+        format!("fn act(){{}} fn run(){{act();{calls}let act=||{{}}; act();}}"),
+    )
+    .unwrap();
+    let index = codegraph::Index::isolated(&root).unwrap();
+    let g = index.graph().unwrap();
+    let f = g.definitions().find(|(_, f)| f.name == "run").unwrap().1;
+    let sites: Vec<_> = f
+        .calls
+        .iter()
+        .filter(|c| c.name == "act")
+        .map(|c| c.to.is_some())
+        .collect();
+    assert_eq!(sites, [true, false]);
+}

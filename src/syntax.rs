@@ -46,7 +46,7 @@ pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
             .context("source parse interrupted")?,
     ))
 }
-pub fn walk(root: Node, mut f: impl FnMut(Node)) {
+pub fn walk<'tree>(root: Node<'tree>, mut f: impl FnMut(Node<'tree>)) {
     let mut cursor = root.walk();
     loop {
         if cursor.node().is_named() {

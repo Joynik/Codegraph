@@ -408,7 +408,12 @@ fn effect(path: &Path, text: &str, node: Node) -> Option<Effect> {
     })
 }
 
-fn call_target<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<(Node<'a>, Receiver, bool)> {
+fn call_target<'a>(
+    m: &Module,
+    text: &str,
+    n: Node<'a>,
+    bindings: &mut BlockBindings<'a>,
+) -> Option<(Node<'a>, Receiver, bool)> {
     let render = matches!(n.kind(), "jsx_opening_element" | "jsx_self_closing_element");
     let mut fun = if render {
         n.child_by_field_name("name")?
@@ -447,7 +452,8 @@ fn call_target<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<(Node<'a>, Rec
                 } else if receiver == Some("super") {
                     Receiver::Super
                 } else if let Some(obj) = receiver.filter(|s| {
-                    m.imports.get(*s).is_some_and(|(_, v)| v == "*") && !shadowed(m, text, n, s)
+                    m.imports.get(*s).is_some_and(|(_, v)| v == "*")
+                        && !shadowed(m, text, n, s, bindings)
                 }) {
                     Receiver::Namespace(obj.into())
                 } else {
@@ -520,7 +526,16 @@ fn macro_call(text: &str, id: Node) -> bool {
     false
 }
 
-fn shadowed(m: &Module, text: &str, n: Node, name: &str) -> bool {
+// Keep candidate declarations per block. Whether a binding is visible still
+// depends on the name and position of each individual call.
+type BlockBindings<'tree> = HashMap<usize, Vec<Node<'tree>>>;
+fn shadowed<'tree>(
+    m: &Module,
+    text: &str,
+    n: Node<'tree>,
+    name: &str,
+    bindings: &mut BlockBindings<'tree>,
+) -> bool {
     ancestors(n).any(|a| {
         if let Some(params) = a
             .child_by_field_name("parameters")
@@ -540,8 +555,19 @@ fn shadowed(m: &Module, text: &str, n: Node, name: &str) -> bool {
         if !matches!(a.kind(), "block" | "statement_block") {
             return false;
         }
-        let mut cursor = a.walk();
-        a.named_children(&mut cursor).any(|s| {
+        let candidates = bindings.entry(a.id()).or_insert_with(|| {
+            let mut cursor = a.walk();
+            a.named_children(&mut cursor)
+                .filter(|s| match s.kind() {
+                    "expression_statement" => {
+                        s.named_child(0).is_some_and(|v| v.kind() == "assignment")
+                    }
+                    "let_declaration" | "lexical_declaration" | "variable_declaration" => true,
+                    _ => false,
+                })
+                .collect()
+        });
+        candidates.iter().copied().any(|s| {
             if s.kind() == "expression_statement"
                 && s.named_child(0).is_some_and(|v| {
                     v.kind() == "assignment" && field(text, v, "left") == Some(name)
@@ -622,6 +648,7 @@ pub(crate) fn extract(
     let file_test = crate::is_test_file(path);
     let mut scopes = HashMap::new();
     let mut arms = HashMap::new();
+    let mut block_bindings = BlockBindings::new();
     let mut handled = BTreeSet::new();
     let mut indirect = BTreeSet::new();
     walk(tree, |n| {
@@ -702,7 +729,7 @@ pub(crate) fn extract(
                 calls: vec![],
             });
         }
-        if let Some((id, mut receiver, render)) = call_target(&module, text, n)
+        if let Some((id, mut receiver, render)) = call_target(&module, text, n, &mut block_bindings)
             .or_else(|| (callback || in_macro).then_some((n, Receiver::Local, false)))
             && let Some(from) = parent
         {
@@ -718,7 +745,7 @@ pub(crate) fn extract(
                     .unwrap_or(Receiver::Unknown);
             }
             if receiver == Receiver::Local {
-                if shadowed(&module, text, n, name) {
+                if shadowed(&module, text, n, name, &mut block_bindings) {
                     receiver = Receiver::Unknown;
                 } else if let Some(local) = local_imports.lookup(n, name) {
                     receiver = local;

@@ -31,6 +31,7 @@ impl Report {
         args: &Args,
         starts: Vec<(codegraph::graph::Id, u64)>,
     ) {
+        let mut root = None;
         let mut seen = HashSet::new();
         let mut queue = VecDeque::from_iter(starts.into_iter().filter(|(id, _)| seen.insert(*id)));
         while let Some((id, d)) = queue.pop_front() {
@@ -38,17 +39,8 @@ impl Report {
             if f.test && !args.tests {
                 continue;
             }
-            if d == 0
-                && let Some(order) = source_order(f)
-            {
-                self.add(
-                    args,
-                    target,
-                    "source-order?effectgraph",
-                    &f.label(),
-                    format!("{}:{}:{}", g.files[id.0].path.display(), f.line, f.col),
-                    order,
-                );
+            if d == 0 {
+                root = Some(id);
             }
             for call in f.calls.iter().filter(|c| !c.callback) {
                 if let Some(next) = call.to {
@@ -73,27 +65,60 @@ impl Report {
                 }
             }
         }
+        // Summary rows must not displace the operations they describe.
+        if let Some(id) = root {
+            let f = g.function(id);
+            if let Some(order) = source_order(f) {
+                self.add(
+                    args,
+                    target,
+                    "source-order?effectgraph",
+                    &f.label(),
+                    format!("{}:{}:{}", g.files[id.0].path.display(), f.line, f.col),
+                    order,
+                );
+            }
+        }
     }
 }
 
 // Preserve repeated checks. A source position says nothing about which branch runs.
 fn source_order(f: &codegraph::graph::Function) -> Option<String> {
-    let mut calls: Vec<_> = f
-        .calls
-        .iter()
-        .filter(|c| !c.callback && !c.render)
-        .collect();
-    if calls.len() < 3 {
+    const HEAD: usize = 24;
+    const KEEP: usize = HEAD + 8;
+    let direct = || f.calls.iter().filter(|c| !c.callback && !c.render);
+    let mut calls = Vec::with_capacity(KEEP + 1);
+    let mut count = 0usize;
+    // Most call sites already follow source order. Nested calls can invert it.
+    if direct()
+        .inspect(|_| count += 1)
+        .is_sorted_by_key(|c| (c.line, c.col))
+    {
+        calls.extend(direct().take(HEAD));
+        let tail = count.saturating_sub(HEAD).min(KEEP - HEAD);
+        calls.extend(direct().rev().take(tail));
+        calls[count.min(HEAD)..].reverse();
+    } else {
+        count = 0;
+        for c in direct() {
+            count += 1;
+            let pos = calls.partition_point(|prev: &&codegraph::graph::Call| {
+                (prev.line, prev.col) <= (c.line, c.col)
+            });
+            calls.insert(pos, c);
+            // The middle position cannot be among either extreme after any later insert.
+            if calls.len() > KEEP {
+                calls.remove(HEAD);
+            }
+        }
+    }
+    if count < 3 {
         return None;
     }
-    calls.sort_unstable_by_key(|c| (c.line, c.col));
-    let mut steps = Vec::new();
-    for (i, c) in calls.iter().enumerate() {
-        if i >= 24 && i + 8 < calls.len() {
-            if i == 24 {
-                steps.push(format!("…(+{})", calls.len() - 32));
-            }
-            continue;
+    let mut steps = Vec::with_capacity(calls.len() + 1);
+    for (i, c) in calls.into_iter().enumerate() {
+        if count > KEEP && i == HEAD {
+            steps.push(format!("…(+{})", count - KEEP));
         }
         let mut name: String = c.name.chars().take(48).collect();
         if name.len() < c.name.len() {

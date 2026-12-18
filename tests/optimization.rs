@@ -339,3 +339,45 @@ fn long_source_order_marks_gap_and_keeps_final_calls() {
         "{out}"
     );
 }
+
+#[test]
+fn effects_take_priority_over_call_order_when_space_is_limited() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("lib.rs"),
+        "fn change(){ verify(); stage(); file.write_all(bytes); }",
+    )
+    .unwrap();
+    let out = run(
+        d.path(),
+        &[
+            "impact",
+            "change",
+            "--effects",
+            "--safe",
+            "--compact",
+            "--max-results",
+            "2",
+        ],
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("write?") && !text.contains("source-order?"),
+        "{text}"
+    );
+}
+
+#[test]
+fn source_order_handles_nested_receiver_calls() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("lib.rs"),
+        "fn change(){factory().save(); done();}\nfn caller(){change();}",
+    )
+    .unwrap();
+    let text = ok(run(
+        d.path(),
+        &["impact", "change", "--effects", "--safe", "--compact"],
+    ));
+    assert!(text.contains("factory@1 save@1 done@1"), "{text}");
+}
