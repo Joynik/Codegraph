@@ -52,3 +52,34 @@ fn source_boundary_rejects_symlinks_and_external_files() {
         assert!(codegraph::source::read(&root, &path).is_err());
     }
 }
+#[test]
+fn nested_sources_and_ignore_rules() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::create_dir_all(p.join("pkg/build")).unwrap();
+    fs::write(p.join("pkg/build/lib.py"), "def one(): pass").unwrap();
+    fs::write(p.join("skip.py"), "def two(): pass").unwrap();
+    fs::write(p.join(".gitignore"), "skip.py\n").unwrap();
+    index(p);
+    let i = codegraph::Index::current(&p.canonicalize().unwrap()).unwrap();
+    assert!(i.sources().any(|f| f.ends_with("lib.py")));
+    assert!(!i.sources().any(|f| f.ends_with("skip.py")));
+}
+#[test]
+fn explicit_rules_reinclude_a_file_in_an_excluded_directory() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::create_dir(p.join("build")).unwrap();
+    for name in ["build/a.py", "build/b.py", "other.py"] {
+        fs::write(p.join(name), "def x(): pass").unwrap();
+    }
+    index(p);
+    fs::write(
+        p.join(".codegraph/index.toml"),
+        "include=['build/a.py']\nexclude=['other.py']",
+    )
+    .unwrap();
+    assert!(index(p).contains("files=1"));
+    let i = codegraph::Index::current(&p.canonicalize().unwrap()).unwrap();
+    assert!(i.sources().any(|f| f.ends_with("a.py")));
+}

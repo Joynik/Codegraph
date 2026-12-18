@@ -17,46 +17,14 @@ pub fn language(file: &Path) -> Option<&'static str> {
     }
 }
 pub fn skip(name: &str) -> bool {
-    name.starts_with('.')
-        || matches!(
-            name,
-            "node_modules" | "target" | "build" | "dist" | "vendor" | "__pycache__"
-        )
+    name.starts_with('.') || matches!(name, "node_modules" | "target" | "__pycache__")
 }
 pub fn visit(dir: &Path, f: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> {
     visit_with_apps(dir, f, &mut Default::default())
 }
 
-// App boundaries exist even before the first command or source is added.
-pub fn visit_with_apps(
-    dir: &Path,
-    f: &mut impl FnMut(&Path) -> Result<()>,
-    apps: &mut std::collections::BTreeSet<PathBuf>,
-) -> Result<()> {
-    let Some(entries) = source::optional(fs::read_dir(dir)) else {
-        return Ok(());
-    };
-    for entry in entries {
-        let Some(entry) = source::optional(entry) else {
-            continue;
-        };
-        if skip(&entry.file_name().to_string_lossy()) {
-            continue;
-        }
-        let Some(kind) = source::optional(entry.file_type()) else {
-            continue;
-        };
-        if kind.is_dir() {
-            if entry.file_name() == "src-tauri" {
-                apps.insert(dir.to_owned());
-            }
-            visit_with_apps(&entry.path(), f, apps)?
-        } else if kind.is_file() {
-            f(&entry.path())?
-        }
-    }
-    Ok(())
-}
+mod discovery;
+pub use discovery::visit_with_apps;
 pub mod graph;
 mod syntax;
 pub use syntax::{RustTestScopes, evidence};

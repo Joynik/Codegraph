@@ -8,7 +8,10 @@ fn relevant(root: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else {
         return true;
     };
-    if relative.starts_with(".github/workflows") {
+    if relative.ends_with(".gitignore")
+        || relative == Path::new(".codegraph/index.toml")
+        || relative.starts_with(".github/workflows")
+    {
         return true;
     }
     if relative.starts_with(".git") {
