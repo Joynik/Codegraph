@@ -1,4 +1,5 @@
 //! Resolve simple local Python receivers. Leave dynamic dispatch to the language server.
+mod pytest;
 use super::Receiver;
 use crate::syntax::{ancestors, field, raw, walk};
 use std::collections::{HashMap, HashSet};
@@ -6,6 +7,7 @@ use tree_sitter::Node;
 
 #[derive(Default)]
 pub(super) struct Bindings<'a> {
+    fixtures: HashMap<usize, (usize, usize)>,
     classes: HashSet<&'a str>,
     instances: HashMap<(usize, &'a str), Option<(usize, &'a str)>>,
 }
@@ -20,7 +22,10 @@ fn constructor<'a>(text: &'a str, n: Node) -> Option<&'a str> {
 
 impl<'a> Bindings<'a> {
     pub fn collect(text: &'a str, tree: Node) -> Self {
-        let mut result = Self::default();
+        let mut result = Self {
+            fixtures: pytest::collect(text, tree),
+            ..Self::default()
+        };
         walk(tree, |n| {
             if n.kind() == "class_definition"
                 && n.parent() == Some(tree)
@@ -62,6 +67,9 @@ impl<'a> Bindings<'a> {
     }
 
     pub fn receiver(&self, text: &str, n: Node) -> Option<Receiver> {
+        if let Some(&(line, col)) = self.fixtures.get(&n.id()) {
+            return Some(Receiver::Fixture(line, col));
+        }
         let obj = n
             .child_by_field_name("function")?
             .child_by_field_name("object")?;

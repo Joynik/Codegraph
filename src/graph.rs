@@ -157,6 +157,7 @@ pub struct Call {
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 enum Receiver {
+    Fixture(usize, usize),
     Imported(String, String),
     Local,
     This,
@@ -604,6 +605,11 @@ impl Graph {
         let lang = language(&module.path)?;
         let local = |id: Id| self.function(id);
         match &call.receiver {
+            Receiver::Fixture(line, col) => module
+                .functions
+                .iter()
+                .position(|f| (f.line, f.col) == (*line, *col))
+                .map(|i| (from.0, i)),
             Receiver::Unknown => None,
             Receiver::Imported(src, name) => self.imported(from.0, src, name, paths),
             Receiver::Namespace(alias) => {

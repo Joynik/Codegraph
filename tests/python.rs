@@ -812,3 +812,127 @@ fn path_check_arguments_keep_identifiers_but_mask_literals_and_expressions() {
         );
     }
 }
+
+#[test]
+fn pytest_fixture_tracks_return_slots_without_guessing_by_name() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(
+        p.join("test_db.py"),
+        r#"import pytest
+
+@pytest.fixture(scope="module")
+def database():
+    def run(): pass
+    return 1, run
+
+@pytest.fixture
+def factory():
+    def run(): pass
+    return run
+
+def test_db(database):
+    _, invoke = database
+    invoke()
+    invoke()
+
+def test_factory(factory):
+    factory()
+
+def test_other(database):
+    run, _ = database
+    run()
+
+def test_shadow(database):
+    _, run = database
+    run = lambda: None
+    run()
+
+def test_unknown(database):
+    _, run = database
+    run()
+
+def helper(database):
+    _, run = database
+    run()
+"#,
+    )
+    .unwrap();
+    let stats = run(p, &["dev", "stats"]);
+    assert_eq!(stats["codegraph"]["pairs"], 3, "{stats}");
+    assert_eq!(stats["codegraph"]["call_sites"], 4);
+    for (name, lines) in [
+        ("database.run", vec![15, 16, 32]),
+        ("factory.run", vec![19]),
+    ] {
+        // The deliberately unresolved run() calls can make safe mode partial.
+        let result = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(p)
+            .env("HOME", p)
+            .env("TMPDIR", p)
+            .args(["callers", name, "--safe", "--tests", "--json"])
+            .output()
+            .unwrap();
+        assert!(matches!(result.status.code(), Some(0 | 2)), "{result:?}");
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        let actual: Vec<_> = report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["site"].as_str().unwrap())
+            .collect();
+        let expected: Vec<_> = lines
+            .into_iter()
+            .map(|l| format!("[test] test_db.py:{l}:5"))
+            .collect();
+        assert_eq!(actual, expected, "{report}");
+    }
+}
+
+#[test]
+fn pytest_yield_requires_a_unique_binding_and_an_injected_parameter() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("test_factory.py"),
+        r#"import pytest
+from pytest import fixture
+
+@fixture
+def factory():
+    def execute(): pass
+    yield (42, execute)
+
+@pytest.fixture
+def ambiguous():
+    def invoke(): pass
+    if enabled:
+        return invoke
+    return None
+
+def test_yield(factory: tuple):
+    (value, action) = factory
+    action()
+
+@pytest.mark.parametrize("factory", [(0, None)])
+def test_override(factory):
+    value, action = factory
+    action()
+
+def test_branch(ambiguous):
+    ambiguous()
+
+def test_rebound(factory):
+    factory = (0, None)
+    value, action = factory
+    action()
+"#,
+    )
+    .unwrap();
+    let report = run(d.path(), &["dev", "stats"]);
+    assert_eq!(report["codegraph"]["pairs"], 1, "{report}");
+    let report = run(
+        d.path(),
+        &["callers", "factory.execute", "--safe", "--tests"],
+    );
+    assert_eq!(report["rows"][0]["symbol"], "test_yield", "{report}");
+}
