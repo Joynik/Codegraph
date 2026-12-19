@@ -303,3 +303,24 @@ fn review_dart_this_field_and_aliases() {
     ];
     assert_eq!(links(&files, "A.save"), ["B.save", "helper", "helper"]);
 }
+
+#[test]
+fn direct_library_call_rejects_foreign_part() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    fs::write(
+        root.join("db.dart"),
+        "part 'db.g.dart'; void f(){Row.insert();}",
+    )
+    .unwrap();
+    fs::write(
+        root.join("db.g.dart"),
+        "part of 'other.dart'; class Row { Row.insert(); }",
+    )
+    .unwrap();
+    Index::refresh(&root).unwrap();
+    let index = Index::require(&root).unwrap();
+    let g = index.graph().unwrap();
+    let f = g.definitions().find(|(_, f)| f.name == "f").unwrap().1;
+    assert!(f.calls[0].to.is_none());
+}

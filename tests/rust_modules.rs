@@ -312,3 +312,17 @@ fn review_relative_attribute_paths() {
     );
     assert_eq!(targets(p, "run"), ["src/helper.rs:save"]);
 }
+
+#[test]
+fn shared_module_has_no_unique_crate_root() {
+    let d = package();
+    for name in ["a", "b", "c"] {
+        put(
+            d.path(),
+            &format!("src/bin/{name}.rs"),
+            r#"#[path="../shared.rs"] mod shared; fn run(){}"#,
+        );
+    }
+    put(d.path(), "src/shared.rs", "fn shared_call(){crate::run();}");
+    assert!(targets(d.path(), "shared_call").is_empty());
+}

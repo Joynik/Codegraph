@@ -298,3 +298,11 @@ fn review_swift_integer_literal_conversion() {
         1
     );
 }
+
+#[test]
+fn trailing_closure_selects_function_parameter() {
+    assert_eq!(
+        swift_pairs("func f(_ n:Int){}\nfunc f(_ body:()->Void){}\nfunc run(){ f {} }"),
+        1
+    );
+}

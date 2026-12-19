@@ -291,6 +291,37 @@ pub(super) fn link(files: &mut [Module], configs: &BTreeMap<PathBuf, config::Con
                 indexed_path(&path).filter(|p| p.extension().is_some_and(|e| e == "dart"));
         }
     }
+    // Validate both directions once for name resolution and type inference.
+    let mut edges = std::collections::HashSet::new();
+    for m in files.iter() {
+        for v in &m.dart_imports {
+            if let Some(path) = &v.path
+                && (v.spec.starts_with("part_directive ")
+                    || v.spec.starts_with("part_of_directive "))
+            {
+                edges.insert((
+                    m.path.clone(),
+                    path.clone(),
+                    v.spec.starts_with("part_directive "),
+                ));
+            }
+        }
+    }
+    for m in files {
+        for v in &mut m.dart_imports {
+            if let Some(path) = &v.path
+                && (v.spec.starts_with("part_directive ")
+                    || v.spec.starts_with("part_of_directive "))
+                && !edges.contains(&(
+                    path.clone(),
+                    m.path.clone(),
+                    v.spec.starts_with("part_of_directive "),
+                ))
+            {
+                v.path = None;
+            }
+        }
+    }
 }
 fn visible(spec: &str, symbol: &str) -> bool {
     if symbol.starts_with('_') {

@@ -121,11 +121,23 @@ pub(super) fn join(
         } else if let Some(host) = &v.host
             && let Some(sel) = Selector::parse(host)
         {
-            node.parent = (0..base).find(|&k| sel.matches(&nodes, k, None, remaining));
+            for k in 0..base {
+                *remaining = remaining.saturating_sub(1);
+                if *remaining == 0 {
+                    return;
+                }
+                if sel.matches(&nodes, k, None, remaining) {
+                    node.parent = Some(k);
+                    break;
+                }
+            }
         }
         let k = nodes.len();
         nodes.push(node);
         siblings.add(&mut nodes, k);
+    }
+    // Structural selectors require the complete sibling list.
+    for (k, v) in (base..).zip(&facts.creations) {
         let node = &nodes[k];
         for a in &v.actions {
             if let Some((kind, s)) = &a.change {

@@ -273,6 +273,9 @@ impl<'a> Builder<'a> {
             }
             return;
         }
+        if n.kind() == "for_in_clause" {
+            return;
+        }
         if matches!(left.kind(), "pattern_list" | "tuple_pattern") {
             let mut c = left.walk();
             for (i, id) in left.named_children(&mut c).enumerate() {
@@ -287,7 +290,7 @@ impl<'a> Builder<'a> {
             }
             return;
         }
-        if left.kind() != "identifier" || n.kind() == "for_in_clause" {
+        if left.kind() != "identifier" {
             return;
         }
         self.unpacked.remove(&key);

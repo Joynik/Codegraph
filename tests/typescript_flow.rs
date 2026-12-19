@@ -240,3 +240,17 @@ function values(items:A[]){for(const v of items){ v.save(); }}
         "{result:?}"
     );
 }
+
+#[test]
+fn let_in_for_does_not_escape() {
+    let result = links(&[(
+        "x.ts",
+        "class A{save(){}} class B{save(){}} function f(){let x=new A(); for(let x=new B(); flag();){x.save()} x.save()}",
+    )]);
+    for target in ["A.save", "B.save"] {
+        assert!(
+            result.iter().any(|(a, b, _)| a == "f" && b == target),
+            "{result:?}"
+        );
+    }
+}

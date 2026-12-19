@@ -109,7 +109,6 @@
   references with direct references.
 - Correct Rust module paths, Python metaclass handling, Swift numeric overloads, Dart imports and
   receivers, TypeScript assignments and loop bindings, and Tauri command shadowing.
-
 - Wait for generated Swift packages to finish indexing before looking up definitions.
 - Wait for SourceKit-LSP indexing before Swift reference and call queries to avoid missing early
   results.

@@ -186,7 +186,7 @@ impl<'a> Builder<'a> {
                     {
                         break;
                     }
-                    if matches!(a.kind(), "statement_block" | "program")
+                    if matches!(a.kind(), "statement_block" | "program" | "for_statement")
                         && let Some(v) = self.vars.get(&(a.id(), name.into()))
                     {
                         self.writes.entry(v.id()).or_default().push(n);
@@ -204,9 +204,12 @@ impl<'a> Builder<'a> {
                 {
                     m.imports.insert(name.into(), import);
                 }
-                if let Some(block) =
-                    ancestors(n).find(|a| matches!(a.kind(), "program" | "statement_block"))
-                {
+                if let Some(block) = ancestors(n).find(|a| {
+                    matches!(a.kind(), "program" | "statement_block")
+                        || (a.kind() == "for_statement"
+                            && n.parent()
+                                .is_some_and(|p| p.kind() == "lexical_declaration"))
+                }) {
                     self.vars.insert((block.id(), name.into()), n);
                 }
             }
@@ -274,7 +277,7 @@ impl<'a> Builder<'a> {
                 {
                     return None;
                 }
-                if matches!(a.kind(), "statement_block" | "program")
+                if matches!(a.kind(), "statement_block" | "program" | "for_statement")
                     && let Some(&v) = self.vars.get(&(a.id(), name.into()))
                 {
                     if v.end_byte() > n.start_byte()
@@ -406,7 +409,7 @@ impl<'a> Builder<'a> {
             "identifier" => {
                 let name = raw(text, n);
                 for a in ancestors(n) {
-                    if matches!(a.kind(), "statement_block" | "program")
+                    if matches!(a.kind(), "statement_block" | "program" | "for_statement")
                         && let Some(&v) = self.vars.get(&(a.id(), name.into()))
                     {
                         if v.end_byte() > n.start_byte() {

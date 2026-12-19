@@ -1118,3 +1118,10 @@ fn review_metaclass_is_not_a_base() {
     .unwrap();
     assert_eq!(targets(d.path(), "A.run"), [Some("A.save".into())]);
 }
+
+#[test]
+fn tuple_comprehension_keeps_outer_annotation() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("a.py"),"class A:\n    def save(self): pass\nclass B:\n    def save(self): pass\ndef run(x:A,pairs):\n    [x for x,y in pairs]\n    x.save()\n").unwrap();
+    assert_eq!(targets(d.path(), "run"), [Some("A.save".into())]);
+}

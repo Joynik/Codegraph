@@ -17,8 +17,17 @@ impl Arguments {
                     break;
                 }
                 next += 1;
-                if label == "<closure>" && !expected.contains("->") && *optional {
-                    continue;
+                if label == "<closure>" {
+                    if expected.contains("->") {
+                        score += 2;
+                    } else if *optional {
+                        continue;
+                    } else if matches!(
+                        expected.as_str(),
+                        "String" | "Bool" | "Int" | "Float" | "Double" | "CGFloat"
+                    ) {
+                        return None;
+                    }
                 }
                 if name != label && label != "<closure>" {
                     if *optional {

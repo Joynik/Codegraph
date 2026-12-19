@@ -505,3 +505,21 @@ fn relation_limit_resets_when_only_css_changes() {
             .any(|m| m.incomplete || m.links_incomplete)
     );
 }
+
+#[test]
+fn fragment_matches_only_its_final_last_child() {
+    let rows = web_rows(&[(
+        "index.html",
+        r##"<style>i:last-child{color:red} b:last-child{color:green}</style><main id="panel"></main><script>
+const panel=document.querySelector('#panel');
+panel.innerHTML='<i></i><b></b>';
+</script>"##,
+    )]);
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r["kind"] == "generated-style")
+            .count(),
+        1,
+        "{rows:?}"
+    );
+}

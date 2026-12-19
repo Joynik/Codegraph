@@ -92,6 +92,7 @@ pub(in crate::graph) fn register(g: &Graph, paths: &HashMap<PathBuf, usize>, tab
         }
     }
     // Track ownership through declared modules, not directory proximity.
+    let mut owned = vec![false; g.files.len()];
     let mut visited = std::collections::HashSet::new();
     while let Some((i, root, parent, library)) = pending.pop() {
         if !visited.insert((i, root)) {
@@ -102,12 +103,18 @@ pub(in crate::graph) fn register(g: &Graph, paths: &HashMap<PathBuf, usize>, tab
             continue;
         }
         let scope = table.define(i);
-        if scope.root.is_some() {
-            scope.root = None;
-            continue;
+        if std::mem::replace(&mut owned[i], true) {
+            let already_ambiguous = scope.root.take().is_none();
+            if scope.parent != parent {
+                scope.parent = None;
+            }
+            if already_ambiguous {
+                continue;
+            }
+        } else {
+            scope.root = Some(root);
+            scope.parent = parent;
         }
-        scope.root = Some(root);
-        scope.parent = parent;
         if let Some((name, id)) = library
             && id != root
             && !m.children.contains(name)
