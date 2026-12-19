@@ -2161,3 +2161,37 @@ fn dart_index_probes_calls_and_dynamic_reuses_live_references() {
         }
     }
 }
+
+#[test]
+fn shared_watcher_recovers_after_invalid_settings() {
+    let d = fixture();
+    let p = d.path();
+    set_policy(p, "syntax");
+    run(p, &["init", "--index-only", "--no-skill"]);
+    run(p, &["start", "--lang", "rust", "--idle", "15"]);
+    let base = p.canonicalize().unwrap();
+    let file = codegraph::Index::session_dir(&base)
+        .unwrap()
+        .join("session-state");
+    let state = || serde_json::from_slice::<serde_json::Value>(&fs::read(&file).unwrap()).unwrap();
+    let pid = state()["pid"].clone();
+    let wait = |failed: bool| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let s = state();
+            assert_eq!(s["pid"], pid);
+            if s["failed"] == failed {
+                return;
+            }
+            assert!(std::time::Instant::now() < until, "{s}");
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+    };
+    fs::write(p.join("server.toml"), "[rust").unwrap();
+    fs::write(p.join("lib.rs"), "fn fresh(){}").unwrap();
+    wait(true);
+    set_policy(p, "syntax");
+    wait(false);
+    assert!(codegraph::Index::current(&base).is_ok());
+    run(p, &["stop", "--all"]);
+}

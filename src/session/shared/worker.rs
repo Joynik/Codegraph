@@ -173,7 +173,29 @@ pub fn serve() -> Result<()> {
                 .values()
                 .flat_map(|c| c.languages.iter().cloned())
                 .collect();
-            let options = settings::options(&base, args.config.as_deref())?;
+            let options = match settings::options(&base, args.config.as_deref()) {
+                Ok(options) => options,
+                Err(e) if first => return Err(e),
+                Err(e) => {
+                    // An editor may temporarily leave invalid settings. Keep the lease
+                    // and monitor alive, but stop servers until their policy is known.
+                    if !state.failed || dirty || !slots.is_empty() {
+                        logging::error("watch_settings", &e);
+                        slots.clear();
+                        state.servers.clear();
+                        state.errors.clear();
+                        state.degraded.clear();
+                        state.failed = true;
+                        state.partial = true;
+                        state.revision += 1;
+                        state.updated = 0;
+                        save(&dir, &dir.join("session-state"), &state)?;
+                    }
+                    retry = Some(Instant::now() + Duration::from_millis(500));
+                    thread::sleep(Duration::from_millis(25));
+                    continue;
+                }
+            };
             if args.policies != options.policies {
                 slots.retain(|lang, _| args.policies.get(lang) == options.policies.get(lang));
                 failures = 0;

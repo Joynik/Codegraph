@@ -194,11 +194,11 @@ impl Overrides {
                 }
                 (section, key) if section.ends_with("-lsp") => (section, key),
                 ("idle_timeout", lang) => (lang, "idle_timeout"),
-                (
-                    "",
-                    "idle_timeout" | "swift" | "rust" | "html" | "css" | "dart" | "python"
-                    | "javascript" | "typescript" | "global",
-                ) => {
+                ("", name)
+                    if name.ends_with("-lsp")
+                        || matches!(name, "idle_timeout" | "global" | "javascript")
+                        || crate::analysis::LANGUAGES.contains(&name) =>
+                {
                     let parsed = raw.parse::<toml::Table>()?;
                     let fields = parsed[field]
                         .as_table()
@@ -371,4 +371,32 @@ pub(super) fn refresh(
     );
     tmp.persist(path)?;
     Ok(())
+}
+
+#[test]
+fn inline_server_tables_migrate_without_duplicate_sections() {
+    for local in [false, true] {
+        for section in [
+            "rust",
+            "python",
+            "dart",
+            "css",
+            "html",
+            "swift",
+            "javascript",
+        ] {
+            let text = format!(
+                "config_version=8\n{section}-lsp = {{enabled=true,command=['custom']}}\n[{section}]\nmode='indexed'\n"
+            );
+            let mut table: toml::Table = text.parse().unwrap();
+            table.remove("config_version");
+            normalize(&mut table).unwrap();
+            let updated = merge(&text, local, &table).unwrap();
+            let table: toml::Table = updated.parse().unwrap();
+            assert_eq!(
+                table[&format!("{section}-lsp")]["command"][0].as_str(),
+                Some("custom")
+            );
+        }
+    }
 }
