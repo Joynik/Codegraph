@@ -234,3 +234,58 @@ fn entry(a:Vec<One>){
     );
     assert_eq!(links(d.path(), "entry", "run"), ["", "", "", ""]);
 }
+
+#[test]
+fn infer_only_selected_tuple_slot_and_callback_output() {
+    let d = fixture(
+        r#"
+impl One { fn detect()->Option<Self>{Some(Self)} }
+fn entry(flag:bool){
+    let pair=(Two, unknown());
+    pair.0.run();
+    pair.1.run();
+    let mut value=(!flag).then(One::detect).flatten();
+    value.as_mut().expect("present").run();
+}"#,
+    );
+    assert_eq!(links(d.path(), "entry", "run"), ["Two", "", "One"]);
+}
+
+#[test]
+fn infer_error_and_downcast_target() {
+    let d = fixture(
+        r#"
+use anyhow::Result;
+async fn load()->Result<()>{todo!()}
+async fn entry(){
+    if let Err(e)=load().await {
+        if let Some(v)=e.downcast_ref::<Two>() {v.run();}
+    }
+}"#,
+    );
+    assert_eq!(links(d.path(), "entry", "run"), ["Two"]);
+}
+
+#[test]
+fn infer_default_from_struct_update() {
+    let d = fixture(
+        r#"
+impl Default for One { fn default()->Self {Self} }
+impl Default for Two { fn default()->Self {Self} }
+fn entry(){let _=One{..Default::default()};}
+"#,
+    );
+    assert_eq!(links(d.path(), "entry", "default"), ["One"]);
+}
+
+#[test]
+fn derived_default_does_not_call_inherent_method() {
+    let d = fixture(
+        r#"
+#[derive(Default)] struct Config { value:usize }
+impl Config { fn default()->Self {Self {value:1}} }
+fn entry(){let _=Config{..Default::default()};}
+"#,
+    );
+    assert_eq!(links(d.path(), "entry", "default"), [""]);
+}

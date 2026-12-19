@@ -8,6 +8,7 @@ pub(crate) struct Package {
     roots: Vec<PathBuf>,
     bins: bool,
     tests: bool,
+    features: BTreeMap<String, bool>,
 }
 impl Package {
     pub(crate) fn read(path: &Path) -> Option<Self> {
@@ -30,7 +31,22 @@ impl Package {
             .flatten()
             .filter_map(|t| Some(PathBuf::from(t.get("path")?.as_str()?)))
             .collect();
+        let mut features = BTreeMap::new();
+        if let Some(table) = manifest.get("features").and_then(|v| v.as_table()) {
+            features.extend(table.keys().map(|k| (k.clone(), false)));
+            let mut todo = vec!["default"];
+            while let Some(name) = todo.pop() {
+                let Some(active) = features.get_mut(name) else {
+                    continue;
+                };
+                if std::mem::replace(active, true) {
+                    continue;
+                }
+                todo.extend(table[name].as_array()?.iter().filter_map(|v| v.as_str()));
+            }
+        }
         Some(Self {
+            features,
             library,
             roots,
             bins: enabled("autobins"),
@@ -104,6 +120,7 @@ pub(in crate::graph) fn register(g: &Graph, paths: &HashMap<PathBuf, usize>, tab
         }
         let scope = table.define(i);
         if std::mem::replace(&mut owned[i], true) {
+            scope.shared = true;
             let already_ambiguous = scope.root.take().is_none();
             if scope.parent != parent {
                 scope.parent = None;
@@ -149,6 +166,12 @@ pub(in crate::graph) fn register(g: &Graph, paths: &HashMap<PathBuf, usize>, tab
         for (j, r) in m.relations.iter().enumerate() {
             if matches!(r.kind.as_str(), "struct" | "enum" | "trait") {
                 scope.bind(&r.symbol, Symbol::Type(i, j));
+            } else if r.kind == "type"
+                && m.facts
+                    .as_ref()
+                    .is_some_and(|facts| facts.aliases.contains_key(&r.symbol))
+            {
+                scope.bind(&r.symbol, Symbol::Alias(i, j));
             }
         }
         for (j, f) in m.functions.iter().enumerate() {
@@ -161,6 +184,35 @@ pub(in crate::graph) fn register(g: &Graph, paths: &HashMap<PathBuf, usize>, tab
 }
 
 impl Graph {
+    // Only choose between competing definitions. Retain the complete graph for
+    // single definitions behind optional features, including inactive targets.
+    pub(in crate::graph) fn active_rust_definition(
+        &self,
+        ids: impl Iterator<Item = Id>,
+    ) -> Option<Id> {
+        let mut selected = None;
+        for id in ids {
+            let module = &self.files[id.0];
+            let condition = module.facts.as_ref()?.conditions.get(&id.1)?;
+            let active = condition.evaluate(&|key, value| match key {
+                "target_os" => Some(value == std::env::consts::OS),
+                "feature" => module
+                    .path
+                    .ancestors()
+                    .skip(1)
+                    .find_map(|dir| self.configs.get(&dir.join("Cargo.toml"))?.package.as_ref())?
+                    .features
+                    .get(value)
+                    .copied(),
+                _ => None,
+            })?;
+            if active && selected.replace(id).is_some() {
+                return None;
+            }
+        }
+        selected
+    }
+
     pub(in crate::graph) fn scoped_module(&self, file: usize, path: &str) -> Option<usize> {
         module_path(&self.modules, file, path)
     }

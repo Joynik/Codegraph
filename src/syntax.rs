@@ -1,5 +1,7 @@
 //! A single syntax tree per changed file feeds both language and bridge extractors.
 mod embedded;
+mod recovery;
+pub(crate) use recovery::Recovery;
 mod related;
 use crate::language;
 use anyhow::{Context, Result};
@@ -17,6 +19,10 @@ pub(crate) fn timeout_ms() -> u64 {
     })
 }
 pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
+    Ok(parse_report(path, text)?.map(|(tree, _)| tree))
+}
+
+pub(crate) fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Recovery>)>> {
     let grammar = match language(path) {
         Some("rust") => tree_sitter_rust::LANGUAGE,
         Some("html") => tree_sitter_html::LANGUAGE,
@@ -42,16 +48,24 @@ pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
             std::ops::ControlFlow::Continue(())
         }
     };
-    let options = tree_sitter::ParseOptions::new().progress_callback(&mut progress);
-    Ok(Some(
-        parser
-            .parse_with_options(
-                &mut |offset, _| input.get(offset..).unwrap_or_default(),
-                None,
-                Some(options),
-            )
-            .context("source parse interrupted")?,
-    ))
+    let mut parse = |input: &[u8]| {
+        if started.elapsed() >= timeout {
+            return None;
+        }
+        let options = tree_sitter::ParseOptions::new().progress_callback(&mut progress);
+        parser.parse_with_options(
+            &mut |offset, _| input.get(offset..).unwrap_or_default(),
+            None,
+            Some(options),
+        )
+    };
+    let tree = parse(&input).context("source parse interrupted")?;
+    if tree.root_node().has_error()
+        && let Some((better, note)) = recovery::retry(path, text, &tree, parse)
+    {
+        return Ok(Some((better, Some(note))));
+    }
+    Ok(Some((tree, None)))
 }
 pub fn walk<'tree>(root: Node<'tree>, mut f: impl FnMut(Node<'tree>)) {
     walk_pruned(root, |node| {

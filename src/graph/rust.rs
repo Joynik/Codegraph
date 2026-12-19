@@ -248,6 +248,28 @@ impl RustRules<'_> {
     }
 }
 impl Rules for RustRules<'_> {
+    fn alias_origin(&self, ty: &Ty) -> Option<(usize, String)> {
+        let (file, name) = match ty.0.rsplit_once("::") {
+            Some((path, key)) => (self.graph.rust_source(ty.2, path, self.paths)?, key),
+            None => (ty.2, ty.0.as_str()),
+        };
+        if self.graph.modules.scope(file).is_some() {
+            let modules::Symbol::Alias(i, j) = self.graph.modules.get(file, name)? else {
+                return None;
+            };
+            return Some((i, self.graph.files[i].relations[j].symbol.clone()));
+        }
+        let module = &self.graph.files[file];
+        if let Some((path, key)) = module.imports.get(name) {
+            return Some((self.graph.rust_source(file, path, self.paths)?, key.clone()));
+        }
+        module
+            .facts
+            .as_ref()?
+            .aliases
+            .contains_key(name)
+            .then(|| (file, name.into()))
+    }
     fn declaration(&self, ty: &Ty) -> Option<(usize, String)> {
         let (file, name) = match ty.0.rsplit_once("::") {
             Some((path, name)) => (self.graph.rust_source(ty.2, path, self.paths)?, name),
@@ -293,6 +315,18 @@ impl Rules for RustRules<'_> {
             return None;
         }
         match (base.head(), operation) {
+            ("bool", "not") => Some(base.clone()),
+            ("Result", "error") => {
+                if let Some(e) = base.1.get(1) {
+                    return Some(e.clone());
+                }
+                let anyhow = base.0 == "Result"
+                    && self.graph.files[base.2]
+                        .imports
+                        .get("Result")
+                        .is_some_and(|(src, name)| src == "anyhow" && name == "Result");
+                anyhow.then(|| Ty::named("anyhow::Error").with_origin(base.2))
+            }
             ("BTreeMap" | "HashMap", "map_values") => Some(Ty(
                 base.0.clone(),
                 vec![Ty::default(), base.1.first()?.clone()],
@@ -437,6 +471,11 @@ impl Rules for RustRules<'_> {
         }
         match (base.head(), name) {
             ("bool", "then") => Some(Ty("std::option::Option".into(), vec![argument?], file)),
+            ("Option", "flatten")
+                if base.1.first()?.head() == "Option" && self.standard(base.1.first()?) =>
+            {
+                base.1.first().cloned()
+            }
             ("Option", "transpose") if base.1.first()?.head() == "Result" => {
                 let inner = self.propagate(base.1.first()?)?;
                 Some(Ty(

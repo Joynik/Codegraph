@@ -1,4 +1,5 @@
 //! Language-neutral call graph. IDs are valid only within one published snapshot.
+mod conditions;
 pub(crate) mod config;
 pub use config::supported as is_configuration;
 mod extract;
@@ -215,7 +216,9 @@ impl Call {
 
     pub fn legacy_receiver_language(&self) -> Option<&'static str> {
         match self.receiver {
-            Receiver::Typed(_) | Receiver::Inferred(_, Frontend::Rust) => Some("rust"),
+            Receiver::TraitMethod(_, _)
+            | Receiver::Typed(_)
+            | Receiver::Inferred(_, Frontend::Rust) => Some("rust"),
             Receiver::Inferred(_, Frontend::Python) => Some("python"),
             Receiver::Inferred(_, Frontend::TypeScript) => Some("typescript"),
             _ => None,
@@ -240,6 +243,7 @@ enum Receiver {
     Namespace(String),
     Named(String),
     Typed(String),
+    TraitMethod(String, String),
     Inferred(inference::Key, Frontend),
     Forwarded,
     Unknown,
@@ -631,6 +635,20 @@ impl Graph {
                 }
                 self.imported(from.0, src, &call.name, paths)
             }
+            Receiver::TraitMethod(owner, base) => {
+                let id = self.rust_method(from.0, owner, names.get(&call.name)?, paths)?;
+                let target = self.function(id);
+                let expected = format!("{base}.{}", call.name);
+                self.files[id.0]
+                    .relations
+                    .iter()
+                    .any(|r| {
+                        r.kind == "implements-method"
+                            && (r.line, r.column) == (target.line, target.col)
+                            && r.detail.rsplit("::").next() == Some(expected.as_str())
+                    })
+                    .then_some(id)
+            }
             Receiver::Typed(owner) => {
                 self.rust_method(from.0, owner, names.get(&call.name)?, paths)
             }
@@ -718,7 +736,13 @@ impl Graph {
                             && (scope.is_some() || local(id).owner.is_empty())
                     });
                     if let Some(hit) = hits.next() {
-                        return hits.next().is_none().then_some(hit);
+                        let Some(second) = hits.next() else {
+                            return Some(hit);
+                        };
+                        if lang != "rust" {
+                            return None;
+                        }
+                        return self.active_rust_definition([hit, second].into_iter().chain(hits));
                     }
                     let Some(current) = scope else {
                         return if lang == "rust" {

@@ -326,3 +326,80 @@ fn shared_module_has_no_unique_crate_root() {
     put(d.path(), "src/shared.rs", "fn shared_call(){crate::run();}");
     assert!(targets(d.path(), "shared_call").is_empty());
 }
+
+#[test]
+fn generic_result_alias_through_reexport() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "src/lib.rs",
+        "mod error; mod api; pub use error::Result;",
+    );
+    put(
+        r,
+        "src/error.rs",
+        "pub type Result<T> = std::result::Result<T,()>;",
+    );
+    put(
+        r,
+        "src/api.rs",
+        r#"
+use crate::Result;
+struct Item;
+impl Item { fn make()->Result<Self>{Ok(Self)} fn work(&self){} }
+fn entry()->Result<()> {Item::make()?.work(); Ok(())}
+"#,
+    );
+    assert!(targets(r, "entry").contains(&"src/api.rs:work".into()));
+}
+
+#[test]
+fn shared_test_helper_can_use_local_library_import() {
+    let d = package();
+    let r = d.path();
+    put(r, "src/lib.rs", "pub fn open(){}");
+    for path in ["tests/a.rs", "tests/b.rs"] {
+        put(r, path, "mod common;");
+    }
+    put(
+        r,
+        "tests/common/mod.rs",
+        "pub fn entry(){use demo_app::open; open();}",
+    );
+    assert_eq!(targets(r, "entry"), ["src/lib.rs:open"]);
+}
+
+#[test]
+fn cargo_default_features_break_only_known_ties() {
+    let d = package();
+    let r = d.path().canonicalize().unwrap();
+    put(
+        &r,
+        "src/lib.rs",
+        r#"#[cfg(feature="fast")]
+fn select(){}
+#[cfg(not(any(feature="fast",feature="extra")))]
+fn select(){}
+#[cfg(custom)] fn other(){}
+#[cfg(not(custom))] fn other(){}
+fn entry(){select();other();}"#,
+    );
+    for (features, line) in [("['bundle']", 2), ("[]", 4)] {
+        put(
+            &r,
+            "Cargo.toml",
+            &format!(
+                "[package]\nname='demo'\nversion='0.1.0'\n[features]\ndefault={features}\nbundle=['fast']\nfast=[]\nextra=[]\n"
+            ),
+        );
+        assert_eq!(targets(&r, "entry"), ["src/lib.rs:select"]);
+        let index = Index::current(&r).unwrap();
+        let graph = index.graph().unwrap();
+        let (_, entry) = graph
+            .definitions()
+            .find(|(_, f)| f.name == "entry")
+            .unwrap();
+        assert_eq!(graph.function(entry.calls[0].to.unwrap()).line, line);
+    }
+}

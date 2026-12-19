@@ -15,7 +15,7 @@ use std::{
 use xxhash_rust::xxh3::Xxh3;
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 65;
+const VERSION: u32 = 67;
 
 // Stream serialization into the atomic temporary file. Hash only bytes
 // successfully written, outside the serializer's small writes.
@@ -625,11 +625,11 @@ impl Index {
                 filters.extend_from_slice(&filter);
                 continue;
             };
-            let tree = source::optional(syntax::parse(path, &text));
+            let tree = source::optional(syntax::parse_report(path, &text));
             if tree.is_none() {
                 skipped.insert(path.clone());
             }
-            if let Some(Some(tree)) = tree {
+            if let Some(Some((tree, recovery))) = tree {
                 let start = facts.len();
                 bridges::extract(path, &text, tree.root_node(), &mut facts);
                 let registrations = facts[start..]
@@ -642,6 +642,7 @@ impl Index {
                     &text,
                     tree.root_node(),
                     &registrations,
+                    recovery,
                 ));
             }
             for bit in bits(text.as_bytes()) {

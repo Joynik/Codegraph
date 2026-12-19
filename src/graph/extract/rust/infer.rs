@@ -262,6 +262,9 @@ impl Builder {
             "struct_expression" => Expr::Known(ty(text, n.child_by_field_name("name")?, 0)),
             "reference_expression" => return expr(n.child_by_field_name("value")?),
             "parenthesized_expression" | "await_expression" => return expr(n.named_child(0)?),
+            "unary_expression" if raw(text, n).starts_with('!') => {
+                Expr::Project(expr(n.named_child(0)?)?, "not".into())
+            }
             "try_expression" => Expr::Propagate(expr(n.named_child(0)?)?),
             "index_expression" => Expr::Project(
                 expr(n.named_child(0)?)?,
@@ -344,7 +347,10 @@ impl Builder {
                     .into_iter()
                     .take(8)
                     .map(|v| {
-                        if v.kind() == "closure_expression"
+                        if v.kind() == "scoped_identifier" && raw(text, id) == "then" {
+                            let (line, col) = coordinates(text, v.child_by_field_name("name")?);
+                            self.facts.push(Expr::CallbackOutput(line, col))
+                        } else if v.kind() == "closure_expression"
                             && matches!(raw(text, id), "and_then" | "find_map" | "map" | "then")
                         {
                             self.closure_result(text, v, blocks, depth)
@@ -404,6 +410,12 @@ impl Builder {
         match pat.kind() {
             "reference_pattern" | "mut_pattern" => {
                 self.pattern(text, *children(pat).last()?, name, key, depth + 1)
+            }
+            "tuple_struct_pattern"
+                if field(text, pat, "type") == Some("Err") && pat.named_child_count() == 2 =>
+            {
+                let k = self.facts.push(Expr::Project(key, "error".into()))?;
+                self.pattern(text, pat.named_child(1)?, name, k, depth + 1)
             }
             "tuple_struct_pattern"
                 if matches!(field(text, pat, "type"), Some("Some" | "Ok"))

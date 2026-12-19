@@ -244,3 +244,135 @@ fn diagnostics_distinguish_unfinished_source_and_fragment_budget() {
             .any(|w| w.as_str().unwrap().contains("broken.js: syntax error at"))
     );
 }
+
+#[test]
+fn conditional_fields_recover_calls_without_changing_item_attributes() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let path = root.join("lib.rs");
+    let source = r##"fn leaf() {}
+fn dispatch(x: Choice) {
+    match x {
+        Choice::One => leaf(),
+        Choice::Two {
+            #[cfg(feature = "é")]
+            value,
+            #[cfg(any(test, feature = "other"))]
+            other,
+        } => leaf(),
+    }
+}
+#[cfg(test)]
+fn test_only() { leaf(); }
+fn later() { dispatch(todo!()); }
+"##
+    .replace('\n', "\r\n");
+    fs::write(&path, &source).unwrap();
+    let stats = read(root, &["dev", "stats", "--json"]);
+    assert_eq!(stats["codegraph"]["incomplete_files"], 0, "{stats}");
+    assert_eq!(stats["codegraph"]["functions"], 4);
+    assert_eq!(stats["codegraph"]["main_pairs"], 2);
+    assert_eq!(stats["codegraph"]["test_pairs"], 1);
+    assert_eq!(stats["recoveries"][0]["line"], 6);
+    assert_eq!(stats["recoveries"][0]["column"], 13);
+    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+
+    // An independent syntax error must survive recovery of the match.
+    fs::write(&path, format!("{source}fn broken() {{ let x = ; }}")).unwrap();
+    let partial = read(root, &["dev", "stats", "--json"]);
+    assert_eq!(partial["codegraph"]["incomplete_files"], 1, "{partial}");
+    assert_eq!(partial["codegraph"]["main_pairs"], 2, "{partial}");
+    assert_eq!(partial["recoveries"][0]["line"], 6, "{partial}");
+    assert!(
+        partial["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("syntax error at 16:")
+    );
+}
+
+#[test]
+fn malformed_attribute_and_literal_do_not_hide_syntax_errors() {
+    let d = tempfile::tempdir().unwrap();
+    for source in [
+        "fn bad(x:X){let X { #[cfg(any(test)] y } = x;}",
+        "fn bad(){ let text = \"#[cfg(test)]\"; let y = ; }",
+        "fn bad(){ /* #[cfg(test)] */ let y = ; }",
+    ] {
+        fs::write(d.path().join("lib.rs"), source).unwrap();
+        let stats = read(d.path(), &["dev", "stats", "--json"]);
+        assert_eq!(stats["codegraph"]["incomplete_files"], 1, "{stats}");
+        assert_eq!(stats["recoveries"], json!([]));
+    }
+}
+
+#[test]
+fn old_marker_requires_matching_commit_and_source_manifest() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let git = |args: &[&str]| {
+        let o = Command::new("git")
+            .current_dir(root)
+            .env("HOME", root)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8(o.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    let path = root.join("lib.rs");
+    fs::write(&path, "fn one(){}").unwrap();
+    git(&["add", "lib.rs"]);
+    git(&["commit", "-qm", "fixture"]);
+    let revision = git(&["rev-parse", "HEAD"]);
+    let dir = root.join("graphify-out");
+    fs::create_dir(&dir).unwrap();
+    let marker = dir.join("needs_update");
+    fs::File::create(&marker)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let mtime = path
+        .metadata()
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let write_graph = |rev: &str| {
+        fs::write(
+            dir.join("graph.json"),
+            json!({"nodes":[],"links":[],"built_at_commit":rev}).to_string(),
+        )
+        .unwrap()
+    };
+    let warned = || {
+        read(root, &["dev", "diff", "--json"])["warnings"]
+            .to_string()
+            .contains("needs_update")
+    };
+    write_graph(&revision);
+    assert!(warned());
+    fs::write(
+        dir.join("manifest.json"),
+        json!({"lib.rs":{"mtime":mtime}}).to_string(),
+    )
+    .unwrap();
+    assert!(!warned());
+    write_graph("other");
+    assert!(warned());
+    write_graph(&revision);
+    fs::write(&path, "fn changed() {}").unwrap();
+    assert!(warned());
+    assert!(marker.is_file());
+}

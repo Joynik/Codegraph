@@ -126,10 +126,16 @@ impl Builder {
         }
         if n.kind() == "type_item"
             && n.parent().is_some_and(|p| p.kind() == "source_file")
-            && n.child_by_field_name("type_parameters").is_none()
             && let (Some(name), Some(value)) =
                 (field(text, n, "name"), n.child_by_field_name("type"))
         {
+            if let Some(params) = n.child_by_field_name("type_parameters") {
+                let vars = variables(text, n);
+                if vars.len() != params.named_child_count() {
+                    return;
+                }
+                self.facts.alias_parameters.insert(name.into(), vars);
+            }
             self.facts.aliases.insert(name.into(), ty(text, value, 0));
         }
         if n.kind() == "enum_item"

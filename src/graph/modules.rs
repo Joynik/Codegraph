@@ -7,12 +7,15 @@ pub(super) enum Symbol {
     Module(usize),
     Function(Id),
     Type(usize, usize),
+    Alias(usize, usize),
     Ambiguous,
 }
 
 #[derive(Default)]
 pub(super) struct Scope {
     pub root: Option<usize>,
+    // A shared file can have a stable namespace without a unique crate root.
+    pub shared: bool,
     pub parent: Option<usize>,
     names: [HashMap<String, Symbol>; 2],
 }
@@ -52,7 +55,7 @@ impl Modules {
         self.0.resize_with(count, Scope::default)
     }
     pub fn scope(&self, file: usize) -> Option<&Scope> {
-        self.0.get(file).filter(|s| s.root.is_some())
+        self.0.get(file).filter(|s| s.root.is_some() || s.shared)
     }
     pub fn define(&mut self, file: usize) -> &mut Scope {
         &mut self.0[file]

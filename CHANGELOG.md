@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-20
+
+### Added
+
+- Resolve more Rust calls without a language server. Follow generic aliases, tuple fields, callback
+  results, error downcasts, struct updates and imports in shared test modules. Use host OS and
+  default Cargo features to distinguish conditional definitions.
+
+### Fixed
+
+- Recover Rust functions and calls after conditional fields in struct patterns. Keep source
+  positions intact and report remaining syntax errors. Existing indexes rebuild on first use.
+
 ## 0.4.0 — 2026-12-20
 
 ### Added

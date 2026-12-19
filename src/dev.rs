@@ -182,7 +182,15 @@ impl Inventory {
             for issue in &module.issues {
                 match issue {
                     AnalysisIssue::Syntax(line, column) => {
-                        diagnostic("syntax", format!("syntax error at {line}:{column}"))
+                        let reason = module
+                            .relations
+                            .iter()
+                            .find(|r| r.kind == "parse-error")
+                            .map_or("unrecognized construct", |r| r.detail.as_str());
+                        diagnostic(
+                            "syntax",
+                            format!("syntax error at {line}:{column} ({reason})"),
+                        )
                     }
                     AnalysisIssue::Embedded => {
                         diagnostic("embedded", "embedded source parse failed".into())
@@ -528,6 +536,64 @@ impl Export {
     }
 }
 
+// A marker alone can outlive a successful rebuild. Keep the warning unless
+// revision, event order and the source manifest independently agree.
+fn stale_marker(base: &Path, graph: &Path, index: &Index, export: &Export) -> Option<bool> {
+    let revision = index.indexed_commit()?;
+    if revision.is_empty() || export.built_at_commit.as_deref() != Some(revision) {
+        return Some(false);
+    }
+    let modified = |path: &Path| {
+        fs::symlink_metadata(path)
+            .ok()
+            .filter(|m| m.is_file())?
+            .modified()
+            .ok()
+    };
+    let built = modified(graph)?;
+    if modified(&graph.with_file_name("needs_update"))? >= built {
+        return Some(false);
+    }
+    let file = graph.with_file_name("manifest.json");
+    let meta = fs::symlink_metadata(&file).ok()?;
+    if !meta.is_file() || meta.len() > 16 * 1024 * 1024 {
+        return None;
+    }
+    #[derive(Deserialize)]
+    struct Entry {
+        mtime: f64,
+    }
+    let manifest: BTreeMap<PathBuf, Entry> = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+    if manifest.is_empty() || index.sources().any(|path| !manifest.contains_key(path)) {
+        return Some(false);
+    }
+    for (path, entry) in manifest {
+        if path
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            return None;
+        }
+        let path = base.join(path);
+        if path.canonicalize().ok()? != path {
+            return None;
+        }
+        let stamp = modified(&path)?;
+        if stamp > built
+            || (stamp
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_secs_f64()
+                - entry.mtime)
+                .abs()
+                > 0.000001
+        {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 impl Options {
     fn execute(&self) -> Result<()> {
         ensure!(
@@ -561,6 +627,29 @@ impl Options {
         let local = Inventory::local(&mut index, &base, &mut args, &mut layers, &mut warnings)?;
         let counts = local.totals();
         let mut data = json!({"codegraph":counts,"indexed_commit":index.indexed_commit(),"semantic_layers":layers});
+        let mut recoveries = Vec::new();
+        for module in &index.graph()?.files {
+            for note in module
+                .relations
+                .iter()
+                .filter(|note| note.kind == "parser-recovery")
+            {
+                if recoveries.len() == 32 {
+                    break;
+                }
+                if !self.json {
+                    println!(
+                        "Recovered {}:{}:{} ({})",
+                        module.path.display(),
+                        note.line,
+                        note.column,
+                        note.detail
+                    );
+                }
+                recoveries.push(json!({"file":module.path,"line":note.line,"column":note.column,"construct":note.detail}));
+            }
+        }
+        data["recoveries"] = Value::Array(recoveries);
         if !self.json {
             println!(
                 "Semantic layers: {}",
@@ -572,7 +661,9 @@ impl Options {
             );
         }
         if let Some(export) = export {
-            if graph.with_file_name("needs_update").exists() {
+            if graph.with_file_name("needs_update").exists()
+                && stale_marker(&base, &graph, &index, &export) != Some(true)
+            {
                 warnings.push("Graphify has a needs_update marker".into());
             }
             if let (Some(a), Some(b)) = (index.indexed_commit(), &export.built_at_commit)

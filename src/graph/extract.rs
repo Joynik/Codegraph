@@ -463,6 +463,22 @@ fn call_target<'a>(
         "identifier" => (fun, Receiver::Local),
         "scoped_identifier" => {
             let qualifier = field(text, fun, "path")?;
+            if qualifier == "Default"
+                && field(text, fun, "name") == Some("default")
+                && !m.imports.contains_key("Default")
+                && let Some(update) = n.parent().filter(|v| v.kind() == "base_field_initializer")
+                && let Some(outer) = update
+                    .parent()?
+                    .parent()
+                    .filter(|v| v.kind() == "struct_expression")
+                && let Some(owner) = field(text, outer, "name")
+            {
+                return Some((
+                    fun.child_by_field_name("name")?,
+                    Receiver::TraitMethod(owner.into(), qualifier.into()),
+                    false,
+                ));
+            }
             (
                 fun.child_by_field_name("name")?,
                 rust_receiver(qualifier, n),
@@ -670,6 +686,7 @@ pub(crate) fn extract(
     text: &str,
     tree: Node,
     registrations: &BTreeSet<(usize, usize)>,
+    recovery: Option<crate::syntax::Recovery>,
 ) -> Module {
     let mut inference = rust::infer::Builder::default();
     let mut module = Module {
@@ -697,6 +714,15 @@ pub(crate) fn extract(
         links_incomplete: false,
         indirect: vec![],
     };
+    if let Some(note) = recovery {
+        module.relations.push(Relation {
+            kind: "parser-recovery".into(),
+            symbol: language(path).unwrap_or_default().into(),
+            detail: note.construct.into(),
+            line: note.line,
+            column: note.column,
+        });
+    }
     if tree.has_error() {
         let mut cursor = tree.walk();
         while !cursor.node().is_error() && !cursor.node().is_missing() && cursor.goto_first_child()
@@ -705,6 +731,22 @@ pub(crate) fn extract(
         }
         let (line, col) = coordinates(text, cursor.node());
         module.flag(AnalysisIssue::Syntax(line, col));
+        let n = cursor.node();
+        let detail = if n.is_missing() {
+            format!("missing {}", n.kind())
+        } else {
+            format!(
+                "unexpected syntax in {}",
+                n.parent().map_or("source", |p| p.kind())
+            )
+        };
+        module.relations.push(Relation {
+            kind: "parse-error".into(),
+            symbol: language(path).unwrap_or_default().into(),
+            detail,
+            line,
+            column: col,
+        });
     }
     if resources::collect(&mut module, text, tree) {
         return module;
@@ -846,6 +888,15 @@ pub(crate) fn extract(
             js.observe(&mut module, text, n, &scopes, def.is_some());
         }
         if let Some(id) = def {
+            if rust
+                && n.kind() == "function_item"
+                && let Some(guard) = rust::conditions::guard(text, n)
+            {
+                inference
+                    .facts
+                    .conditions
+                    .insert(module.functions.len(), guard);
+            }
             let (line, col) = coordinates(text, id);
             let owner = parent
                 .map(|i: usize| module.functions[i].label())

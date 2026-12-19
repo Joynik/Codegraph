@@ -148,6 +148,7 @@ pub(super) enum Expr {
     Imported(String, String),
     Unit(String),
     Project(Key, String),
+    CallbackOutput(usize, usize),
     Sequence(String, Vec<Key>),
     Join(Key, Key),
     Callback {
@@ -192,7 +193,11 @@ pub(super) struct Facts {
     pub field_bases: BTreeMap<String, Ty>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parsers: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conditions: BTreeMap<usize, super::conditions::Condition>,
     pub aliases: BTreeMap<String, Ty>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub alias_parameters: BTreeMap<String, Vec<String>>,
     pub callbacks: BTreeMap<usize, BTreeMap<usize, Vec<Ty>>>,
     pub returns: BTreeMap<usize, Signature>,
     pub fields: BTreeMap<String, (Vec<String>, BTreeMap<String, Ty>)>,
@@ -208,6 +213,9 @@ impl Facts {
 // Each frontend supplies name resolution and library semantics. Tuple
 // projection, expression evaluation and parameter substitution are shared.
 pub(super) trait Rules {
+    fn alias_origin(&self, ty: &Ty) -> Option<(usize, String)> {
+        Some((ty.2, ty.0.clone()))
+    }
     fn imported(&self, _: usize, _: &str, _: &str) -> Option<Ty> {
         None
     }
@@ -360,6 +368,28 @@ impl Engine<'_> {
                 }
                 param.instantiate(id.0, &env, &mut 64)
             }
+            Expr::CallbackOutput(line, col) => {
+                let target = self
+                    .graph
+                    .function(from)
+                    .calls
+                    .iter()
+                    .find(|c| c.callback && (c.line, c.col) == (*line, *col))?
+                    .to?;
+                let sig = self.graph.files[target.0]
+                    .facts
+                    .as_ref()?
+                    .returns
+                    .get(&target.1)?;
+                if !sig.generics.is_empty() || !sig.owner_generics.is_empty() {
+                    return None;
+                }
+                let mut env = Bindings::new();
+                if let Some(owner) = &sig.owner {
+                    env.insert("Self".into(), owner.instantiate(target.0, &env, &mut 64)?);
+                }
+                sig.output.instantiate(target.0, &env, &mut 64)
+            }
             Expr::Join(a, b) => {
                 let left = eval(*a)?;
                 let right = eval(*b)?;
@@ -432,6 +462,12 @@ impl Engine<'_> {
                 from.0,
             )),
             Expr::Element(k, n, len) => {
+                if let Expr::Tuple(parts) = module.facts.as_ref()?.expressions.get(*k as usize)? {
+                    if parts.len() != *len {
+                        return None;
+                    }
+                    return eval(*parts.get(*n)?);
+                }
                 let ty = eval(*k)?;
                 if ty.0 != "()" || ty.1.len() != *len {
                     return None;
@@ -440,6 +476,9 @@ impl Engine<'_> {
             }
             Expr::Propagate(k) => self.rules.propagate(&eval(*k)?),
             Expr::Field(k, name) => {
+                if let Expr::Tuple(parts) = module.facts.as_ref()?.expressions.get(*k as usize)? {
+                    return eval(*parts.get(name.parse::<usize>().ok()?)?);
+                }
                 let ty = eval(*k)?;
                 let ty = self.rules.deref(&ty);
                 if ty.0 == "()" {
@@ -522,17 +561,28 @@ impl Engine<'_> {
                 sig.output.instantiate(id.0, &env, &mut 64)
             }
         }?;
-        // Expand simple aliases only at the site that declared the type.
+        // Preserve the origin of arguments across module boundaries. Limit both
+        // cycles and fan-out when an alias repeats a generic parameter.
         let mut ty = value;
+        let mut room = 64;
         for _ in 0..12 {
-            let Some(alias) = self.graph.files[ty.2]
-                .facts
-                .as_ref()
-                .and_then(|f| f.aliases.get(&ty.0))
-            else {
+            let Some((file, name)) = self.rules.alias_origin(&ty) else {
                 return Some(ty);
             };
-            ty = alias.instantiate(ty.2, &Bindings::new(), &mut 64)?;
+            let Some(facts) = self.graph.files[file].facts.as_ref() else {
+                return Some(ty);
+            };
+            let Some(alias) = facts.aliases.get(&name) else {
+                return Some(ty);
+            };
+            let mut env = Bindings::new();
+            if let Some(parameters) = facts.alias_parameters.get(&name) {
+                if parameters.len() != ty.1.len() {
+                    return None;
+                }
+                env.extend(parameters.iter().cloned().zip(ty.1));
+            }
+            ty = alias.instantiate(file, &env, &mut room)?;
         }
         None
     }

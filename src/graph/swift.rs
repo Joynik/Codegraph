@@ -222,45 +222,6 @@ pub(super) fn collect(module: &mut Module, text: &str, tree: Node) {
         xxhash_rust::xxh3::xxh3_128(text.as_bytes()),
         trivia::fingerprint(text, tree),
     ));
-    // Retry once on contextual identifiers and slash-star in literal text.
-    // Use only a complete tree with the original byte offsets and source.
-    let retry = if tree.has_error() {
-        let normalized = text.replace("\"/*", "\"/x").replace("prefix +", "prefiX +");
-        (normalized != text)
-            .then(|| {
-                crate::syntax::parse(&module.path, &normalized)
-                    .ok()
-                    .flatten()
-            })
-            .flatten()
-            .filter(|t| !t.root_node().has_error())
-    } else {
-        None
-    };
-    let original = tree;
-    let tree = retry.as_ref().map_or(tree, |t| t.root_node());
-    module.incomplete = tree.has_error();
-    if tree.has_error() || retry.is_some() {
-        let mut first = None;
-        walk(original, |v| {
-            if first.is_none() && (v.is_error() || v.has_error() && v.named_child_count() == 0) {
-                first = Some(coordinates(text, v))
-            }
-        });
-        let (line, column) = first.unwrap_or((1, 1));
-        module.relations.push(Relation {
-            kind: if retry.is_some() {
-                "parser-recovery"
-            } else {
-                "parse-error"
-            }
-            .into(),
-            symbol: "Swift".into(),
-            detail: String::new(),
-            line,
-            column,
-        });
-    }
     let mut data = Data::default();
     let mut flow = flow::Builder::default();
     let mut scopes = HashMap::new();

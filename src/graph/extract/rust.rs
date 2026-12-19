@@ -1,3 +1,4 @@
+pub(super) mod conditions;
 pub(super) mod infer;
 use super::*;
 pub(super) fn module_declaration(m: &mut Module, text: &str, node: Node, name: &str) {
@@ -196,18 +197,10 @@ impl LocalImports {
                     return;
                 }
                 let key = field(text, part, "alias").unwrap_or(name);
-                // Relative external imports cannot establish a same-file destination.
-                let receiver = if src == "crate"
-                    || src.starts_with("crate::")
-                    || src == "super"
-                    || src.starts_with("super::")
-                {
-                    match rust_receiver(src, decl) {
-                        Receiver::Named(path) => Receiver::Imported(path, name.into()),
-                        _ => Receiver::Unknown,
-                    }
-                } else {
-                    Receiver::Unknown
+                // Resolve package-qualified imports through the workspace namespace.
+                let receiver = match rust_receiver(src, decl) {
+                    Receiver::Named(path) => Receiver::Imported(path, name.into()),
+                    _ => Receiver::Unknown,
                 };
                 self.0
                     .entry(scope.id())
