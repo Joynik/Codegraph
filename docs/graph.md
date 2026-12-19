@@ -3,15 +3,15 @@
 Run `codegraph index --root .` at project startup to prepare the index. It prints a summary and
 exits. Use the same project root for queries. The CLI starts its own index worker in the background
 when the index is missing, corrupt or stale. Concurrent queries share one automatic index build per
-cache directory. Queries that need an immediate snapshot wait for publication and recheck it. Other
-queries continue with ordinary scans when necessary. Use `--no-index` to bypass both reading and
-refreshing the index. Run `codegraph init --index-only` to create a persistent project index without
-starting servers.
+cache directory. Named `callers`, `callees` and `impact` queries wait for an existing stale snapshot
+to refresh before routing. Other queries continue with ordinary scans when necessary. Use
+`--no-index` to bypass both reading and refreshing the index. Run `codegraph init --index-only` to
+create a persistent project index without starting servers.
 
-The index filters candidate files for Rust, Python, JavaScript and TypeScript name lookups.
-Codegraph verifies matches in source and routes calls through the graph or language server. Swift
-files bypass the filter. JavaScript uses the TypeScript server and `--lang typescript`. Use a
-project with a compatible TypeScript installation and JS support enabled.
+The index filters candidate files for Rust, Python, Swift, JavaScript and TypeScript names.
+Codegraph verifies matches in source and routes calls through the graph or language server.
+JavaScript uses the TypeScript server and `--lang typescript`. Use a project with a compatible
+TypeScript installation and JS support enabled.
 
 Queries check source paths and metadata. Only the indexer checks Git HEAD. See
 [discovery rules](servers.md#project-exclusions) for ignored and excluded files. Use
@@ -52,6 +52,11 @@ follows explicit package re-exports, local instances and multiple inheritance wh
 are known in the same file. Use `--include-possible` for callback candidates. Dynamic dispatch can
 require a live `--no-index` check.
 
+For pytest, the call graph follows a nested function returned or yielded by a fixture in the same
+file. A test can call it directly or unpack it from a flat tuple under a different name. Use
+`callers database.run --tests` to include test sites. These are syntax edges. The graph skips
+ambiguous returns and reassigned names. It does not trace fixtures from plugins or `conftest.py`.
+
 Codegraph checks Python lock files and virtual environment metadata, including changes to the
 site-packages directory and directly imported Python modules in known search paths. For dynamic
 imports or dependencies outside those paths, use a fresh `--no-index --idle 0` query.
@@ -81,10 +86,33 @@ metadata even when no source file changed.
 
 ## Hybrid call graph
 
-The indexer parses changed Rust, TypeScript/JavaScript and Python files with Tree-sitter. A shared
-graph records functions, methods, named components, calls and JSX renders. It relinks unchanged
-callers after a file moves or changes. Languages stay separate unless a bridge supplies explicit
-evidence. Swift continues to use its language server.
+The indexer parses changed Rust, Swift, JS/TS and Python files with Tree-sitter. A shared graph
+records functions, methods, named components, calls and JSX renders. It relinks unchanged callers
+after a file moves or changes. Languages stay separate unless a bridge supplies explicit evidence.
+
+Swift records functions, initializers, computed properties and calls. The syntax graph uses lexical
+scope and receiver types within a source target. It skips ambiguous overloads. Use
+`index --syntax-only` and `callers Type.method --safe` to inspect it without SourceKit. Swift
+reference and call results can be incomplete. For supported XcodeGen layouts, SourceKit can resolve
+calls across the application and its unit and UI test targets. Other test files still contribute
+syntax facts. For Swift, the semantic layer stores references for potential call targets. Computed
+properties can contain calls but are not queried as methods. Other symbols use live lookup.
+
+After ordinary Swift line comments or indentation changes, Codegraph can reuse saved references and
+update their line and column numbers. It checks token boundaries and matches each affected location
+to a declaration or call. If a check fails, Codegraph requests fresh data from SourceKit. The first
+index after upgrading rebuilds the snapshot.
+
+With `codegraph start`, a running Swift server can also update references after edits within
+multiple function bodies in the same file. Codegraph synchronizes the documents with SourceKit and
+checks names in both versions of each body, including functions assigned to variables. It reuses
+unaffected references only when the saved and current file versions match the edits.
+
+Codegraph tracks the line shift after each changed body, even if the file keeps its original line
+count. Codegraph updates each end of a reference independently, even when both files change.
+Signature changes, unsupported syntax, missing source buffers or a server without synchronization
+support trigger a full semantic refresh. The worker keeps up to 8 MiB of previous Swift source text
+in memory for this check.
 
 ```sh
 codegraph index
@@ -185,21 +213,21 @@ check coverage explicitly if the index is unavailable or a workspace is nested.
 marks indicate syntax candidates. Examples include fs::write, os.remove, fetch, db.query,
 localStorage.setItem, app.emit and subprocess.run. A process builder can be discarded before
 execution. Receiver names may be shadowed. Unresolved wrappers, aliases, dynamic dispatch and
-callbacks can hide operations. No matches cannot prove purity. Effect records omit general argument values. Rust
-calls to `write_all` and `persist` can also indicate writes, including writes to memory.
+callbacks can hide operations. No matches cannot prove purity. Effect records omit general argument
+values. Rust calls to `write_all` and `persist` can also indicate writes, including writes to
+memory.
 
 For Python, `flow?` highlights guards, context managers, writes and exception handlers in source
 order. Read `except@20-25` as lines 20 through 25. Agent mode adds selected conditions with
 abbreviated calls and masked strings. Path checks can preserve a simple comparison root, such as
 `dest.resolve().is_relative_to(root.resolve())`. Literal paths and computed arguments stay masked.
-In agent mode, `shared?` pairs the other caller with the
-original call site when available. `peer-flow?` describes the other caller separately.
-`guard?` marks a call used as a Python context manager. Verify whether it acquires a lock.
-`folder.chmod@12(0o700)` shows a literal permission argument. Only recognized positions in
-`mkdir`, `chmod` and `atomic_write` qualify. Confirm the receiver and signature in source.
-When space runs short, agent mode favors direct links, guards, mutations and recovery over
-secondary paths. Inspect the cited lines to verify branch conditions
-and runtime order. Summaries select up to eight functions, three peers and 16 steps per function.
+In agent mode, `shared?` pairs the other caller with the original call site when available.
+`peer-flow?` describes the other caller separately. `guard?` marks a call used as a Python context
+manager. Verify whether it acquires a lock. `folder.chmod@12(0o700)` shows a literal permission
+argument. Only recognized positions in `mkdir`, `chmod` and `atomic_write` qualify. Confirm the
+receiver and signature in source. When space runs short, agent mode favors direct links, guards,
+mutations and recovery over secondary paths. Inspect the cited lines to verify branch conditions and
+runtime order. Summaries select up to eight functions, three peers and 16 steps per function.
 
 In agent mode, `delete?12:4,20:4` lists candidate sites for one function and depth. Consecutive
 identical steps can share a list of ranges. Each displayed condition stays separate. In a batch,

@@ -7,9 +7,9 @@ The short entry point `cg` uses the same commands and settings. In text mode,
 `cg impact exampleFunction` is equivalent to
 `codegraph impact exampleFunction --compact --max-tokens 2000`. The same defaults apply to
 `callers`, `callees` and `refs`. The estimate uses three UTF-8 bytes per token. Explicit
-`--max-tokens` values take precedence. For call trees, use `--agent` or set `agent = true` in
-[settings](servers.md) to include source evidence. JSON and other commands keep their usual
-defaults. Use `codegraph` for full text output.
+`--max-tokens` values take precedence. For call trees, use `--agent` or set `agent = true` under
+`[global]` in [settings](servers.md) to include source evidence. JSON and other commands keep their
+usual defaults. Use `codegraph` for full text output.
 
 | Command | Purpose | What stays running |
 | --- | --- | --- |
@@ -50,9 +50,13 @@ codegraph init --root ./example --lang rust --idle 120
 
 Run once to create `.codegraph/cache/`, a local `.codegraph/config.toml` and a private
 `.codegraph/.gitignore`. The first initialization also creates `~/.config/codegraph/config.toml`
-when HOME is available. Existing files are preserved. Local settings override global keys except for
+when HOME is available. Codegraph [updates older settings](servers.md#settings-updates) and
+preserves active overrides. Local settings override global keys except for
 [exclusion lists](servers.md#project-exclusions), which add up. An explicit `--config FILE` replaces
 server settings. Discovery still uses both exclusion lists.
+
+Human-readable progress goes to stderr. Each stage reports storage and settings, the optional skill,
+indexing or server startup. Use `--json` for machine-readable output without progress.
 
 The default builds the graph and starts a session. If a language server fails, the index remains
 available. Use `--index-only` for an empty project, CI or a machine without servers. Supports
@@ -105,9 +109,10 @@ codegraph start --foreground --events
 
 One process watches the project and warms detected languages in parallel. No separate index step is
 required. Terminal startup returns when ready. Closing that terminal releases its connection.
-Without a terminal, the default connection expires after 30 idle seconds. Use `--detach` for a hook
-that returns immediately and expires after 30 idle **minutes** by default. Use `--foreground` for an
-editor that keeps the command running. See [sessions](sessions.md) for lifecycle and settings.
+Without a terminal, the connection uses the longest selected server idle timeout. Use `--detach` for
+a hook that returns immediately and expires after 30 idle **minutes** by default. Use `--foreground`
+for an editor that keeps the command running. See [sessions](sessions.md) for lifecycle and
+settings.
 
 Use `--no-index` to warm servers alone. Other options include `--root`, `--lang`, `--config`,
 `--timeout`, `--idle`, `--enrich`, `--json`, `--events` and `--timings`.
@@ -143,7 +148,7 @@ stable `event` ID. Ignore unknown fields and IDs within version 1. A typical str
 ```jsonl
 {"version":1,"event":"start.started"}
 {"version":1,"event":"index.completed"}
-{"version":1,"event":"server.ready","language":"rust","idle":15}
+{"version":1,"event":"server.ready","language":"rust","idle":1800}
 {"version":1,"event":"watch.started","lifetime":"foreground"}
 {"version":1,"event":"index.updated","updated":1}
 {"version":1,"event":"watch.stopped"}
@@ -283,7 +288,7 @@ modules. Configuration records describe the whole project.
 | `--no-index` | Bypass the index, saved trees and automatic refresh |
 | `--rpc-timeout N` | Per LSP request after initialization, 1–600 seconds, default 5. The overall deadline still applies |
 | `--timeout N` | Server wait in seconds, 1–600, default 45 |
-| `--idle N` | Reuse for 1–300 idle seconds. Noninteractive start defaults to 30. The watcher releases idle servers after at most 15 seconds. Live indexed Rust and JS/TS project queries can start the default session. Use 0 for one-shot queries |
+| `--idle N` | Override [server idle timeouts](sessions.md#server-idle-timeouts) in seconds. Use 0 for a one-shot query. Start requires a positive value |
 | `--depth N` | Maximum call distance, 1–16, default 4 |
 | `--max-results N` | Explicit batch limit, 1–2,000. Default 60, per target for token-limited compact trees (2,000 overall) |
 | `--context N` | Surrounding lines per side, 0–20, default 0 |

@@ -10,24 +10,46 @@ only trusted configurations and repositories. The CLI runs installed tools and c
 TypeScript binary. Servers can write caches or run build tools. Rust build scripts and procedural
 macros are disabled in initialization options, which can reduce coverage.
 
-Set `hook_timeout_minutes` under `[session]` in either file. A local value overrides the global
-value. The default is 30 minutes. See [hook behavior](sessions.md#optional-hook).
+Set [server idle timeouts](sessions.md#server-idle-timeouts) with `idle_timeout` in each language
+section. Set `hook_timeout_minutes` under `[session]` in either file. A local value overrides the
+global value. The default is 30 minutes. See [hook behavior](sessions.md#optional-hook).
 
 For example, to use a specific Python server, add this entry to `~/.config/codegraph/config.toml`.
 Replace the example path with the path to your executable.
 
 ```toml
-python = ["/path/to/ty", "server"]
+[python]
+command = ["/path/to/ty", "server"]
 ```
 
 New [global settings](../config.toml) enable `agent = true` for impact, callers and callees. Local
-files inherit this setting. To disable it for one project, set `agent = false` above all sections in
+files inherit this setting. To disable it for one project, set `agent = false` under `[global]` in
 `.codegraph/config.toml`. Existing settings keep their previous behavior. Without a setting, agent
 mode is off. Explicit `--agent`, `--no-agent`, `--json` or `--context` takes precedence. Safe mode
 skips user settings.
 
 Codegraph discovers only `config.toml`. Run `codegraph init --index-only` to create missing settings
 files. Existing `servers.toml` files are ignored and left untouched.
+
+## Settings updates
+
+Keep `config_version = 3` active at the top of both settings files. This number tracks the settings
+template independently of the CLI version. A missing version means version 0.
+
+The first regular command that loads an older file refreshes its examples and descriptions. The CLI
+checks the version during normal parsing. It skips the merge for a current file. Global settings and
+project settings update independently, including projects reopened after a long break. Use
+`codegraph init --index-only --no-skill` to create missing files.
+
+Version 3 moves server commands and timeouts into `[rust]`, `[swift]`, `[python]` and
+`[javascript]`. JavaScript and TypeScript share one server. Both use `[javascript]`. Agent mode
+moves to `[global]`.
+
+The update retains active values and inline comments, verifies the parsed values and replaces the
+file atomically. Commented examples can change. Invalid files, unknown active settings and newer
+versions produce an error without rewriting that file. Read-only files stay unchanged. Safe queries,
+session status and stop commands skip updates. Files selected with `--config` are never migration
+targets.
 
 ## Project exclusions
 
@@ -69,17 +91,68 @@ To try `node_modules/.bin/tsc` first, add the exact workspace root to the global
 explicit `--config` file. A project cannot grant itself trust.
 
 ```toml
+[javascript]
 trusted_projects = ["/absolute/path/to/workspace"]
 ```
 
-Set `prefer_project_tsc = false` to skip this lookup. An explicit `typescript` command overrides
-both discovery paths. Remove old `typescript-language-server` overrides.
+Set `prefer_project_tsc = false` to skip this lookup. An explicit `command` in `[javascript]`
+overrides both discovery paths. Remove old `typescript-language-server` overrides.
 
 ## Swift
 
 Swift support is experimental. After `swiftly init`, follow the shell setup instructions printed by
 Swiftly. Check `command -v sourcekit-lsp` in a new terminal. References can be incomplete when the
 Swift project lacks a build index.
+
+For Swift packages, run from the directory containing `Package.swift`. Codegraph asks SourceKit-LSP
+to finish indexing before reference and call queries. For a cold index, allow more time with
+`--rpc-timeout 45 --timeout 90`. Native package definition queries skip this initial wait. Generated
+packages wait for indexing at server startup, including for definition queries.
+
+For XcodeGen projects with `project.yml` and a physical `Sources/` directory, Codegraph creates a
+private Swift package under `.codegraph/swift/<workspace-id>/` on the first Swift query. Its
+`Sources` link points to the original directory. Results use the original paths. A native
+`Package.swift` or `buildServer.json` takes precedence. The first index build uses the startup
+deadline. Increase `--timeout` for large projects.
+
+For a single application, Codegraph recognizes simple XcodeGen target blocks with two-space
+indentation. It uses `PRODUCT_MODULE_NAME` or the application target name for imports. Each
+`bundle.unit-test` or `bundle.ui-testing` target can supply one distinct directory such as
+`- path: Tests/Unit` or `- path: Tests/UI`. Use literal identifiers for target names and
+directories. Codegraph links the original `Tests` directory and uses the project's numeric macOS
+deployment target when available. It does not run tests or reproduce custom Xcode build phases.
+Unsupported layouts retain syntax indexing. XCTest can require additional shared compiler modules.
+
+### Swift module cache
+
+Set these options in the existing `[swift]` section of either settings file. Each local key
+overrides only its global counterpart. The template update moves the old top-level
+`swift = ["sourcekit-lsp"]` command to `command` in this section.
+
+```toml
+[swift]
+module_cache = "shared"
+optimize_modules = true
+# module_cache_dir = "/Volumes/Data/Caches/Codegraph/Swift"
+```
+
+- `shared` stores compiler modules in `~/Library/Caches/codegraph/swift-modules` on macOS or
+  `~/.cache/codegraph/swift-modules` elsewhere. Each project keeps its own index.
+- `module_cache_dir` sets the exact shared directory. Use an absolute path or `~/` followed by a
+  folder name. Codegraph creates missing directories. The final folder must be private (0700), owned
+  by you and not a symbolic link. An invalid custom location reports an error. If the default
+  location is unavailable, Codegraph leaves cache placement to the compiler.
+- `project` keeps modules under the generated package in `.codegraph/swift/` and ignores the shared
+  path. Changing locations does not move or delete existing caches.
+- `optimize_modules` uses the detailed Clang module format for both preparation and indexing. Set it
+  to `false` to use the toolchain defaults if your Swift toolchain rejects the flags.
+
+These options apply to generated packages with the default `sourcekit-lsp` command. Native packages,
+custom server commands and `SWIFTPM_MODULECACHE_OVERRIDE` retain their own settings.
+
+The generated package treats `Sources/` as one executable target. It does not reproduce Xcode
+dependencies, build flags or multiple targets. Use a compatible build server for those projects.
+Swift references and calls remain partial because synchronization cannot verify target coverage.
 
 ## Name lookup
 
@@ -138,18 +211,19 @@ destination can drop events. Setup commands and CLI parsing failures are exclude
 `--safe` skips the journal by default. For a diagnostic session, set
 `export CODEGRAPH_JOURNAL_SAFE=1` and enable `[journal]` with `enabled = true` in the private
 project config. Use `unset CODEGRAPH_JOURNAL_SAFE` to stop capture. Safe entries report
-`safe: true`, `index: "memory"`, timing and outcome. They omit targets and responses even
-with response capture enabled. Analysis still ignores the saved graph and LSP.
+`safe: true`, `index: "memory"`, timing and outcome. They omit targets and responses even with
+response capture enabled. Analysis still ignores the saved graph and LSP.
 
-Regular entries contain target names, query options, elapsed microseconds, output bytes and exit code. Graph
-queries also report index availability and routing timings. When CODEGRAPH_SESSION is set, its hash
-helps correlate requests. Counts include human and automated CLI calls. The assessment describes the
-query only. An answered query returned evidence, partial means coverage was limited, empty means no
-matches, and failed means no usable result after an error. Check `reason` for details. `test_sites`
-counts test locations summarized separately from `result_rows`. A positive count contributes to the
-assessment even when all callers are tests. `depth_limit_reached` records whether a graph edge
-reached the requested depth. This alone does not make the response partial or prove that more edges
-exist beyond that depth. `task_success` stays null because the CLI cannot observe the final task.
+Regular entries contain target names, query options, elapsed microseconds, output bytes and exit
+code. Graph queries also report index availability and routing timings. When CODEGRAPH_SESSION is
+set, its hash helps correlate requests. Counts include human and automated CLI calls. The assessment
+describes the query only. An answered query returned evidence, partial means coverage was limited,
+empty means no matches, and failed means no usable result after an error. Check `reason` for
+details. `test_sites` counts test locations summarized separately from `result_rows`. A positive
+count contributes to the assessment even when all callers are tests. `depth_limit_reached` records
+whether a graph edge reached the requested depth. This alone does not make the response partial or
+prove that more edges exist beyond that depth. `task_success` stays null because the CLI cannot
+observe the final task.
 
 Enable `include_responses` only when needed. It stores the rendered query report up to 256 KiB.
 Larger reports get an omission flag. Symbol names alone can be confidential. Review the journal

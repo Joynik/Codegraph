@@ -4,10 +4,29 @@
 
 ### Added
 
-- Keep the comparison root visible in Python path checks and highlight shared protections
-  in the bundled skill.
-- Show paired Python call sites, context managers and octal permission arguments in agent
-  effect reports. Prioritize key evidence when output is limited.
+- Group server settings by language and agent mode under `[global]`. JavaScript and TypeScript share
+  `[javascript]`. Existing settings migrate automatically.
+- Refresh Swift references faster in watch mode after editing several functions in the same file,
+  including changes that insert or delete lines.
+- Reuse Swift references and update line and column numbers after eligible comment and spacing
+  edits.
+- Index Swift unit and UI tests in simple XcodeGen applications. Resolve local calls inside
+  initializers, negations and sums.
+- Trace calls to functions returned or yielded by local pytest fixtures, including tuple unpacking.
+- Build a local Swift call graph and inspect it offline with `--safe`.
+- Configure shared or project-local Swift compiler modules and an optional shared directory.
+  Generated packages reuse detailed modules for indexing by default. Set `optimize_modules` to
+  `false` to restore the default compiler flags.
+- Query Swift sources in simple XcodeGen projects through a private package in `.codegraph/swift/`.
+- Refresh older global and project settings templates on first use while keeping active values.
+- Show progress for settings, skill installation, indexing and server startup during `init`.
+- Configure language server idle timeouts globally or per project. Rust defaults to 30 minutes,
+  TypeScript and Swift to five minutes, and Python to 30 seconds.
+- Share one Rust language server across compatible agent sessions in the same workspace.
+- Keep the comparison root visible in Python path checks and highlight shared protections in the
+  bundled skill.
+- Show paired Python call sites, context managers and octal permission arguments in agent effect
+  reports. Prioritize key evidence when output is limited.
 - Prefer indexed queries in the bundled skill and suggest a retry for conflicting index flags.
 - Allow metadata-only safe query diagnostics with `CODEGRAPH_JOURNAL_SAFE=1` and local journaling.
 - Combine global and project exclusions. Skip Python virtual environments and generated caches.
@@ -45,6 +64,11 @@
 
 ### Fixed
 
+- Wait for generated Swift packages to finish indexing before looking up definitions.
+- Wait for SourceKit-LSP indexing before Swift reference and call queries to avoid missing early
+  results.
+- Refresh stale indexes before routing named call tree queries. This prevents false partial results
+  when all callers are tests and the language server is unavailable.
 - Resolve Rust inline imports, Python loop bindings and linked callback definitions.
 - Retry incomplete semantic warmup and report ambiguous workspaces without skipping other languages.
 - Respect workspace roots, server search paths and idle limits during background enrichment.

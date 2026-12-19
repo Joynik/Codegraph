@@ -6,7 +6,7 @@ client can disconnect independently. The last disconnect stops the watcher and i
 | Command | When the connection ends |
 | --- | --- |
 | `start` in a terminal | The terminal closes or you run `stop` |
-| `start` without a terminal | After `--idle` seconds of inactivity, default 30 |
+| `start` without a terminal | After the longest selected server idle interval |
 | `start --foreground` | The parent exits, the editor sends SIGTERM or you press Ctrl+C |
 | `start --detach` | After the hook timeout or `stop --detach` |
 
@@ -14,14 +14,49 @@ Use `status` to check the project. Use `stop --all` to end every connection. For
 see [editor events](commands.md#editor-events).
 
 Codegraph warms detected Rust, Python and JS/TS servers in parallel. Use `--lang` to select one
-language or `--root` to narrow a workspace. Idle servers normally exit after 15 seconds or a shorter
-`--idle` interval. Watching continues. An edit or live query can restart a server. Saved results
-remain usable. When native notifications fail, Codegraph polls every two seconds.
+language or `--root` to narrow a workspace. Each language has its own idle timeout. Watching
+continues. An edit or live query can restart a server. Saved results remain usable. When native
+notifications fail, Codegraph polls every two seconds.
 
 An ordinary live query can reuse a server without starting a watcher. Use `--idle 0` to run once.
 `start --no-index` warms private servers only. Project `status` and `stop` manage the shared
 watcher. Use the same trusted environment and configuration across clients. Restart after changing
 tools.
+
+Rust clients using the same Codegraph executable, workspace, server command, user, temporary
+directory and compatible tool and sandbox settings share a queue across terminals and agent
+sessions. Requests run in sequence. A watcher taking over from a regular query waits for pending
+work and replaces the server. An explicit `--idle 0` request resets a warm Rust server. Independent
+editor extensions and incompatible environments can still start separate processes.
+
+## Server idle timeouts
+
+Set positive whole seconds in `~/.config/codegraph/config.toml`. Override individual languages in
+`.codegraph/config.toml`. These are the defaults.
+
+```toml
+[rust]
+idle_timeout = 1800
+
+[swift]
+idle_timeout = 300
+
+[python]
+idle_timeout = 30
+
+[javascript]
+idle_timeout = 300
+```
+
+JavaScript and TypeScript share the same server and timeout. `--idle N` overrides the selected
+languages for that invocation. The explicit `--config PATH` option selects one file over built-in
+defaults. The hook lifetime remains independent.
+
+A live query in a recognized project can start a reusable server. For loose files or `--no-index`,
+set a timeout explicitly to enable reuse without a running server. A watcher uses the longest active
+connection timeout for each language. Run `start` again after editing the settings. Check
+`status --json` for the per-language `idle_timeout` map and the longest interval in
+`server_idle_seconds`.
 
 ## Optional hook
 
