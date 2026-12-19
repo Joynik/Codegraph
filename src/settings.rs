@@ -345,6 +345,12 @@ pub struct Options {
 }
 fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Table, Options)> {
     let mut options = Options::default();
+    for lang in crate::analysis::LANGUAGES {
+        options
+            .policies
+            .insert(lang.into(), crate::analysis::Policy::Syntax);
+        options.dynamic_fallback.insert(lang.into(), false);
+    }
     let mut table = toml::Table::new();
     let mut paths = Vec::new();
     let mut swift = toml::Table::new();

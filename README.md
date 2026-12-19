@@ -28,7 +28,8 @@ with `cargo install --path . --locked --bin codegraph`.
 
 ## Dependencies
 
-Choose one option per language you use. Skip servers you already have.
+The default `syntax` mode uses built-in parsers. Language servers are optional. For
+[indexed or dynamic analysis](docs/servers.md#analysis-modes), choose one server per language.
 
 | Language | Recommended setup | Homebrew alternative |
 | --- | --- | --- |
@@ -55,9 +56,9 @@ codegraph callers exampleFunction --depth 1
 cg impact exampleFunction --effects
 ```
 
-`init` creates the index, starts language servers and writes commented settings. Use `def` to find
-the function and `callers` to see direct calls. The last command traces affected callers and tests
-and highlights possible changes to files, state or external systems.
+`init` creates the index, starts a watcher and writes commented settings. Use `def` to find the
+function and `callers` to see direct calls. The last command traces affected callers and tests and
+highlights possible changes to files, state or external systems.
 
 Run `codegraph start` in a terminal to keep the graph current until you close that terminal. Idle
 language servers can stop and restart on edits. Use `codegraph index` for a one-time refresh. Editor

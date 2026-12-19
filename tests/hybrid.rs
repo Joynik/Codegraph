@@ -12,7 +12,7 @@ impl Fixture {
         let fixture = Self(temp);
         fixture.write(
             "config.toml",
-            "rust=['./missing-lsp']\npython=['./missing-lsp']\ntypescript=['./missing-lsp']\n",
+            "analysis.rust.mode='dynamic'\nanalysis.python.mode='dynamic'\nanalysis.typescript.mode='dynamic'\nrust=['./missing-lsp']\npython=['./missing-lsp']\ntypescript=['./missing-lsp']\n",
         );
         fixture
     }
@@ -134,7 +134,7 @@ fn edits_relink_unchanged_importers_without_stale_ids() {
 }
 
 #[test]
-fn an_unresolved_receiver_or_duplicate_definition_falls_back_to_lsp() {
+fn unresolved_receiver_uses_lsp_and_duplicate_definition_requests_location() {
     let f = Fixture::new();
     f.write(
         "store.rs",
@@ -156,7 +156,7 @@ fn an_unresolved_receiver_or_duplicate_definition_falls_back_to_lsp() {
     f.build();
     let duplicate = f.query(&["callers", "save"]);
     assert!(
-        String::from_utf8_lossy(&duplicate.stdout).contains("missing-lsp"),
+        String::from_utf8_lossy(&duplicate.stdout).contains("ambiguous Rust function"),
         "{duplicate:?}"
     );
 }
@@ -273,7 +273,10 @@ fn named_hook_and_field_arrows_keep_their_owners() {
 #[test]
 fn selective_resolution_keeps_graph_edges_and_invalidates_after_an_edit() {
     let f = Fixture::new();
-    f.write("config.toml", "typescript=['python3','peer.py']");
+    f.write(
+        "config.toml",
+        "analysis.typescript.mode='dynamic'\ntypescript=['python3','peer.py']",
+    );
     f.write(
         "peer.py",
         r#"import json,sys
@@ -299,7 +302,7 @@ while line:=stream.readline():
     sys.stdout.buffer.flush()
 "#,
     );
-    let source = "class A { save(){} }\nfunction persist(){new A().save()}\nfunction run(a:A){ persist(); a.save() }";
+    let source = "class A { save(){} }\nfunction persist(){new A().save()}\nfunction run(a:T){ persist(); a.save() }";
     f.write("app.ts", source);
     f.build();
     let query = [
@@ -417,7 +420,10 @@ fn compact_budget_retains_ipc_and_reports_omissions() {
 #[test]
 fn trait_declaration_is_distinct_from_implementation_and_dispatch_is_optional() {
     let f = Fixture::new();
-    f.write("config.toml", "rust=['python3','.contracts.py']");
+    f.write(
+        "config.toml",
+        "analysis.rust.mode='dynamic'\nrust=['python3','.contracts.py']",
+    );
     f.write(
         "lib.rs",
         "trait Store {fn save(&self);}\nstruct Db;\nimpl Store for Db {fn save(&self){}}",
@@ -523,7 +529,7 @@ fn rust_lsp_excludes_only_calls_inside_the_test_module() {
     f.write(
         "config.toml",
         &format!(
-            "rust=['python3','{}/tests/scope_peer.py']",
+            "analysis.rust.mode='dynamic'\nrust=['python3','{}/tests/scope_peer.py']",
             env!("CARGO_MANIFEST_DIR")
         ),
     );

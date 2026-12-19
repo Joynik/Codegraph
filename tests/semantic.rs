@@ -14,7 +14,11 @@ fn run(root: &Path, args: &[&str]) -> String {
 fn fixture() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
-    fs::write(p.join("server.toml"), "rust=['python3','peer.py']").unwrap();
+    fs::write(
+        p.join("server.toml"),
+        "analysis.rust.mode='dynamic'\nrust=['python3','peer.py']",
+    )
+    .unwrap();
     fs::write(
         p.join("lib.rs"),
         "struct A;\nimpl A {fn emit(&self){}}\nfn send(a:A){a.emit()}\n",
@@ -106,6 +110,7 @@ fn scoped_callbacks_and_macro_receivers_keep_distinct_roles() {
 #[test]
 fn trait_methods_do_not_claim_concrete_calls() {
     let d = fixture();
+    set_policy(d.path(), "indexed");
     let p = d.path();
     fs::write(p.join("lib.rs"),"trait Sink {fn emit(&self);}\nstruct A; impl Sink for A {fn emit(&self){}}\nstruct B; impl B {fn emit(&self){}}").unwrap();
     run(p, &["index"]);
@@ -323,7 +328,8 @@ fn cold_rust_project_reuses_live_server_unless_explicitly_disabled() {
         "[package]\nname='example'\nversion='0.1.0'\n",
     )
     .unwrap();
-    for line in ["lib.rs:2:12", "lib.rs:3:16"] {
+    // Query inside the identifier so syntax cannot answer at the exact token start.
+    for line in ["lib.rs:2:13", "lib.rs:3:17"] {
         assert!(run(root, &["def", line]).contains("lib.rs:2:12"));
     }
     let starts = || {
@@ -333,7 +339,7 @@ fn cold_rust_project_reuses_live_server_unless_explicitly_disabled() {
             .count()
     };
     assert_eq!(starts(), 1);
-    run(root, &["def", "lib.rs:2:12", "--idle", "0"]);
+    run(root, &["def", "lib.rs:2:13", "--idle", "0"]);
     assert_eq!(starts(), 2);
 }
 
@@ -483,7 +489,7 @@ fn dev_diff_includes_current_semantic_edges_and_drops_stale_ones() {
     let config = p.join(".config/codegraph");
     fs::create_dir_all(&config).unwrap();
     fs::copy(p.join("server.toml"), config.join("config.toml")).unwrap();
-    fs::write(p.join("lib.rs"),"struct A;\nimpl A {fn emit(&self){}}\nfn send(a:A){a.emit()}\nstruct B; impl B {fn emit(&self){}}").unwrap();
+    fs::write(p.join("lib.rs"),"struct A;\nimpl A {fn emit(&self){}}\nfn send(a:T){a.emit()}\nstruct B; impl B {fn emit(&self){}}").unwrap();
     fs::write(
         p.join("graph.json"),
         serde_json::json!({"nodes":[
@@ -787,7 +793,11 @@ fn lifecycle_events_separate_startup_from_live_observation() {
 fn lifecycle_failed_server_keeps_index_events_machine_readable() {
     let d = fixture();
     let p = d.path();
-    fs::write(p.join("server.toml"), "rust=['/missing/example-server']").unwrap();
+    fs::write(
+        p.join("server.toml"),
+        "analysis.rust.mode='dynamic'\nrust=['/missing/example-server']",
+    )
+    .unwrap();
     let index = run(p, &["index", "--lang", "rust", "--events"]);
     let last: serde_json::Value = serde_json::from_str(index.lines().last().unwrap()).unwrap();
     assert_eq!(last["event"], "index.partial");
@@ -914,7 +924,7 @@ fn hook_minutes_inherit_and_override_without_changing_idle_seconds() {
     }
     fs::write(
         global,
-        "rust=['python3','peer.py']\n[session]\nhook_timeout_minutes = 12",
+        "analysis.rust.mode='dynamic'\nrust=['python3','peer.py']\n[session]\nhook_timeout_minutes = 12",
     )
     .unwrap();
     for (minutes, value) in [(12, "[session]"), (3, "[session]\nhook_timeout_minutes=3")] {
@@ -979,7 +989,10 @@ fn shared_start_keeps_the_parent_workspace() {
     fs::rename(p.join("lib.rs"), sub.join("lib.rs")).unwrap();
     fs::write(
         sub.join("server.toml"),
-        format!("rust=['python3','{}/peer.py']", p.display()),
+        format!(
+            "analysis.rust.mode='dynamic'\nrust=['python3','{}/peer.py']",
+            p.display()
+        ),
     )
     .unwrap();
     run(&sub, &["start", "--lang", "rust", "--idle", "5"]);
@@ -1045,7 +1058,11 @@ fn ambiguous_language_does_not_suppress_other_semantic_layers() {
         fs::write(p.join(dir).join("Cargo.toml"), "[workspace]").unwrap();
         fs::write(p.join(dir).join("lib.rs"), "fn local() {}").unwrap();
     }
-    fs::write(p.join("server.toml"), "python=['python3','peer.py']").unwrap();
+    fs::write(
+        p.join("server.toml"),
+        "analysis.rust.mode='indexed'\nanalysis.python.mode='dynamic'\npython=['python3','peer.py']",
+    )
+    .unwrap();
     fs::write(
         p.join("main.py"),
         "\ndef one(): pass\ndef two():     one()\n",
@@ -1162,12 +1179,16 @@ fn idle_timeouts_merge_per_language_and_report_effective_watcher_values() {
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
     };
     let start = ["start", "--json", "--lang", "rust"];
-    fs::write(&global, "rust=['python3','peer.py']").unwrap();
+    fs::write(
+        &global,
+        "analysis.rust.mode='dynamic'\nrust=['python3','peer.py']",
+    )
+    .unwrap();
     assert_eq!(json(&start)["idle"], 1800);
     assert!(cli(&["stop", "--all"]).status.success());
     fs::write(
         &global,
-        "rust=['python3','peer.py']\n[idle_timeout]\nrust=601\npython=17",
+        "analysis.rust.mode='dynamic'\nrust=['python3','peer.py']\n[idle_timeout]\nrust=601\npython=17",
     )
     .unwrap();
     fs::write(&local, "[idle_timeout]\npython=2").unwrap();
@@ -1194,7 +1215,7 @@ fn configured_rust_idle_expires_and_restarts_after_inactivity() {
     let p = d.path();
     fs::write(
         p.join("server.toml"),
-        "rust=['python3','peer.py']\n[idle_timeout]\nrust=1",
+        "analysis.rust.mode='dynamic'\nrust=['python3','peer.py']\n[idle_timeout]\nrust=1",
     )
     .unwrap();
     let query = || run(p, &["refs", "lib.rs:2:12", "--no-index"]);
@@ -1217,7 +1238,7 @@ fn mixed_watcher_releases_only_the_expired_language() {
     let root = d.path();
     fs::write(
         root.join("server.toml"),
-        "rust=['python3','peer.py']\npython=['python3','peer.py']\n[idle_timeout]\npython=1",
+        "analysis.rust.mode='dynamic'\nanalysis.python.mode='dynamic'\nrust=['python3','peer.py']\npython=['python3','peer.py']\n[idle_timeout]\npython=1",
     )
     .unwrap();
     let status =
@@ -1248,7 +1269,11 @@ fn swift_layer_reuses_verified_calls_and_invalidates_on_edit() {
     let p = d.path();
     fs::remove_file(p.join("lib.rs")).unwrap();
     fs::write(p.join("Package.swift"), "// fixture").unwrap();
-    fs::write(p.join("server.toml"), "swift=['python3','peer.py']").unwrap();
+    fs::write(
+        p.join("server.toml"),
+        "analysis.swift.mode='dynamic'\nswift=['python3','peer.py']",
+    )
+    .unwrap();
     let file = p.join("Demo.swift");
     fs::write(
         &file,
@@ -1290,7 +1315,10 @@ fn swift_first_generated_package_keeps_the_snapshot() {
     fs::create_dir(p.join("Sources")).unwrap();
     fs::write(
         p.join("server.toml"),
-        format!("swift=['python3','{}']", p.join("peer.py").display()),
+        format!(
+            "analysis.swift.mode='dynamic'\nswift=['python3','{}']",
+            p.join("peer.py").display()
+        ),
     )
     .unwrap();
     fs::write(
@@ -1316,7 +1344,10 @@ fn swift_generated_test_targets_preserve_module_and_deployment_target() {
     }
     fs::write(
         p.join("server.toml"),
-        format!("swift=['python3','{}']", p.join("peer.py").display()),
+        format!(
+            "analysis.swift.mode='dynamic'\nswift=['python3','{}']",
+            p.join("peer.py").display()
+        ),
     )
     .unwrap();
     fs::write(p.join("Sources/Demo.swift"), "struct A { func emit() {} }").unwrap();
@@ -1359,7 +1390,11 @@ fn swift_trivia_reuses_layer_and_moves_both_call_endpoints() {
     let root = d.path();
     fs::remove_file(root.join("lib.rs")).unwrap();
     fs::write(root.join("Package.swift"), "// fixture").unwrap();
-    fs::write(root.join("server.toml"), "swift=['python3','peer.py']").unwrap();
+    fs::write(
+        root.join("server.toml"),
+        "analysis.swift.mode='dynamic'\nswift=['python3','peer.py']",
+    )
+    .unwrap();
     let source = root.join("Demo.swift");
     let initial = "struct A {\n      func emit() {} }\nfunc send(){ a.emit() }\nlet a = A()\n";
     fs::write(&source, initial).unwrap();
@@ -1397,7 +1432,11 @@ fn swift_watcher_refreshes_indirect_references_and_reuses_unrelated_targets() {
     let root = d.path();
     fs::remove_file(root.join("lib.rs")).unwrap();
     fs::write(root.join("Package.swift"), "// fixture").unwrap();
-    fs::write(root.join("server.toml"), "swift=['python3','peer.py']").unwrap();
+    fs::write(
+        root.join("server.toml"),
+        "analysis.swift.mode='dynamic'\nswift=['python3','peer.py']",
+    )
+    .unwrap();
     let peer = root.join("peer.py");
     let mock = fs::read_to_string(&peer)
         .unwrap()
@@ -1529,7 +1568,7 @@ fn inherited_rust_policy_keeps_typescript_enabled() {
     fs::set_permissions(&local, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(
         global.join("config.toml"),
-        "rust=['python3','peer.py']\ntypescript=['python3','ts.py']\n[analysis.rust]\nmode='syntax'",
+        "rust=['python3','peer.py']\ntypescript=['python3','ts.py']\nanalysis.typescript.mode='indexed'\n[analysis.rust]\nmode='syntax'",
     )
     .unwrap();
     let file = local.join("config.toml");

@@ -163,7 +163,7 @@ fn start_watches_saved_sources_and_reuses_initialized_server() {
     fs::write(
         f.root.join("config.toml"),
         format!(
-            "python = ['python3', '{}/tests/server.py', 'normal']",
+            "analysis.python.mode='dynamic'\npython = ['python3', '{}/tests/server.py', 'normal']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -228,7 +228,7 @@ fn start_detects_mixed_languages_and_honors_explicit_selection() {
     );
     fs::write(
         f.root.join("config.toml"),
-        format!("python={peer}\ntypescript={peer}"),
+        format!("analysis.python.mode='dynamic'\nanalysis.typescript.mode='dynamic'\npython={peer}\ntypescript={peer}"),
     )
     .unwrap();
     let start = |args: &[&str]| {
@@ -275,7 +275,7 @@ fn confirmed_call_tree_survives_process_exit_but_not_input_changes() {
     write(
         "config.toml",
         &format!(
-            "python=['python3','{}/tests/server.py','normal']",
+            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/server.py','normal']",
             env!("CARGO_MANIFEST_DIR")
         ),
     );
@@ -325,7 +325,7 @@ fn cached_and_live_callers_merge_in_order_and_ignore_corruption() {
     fs::write(
         f.root.join("config.toml"),
         format!(
-            "python=['python3','{}/tests/server.py','normal']",
+            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/server.py','normal']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -373,7 +373,7 @@ fn excluded_position_after_edit(path: &str, warm: bool) {
     fs::write(
         f.root.join("config.toml"),
         format!(
-            "python=['python3','{}/tests/scope_peer.py']",
+            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/scope_peer.py']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )

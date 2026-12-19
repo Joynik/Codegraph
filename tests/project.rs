@@ -58,7 +58,7 @@ fn init_creates_private_persistent_state_and_preserves_overrides() {
             table["javascript"]["prefer_project_tsc"].as_bool(),
             Some(false)
         );
-        assert_eq!(table["config_version"].as_integer(), Some(3));
+        assert_eq!(table["config_version"].as_integer(), Some(4));
         assert!(!table["global"].as_table().unwrap().contains_key("agent"));
     }
 }
@@ -91,13 +91,13 @@ fn init_starts_detected_server_with_local_override() {
     );
     fs::write(
         root.join(".config/codegraph/config.toml"),
-        "python=['./missing']",
+        "analysis.python.mode='dynamic'\npython=['./missing']",
     )
     .unwrap();
     fs::write(
         root.join(".codegraph/config.toml"),
         format!(
-            "python=['python3','{}/tests/server.py','normal']",
+            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/server.py','normal']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -806,7 +806,7 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
             ]
         };
         assert!(contents.contains("agent ="));
-        assert_eq!(table["config_version"].as_integer(), Some(3));
+        assert_eq!(table["config_version"].as_integer(), Some(4));
         if file == &global {
             assert_eq!(
                 table["global"].get("agent").and_then(toml::Value::as_bool),
@@ -988,7 +988,7 @@ fn stale_templates_refresh_on_first_use_without_overwriting_values() {
     );
     for f in [&global, &local] {
         let text = fs::read_to_string(f).unwrap();
-        assert!(text.starts_with("config_version = 3\n"), "{text}");
+        assert!(text.starts_with("config_version = 4\n"), "{text}");
         let key = "# idle_timeout = 1800";
         assert!(text.lines().any(|l| l == key), "{text}");
         let uncommented = text.replace(key, &key[2..]).parse::<toml::Table>().unwrap();
@@ -1087,7 +1087,7 @@ fn migration_ignores_explicit_and_safe_settings_then_handles_concurrent_clients(
     }
     for f in [&local, &global] {
         let updated = fs::read_to_string(f).unwrap();
-        assert!(updated.starts_with("config_version = 3\r\n"));
+        assert!(updated.starts_with("config_version = 4\r\n"));
         assert!(updated.contains("agent = false # mine\r\n"));
         assert!(updated.contains("logging.enabled = false\r\n"));
         assert!(!updated.contains("[logging]"));
@@ -1230,4 +1230,54 @@ fn rust_root_alias_and_typed_calls_preserve_targets_and_shadowing() {
             ("src/a.rs", "new")
         ]
     );
+}
+
+#[test]
+fn syntax_defaults_are_independent_of_server_commands_and_other_languages() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    for (file, code) in [
+        ("lib.rs", "fn rust(){}"),
+        ("a.py", "def py(): pass"),
+        ("a.ts", "function ts(){}"),
+        ("a.swift", "func swift(){}"),
+    ] {
+        fs::write(p.join(file), code).unwrap();
+    }
+    let status = |args: &[&str]| {
+        let result = cli(p)
+            .args(["status", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()["analysis"].clone()
+    };
+    let defaults = status(&[]);
+    for lang in ["rust", "swift", "python", "typescript"] {
+        assert_eq!(defaults[lang]["configured"], "syntax", "{defaults}");
+        assert_eq!(defaults[lang]["effective"], "syntax");
+        assert_eq!(defaults[lang]["dynamic_fallback"], false);
+    }
+    let config = p.join("custom.toml");
+    fs::write(
+        &config,
+        "[rust]\ncommand=['python3','-c','open(\"ran\",\"w\").close()']\n",
+    )
+    .unwrap();
+    let args = ["--config", "custom.toml"];
+    assert_eq!(status(&args), defaults);
+    let out = cli(p).arg("index").args(args).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!p.join("ran").exists());
+    fs::write(
+        &config,
+        "[analysis.swift]\nmode='indexed'\n[analysis.python]\nmode='dynamic'",
+    )
+    .unwrap();
+    let override_modes = status(&args);
+    assert_eq!(override_modes["swift"]["effective"], "indexed");
+    assert_eq!(override_modes["python"]["effective"], "dynamic");
+    assert_eq!(override_modes["rust"], defaults["rust"]);
+    assert_eq!(override_modes["typescript"], defaults["typescript"]);
 }

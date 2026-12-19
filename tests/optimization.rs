@@ -57,7 +57,7 @@ fn edits_sync_open_buffers_and_config_changes_restart() {
     fs::write(
         root.join("config.toml"),
         format!(
-            "python=['python3','{}/tests/sync_peer.py']",
+            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/sync_peer.py']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -91,7 +91,7 @@ fn python_project(root: &Path) {
     fs::write(
         root.join("config.toml"),
         format!(
-            "python=['python3','{}/tests/scope_peer.py']",
+            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/scope_peer.py']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -110,7 +110,7 @@ fn saved_python_tree_survives_frontend_edits_but_not_new_callers() {
             root,
             &[
                 "callers",
-                "a.py:1:5",
+                "a.py:1:6",
                 "--config",
                 "config.toml",
                 "--timings",
@@ -138,7 +138,7 @@ fn enrichment_publishes_a_tree_for_a_later_session() {
     fs::write(
         root.join("config.toml"),
         format!(
-            "python=['python3','{}/tests/sync_peer.py']",
+            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/sync_peer.py']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -148,7 +148,7 @@ fn enrichment_publishes_a_tree_for_a_later_session() {
     ok(run(
         root,
         &[
-            "start", "--enrich", "a.py:1:5", "--idle", "4", cfg[0], cfg[1],
+            "start", "--enrich", "a.py:1:6", "--idle", "4", cfg[0], cfg[1],
         ],
     ));
     let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -165,7 +165,7 @@ fn enrichment_publishes_a_tree_for_a_later_session() {
         root,
         &[
             "impact",
-            "a.py:1:5",
+            "a.py:1:6",
             "--idle",
             "0",
             "--timings",

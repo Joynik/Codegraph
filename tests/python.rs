@@ -16,7 +16,11 @@ fn run(root: &Path, args: &[&str]) -> Value {
 fn peer() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
-    fs::write(p.join("config.toml"), "python=['python3','peer.txt']").unwrap();
+    fs::write(
+        p.join("config.toml"),
+        "analysis.python.mode='dynamic'\npython=['python3','peer.txt']",
+    )
+    .unwrap();
     fs::write(
         p.join("app.py"),
         "def emit(): pass\ndef send():\n    emit()\n    emit()\n",

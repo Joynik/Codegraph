@@ -10,7 +10,7 @@ fn fixture(mode: &str) -> (TempDir, Command) {
     fs::write(
         dir.path().join("config.toml"),
         format!(
-            "python = ['python3', '{}/tests/server.py', '{mode}']",
+            "analysis.python.mode='dynamic'\npython = ['python3', '{}/tests/server.py', '{mode}']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -538,7 +538,7 @@ fn start_initializes_languages_concurrently_and_preserves_output_order() {
     fs::write(dir.path().join("other.ts"), "function save(){}").unwrap();
     fs::write(
         dir.path().join("config.toml"),
-        "python=['python3','pair.py','py','ts']\ntypescript=['python3','pair.py','ts','py']",
+        "analysis.python.mode='dynamic'\nanalysis.typescript.mode='dynamic'\npython=['python3','pair.py','py','ts']\ntypescript=['python3','pair.py','ts','py']",
     )
     .unwrap();
     fs::write(
@@ -579,7 +579,7 @@ fn missing_language_server_does_not_hide_other_ready_workspaces() {
     let settings = fs::read_to_string(&config).unwrap();
     fs::write(
         config,
-        format!("{settings}\ntypescript=['./missing-server']"),
+        format!("analysis.typescript.mode='dynamic'\n{settings}\ntypescript=['./missing-server']"),
     )
     .unwrap();
     let out = cmd
@@ -608,7 +608,7 @@ fn early_server_stays_available_until_mixed_start_returns() {
     let settings = fs::read_to_string(&config).unwrap();
     fs::write(
         config,
-        format!("{settings}\ntypescript=['python3','slow.py']"),
+        format!("analysis.typescript.mode='dynamic'\n{settings}\ntypescript=['python3','slow.py']"),
     )
     .unwrap();
     // Simulate language initialization that takes longer than another server's idle budget.
@@ -688,7 +688,11 @@ fn changed_pythonpath_never_reuses_an_old_server() {
 fn idle_server_receives_configuration_and_documents_are_evicted() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::write(root.join("config.toml"), "python=['python3','.peer.py']").unwrap();
+    fs::write(
+        root.join("config.toml"),
+        "analysis.python.mode='dynamic'\npython=['python3','.peer.py']",
+    )
+    .unwrap();
     fs::write(
         root.join(".peer.py"),
         r#"import json,sys,pathlib
@@ -785,7 +789,11 @@ fn enrichment_timeout_releases_server_before_idle_deadline() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
     fs::write(p.join("a.py"), "def leaf(): pass\ndef parent(): leaf()\n").unwrap();
-    fs::write(p.join("config.toml"), "python=['python3','peer.txt']").unwrap();
+    fs::write(
+        p.join("config.toml"),
+        "analysis.python.mode='dynamic'\npython=['python3','peer.txt']",
+    )
+    .unwrap();
     let peer = include_str!("sync_peer.py").replace(
         "    if method == \"initialize\":",
         r#"    if method == "textDocument/prepareCallHierarchy":
@@ -804,7 +812,7 @@ fn enrichment_timeout_releases_server_before_idle_deadline() {
             "--lang",
             "python",
             "--enrich",
-            "a.py:1:5",
+            "a.py:1:6",
             "--config",
             "config.toml",
             "--rpc-timeout",
@@ -848,7 +856,7 @@ fn check_swift_reference(mode: &str) {
     fs::write(
         dir.path().join("config.toml"),
         format!(
-            "swift = ['python3', '{}/tests/server.py', '{mode}']",
+            "analysis.swift.mode='dynamic'\nswift = ['python3', '{}/tests/server.py', '{mode}']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -877,12 +885,18 @@ fn swift_xcode_package_maps_paths_and_preserves_native_manifests() {
     fs::write(
         dir.path().join("config.toml"),
         format!(
-            "swift = ['python3', '{}/tests/server.py', 'swift-overlay']",
+            "analysis.swift.mode='dynamic'\nswift = ['python3', '{}/tests/server.py', 'swift-overlay']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
     .unwrap();
-    cmd.args(["refs", "desktop/Sources/App/Demo.swift:1:6", "--idle", "0"]);
+    cmd.args([
+        "refs",
+        "--no-index",
+        "desktop/Sources/App/Demo.swift:1:6",
+        "--idle",
+        "0",
+    ]);
     let query = |cmd: &mut Command| {
         let report = String::from_utf8(cmd.output().unwrap().stdout).unwrap();
         assert!(
@@ -942,6 +956,9 @@ exec python3 "{}/tests/server.py" swift-overlay
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
+    let global = home.path().join(".config/codegraph/config.toml");
+    fs::create_dir_all(global.parent().unwrap()).unwrap();
+    fs::write(&global, "analysis.swift.mode='dynamic'").unwrap();
     let run = |project: &str| {
         let root = home.path().join(project);
         fs::create_dir_all(root.join("Sources/App")).unwrap();
@@ -959,6 +976,7 @@ exec python3 "{}/tests/server.py" swift-overlay
             .args([
                 "refs",
                 "Sources/App/Demo.swift:1:6",
+                "--no-index",
                 "--idle",
                 "0",
                 "--json",
@@ -989,11 +1007,9 @@ exec python3 "{}/tests/server.py" swift-overlay
         flags.contains("-detailed-preprocessing-record") && flags.contains("-fmodule-format=raw")
     );
     assert_eq!(run("two"), flags);
-    let global = home.path().join(".config/codegraph/config.toml");
-    fs::create_dir_all(global.parent().unwrap()).unwrap();
     fs::write(
         &global,
-        "[swift]\nmodule_cache_dir = '~/Custom Cache/modules'\noptimize_modules = false\n",
+        "analysis.swift.mode='dynamic'\n[swift]\nmodule_cache_dir = '~/Custom Cache/modules'\noptimize_modules = false\n",
     )
     .unwrap();
     let custom = run("one");
@@ -1013,7 +1029,7 @@ exec python3 "{}/tests/server.py" swift-overlay
     let merged = run("one");
     assert!(merged.starts_with(&custom) && merged.contains("-fmodule-format=raw"));
     assert_eq!(run("two"), custom);
-    fs::remove_file(global).unwrap();
+    fs::write(global, "analysis.swift.mode='dynamic'").unwrap();
     fs::remove_dir(&cache).unwrap();
     symlink(home.path(), &cache).unwrap();
     assert!(run("fallback").trim().is_empty());
@@ -1050,7 +1066,7 @@ fn generated_swift_definition_waits_for_the_index_at_startup() {
     fs::write(
         dir.path().join("config.toml"),
         format!(
-            "swift = ['python3', '{}/tests/server.py', 'swift-definition']",
+            "analysis.swift.mode='dynamic'\nswift = ['python3', '{}/tests/server.py', 'swift-definition']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )

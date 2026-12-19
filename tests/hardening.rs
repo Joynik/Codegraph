@@ -117,7 +117,11 @@ fn query_errors_preserve_sessions_and_shutdown_is_orderly() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
     fs::write(p.join("app.py"), "def leaf(): pass").unwrap();
-    fs::write(p.join("config.toml"), "python=['python3','peer.py']").unwrap();
+    fs::write(
+        p.join("config.toml"),
+        "analysis.python.mode='dynamic'\npython=['python3','peer.py']",
+    )
+    .unwrap();
     fs::write(
         p.join("peer.py"),
         r#"import sys,json

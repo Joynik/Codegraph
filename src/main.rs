@@ -922,6 +922,23 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
         None
     } else if args.safe {
         Some(Index::isolated(&base)?)
+    } else if args.mode == Mode::Def
+        && !args.no_index
+        && !args.effects
+        && args
+            .policies
+            .values()
+            .all(|m| *m == analysis::Policy::Syntax)
+        && args
+            .targets
+            .iter()
+            .all(|t| !t.contains('.') && position(t).is_none())
+    {
+        // A bare definition lookup must not wait on a background writer.
+        Some(match Index::automatic(&base) {
+            Some(i) => i,
+            None => Index::isolated(&base)?,
+        })
     } else if args.effects || args.needs_snapshot() {
         Some(Index::require(&base)?)
     } else if !args.no_index && (!swift_only || Index::generation(&base).is_ok()) {

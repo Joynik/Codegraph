@@ -13,6 +13,13 @@ impl Workspace {
         w
     }
     fn write(&self, path: &str, text: &str) {
+        let settings;
+        let text = if path == "config.toml" {
+            settings = format!("analysis.typescript.mode='dynamic'\n{text}");
+            &settings
+        } else {
+            text
+        };
         let path = self.0.path().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();

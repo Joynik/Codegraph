@@ -3,7 +3,11 @@ use std::{fs, process::Command};
 fn refs(files: [&str; 2], extra: &[&str]) -> std::process::Output {
     let d = tempfile::tempdir().unwrap();
     let root = d.path();
-    fs::write(root.join("srv.toml"), "python=['python3','peer']").unwrap();
+    fs::write(
+        root.join("srv.toml"),
+        "analysis.python.mode='dynamic'\npython=['python3','peer']",
+    )
+    .unwrap();
     fs::write(root.join("peer"), include_str!("batch_peer.py")).unwrap();
     for file in files {
         let text = match file {

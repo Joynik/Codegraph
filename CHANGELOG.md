@@ -75,6 +75,8 @@
 
 ### Changed
 
+- Default Rust, Python, JavaScript/TypeScript and Swift to syntax analysis with dynamic fallback
+  disabled. Select indexed or dynamic explicitly to enable language servers.
 - Keep watching after `start` until the terminal closes. Release idle language servers
   independently.
 - Bundle the revised Codegraph skill for checking conditions, state changes and recovery.

@@ -1,14 +1,15 @@
 # Language servers
 
 [Initialization](commands.md#init) writes a settings template to `~/.config/codegraph/config.toml`
-and a local override template to `.codegraph/config.toml`. Keep section headers active. Uncomment
-only the settings you need. Codegraph loads built-in defaults, then global settings, then local keys
-from the query root. Keep the project directory `.codegraph/` private (0700) and its settings file
-private (0600). Use `--config PATH` to apply one file directly over embedded defaults. Commands are
-argument arrays. Set `prefer_project_tsc = false` to skip project-local TypeScript discovery. Use
-only trusted configurations and repositories. The CLI runs installed tools and can execute the local
-TypeScript binary. Servers can write caches or run build tools. Rust build scripts and procedural
-macros are disabled in initialization options, which can reduce coverage.
+and a local override template to `.codegraph/config.toml`. Uncomment the analysis header and the
+settings you need. Keep active section headers in place. Codegraph loads built-in defaults, then
+global settings, then local keys from the query root. Keep the project directory `.codegraph/`
+private (0700) and its settings file private (0600). Use `--config PATH` to apply one file directly
+over embedded defaults. Commands are argument arrays. Set `prefer_project_tsc = false` to skip
+project-local TypeScript discovery. Use only trusted configurations and repositories. The CLI runs
+installed tools and can execute the local TypeScript binary. Servers can write caches or run build
+tools. Rust build scripts and procedural macros are disabled in initialization options, which can
+reduce coverage.
 
 Set [server idle timeouts](sessions.md#server-idle-timeouts) with `idle_timeout` in each language
 section. Set `hook_timeout_minutes` under `[session]` in either file. A local value overrides the
@@ -34,8 +35,10 @@ files. Existing `servers.toml` files are ignored and left untouched.
 ## Analysis modes
 
 Choose a mode independently in `[analysis.rust]`, `[analysis.python]`, `[analysis.typescript]` or
-`[analysis.swift]`. JavaScript shares the TypeScript graph. Omit a mode to keep the original
-routing. This example configures two languages.
+`[analysis.swift]`. JavaScript shares the TypeScript graph. Every language defaults to `syntax` with
+`dynamic_fallback = false`. An explicit mode in global or project settings takes precedence. A
+server command alone does not enable LSP. To retain LSP after upgrading, choose `indexed` or
+`dynamic` for each language that needs it. This example configures two languages.
 
 ```toml
 [analysis.rust]

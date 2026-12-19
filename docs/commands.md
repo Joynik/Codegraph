@@ -58,10 +58,10 @@ server settings. Discovery still uses both exclusion lists.
 Human-readable progress goes to stderr. Each stage reports storage and settings, the optional skill,
 indexing or server startup. Use `--json` for machine-readable output without progress.
 
-The default builds the graph and starts a session. If a language server fails, the index remains
-available. Use `--index-only` for an empty project, CI or a machine without servers. Supports
-`--root`, `--json`, `--timings` and the server options of `start`. Do not combine `--index-only`
-with `--detach`.
+The default builds a syntax graph and starts a watcher. If a language server fails, the index
+remains available. Use `--index-only` for an empty project, CI or a machine without servers.
+Supports `--root`, `--json`, `--timings` and the server options of `start`. Do not combine
+`--index-only` with `--detach`.
 
 ### doctor
 
@@ -85,14 +85,14 @@ codegraph index --root ./example --events
 ```
 
 Build file filters and static relationships, including calls, imports and Tauri links. Reuse
-unchanged files. The [index summary](graph.md#reading-the-index-summary) describes syntax. In Rust,
-Python and JS/TS projects with a manifest, local initialization or explicit server settings, the
-indexer then asks language servers for function definitions, references and call targets. Use
-`--lang` to limit enrichment. Use `--syntax-only` to avoid launching servers. Use `--status` with
-optional `--json` to inspect freshness, skipped files and confirmed counts without a rebuild. Use
-the same `--config` as during indexing. The status describes local function coverage. It cannot
-prove runtime dispatch. If one language has multiple workspaces, `index` reports partial coverage
-and continues with the others. Narrow `--root` for the ambiguous language.
+unchanged files. The [index summary](graph.md#reading-the-index-summary) describes syntax. In
+[syntax mode](servers.md#analysis-modes), the default, indexing runs without language servers. In
+indexed or dynamic mode the indexer also requests semantic data from available servers. Use `--lang`
+to limit enrichment. Use `--syntax-only` to avoid launching servers. Use `--status` with optional
+`--json` to inspect freshness, skipped files and confirmed counts without a rebuild. Use the same
+`--config` as during indexing. The status describes local function coverage. It cannot prove runtime
+dispatch. If one language has multiple workspaces, `index` reports partial coverage and continues
+with the others. Narrow `--root` for the ambiguous language.
 
 A synchronized server reuses unaffected references after trailing blank lines or an isolated
 function addition or removal at the end of a file. Changes to imports, shared names and settings
@@ -107,12 +107,12 @@ codegraph start --detach
 codegraph start --foreground --events
 ```
 
-One process watches the project and warms detected languages in parallel. No separate index step is
-required. Terminal startup returns when ready. Closing that terminal releases its connection.
-Without a terminal, the connection uses the longest selected server idle timeout. Use `--detach` for
-a hook that returns immediately and expires after 30 idle **minutes** by default. Use `--foreground`
-for an editor that keeps the command running. See [sessions](sessions.md) for lifecycle and
-settings.
+One process watches the project and warms enabled language servers in parallel. No separate index
+step is required. Terminal startup returns when ready. Closing that terminal releases its
+connection. Without a terminal, the connection uses the longest selected server idle timeout. Use
+`--detach` for a hook that returns immediately and expires after 30 idle **minutes** by default. Use
+`--foreground` for an editor that keeps the command running. See [sessions](sessions.md) for
+lifecycle and settings.
 
 Use `--no-index` to warm servers alone. Other options include `--root`, `--lang`, `--config`,
 `--timeout`, `--idle`, `--enrich`, `--json`, `--events` and `--timings`.

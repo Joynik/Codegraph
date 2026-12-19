@@ -1,4 +1,4 @@
-config_version = 3
+config_version = 4
 
 [global]
 # Include source excerpts in compact impact, callers and callees results.
@@ -71,3 +71,20 @@ agent = true
 # Use [] to clear only this file's additions.
 # /legacy/ matches the root folder, generated/ matches at any depth.
 # paths = ["/legacy/", "generated/", "/src/old.rs", "*.generated.ts"]
+
+# Analysis defaults for each language. Use indexed or dynamic to enable LSP.
+# [analysis.rust]
+# mode = "syntax"
+# dynamic_fallback = false
+
+# [analysis.python]
+# mode = "syntax"
+# dynamic_fallback = false
+
+# [analysis.typescript]
+# mode = "syntax"
+# dynamic_fallback = false
+
+# [analysis.swift]
+# mode = "syntax"
+# dynamic_fallback = false
