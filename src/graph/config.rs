@@ -7,7 +7,9 @@ pub fn supported(path: &Path) -> bool {
     let name = path.file_name().and_then(|p| p.to_str()).unwrap_or("");
     matches!(
         name,
-        "Cargo.toml"
+        "project.yml"
+            | "project.pbxproj"
+            | "Cargo.toml"
             | "pyproject.toml"
             | "ty.toml"
             | "uv.lock"
@@ -45,6 +47,8 @@ pub(crate) fn is_ts(file: &Path) -> bool {
 }
 #[derive(Serialize, Deserialize, Default)]
 pub struct ConfigFile {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) targets: Vec<targets::Build>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) package: Option<rust::package::Package>,
     aliases: BTreeMap<String, Vec<String>>,
@@ -77,6 +81,13 @@ fn property<'a>(node: Node<'a>, text: &str, key: &str) -> Option<Node<'a>> {
 impl ConfigFile {
     // Parse JSON with comments and trailing commas using the existing TS grammar.
     pub(crate) fn read(path: &Path) -> Option<Self> {
+        if path.ends_with("project.yml") || path.ends_with("project.pbxproj") {
+            let text = crate::source::read(path.parent()?, path).ok()?;
+            return Some(Self {
+                targets: targets::read(path, &text),
+                ..Self::default()
+            });
+        }
         if path.ends_with("Cargo.toml") {
             return Some(Self {
                 package: rust::package::Package::read(path),
@@ -142,6 +153,7 @@ impl ConfigFile {
         }
         Some(Self {
             package: None,
+            targets: vec![],
             aliases,
             parents,
             has_paths: true,

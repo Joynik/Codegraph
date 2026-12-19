@@ -689,6 +689,7 @@ pub(crate) fn extract(
             BTreeMap::new()
         },
         swift_hashes: None,
+        swift: None,
         incomplete: tree.has_error(),
         indirect: vec![],
     };
@@ -925,14 +926,14 @@ pub(crate) fn extract(
                 && receiver == Receiver::Unknown
                 && let Some(key) = inference.receiver(text, n, &mut block_bindings)
             {
-                receiver = Receiver::Inferred(key);
+                receiver = Receiver::Inferred(key, Frontend::Rust);
             }
             if python.is_some()
                 && !callback
                 && receiver == Receiver::Unknown
                 && let Some(key) = py_flow.receiver(text, n)
             {
-                receiver = Receiver::Inferred(key);
+                receiver = Receiver::Inferred(key, Frontend::Python);
             }
             let callback = if script {
                 js.call(

@@ -9,7 +9,9 @@ mod rust;
 
 mod forwarding;
 mod relations;
+mod signature;
 mod swift;
+pub mod targets;
 mod typescript;
 use crate::language;
 pub(crate) use extract::extract;
@@ -28,6 +30,8 @@ pub struct Graph {
     #[serde(skip)]
     modules: modules::Modules,
     #[serde(skip)]
+    targets: targets::Map,
+    #[serde(skip)]
     reverse: std::sync::OnceLock<Reverse>,
 }
 
@@ -41,6 +45,8 @@ struct Reverse {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Module {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    swift: Option<Box<swift::Data>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     facts: Option<Box<inference::Facts>>,
     pub path: PathBuf,
@@ -181,9 +187,21 @@ impl Call {
         self.receiver == Receiver::Forwarded
     }
 
-    pub fn typed_receiver(&self) -> bool {
-        matches!(self.receiver, Receiver::Typed(_) | Receiver::Inferred(_))
+    pub fn legacy_receiver_language(&self) -> Option<&'static str> {
+        match self.receiver {
+            Receiver::Typed(_) | Receiver::Inferred(_, Frontend::Rust) => Some("rust"),
+            Receiver::Inferred(_, Frontend::Python) => Some("python"),
+            Receiver::Inferred(_, Frontend::TypeScript) => Some("typescript"),
+            _ => None,
+        }
     }
+}
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+enum Frontend {
+    Rust,
+    Python,
+    TypeScript,
+    Swift,
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 enum Receiver {
@@ -195,7 +213,7 @@ enum Receiver {
     Namespace(String),
     Named(String),
     Typed(String),
-    Inferred(inference::Key),
+    Inferred(inference::Key, Frontend),
     Forwarded,
     Unknown,
 }
@@ -322,6 +340,7 @@ impl Graph {
             .map(|(i, m)| (m.path.clone(), i))
             .collect();
         self.modules = modules::link(self, &paths);
+        self.targets = targets::link(self);
         let mut resolutions = Vec::new();
         for (id, f) in self.definitions() {
             for call in &f.calls {
@@ -355,9 +374,9 @@ impl Graph {
             };
             for (j, f) in module.functions.iter().enumerate() {
                 for (n, call) in f.calls.iter().enumerate() {
-                    if let Receiver::Inferred(key) = call.receiver
+                    if let Receiver::Inferred(key, _) = call.receiver
                         && names.contains_key(&call.name)
-                        && let Some(to) = engine.resolve((i, j), key, &call.name)
+                        && let Some(to) = engine.resolve((i, j), key, call)
                     {
                         inferred.push(((i, j), n, to));
                     }
@@ -365,6 +384,7 @@ impl Graph {
             }
         }
         forwarding::link(self);
+        self.targets = targets::Map::default();
         self.modules = modules::Modules::default();
         for ((i, j), n, to) in inferred {
             self.files[i].functions[j].calls[n].to = Some(to);
@@ -547,7 +567,7 @@ impl Graph {
                 .iter()
                 .position(|f| (f.line, f.col) == (*line, *col))
                 .map(|i| (from.0, i)),
-            Receiver::Unknown | Receiver::Forwarded | Receiver::Inferred(_) => None,
+            Receiver::Unknown | Receiver::Forwarded | Receiver::Inferred(..) => None,
             Receiver::Imported(src, name) => self.imported(from.0, src, name, paths),
             Receiver::Namespace(alias) => {
                 let (src, key) = module.imports.get(alias)?;

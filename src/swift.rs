@@ -167,68 +167,12 @@ pub(crate) fn prepare_state(base: &Path, roots: &[crate::workspace::Workspace]) 
     Ok(())
 }
 
-#[derive(Default)]
-struct Target<'a> {
-    name: &'a str,
-    kind: &'a str,
-    module: &'a str,
-    paths: Vec<&'a str>,
-}
-
 fn identifier(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-// Accept only simple XcodeGen block mappings and literal paths. Never
-// interpolate arbitrary project settings into the executable manifest.
-fn targets(text: &str) -> Vec<Target<'_>> {
-    let mut result: Vec<Target> = Vec::new();
-    let mut sources = false;
-    for line in text
-        .lines()
-        .skip_while(|l| l.trim_end() != "targets:")
-        .skip(1)
-    {
-        let row = line.split('#').next().unwrap_or("").trim_end();
-        if row.is_empty() {
-            continue;
-        }
-        let trimmed = row.trim_start();
-        let indent = row.len() - trimmed.len();
-        if indent == 0 {
-            break;
-        }
-        if indent == 2 {
-            result.push(Target {
-                name: trimmed.strip_suffix(':').unwrap_or(""),
-                ..Default::default()
-            });
-            sources = false;
-            continue;
-        }
-        let Some(t) = result.last_mut() else { continue };
-        if indent == 4 {
-            sources = trimmed == "sources:";
-        }
-        fn value(v: &str) -> &str {
-            v.trim().trim_matches(['"', '\''])
-        }
-        if let Some(v) = trimmed.strip_prefix("type:").filter(|_| indent == 4) {
-            t.kind = value(v);
-        }
-        if let Some(v) = trimmed.strip_prefix("PRODUCT_MODULE_NAME:") {
-            t.module = value(v);
-        }
-        if sources
-            && indent == 6
-            && let Some(v) = trimmed.strip_prefix("- ")
-        {
-            t.paths.push(value(v.strip_prefix("path:").unwrap_or(v)));
-        }
-    }
-    result
-}
+use codegraph::graph::targets::xcodegen as targets;
 
 // SwiftPM can otherwise pick different deployment targets for the app
 // and XCTest, producing separate Clang module caches for the same SDK.

@@ -100,9 +100,20 @@ The indexer parses changed Rust, Swift, JS/TS and Python files with Tree-sitter.
 records functions, methods, named components, calls and JSX renders. It relinks unchanged callers
 after a file moves or changes. Languages stay separate unless a bridge supplies explicit evidence.
 
-Swift records functions, initializers, computed properties and calls. The syntax graph uses lexical
-scope and receiver types within a source target. It skips ambiguous overloads. Use
-`index --syntax-only` and `callers Type.method --safe` to inspect it without SourceKit. Swift
+Swift records functions, initializers, computed properties and calls. The syntax graph reads literal
+target paths and dependencies from XcodeGen project.yml, Xcode project.pbxproj and SwiftPM
+Package.swift. It checks imports, including @testable, across known targets. For unassigned files it
+falls back to source directories. It does not execute manifests, evaluate build settings or enforce
+Swift access control. Shared sources and generated targets may remain ambiguous.
+
+Swift ranks candidates by owner, argument labels, defaults and known types. Ties stay unresolved.
+The common inference engine follows fields, declared results, tuples and selected collection
+operations. Swift also recognizes protocol extensions, inheritance, some View and common SwiftUI
+modifiers. These are bounded heuristics. Custom builders and complex generic constraints can require
+SourceKit. Use `relations parser-recovery` or `relations parse-error` to inspect retries and
+incomplete parses. A retry preserves byte offsets and must parse without errors.
+
+Use `index --syntax-only` and `callers Type.method --safe` to inspect it without SourceKit. Swift
 reference and call results can be incomplete. For supported XcodeGen layouts, SourceKit can resolve
 calls across the application and its unit and UI test targets. Other test files still contribute
 syntax facts. For Swift, the semantic layer stores references for potential call targets. Computed

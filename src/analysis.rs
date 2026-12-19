@@ -60,7 +60,11 @@ impl Args {
     }
     // Preserve the pre-policy contract for inferred methods and --safe.
     pub fn destination(&self, call: &codegraph::graph::Call) -> Option<codegraph::graph::Id> {
-        if self.policy("rust") == Policy::Legacy && call.typed_receiver() && !call.confirmed {
+        if call
+            .legacy_receiver_language()
+            .is_some_and(|lang| self.policy(lang) == Policy::Legacy)
+            && !call.confirmed
+        {
             None
         } else {
             call.to

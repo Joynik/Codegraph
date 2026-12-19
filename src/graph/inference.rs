@@ -109,7 +109,13 @@ pub(super) trait Rules {
         None
     }
     fn declaration(&self, ty: &Ty) -> Option<(usize, String)>;
+    fn field_declaration(&self, ty: &Ty, _: &str) -> Option<(usize, String)> {
+        self.declaration(ty)
+    }
     fn method(&self, ty: &Ty, name: &str) -> Option<Id>;
+    fn site_method(&self, _: Id, ty: &Ty, call: &Call) -> Option<Id> {
+        self.method(ty, &call.name)
+    }
     fn deref<'a>(&self, ty: &'a Ty) -> &'a Ty;
     fn project(&self, ty: &Ty, operation: &str) -> Option<Ty>;
     fn propagate(&self, ty: &Ty) -> Option<Ty>;
@@ -146,6 +152,7 @@ pub(super) fn engine<'a>(
     names: &'a HashMap<String, Vec<Id>>,
 ) -> Option<Engine<'a>> {
     let rules: Box<dyn Rules + 'a> = match language(path)? {
+        "swift" => Box::new(swift::flow::SwiftRules { graph, names }),
         "typescript" => Box::new(typescript::ScriptRules {
             graph,
             paths,
@@ -171,7 +178,8 @@ pub(super) struct Engine<'a> {
     rules: Box<dyn Rules + 'a>,
 }
 impl Engine<'_> {
-    pub fn resolve(&self, from: Id, key: Key, name: &str) -> Option<Id> {
+    pub fn resolve(&self, from: Id, key: Key, call: &Call) -> Option<Id> {
+        let name = &call.name;
         if let Some(Expr::Invoke { site, .. }) = self.graph.files[from.0]
             .facts
             .as_ref()?
@@ -200,7 +208,7 @@ impl Engine<'_> {
             );
         }
         let ty = self.eval(from, key, &mut 64, 0)?;
-        self.rules.method(&ty, name)
+        self.rules.site_method(from, &ty, call)
     }
 
     fn eval(&self, from: Id, key: Key, budget: &mut usize, depth: u8) -> Option<Ty> {
@@ -329,7 +337,7 @@ impl Engine<'_> {
                 if ty.0 == "()" {
                     return ty.1.get(name.parse::<usize>().ok()?).cloned();
                 }
-                let (file, owner) = self.rules.declaration(ty)?;
+                let (file, owner) = self.rules.field_declaration(ty, name)?;
                 let facts = self.graph.files[file].facts.as_ref()?;
                 let (vars, fields) = facts.fields.get(&owner)?;
                 let env = vars.iter().cloned().zip(ty.1.iter().cloned()).collect();
@@ -362,7 +370,7 @@ impl Engine<'_> {
                 let receiver = object.and_then(&mut eval);
                 let target = call
                     .to
-                    .or_else(|| self.rules.method(receiver.as_ref()?, &call.name));
+                    .or_else(|| self.rules.site_method(from, receiver.as_ref()?, call));
                 let Some(id) = target else {
                     let arg = if object.is_none() || self.rules.uses_argument(&call.name) {
                         args.first().copied().flatten().and_then(eval)

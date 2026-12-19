@@ -4,6 +4,9 @@
 
 ### Added
 
+- Follow Swift calls across build targets, overloads, extensions, collections and SwiftUI chains.
+  Report recovered and incomplete Swift parses.
+- Keep Rust legacy filtering separate from inferred Swift, Python and TypeScript calls.
 - Trace TypeScript calls through lazy React components, hooks, typed collections and promises. Show
   forwarded JSX callbacks as candidates and name test bodies in Playwright, Vitest and Jest.
 - Recognize namespace imports of Tauri invoke and show inline JSX handlers in relations.

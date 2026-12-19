@@ -360,7 +360,7 @@ impl<'a> Builder<'a> {
             {
                 *r = Receiver::Imported(src, key.into());
             } else if let Some(k) = self.expr(m, text, obj, 0) {
-                *r = Receiver::Inferred(k)
+                *r = Receiver::Inferred(k, Frontend::TypeScript)
             }
         }
         false
