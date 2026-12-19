@@ -692,6 +692,7 @@ pub(crate) fn extract(
         swift_hashes: None,
         swift: None,
         incomplete: tree.has_error(),
+        links_incomplete: false,
         indirect: vec![],
     };
     if resources::collect(&mut module, text, tree) {

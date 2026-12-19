@@ -331,7 +331,11 @@ impl Inventory {
             ("definitions", names.len()),
             (
                 "incomplete_files",
-                graph.files.iter().filter(|m| m.incomplete).count(),
+                graph
+                    .files
+                    .iter()
+                    .filter(|m| m.incomplete || m.links_incomplete)
+                    .count(),
             ),
         ] {
             result.counts.insert(key.into(), value);

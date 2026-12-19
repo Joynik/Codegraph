@@ -419,3 +419,89 @@ fn one_shared_creation_links_each_host_without_repeating_its_own_writes() {
         "{rows:?}"
     );
 }
+
+#[test]
+fn large_sibling_positions_are_exact() {
+    let doc = format!(
+        "<ul>{}</ul><script>document.querySelector('li:last-child');</script>",
+        "<li></li>".repeat(8200)
+    );
+    let rows = web_rows(&[("index.html", &doc)]);
+    assert!(
+        rows.iter().any(|r| r["kind"] == "dom-target"
+            && r["detail"] == format!("index.html:1:{}", 6 + 8199 * 9))
+    );
+}
+
+fn web_query(p: &std::path::Path, args: &[&str]) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn event_handler_references_include_direct_calls() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(
+        p.join("index.html"),
+        r#"<button id="b"></button><script src="app.js"></script>"#,
+    )
+    .unwrap();
+    fs::write(p.join("app.js"),"function save(){}\nfunction run(){save()}\ndocument.querySelector('#b').addEventListener('click',save);").unwrap();
+    let data = web_query(p, &["refs", "app.js:1:10"]);
+    let rows = data["rows"].as_array().unwrap();
+    assert!(
+        rows.iter().any(|r| r["kind"] == "event-handler")
+            && rows.iter().any(|r| r["site"] == "app.js:2:16"),
+        "{data}"
+    );
+}
+
+#[test]
+fn relation_limit_resets_when_only_css_changes() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(
+        p.join("index.html"),
+        format!(
+            "<link rel='stylesheet' href='a.css'>{}",
+            "<i class='a'></i>".repeat(100)
+        ),
+    )
+    .unwrap();
+    fs::write(p.join("a.css"), ".a{color:red}\n".repeat(83)).unwrap();
+    web_query(p, &["init", "--index-only", "--no-skill"]);
+    let query = || web_query(p, &["relations", "missing"]);
+    let data = query();
+    assert_eq!(data["status"], "error", "{data}");
+    assert!(
+        data["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("relation limit")
+    );
+    assert_eq!(
+        web_query(p, &["relations", "stylesheet"])["status"],
+        "partial"
+    );
+    fs::write(p.join("a.css"), ".a{color:red}").unwrap();
+    let data = query();
+    assert_eq!(data["status"], "none", "{data}");
+    let root = p.canonicalize().unwrap();
+    let index = codegraph::Index::current(&root).unwrap();
+    assert!(
+        !index
+            .graph()
+            .unwrap()
+            .files
+            .iter()
+            .any(|m| m.incomplete || m.links_incomplete)
+    );
+}

@@ -115,6 +115,18 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
         batch.merge(report, Path::new(""));
     }
     let mut report = batch;
+    if let Some(m) = graph.files.iter().find(|m| {
+        m.links_incomplete
+            && args
+                .lang
+                .as_deref()
+                .is_none_or(|l| language(&m.path) == Some(l))
+    }) {
+        report.errors.push(format!(
+            "{}: relation limit reached, results may be incomplete",
+            m.path.display()
+        ));
+    }
     report.limit(args.max_results as usize);
     Ok(report)
 }

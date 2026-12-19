@@ -243,7 +243,8 @@ pub(super) fn link(files: &mut [Module], paths: &HashMap<PathBuf, usize>) {
             }
         }
         let mut extra = Vec::new();
-        for r in &files[i].relations {
+        let mut truncated = false;
+        'sources: for r in &files[i].relations {
             let kind = match r.kind.as_str() {
                 "dom-id" | "dom-class" => "selector-candidate",
                 "property-use" => "property-candidate",
@@ -251,7 +252,8 @@ pub(super) fn link(files: &mut [Module], paths: &HashMap<PathBuf, usize>) {
             };
             for &(j, line, col) in defs.get(r.symbol.as_str()).into_iter().flatten() {
                 if extra.len() >= 8192 {
-                    break;
+                    truncated = true;
+                    break 'sources;
                 }
                 extra.push(Relation {
                     kind: kind.into(),
@@ -260,8 +262,8 @@ pub(super) fn link(files: &mut [Module], paths: &HashMap<PathBuf, usize>) {
                 });
             }
         }
-        if extra.len() >= 8192 {
-            files[i].incomplete = true
+        if truncated {
+            files[i].links_incomplete = true
         }
         files[i].relations.extend(extra);
     }

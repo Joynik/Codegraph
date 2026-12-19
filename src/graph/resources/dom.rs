@@ -9,6 +9,48 @@ use selector::Selector;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+// Build sibling positions once per document. Appended nodes only update
+// the previous last child and previous last sibling with the same tag.
+#[derive(Default, Clone)]
+struct Order {
+    previous: Option<usize>,
+    before: usize,
+    same_before: usize,
+    has_next: bool,
+    same_next: bool,
+}
+#[derive(Default)]
+struct Siblings {
+    last: HashMap<Option<usize>, usize>,
+    same: HashMap<(Option<usize>, Box<str>), usize>,
+}
+impl Siblings {
+    fn index(nodes: &mut [Element]) -> Self {
+        let mut table = Self::default();
+        for i in 0..nodes.len() {
+            table.add(nodes, i);
+        }
+        table
+    }
+    fn add(&mut self, nodes: &mut [Element], i: usize) {
+        let parent = nodes[i].parent;
+        let previous = self.last.insert(parent, i);
+        let same = self.same.insert((parent, nodes[i].tag.clone()), i);
+        let mut order = Order {
+            previous,
+            ..Default::default()
+        };
+        if let Some(k) = previous {
+            nodes[k].order.has_next = true;
+            order.before = nodes[k].order.before + 1;
+        }
+        if let Some(k) = same {
+            nodes[k].order.same_next = true;
+            order.same_before = nodes[k].order.same_before + 1;
+        }
+        nodes[i].order = order;
+    }
+}
 type Pos = (usize, usize);
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(in crate::graph) struct Data {
@@ -22,6 +64,8 @@ pub(in crate::graph) struct Data {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Element {
+    #[serde(skip)]
+    order: Order,
     #[serde(rename = "t")]
     tag: Box<str>,
     #[serde(rename = "a", default, skip_serializing_if = "Vec::is_empty")]
@@ -102,6 +146,7 @@ impl Document {
         let parent = self.stack.last().map(|v| v.1);
         self.stack.push((end, elements.len()));
         elements.push(Element {
+            order: Default::default(),
             tag: name.into(),
             tokens,
             parent,
@@ -131,6 +176,9 @@ pub(super) fn inline(m: &mut Module, text: &str, n: Node) {
 pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBuf, usize>) {
     for m in &mut g.files {
         m.relations.retain(|r| !edge(&r.kind));
+        if let Some(doc) = m.dom.as_mut() {
+            Siblings::index(&mut doc.elements);
+        }
     }
     let mut additions: HashMap<usize, Vec<Relation>> = HashMap::new();
     let mut limited = HashSet::new();
@@ -235,7 +283,7 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
                     }
                     if !choices
                         .iter()
-                        .any(|sel| sel.matches(&doc.elements, k, None))
+                        .any(|sel| sel.matches(&doc.elements, k, None, &mut remaining))
                     {
                         continue;
                     }
@@ -269,7 +317,9 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
                         let changed = overlay.get_or_insert_with(|| doc.elements.clone());
                         generated::apply(&mut changed[k], op, v);
                         for (dst, name, to, sel) in &rules {
-                            if sel.matches(changed, k, None) && !sel.matches(&doc.elements, k, None)
+                            if sel.matches(changed, k, None, &mut remaining)
+                                && !sel.matches(&doc.elements, k, None, &mut remaining)
+                                && remaining > 0
                             {
                                 emit(i, node.at, "attribute-style", name, *dst, *to);
                             }
@@ -287,8 +337,10 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
                             break 'scripts;
                         }
                         for (dst, name, to, sel) in &rules {
-                            if sel.matches(&doc.elements, k, added)
-                                && (added.is_none() || !sel.matches(&doc.elements, k, None))
+                            if sel.matches(&doc.elements, k, added, &mut remaining)
+                                && (added.is_none()
+                                    || !sel.matches(&doc.elements, k, None, &mut remaining))
+                                && remaining > 0
                             {
                                 emit(
                                     i,
@@ -331,7 +383,7 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
         g.files[i].relations.extend(rows)
     }
     for i in limited {
-        g.files[i].incomplete = true
+        g.files[i].links_incomplete = true
     }
 }
 pub fn edge(kind: &str) -> bool {

@@ -819,7 +819,10 @@ impl Layer {
             && (body.is_none() || args.mode == Mode::Refs)
             && let Some(report) = resources::lookup(g, base, target, args)
         {
-            return Ok(report);
+            if body.is_none() {
+                return Ok(report);
+            }
+            out.merge(report, Path::new(""));
         }
         let Some(def) = body.clone().or(contract.clone()) else {
             out.suggest(i, args, target);
@@ -989,8 +992,13 @@ pub fn static_lookup(
         return Ok(None);
     }
     let graph = index.graph()?;
-    if (codegraph::graph::resources::supports(&ws.1) || ws.1 == "typescript")
-        && let Some(report) = resources::lookup(graph, base, target, args)
+    let resource = || {
+        (codegraph::graph::resources::supports(&ws.1) || ws.1 == "typescript")
+            .then(|| resources::lookup(graph, base, target, args))
+            .flatten()
+    };
+    if args.mode == Mode::Def
+        && let Some(report) = resource()
     {
         return Ok(Some(report));
     }
@@ -1026,7 +1034,9 @@ pub fn static_lookup(
             found = Some(candidate);
         }
     }
-    let Some(id) = found else { return Ok(None) };
+    let Some(id) = found else {
+        return Ok(resource());
+    };
     let def = Point::of(graph, id);
     let mut layer = Layer {
         definitions: vec![def.clone()],

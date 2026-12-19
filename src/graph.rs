@@ -69,6 +69,8 @@ pub struct Module {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swift_hashes: Option<(u128, Option<u128>)>,
     pub incomplete: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub links_incomplete: bool,
     pub indirect: Vec<String>,
 }
 #[derive(Serialize, Deserialize, Clone)]
@@ -346,6 +348,9 @@ impl Graph {
             .map(|(i, m)| (m.path.clone(), i))
             .collect();
         dart::link(&mut self.files, &self.configs);
+        for m in &mut self.files {
+            m.links_incomplete = false;
+        }
         resources::link(&mut self.files, &paths);
         resources::dom::link(self, &paths);
         self.modules = modules::link(self, &paths);

@@ -122,6 +122,7 @@ pub(super) fn react(m: &mut Module, text: &str, n: Node) {
             elements.binary_search_by_key(&point, |v| v.at).ok()
         });
     elements.push(Element {
+        order: Default::default(),
         tag: name.into(),
         tokens,
         parent,
@@ -166,7 +167,7 @@ pub(super) fn join(
             return;
         }
         for (dst, name, to, sel) in rules {
-            if sel.matches(&doc.elements, k, None) {
+            if sel.matches(&doc.elements, k, None, remaining) {
                 emit(i, node.at, "component-style", name, *dst, *to)
             }
         }

@@ -14,6 +14,7 @@ pub(super) fn create(m: &mut Module, at: Pos, tag: String) {
     }
     data(m).creations.push(Creation {
         node: Element {
+            order: Default::default(),
             tag: tag.into(),
             tokens: vec![],
             parent: None,
@@ -112,6 +113,7 @@ pub(super) fn join(
         Vec::new()
     };
     let base = nodes.len();
+    let mut siblings = Siblings::index(&mut nodes);
     for v in &facts.creations {
         let mut node = v.node.clone();
         if let Some(parent) = node.parent {
@@ -119,10 +121,11 @@ pub(super) fn join(
         } else if let Some(host) = &v.host
             && let Some(sel) = Selector::parse(host)
         {
-            node.parent = (0..base).find(|&k| sel.matches(&nodes, k, None));
+            node.parent = (0..base).find(|&k| sel.matches(&nodes, k, None, remaining));
         }
         let k = nodes.len();
         nodes.push(node);
+        siblings.add(&mut nodes, k);
         let node = &nodes[k];
         for a in &v.actions {
             if let Some((kind, s)) = &a.change {
@@ -146,14 +149,15 @@ pub(super) fn join(
             return;
         }
         for (dst, name, to, sel) in rules {
-            if sel.matches(&nodes, k, None) {
+            if sel.matches(&nodes, k, None, remaining) {
                 emit(j, node.at, "generated-style", name, *dst, *to)
             }
         }
         for q in &facts.queries {
             if q.at > node.at
                 && q.change.is_none()
-                && Selector::parse(&q.selector).is_some_and(|s| s.matches(&nodes, k, None))
+                && Selector::parse(&q.selector)
+                    .is_some_and(|s| s.matches(&nodes, k, None, remaining))
             {
                 emit(j, q.at, "generated-target", &q.selector, j, node.at)
             }

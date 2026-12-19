@@ -184,10 +184,19 @@ impl<'a> Selector<'a> {
         }
         (!parts.is_empty()).then_some(Self(parts))
     }
-    pub fn matches(&self, nodes: &[Element], index: usize, added: Option<&str>) -> bool {
+    pub fn matches(
+        &self,
+        nodes: &[Element],
+        index: usize,
+        added: Option<&str>,
+        remaining: &mut usize,
+    ) -> bool {
         let mut fuel = 8192;
         self.check(self.0.len() - 1, nodes, index, added, &mut fuel)
-            .unwrap_or(false)
+            .unwrap_or_else(|| {
+                *remaining = 0;
+                false
+            })
     }
     fn check(
         &self,
@@ -219,21 +228,12 @@ impl<'a> Selector<'a> {
                 }
                 Test::Position("root", _) => node.parent.is_none() && node.tag.as_ref() == "html",
                 Test::Position(name, arg) => {
-                    let mut before = 0;
-                    let mut after = false;
-                    for (k, v) in nodes.iter().enumerate() {
-                        *fuel = fuel.checked_sub(1)?;
-                        if v.parent == node.parent
-                            && (!name.ends_with("of-type") || v.tag == node.tag)
-                        {
-                            if k < i {
-                                before += 1
-                            } else if k > i {
-                                after = true;
-                                break;
-                            }
-                        }
-                    }
+                    let order = &node.order;
+                    let (before, after) = if name.ends_with("of-type") {
+                        (order.same_before, order.same_next)
+                    } else {
+                        (order.before, order.has_next)
+                    };
                     if name.starts_with("first") {
                         before == 0
                     } else if name.starts_with("last") {
@@ -255,17 +255,7 @@ impl<'a> Selector<'a> {
         let mut current = i;
         loop {
             let next = match part.join {
-                '+' | '~' => {
-                    let mut prev = None;
-                    for k in (0..current).rev() {
-                        *fuel = fuel.checked_sub(1)?;
-                        if nodes[k].parent == node.parent {
-                            prev = Some(k);
-                            break;
-                        }
-                    }
-                    prev
-                }
+                '+' | '~' => nodes[current].order.previous,
                 _ => nodes[current].parent.filter(|&p| p < current),
             };
             let Some(k) = next else { return Some(false) };
