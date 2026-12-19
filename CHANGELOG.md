@@ -4,6 +4,7 @@
 
 ### Added
 
+- Resolve Swift fields on nested types, enumerated closure parameters and SwiftUI style labels.
 - Follow Swift calls across build targets, overloads, extensions, collections and SwiftUI chains.
   Report recovered and incomplete Swift parses.
 - Keep Rust legacy filtering separate from inferred Swift, Python and TypeScript calls.

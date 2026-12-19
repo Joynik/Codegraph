@@ -10,6 +10,15 @@ impl Ty {
     pub fn named(name: &str) -> Self {
         Self(name.into(), Vec::new(), 0)
     }
+    // Resolve type arguments too, e.g. a collection of nested types.
+    pub fn qualify(&mut self, resolve: &impl Fn(&str) -> Option<String>) {
+        if let Some(name) = resolve(&self.0) {
+            self.0 = name
+        }
+        for arg in &mut self.1 {
+            arg.qualify(resolve)
+        }
+    }
     pub fn head(&self) -> &str {
         self.0.rsplit("::").next().unwrap_or_default()
     }

@@ -55,6 +55,7 @@ fn annotation(text: &str, n: Node) -> Option<Ty> {
 pub(super) struct Builder {
     pub facts: inference::Facts,
     values: HashMap<usize, HashMap<String, Option<Key>>>,
+    nested: HashMap<usize, HashMap<String, String>>,
     view_params: HashMap<usize, Vec<String>>,
     cache: HashMap<usize, Option<Key>>,
 }
@@ -68,7 +69,11 @@ impl Builder {
     fn known(&mut self, t: Ty) -> Option<Key> {
         self.facts.push(Expr::Known(t))
     }
-    fn binding_type(&mut self, n: Node, t: Ty) -> Option<Key> {
+    fn qualify(&self, n: Node, t: &mut Ty) {
+        t.qualify(&|s| ancestors(n).find_map(|v| self.nested.get(&v.id())?.get(s).cloned()))
+    }
+    fn binding_type(&mut self, n: Node, mut t: Ty) -> Option<Key> {
+        self.qualify(n, &mut t);
         if ancestors(n).any(|a| {
             self.view_params
                 .get(&a.id())
@@ -98,6 +103,26 @@ impl Builder {
                         }
                     }
                 }
+                let outer = owner(text, n);
+                let full = if outer.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{outer}.{name}")
+                };
+                let name = full.as_str();
+                // Register members before walking the body, including forward declarations.
+                if let Some(body) =
+                    children(n).find(|v| matches!(v.kind(), "class_body" | "enum_class_body"))
+                {
+                    for child in children(body).filter(|v| v.kind() == "class_declaration") {
+                        if let Some(inner) = field(text, child, "name") {
+                            self.nested
+                                .entry(n.id())
+                                .or_default()
+                                .insert(inner.into(), format!("{name}.{inner}"));
+                        }
+                    }
+                }
                 let bases = data.parents.entry(name.into()).or_default();
                 bases.extend(
                     children(n)
@@ -124,7 +149,8 @@ impl Builder {
                 }
             }
             "function_declaration" => {
-                if let Some(output) = annotation(text, n) {
+                if let Some(mut output) = annotation(text, n) {
+                    self.qualify(n, &mut output);
                     let name = owner(text, n);
                     let mut sig = inference::Signature {
                         output,
@@ -144,7 +170,29 @@ impl Builder {
                     let k = raw(text, n)
                         .split_once(':')
                         .and_then(|v| ty(v.1))
-                        .and_then(|t| self.binding_type(n, t));
+                        .and_then(|mut t| {
+                            if t.0 == "Configuration"
+                                && data.imports.iter().any(|s| s == "SwiftUI")
+                                && data.parents.get(&owner(text, n)).is_some_and(|v| {
+                                    v.iter().any(|b| {
+                                        matches!(
+                                            b.as_str(),
+                                            "ButtonStyle" | "PrimitiveButtonStyle" | "ToggleStyle"
+                                        )
+                                    })
+                                })
+                            {
+                                t.0 = "SwiftUI.StyleConfiguration".into();
+                                self.facts
+                                    .fields
+                                    .entry(t.0.clone())
+                                    .or_default()
+                                    .1
+                                    .insert("label".into(), Ty::named("View"));
+                                data.parents.entry(t.0.clone()).or_default();
+                            }
+                            self.binding_type(n, t)
+                        });
                     self.bind(p, name, k);
                 }
             }
@@ -166,7 +214,7 @@ impl Builder {
                 };
                 let name = raw(text, id);
                 let value = n.child_by_field_name("value");
-                let t = annotation(text, n)
+                let mut t = annotation(text, n)
                     .or_else(|| {
                         let s = raw(text, n)
                             .strip_prefix("@Environment(")?
@@ -175,6 +223,9 @@ impl Builder {
                         ty(s)
                     })
                     .or_else(|| constructor(text, value?).map(|s| Ty::named(&s)));
+                if let Some(t) = &mut t {
+                    self.qualify(n, t)
+                }
                 if p.kind() == "class_body"
                     && let Some(t) = &t
                 {
@@ -238,11 +289,26 @@ impl Builder {
                     let k = self
                         .expr(text, seq, 20)
                         .and_then(|v| self.facts.push(Expr::Project(v, "item".into())));
-                    let name = raw(text, n)
-                        .trim_start_matches('{')
-                        .split_once(" in")
-                        .map_or("$0", |v| v.0.trim());
-                    self.bind(n, name, k)
+                    let params = n.child_by_field_name("type").and_then(|v| {
+                        children(v).find(|p| p.kind() == "lambda_function_type_parameters")
+                    });
+                    let names: Vec<_> = params
+                        .into_iter()
+                        .flat_map(children)
+                        .filter_map(|v| field(text, v, "name"))
+                        .collect();
+                    match names.as_slice() {
+                        [] => self.bind(n, "$0", k),
+                        [name] => self.bind(n, name, k),
+                        many => {
+                            for (i, name) in many.iter().enumerate() {
+                                let value = k.and_then(|key| {
+                                    self.facts.push(Expr::Element(key, i, many.len()))
+                                });
+                                self.bind(n, name, value)
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
@@ -426,6 +492,9 @@ fn view(t: &str) -> bool {
     matches!(
         t,
         "Text"
+            | "ViewThatFits"
+            | "Table"
+            | "TextEditor"
             | "Button"
             | "HStack"
             | "VStack"
@@ -468,6 +537,9 @@ impl inference::Rules for SwiftRules<'_> {
         Some((i, t.0.clone()))
     }
     fn field_declaration(&self, t: &Ty, name: &str) -> Option<(usize, String)> {
+        if t.0 == "SwiftUI.StyleConfiguration" {
+            return Some((t.2, t.0.clone()));
+        }
         let mut files = self
             .graph
             .targets
@@ -519,9 +591,20 @@ impl inference::Rules for SwiftRules<'_> {
     ) -> Option<Ty> {
         let t = obj?;
         match c.name.as_str() {
+            "enumerated" => Some(Ty(
+                "Array".into(),
+                vec![Ty(
+                    "()".into(),
+                    vec![Ty::named("Int"), self.project(t, "item")?],
+                    file,
+                )],
+                file,
+            )),
             "filter" | "sorted" | "reversed" => Some(t.clone()),
             "first" | "last" => self.project(t, "item"),
-            "focused"
+            "tableStyle"
+            | "multilineTextAlignment"
+            | "focused"
             | "confirmationDialog"
             | "labeledContentStyle"
             | "tint"

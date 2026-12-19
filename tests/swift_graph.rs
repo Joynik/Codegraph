@@ -258,3 +258,27 @@ func helper(){}
     assert_eq!(stats["relations.parser-recovery"], 1);
     assert_eq!(stats["pairs"], 1);
 }
+
+#[test]
+fn swift_nested_types_and_style_receivers() {
+    let cases = [
+        "struct Parent { func f(_ a:State){ a.item?.act() }; struct State { let item:Item? } }\nstruct State { let item:String }",
+        "struct Parent { struct Row { let item:Item }; let rows:[Row]; func f(){ rows.reversed().first { row in rows.contains { _ in row.item.act(); return true } } } }",
+        "func f(_ items:[Item]){ items.enumerated().forEach { index, value in value.act() } }",
+        "import SwiftUI\nextension View {func decorate() -> some View {self}}\nstruct Style: ButtonStyle { func makeBody(configuration:Configuration)->some View { configuration.label.padding().decorate() } }",
+        "import SwiftUI\nextension View {func decorate() -> some View {self}}\nfunc f(){ TextEditor(text:.constant(\"\" )).multilineTextAlignment(.leading).decorate() }",
+    ];
+    for case in cases {
+        assert_eq!(
+            swift_pairs(&format!("struct Item {{func act(){{}}}}\n{case}")),
+            1,
+            "{case}"
+        )
+    }
+    assert_eq!(
+        swift_pairs(
+            "import SwiftUI\nextension View {func decorate()->some View {self}}\nstruct Other {func f(configuration:Configuration){configuration.label.decorate()}}"
+        ),
+        0
+    );
+}
