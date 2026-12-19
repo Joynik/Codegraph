@@ -669,7 +669,9 @@ pub(crate) fn extract(
     tree: Node,
     registrations: &BTreeSet<(usize, usize)>,
 ) -> Module {
+    let mut inference = rust::infer::Builder::default();
     let mut module = Module {
+        facts: None,
         path: path.into(),
         functions: vec![],
         relations: vec![],
@@ -706,6 +708,9 @@ pub(crate) fn extract(
             && n.parent().is_some_and(|p| p.kind() == "mod_item")
         {
             local_imports.rust_scope(text, n);
+        }
+        if rust && matches!(n.kind(), "function_item" | "struct_item") {
+            inference.declaration(text, n, module.functions.len());
         }
         bindings(&mut module, text, n);
         relations::record(&mut module, text, n);
@@ -834,7 +839,7 @@ pub(crate) fn extract(
                 receiver = found;
             }
             if qualified_macro {
-                receiver = Receiver::Unknown;
+                receiver = rust::macro_path(text, n).unwrap_or(Receiver::Unknown);
             }
             if qualified_callback {
                 receiver = n
@@ -863,6 +868,13 @@ pub(crate) fn extract(
                 } else if let Some(local) = local_imports.lookup(n, name) {
                     receiver = local;
                 }
+            }
+            if rust
+                && !callback
+                && receiver == Receiver::Unknown
+                && let Some(key) = inference.receiver(text, n, &mut block_bindings)
+            {
+                receiver = Receiver::Inferred(key);
             }
             let (line, col) = coordinates(text, id);
             if !callback {
@@ -956,6 +968,9 @@ pub(crate) fn extract(
             indirect.insert(raw(text, n).to_string());
         }
     });
+    if rust {
+        module.facts = Some(Box::new(inference.facts));
+    }
     module.indirect = indirect.into_iter().collect();
     module
 }

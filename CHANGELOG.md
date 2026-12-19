@@ -4,6 +4,8 @@
 
 ### Added
 
+- Follow Rust method calls through return types, tuples, generic arguments, fields and common
+  wrappers in the local graph. Recheck dependent calls when a declaration changes.
 - Enable `dynamic_fallback` per language to let indexed queries use live analysis when the project
   watcher cannot maintain that language. Show configured and effective modes in `status`.
 - Follow registered Tauri calls from a frontend function into Rust with `callees`.

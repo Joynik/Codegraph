@@ -62,13 +62,19 @@ impl Graph {
     ) -> Option<usize> {
         let module = &self.files[file];
         let head = source.split("::").next()?;
-        if matches!(module.path.file_name()?.to_str()?, "lib.rs" | "main.rs")
-            && module.children.iter().any(|child| child == head)
-        {
+        if module.children.iter().any(|child| child == head) && !module.imports.contains_key(head) {
             rust_module(&module.path, &format!("self::{source}"), paths)
         } else {
             rust_module(&module.path, source, paths)
         }
+    }
+    fn method_owner(&self, id: Id) -> &str {
+        self.files[id.0]
+            .facts
+            .as_ref()
+            .and_then(|facts| facts.generic_owners.get(&id.1))
+            .map(String::as_str)
+            .unwrap_or(&self.function(id).owner)
     }
     pub(super) fn rust_method(
         &self,
@@ -86,7 +92,7 @@ impl Graph {
             let method = self.function(id);
             !method.owner.is_empty()
                 && language(&self.files[id.0].path) == Some("rust")
-                && self.rust_type(id.0, &method.owner, paths) == Some(origin)
+                && self.rust_type(id.0, self.method_owner(id), paths) == Some(origin)
         }))
     }
 
@@ -171,5 +177,133 @@ impl Graph {
             }
         }
         None
+    }
+}
+
+use super::inference::{Rules, Ty};
+
+pub(super) struct RustRules<'a> {
+    pub graph: &'a Graph,
+    pub paths: &'a HashMap<PathBuf, usize>,
+    pub names: &'a HashMap<String, Vec<Id>>,
+}
+impl RustRules<'_> {
+    fn standard(&self, ty: &Ty) -> bool {
+        if ty.0.contains("::") {
+            return matches!(
+                ty.0.split("::").next(),
+                Some("std" | "core" | "alloc" | "tauri")
+            );
+        }
+        let module = &self.graph.files[ty.2];
+        if let Some((path, key)) = module.imports.get(&ty.0) {
+            return key == &ty.0
+                && matches!(
+                    path.split("::").next(),
+                    Some("std" | "core" | "alloc" | "tauri")
+                );
+        }
+        !module.relations.iter().any(|r| {
+            r.symbol == ty.0 && matches!(r.kind.as_str(), "struct" | "type" | "enum" | "trait")
+        })
+    }
+}
+impl Rules for RustRules<'_> {
+    fn declaration(&self, ty: &Ty) -> Option<(usize, String)> {
+        let (file, name) = match ty.0.rsplit_once("::") {
+            Some((path, name)) => (self.graph.rust_source(ty.2, path, self.paths)?, name),
+            None => (ty.2, ty.0.as_str()),
+        };
+        let (file, name) = self.graph.rust_type(file, name, self.paths)?;
+        Some((file, name.to_owned()))
+    }
+    fn method(&self, ty: &Ty, name: &str) -> Option<Id> {
+        let candidates = self.names.get(name)?;
+        let ty = self.deref(ty);
+        let (file, owner) = self.declaration(ty)?;
+        // A trait object can point to its declared default body. Never
+        // choose a concrete implementation from the list of implementors.
+        single(candidates.iter().copied().filter(|&id| {
+            let label = self.graph.method_owner(id);
+            if label.is_empty() || language(&self.graph.files[id.0].path) != Some("rust") {
+                return false;
+            }
+            self.graph.rust_type(id.0, label, self.paths) == Some((file, owner.as_str()))
+        }))
+    }
+    fn deref<'a>(&self, mut ty: &'a Ty) -> &'a Ty {
+        while matches!(
+            ty.head(),
+            "Arc" | "Rc" | "Box" | "State" | "MutexGuard" | "RwLockReadGuard" | "RwLockWriteGuard"
+        ) && self.standard(ty)
+            && let Some(inner) = ty.1.first()
+        {
+            ty = inner;
+        }
+        ty
+    }
+    fn propagate(&self, ty: &Ty) -> Option<Ty> {
+        (matches!(ty.head(), "Result" | "Option") && self.standard(ty))
+            .then(|| ty.1.first().cloned())
+            .flatten()
+    }
+    fn intrinsic(
+        &self,
+        file: usize,
+        call: &Call,
+        object: Option<&Ty>,
+        argument: Option<Ty>,
+    ) -> Option<Ty> {
+        let name = call.name.as_str();
+        let Some(obj) = object else {
+            let wrapper = match (&call.receiver, name) {
+                (Receiver::Named(owner), "new")
+                    if matches!(
+                        owner.rsplit("::").next()?,
+                        "Box" | "Arc" | "Rc" | "Mutex" | "RwLock"
+                    ) =>
+                {
+                    owner.as_str()
+                }
+                (Receiver::Local, "Some") => "Option",
+                (Receiver::Local, "Ok") => "Result",
+                _ => return None,
+            };
+            let ty = Ty(wrapper.into(), vec![argument?], file);
+            return self.standard(&ty).then_some(ty);
+        };
+        let base = self.deref(obj);
+        if !self.standard(base) {
+            return None;
+        }
+        match (base.head(), name) {
+            ("Result" | "Option", "unwrap" | "expect") => self.propagate(base),
+            ("Result", "map_err") => {
+                Some(Ty(base.0.clone(), vec![base.1.first()?.clone()], base.2))
+            }
+            ("Mutex", "lock") | ("RwLock", "read" | "write") => {
+                let guard = match name {
+                    "lock" => "MutexGuard",
+                    "read" => "RwLockReadGuard",
+                    _ => "RwLockWriteGuard",
+                };
+                Some(Ty(
+                    "std::result::Result".into(),
+                    vec![Ty(
+                        format!("std::sync::{guard}"),
+                        vec![base.1.first()?.clone()],
+                        file,
+                    )],
+                    file,
+                ))
+            }
+            ("Option", "as_ref" | "as_mut") => Some(base.clone()),
+            ("Vec", "first" | "last" | "get") => Some(Ty(
+                "std::option::Option".into(),
+                vec![base.1.first()?.clone()],
+                file,
+            )),
+            _ => None,
+        }
     }
 }

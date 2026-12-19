@@ -1,3 +1,4 @@
+pub(super) mod infer;
 use super::*;
 pub(super) fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
     rust_paths(text, node, |part, full| {
@@ -215,6 +216,17 @@ pub(super) fn typed_receiver<'a>(
             return None;
         }
         let path = raw(text, ty);
+        if ancestors(node)
+            .filter_map(|n| n.child_by_field_name("type_parameters"))
+            .any(|params| {
+                let mut cursor = params.walk();
+                params
+                    .named_children(&mut cursor)
+                    .any(|v| field(text, v, "name") == Some(path))
+            })
+        {
+            return None;
+        }
         Some(if path == "Self" {
             Receiver::This
         } else {
@@ -248,4 +260,24 @@ pub(super) fn typed_receiver<'a>(
         }
     }
     None
+}
+
+// Macro arguments are token trees. Only accept a complete path with a
+// syntactic boundary, never a suffix of a field access or turbofish.
+pub(super) fn macro_path(text: &str, id: Node) -> Option<Receiver> {
+    let mut current = id;
+    while let Some(sep) = current.prev_sibling().filter(|s| s.kind() == "::") {
+        current = sep
+            .prev_sibling()
+            .filter(|v| matches!(v.kind(), "identifier" | "self" | "super" | "crate"))?;
+    }
+    if current == id
+        || current
+            .prev_sibling()
+            .is_some_and(|s| !matches!(s.kind(), "(" | "[" | "{" | "," | "!" | "&" | "="))
+    {
+        return None;
+    }
+    let path = text[current.start_byte()..id.prev_sibling()?.start_byte()].trim();
+    Some(rust_receiver(path, id))
 }

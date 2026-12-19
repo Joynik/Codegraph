@@ -140,6 +140,12 @@ wildcard imports require server resolution. Default trait methods carry the trai
 unqualified calls in common assertion, formatting and vector macros are static candidates. The
 indexer does not expand macros. Local bindings and dynamic dispatch can require server checks.
 
+The Rust syntax pass follows declared return types, constructors returning Self, tuple bindings,
+struct fields and method chains. It tracks simple generic substitutions and common Option, Result,
+smart pointer and lock operations. A single trait bound or a trait object can lead to a default
+method body. This does not identify the implementation selected at runtime. Each receiver search
+stops at 24 levels or 64 expression visits. Unsupported patterns may need server resolution.
+
 Rust supports grouped crate imports, parent modules, imported module aliases and explicit public
 renames. TypeScript supports relative named re-exports, named default functions, namespace calls,
 class field arrows, same-file inheritance and arrow functions wrapped in an imported React

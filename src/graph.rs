@@ -2,6 +2,7 @@
 pub(crate) mod config;
 pub use config::supported as is_configuration;
 mod extract;
+mod inference;
 mod python;
 mod rust;
 
@@ -35,6 +36,8 @@ struct Reverse {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Module {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    facts: Option<Box<inference::Facts>>,
     pub path: PathBuf,
     pub functions: Vec<Function>,
     pub relations: Vec<Relation>,
@@ -168,7 +171,7 @@ pub struct Call {
 }
 impl Call {
     pub fn typed_receiver(&self) -> bool {
-        matches!(self.receiver, Receiver::Typed(_))
+        matches!(self.receiver, Receiver::Typed(_) | Receiver::Inferred(_))
     }
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -181,6 +184,7 @@ enum Receiver {
     Namespace(String),
     Named(String),
     Typed(String),
+    Inferred(inference::Key),
     Unknown,
 }
 
@@ -325,6 +329,30 @@ impl Graph {
         {
             call.immediate = immediate;
             call.to = to
+        }
+        // Interpret local expression facts after all ordinary calls have been
+        // linked. Recompute against current declarations even in unchanged files.
+        let mut inferred = Vec::new();
+        for (i, module) in self.files.iter().enumerate() {
+            if module.incomplete || module.facts.is_none() {
+                continue;
+            }
+            let Some(engine) = inference::engine(self, &module.path, &paths, &names) else {
+                continue;
+            };
+            for (j, f) in module.functions.iter().enumerate() {
+                for (n, call) in f.calls.iter().enumerate() {
+                    if let Receiver::Inferred(key) = call.receiver
+                        && names.contains_key(&call.name)
+                        && let Some(to) = engine.resolve((i, j), key, &call.name)
+                    {
+                        inferred.push(((i, j), n, to));
+                    }
+                }
+            }
+        }
+        for ((i, j), n, to) in inferred {
+            self.files[i].functions[j].calls[n].to = Some(to);
         }
     }
 
@@ -488,7 +516,7 @@ impl Graph {
                 .iter()
                 .position(|f| (f.line, f.col) == (*line, *col))
                 .map(|i| (from.0, i)),
-            Receiver::Unknown => None,
+            Receiver::Unknown | Receiver::Inferred(_) => None,
             Receiver::Imported(src, name) => self.imported(from.0, src, name, paths),
             Receiver::Namespace(alias) => {
                 let (src, key) = module.imports.get(alias)?;
@@ -504,6 +532,14 @@ impl Graph {
             }
             Receiver::Typed(owner) => {
                 self.rust_method(from.0, owner, names.get(&call.name)?, paths)
+            }
+            Receiver::Named(source)
+                if lang == "rust"
+                    && source.starts_with(char::is_uppercase)
+                    && let Some(target) =
+                        self.rust_method(from.0, source, names.get(&call.name)?, paths) =>
+            {
+                Some(target)
             }
             Receiver::Named(source)
                 if lang == "rust"

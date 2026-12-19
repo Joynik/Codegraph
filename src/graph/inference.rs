@@ -1,0 +1,250 @@
+//! Language-independent type facts. Expression indices are local to the source
+//! module. No resolved file ID survives a new graph publication.
+use super::*;
+
+pub(super) type Key = u32;
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
+pub(super) struct Ty(pub String, pub Vec<Ty>, #[serde(skip)] pub usize);
+
+impl Ty {
+    pub fn named(name: &str) -> Self {
+        Self(name.into(), Vec::new(), 0)
+    }
+    pub fn head(&self) -> &str {
+        self.0.rsplit("::").next().unwrap_or_default()
+    }
+    fn size(&self) -> usize {
+        1 + self.1.iter().map(Self::size).sum::<usize>()
+    }
+    // Limit expansion as well as recursion: a generic may repeat a parameter.
+    fn instantiate(&self, file: usize, env: &Bindings, budget: &mut usize) -> Option<Self> {
+        if let Some(value) = env.get(self.0.as_str()) {
+            *budget = budget.checked_sub(value.size())?;
+            return Some(value.clone());
+        }
+        *budget = budget.checked_sub(1)?;
+        Some(Self(
+            self.0.clone(),
+            self.1
+                .iter()
+                .map(|t| t.instantiate(file, env, budget))
+                .collect::<Option<_>>()?,
+            file,
+        ))
+    }
+}
+
+type Bindings = HashMap<String, Ty>;
+#[derive(Clone, Serialize, Deserialize, Default)]
+pub(super) struct Signature {
+    pub output: Ty,
+    pub parameters: Vec<Ty>,
+    pub generics: Vec<String>,
+    pub owner: Option<Ty>,
+    pub owner_generics: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) enum Expr {
+    Known(Ty),
+    Unit(String),
+    Field(Key, String),
+    Element(Key, usize, usize),
+    Tuple(Vec<Key>),
+    Invoke {
+        site: (usize, usize),
+        object: Option<Key>,
+        args: Vec<Option<Key>>,
+        types: Vec<Ty>,
+    },
+    Propagate(Key),
+}
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub(super) struct Facts {
+    pub expressions: Vec<Expr>,
+    pub generic_owners: BTreeMap<usize, String>,
+    pub units: Vec<String>,
+    pub returns: BTreeMap<usize, Signature>,
+    pub fields: BTreeMap<String, (Vec<String>, BTreeMap<String, Ty>)>,
+}
+impl Facts {
+    pub fn push(&mut self, expr: Expr) -> Option<Key> {
+        let id = Key::try_from(self.expressions.len()).ok()?;
+        self.expressions.push(expr);
+        Some(id)
+    }
+}
+
+// Each frontend supplies name resolution and library semantics. Tuple
+// projection, expression evaluation and parameter substitution are shared.
+pub(super) trait Rules {
+    fn declaration(&self, ty: &Ty) -> Option<(usize, String)>;
+    fn method(&self, ty: &Ty, name: &str) -> Option<Id>;
+    fn deref<'a>(&self, ty: &'a Ty) -> &'a Ty;
+    fn propagate(&self, ty: &Ty) -> Option<Ty>;
+    fn intrinsic(
+        &self,
+        file: usize,
+        call: &Call,
+        object: Option<&Ty>,
+        argument: Option<Ty>,
+    ) -> Option<Ty>;
+}
+
+fn bind(pattern: &Ty, actual: &Ty, vars: &[String], env: &mut Bindings) -> Option<()> {
+    if vars.contains(&pattern.0) && pattern.1.is_empty() {
+        if env.get(&pattern.0).is_some_and(|prior| prior != actual) {
+            return None;
+        }
+        env.insert(pattern.0.clone(), actual.clone());
+    } else if pattern.head() == actual.head() && pattern.1.len() == actual.1.len() {
+        for (p, a) in pattern.1.iter().zip(&actual.1) {
+            bind(p, a, vars, env)?;
+        }
+    }
+    Some(())
+}
+
+pub(super) fn engine<'a>(
+    graph: &'a Graph,
+    path: &std::path::Path,
+    paths: &'a HashMap<PathBuf, usize>,
+    names: &'a HashMap<String, Vec<Id>>,
+) -> Option<Engine<'a>> {
+    let rules: Box<dyn Rules + 'a> = match language(path)? {
+        "rust" => Box::new(rust::RustRules {
+            graph,
+            paths,
+            names,
+        }),
+        _ => return None,
+    };
+    Some(Engine { graph, rules })
+}
+
+pub(super) struct Engine<'a> {
+    pub graph: &'a Graph,
+    rules: Box<dyn Rules + 'a>,
+}
+impl Engine<'_> {
+    pub fn resolve(&self, from: Id, key: Key, name: &str) -> Option<Id> {
+        let ty = self.eval(from, key, &mut 64, 0)?;
+        self.rules.method(&ty, name)
+    }
+
+    fn eval(&self, from: Id, key: Key, budget: &mut usize, depth: u8) -> Option<Ty> {
+        if depth >= 24 {
+            return None;
+        }
+        *budget = budget.checked_sub(1)?;
+        let module = &self.graph.files[from.0];
+        let expr = module.facts.as_ref()?.expressions.get(key as usize)?;
+        let mut eval = |k| self.eval(from, k, budget, depth + 1);
+        match expr {
+            Expr::Unit(name) => {
+                let ty = Ty::named(name).with_origin(from.0);
+                let (file, key) = self.rules.declaration(&ty)?;
+                self.graph.files[file]
+                    .facts
+                    .as_ref()?
+                    .units
+                    .contains(&key)
+                    .then_some(ty)
+            }
+            Expr::Known(ty) => {
+                let mut env = Bindings::new();
+                let owner = &self.graph.function(from).owner;
+                if !owner.is_empty() {
+                    env.insert("Self".into(), Ty::named(owner).with_origin(from.0));
+                }
+                ty.instantiate(from.0, &env, &mut 64)
+            }
+            Expr::Tuple(items) => Some(Ty(
+                "()".into(),
+                items.iter().map(|k| eval(*k)).collect::<Option<_>>()?,
+                from.0,
+            )),
+            Expr::Element(k, n, len) => {
+                let ty = eval(*k)?;
+                if ty.0 != "()" || ty.1.len() != *len {
+                    return None;
+                }
+                ty.1.get(*n).cloned()
+            }
+            Expr::Propagate(k) => self.rules.propagate(&eval(*k)?),
+            Expr::Field(k, name) => {
+                let ty = eval(*k)?;
+                let ty = self.rules.deref(&ty);
+                if ty.0 == "()" {
+                    return ty.1.get(name.parse::<usize>().ok()?).cloned();
+                }
+                let (file, owner) = self.rules.declaration(ty)?;
+                let (vars, fields) = self.graph.files[file].facts.as_ref()?.fields.get(&owner)?;
+                let env = vars.iter().cloned().zip(ty.1.iter().cloned()).collect();
+                fields.get(name)?.instantiate(file, &env, &mut 64)
+            }
+            Expr::Invoke {
+                site,
+                object,
+                args,
+                types,
+            } => {
+                let call = self
+                    .graph
+                    .function(from)
+                    .calls
+                    .iter()
+                    .find(|c| !c.callback && (c.line, c.col) == *site)?;
+                let receiver = object.and_then(&mut eval);
+                let target = call
+                    .to
+                    .or_else(|| self.rules.method(receiver.as_ref()?, &call.name));
+                let Some(id) = target else {
+                    let arg = if object.is_none() {
+                        args.first().copied().flatten().and_then(eval)
+                    } else {
+                        None
+                    };
+                    return self.rules.intrinsic(from.0, call, receiver.as_ref(), arg);
+                };
+                let sig = self.graph.files[id.0].facts.as_ref()?.returns.get(&id.1)?;
+                let mut env = Bindings::new();
+                if let (Some(owner), Some(r)) = (&sig.owner, receiver.as_ref()) {
+                    let actual = self.rules.deref(r).clone();
+                    bind(owner, &actual, &sig.owner_generics, &mut env)?;
+                    env.insert("Self".into(), actual);
+                }
+                for (var, ty) in sig.generics.iter().zip(types) {
+                    env.insert(
+                        var.clone(),
+                        ty.instantiate(from.0, &Bindings::new(), &mut 64)?,
+                    );
+                }
+                if !sig.generics.is_empty() || !sig.owner_generics.is_empty() {
+                    for (pattern, arg) in sig.parameters.iter().zip(args) {
+                        if let Some(value) = arg.and_then(&mut eval) {
+                            bind(pattern, &value, &sig.generics, &mut env)?;
+                            bind(pattern, &value, &sig.owner_generics, &mut env)?;
+                        }
+                    }
+                }
+                for var in sig.generics.iter().chain(&sig.owner_generics) {
+                    env.entry(var.clone()).or_default();
+                }
+                if let Some(owner) = &sig.owner
+                    && receiver.is_none()
+                {
+                    let actual = owner.instantiate(id.0, &env, &mut 64)?;
+                    env.insert("Self".into(), actual);
+                }
+                sig.output.instantiate(id.0, &env, &mut 64)
+            }
+        }
+    }
+}
+impl Ty {
+    pub fn with_origin(mut self, file: usize) -> Self {
+        self.2 = file;
+        self
+    }
+}
