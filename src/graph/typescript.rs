@@ -151,12 +151,18 @@ fn prop(text: &str, n: Node, scopes: &Scopes, value: &str) -> Option<(usize, Str
 pub(super) struct Builder<'a> {
     pub facts: Facts,
     cache: HashMap<usize, Option<Key>>,
-    vars: HashMap<(usize, String), Node<'a>>,
-    writes: HashMap<usize, Vec<Node<'a>>>,
+    vars: ScopeIndex<'a, Node<'a>>,
     renders: HashMap<usize, usize>,
 }
 impl<'a> Builder<'a> {
-    pub fn observe(&mut self, m: &mut Module, text: &str, n: Node<'a>, scopes: &Scopes, def: bool) {
+    pub fn observe(
+        &mut self,
+        m: &mut Module,
+        text: &'a str,
+        n: Node<'a>,
+        scopes: &Scopes,
+        def: bool,
+    ) {
         if def {
             let fun = n.child_by_field_name("value").unwrap_or(n);
             if let Some(output) = field(text, fun, "return_type").and_then(|s| ty(s, 0)) {
@@ -170,6 +176,25 @@ impl<'a> Builder<'a> {
             }
         }
         match n.kind() {
+            "program" | "statement_block" | "for_statement" => {
+                self.vars.advance(n.start_byte());
+                self.vars.enter(n, n.end_byte(), None)
+            }
+            "for_in_statement"
+            | "catch_clause"
+            | "function_declaration"
+            | "function_expression"
+            | "arrow_function"
+            | "method_definition"
+            | "generator_function"
+            | "generator_function_declaration" => {
+                let guard = n
+                    .child_by_field_name("parameters")
+                    .or_else(|| n.child_by_field_name("parameter"))
+                    .or_else(|| n.child_by_field_name("left"));
+                self.vars.advance(n.start_byte());
+                self.vars.enter(n, n.end_byte(), guard);
+            }
             "assignment_expression" | "augmented_assignment_expression" => {
                 let Some(left) = n
                     .child_by_field_name("left")
@@ -178,39 +203,29 @@ impl<'a> Builder<'a> {
                     return;
                 };
                 let name = raw(text, left);
-                for a in ancestors(n) {
-                    if a.child_by_field_name("parameters")
-                        .or_else(|| a.child_by_field_name("parameter"))
-                        .is_some_and(|p| js_binds(text, p, name))
-                        || crate::syntax::loop_binding(text, a, name)
-                    {
-                        break;
-                    }
-                    if matches!(a.kind(), "statement_block" | "program" | "for_statement")
-                        && let Some(v) = self.vars.get(&(a.id(), name.into()))
-                    {
-                        self.writes.entry(v.id()).or_default().push(n);
-                        break;
-                    }
-                }
+                self.vars.advance(n.start_byte());
+                self.vars
+                    .assign(name, n, |p| js_binds(text, p, name), |v| v.id());
             }
             "variable_declarator" => {
+                self.vars.advance(n.start_byte());
                 let Some(name) = field(text, n, "name") else {
                     return;
                 };
                 if let Some(value) = n.child_by_field_name("value")
-                    && !ancestors(n).any(|a| a.kind() == "statement_block")
+                    && !self.vars.scopes().any(|a| a.kind() == "statement_block")
                     && let Some(import) = lazy(m, text, value)
                 {
                     m.imports.insert(name.into(), import);
                 }
-                if let Some(block) = ancestors(n).find(|a| {
+                let block = self.vars.scopes().find(|a| {
                     matches!(a.kind(), "program" | "statement_block")
                         || (a.kind() == "for_statement"
                             && n.parent()
                                 .is_some_and(|p| p.kind() == "lexical_declaration"))
-                }) {
-                    self.vars.insert((block.id(), name.into()), n);
+                });
+                if let Some(block) = block {
+                    self.vars.declare(block.id(), name, n);
                 }
             }
             "class_declaration" | "interface_declaration" => {
@@ -278,7 +293,7 @@ impl<'a> Builder<'a> {
                     return None;
                 }
                 if matches!(a.kind(), "statement_block" | "program" | "for_statement")
-                    && let Some(&v) = self.vars.get(&(a.id(), name.into()))
+                    && let Some(v) = self.vars.get(a.id(), name)
                 {
                     if v.end_byte() > n.start_byte()
                         || field(text, v.parent()?, "kind") != Some("const")
@@ -410,18 +425,14 @@ impl<'a> Builder<'a> {
                 let name = raw(text, n);
                 for a in ancestors(n) {
                     if matches!(a.kind(), "statement_block" | "program" | "for_statement")
-                        && let Some(&v) = self.vars.get(&(a.id(), name.into()))
+                        && let Some(v) = self.vars.get(a.id(), name)
                     {
                         if v.end_byte() > n.start_byte() {
                             return None;
                         }
                         if let Some(write) = self
-                            .writes
-                            .get(&v.id())
-                            .and_then(|writes| {
-                                writes.iter().rev().find(|w| w.end_byte() <= n.start_byte())
-                            })
-                            .copied()
+                            .vars
+                            .last_write(v.id(), |w| w.end_byte() <= n.start_byte())
                         {
                             // Only a definite assignment in the same lexical block replaces
                             // the initializer. Conditional writes invalidate stale evidence.

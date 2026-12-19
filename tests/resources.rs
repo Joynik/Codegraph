@@ -561,3 +561,139 @@ fn local_document_bindings_do_not_query_the_page() {
         );
     }
 }
+
+#[test]
+fn text_controls_feed_only_explicit_insertions() {
+    let page = r##"<title>Example > title</title><p>One > two</p>
+<textarea id="source"><b class="card">x</b></textarea>
+<textarea id="other"><i class="unused"></i></textarea>
+<section></section><style>section > .card {color:red}</style>
+<script src="app.js"></script>"##;
+    let script = r##"const input=document.querySelector('#source');
+const host=document.querySelector('section');
+const value=input.value;
+host.innerHTML=value;
+document.querySelector('.card');"##;
+    let rows = web_rows(&[("index.html", page), ("app.js", script)]);
+    for kind in [
+        "fragment-source",
+        "generated-child",
+        "generated-style",
+        "generated-target",
+    ] {
+        assert!(rows.iter().any(|r| r["kind"] == kind), "{kind} {rows:?}");
+    }
+    assert!(!rows.iter().any(|r| r["kind"] == "dom-class"
+        || r["symbol"] == ".unused"
+        || r["kind"] == "dom-target" && r["symbol"] == ".card"));
+}
+
+#[test]
+fn web_dialects_preserve_positions_and_real_errors() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    for (name, source) in [
+        (
+            "a.css",
+            "@custom-variant dark (&:where([data-theme=dark] *));\n:root {--accent: red;}\n.box { *zoom: 1; }\n@counter-style stars {system: cyclic; symbols: ★ ◆;}",
+        ),
+        (
+            "page.html",
+            "<textarea><i> x => y & text </i></textarea><title>1 > 0</title><p>A > B</p><b id='ok'></b>",
+        ),
+        ("bad.css", ".valid { color:red; }\n.broken { color:"),
+    ] {
+        fs::write(root.join(name), source).unwrap();
+    }
+    let index = codegraph::Index::isolated(&root).unwrap();
+    let g = index.graph().unwrap();
+    for m in &g.files {
+        assert_eq!(m.incomplete, m.path.ends_with("bad.css"), "{:?}", m.path);
+        if m.path.ends_with("a.css") {
+            assert!(
+                m.relations
+                    .iter()
+                    .any(|r| r.symbol == ".box" && r.line == 3 && r.column == 2)
+            );
+            assert!(
+                !m.relations
+                    .iter()
+                    .any(|r| matches!(r.symbol.as_str(), ".where" | ".root"))
+            );
+        }
+        if m.path.ends_with("bad.css") {
+            assert!(m.relations.iter().any(|r| r.symbol == ".valid"));
+        }
+    }
+}
+
+#[test]
+fn angle_symbols_in_plain_text_do_not_start_elements() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("index.html"),
+        "<p>Puffy Perfect -^ <-></p><p id='after'>text</p>",
+    )
+    .unwrap();
+    let idx = codegraph::Index::isolated(&d.path().canonicalize().unwrap()).unwrap();
+    let g = idx.graph().unwrap();
+    assert!(!g.files[0].incomplete);
+    assert!(g.files[0].relations.iter().any(|r| r.symbol == "#after"));
+}
+
+#[test]
+fn variants_are_declarations_and_do_not_invent_css_classes() {
+    let rows = web_rows(&[(
+        "a.css",
+        "/* @custom-variant fake (x); */\n@custom-variant dark (&:where(.dark *));\n.card:hover, .card:focus {color:red}",
+    )]);
+    assert!(
+        rows.iter()
+            .any(|r| r["kind"] == "css-variant" && r["symbol"] == "dark"),
+        "{rows:?}"
+    );
+    assert_eq!(
+        rows.iter().filter(|r| r["kind"] == "css-variant").count(),
+        1
+    );
+    assert!(
+        rows.iter()
+            .filter(|r| r["kind"] == "selector")
+            .all(|r| r["symbol"] == ".card")
+    );
+}
+
+#[test]
+fn changing_the_page_relinks_shared_value_reads() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::write(p.join("app.js"),"const host=document.querySelector('main'); const form=document.querySelector('#source'); host.innerHTML=form.value;").unwrap();
+    let rows = |page: &str| {
+        fs::write(
+            p.join("index.html"),
+            format!(
+                "<textarea id='source'>{page}</textarea><main></main><script src='app.js'></script>"
+            ),
+        )
+        .unwrap();
+        web_query(p, &["relations", "generated-child"])
+    };
+    let v = rows("&lt;article&gt;Text&lt;/article&gt;");
+    assert!(
+        v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["symbol"] == "article"),
+        "{v}"
+    );
+    let v = rows("plain text");
+    assert!(
+        v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["kind"] != "generated-child"),
+        "{v}"
+    );
+}

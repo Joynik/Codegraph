@@ -4,6 +4,8 @@
 
 ### Added
 
+- Trace markup from textarea values to possible DOM insertions, targets and styles. Recognize
+  Tailwind custom variants and distinguish CSS pseudo-classes from class selectors.
 - Follow Dart calls through reassignment, method chains, asynchronous returns, generated parts,
   extension methods, typed widget callbacks and Riverpod providers.
 - Analyze Dart and Flutter code with Tree-sitter. Enable the Dart SDK language server to verify call

@@ -184,6 +184,16 @@ impl<'a> Selector<'a> {
         }
         (!parts.is_empty()).then_some(Self(parts))
     }
+    pub fn needs_order(&self) -> bool {
+        self.0.iter().any(|p| {
+            matches!(p.join, '+' | '~')
+                || p.tests.iter().any(|t| match t {
+                    Test::Position(name, _) => *name != "root",
+                    Test::Group(_, group) => group.iter().any(Self::needs_order),
+                    _ => false,
+                })
+        })
+    }
     pub fn matches(
         &self,
         nodes: &[Element],

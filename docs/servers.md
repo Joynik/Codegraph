@@ -397,6 +397,8 @@ use a positive integer, odd or even. A single query returns the first match in s
 | `dom-event`, `event-handler` | An event registration to an element and that element to a resolved handler |
 | `dom-write`, `dom-attribute`, `dom-html` | Style, attribute or innerHTML writes to their target |
 | `class-change`, `class-style`, `attribute-style` | Class operations and possible new selector matches after class or attribute changes |
+| `fragment-source` | An innerHTML write to the textarea supplying its initial markup through .value |
+| `css-variant` | A Tailwind custom variant declaration and its name |
 | `generated-child`, `generated-target`, `generated-style` | Possible children, query targets and styles from createElement or static innerHTML fragments |
 | `component-style`, `template-event` | Static template elements, their styles and event bindings |
 
@@ -405,6 +407,10 @@ and Svelte files. Use literal class names and local named handlers. Codegraph re
 imports and inline styles. It does not run framework compilers, expand component trees, or resolve
 arbitrary props and reactive expressions. The optional VS Code servers provide HTML and CSS
 evidence, not framework type checking.
+
+Text inside HTML `textarea` and `title` elements stays out of the static DOM. For example,
+`panel.innerHTML = input.value` can create possible children when both elements resolve on the same
+page. Codegraph uses the initial markup and cannot predict user edits.
 
 Treat generated nodes and changes as possible outcomes. Codegraph does not execute scripts, evaluate
 arbitrary control flow, or compute the CSS cascade. It skips unsupported predicates such as hover.

@@ -9,7 +9,7 @@ pub(super) struct Creation {
 }
 pub(super) fn create(m: &mut Module, at: Pos, tag: String) {
     if data(m).creations.len() >= 512 {
-        m.incomplete = true;
+        m.flag(crate::graph::AnalysisIssue::FragmentLimit);
         return;
     }
     data(m).creations.push(Creation {
@@ -24,11 +24,48 @@ pub(super) fn create(m: &mut Module, at: Pos, tag: String) {
         actions: vec![],
     })
 }
+pub(super) fn capture(m: &mut Module, at: Pos, body: &str) {
+    if !body.contains('<') && !body.contains("&lt;") {
+        return;
+    }
+    if body.len() > 65536 {
+        m.flag(crate::graph::AnalysisIssue::FragmentLimit);
+        return;
+    }
+    let decoded;
+    let markup = if body.contains('&') {
+        decoded = body
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&amp;", "&");
+        decoded.as_str()
+    } else {
+        body
+    };
+    let before = data(m).creations.len();
+    fragment(m, at, String::new(), markup);
+    let facts: Vec<_> = data(m)
+        .creations
+        .drain(before..)
+        .map(|mut v| {
+            if let Some(k) = &mut v.node.parent {
+                *k -= before;
+            }
+            v.node
+        })
+        .collect();
+    if !facts.is_empty() {
+        data(m).fragments.push(Fragment { origin: at, facts });
+    }
+}
 pub(super) fn fragment(m: &mut Module, at: Pos, host: String, markup: &str) {
     if !markup.contains('<') {
         return;
     }
     let Ok(Some(tree)) = parse(Path::new("fragment.html"), markup) else {
+        m.flag(crate::graph::AnalysisIssue::Embedded);
         return;
     };
     let mut stack: Vec<(usize, usize)> = vec![];
@@ -103,17 +140,64 @@ pub(super) fn join(
     emit: &mut impl FnMut(usize, Pos, &str, &str, usize, Pos),
     remaining: &mut usize,
 ) {
-    if facts.creations.is_empty() {
+    let mut creations = std::borrow::Cow::Borrowed(facts.creations.as_slice());
+    for transfer in &facts.transfers {
+        let Some(sel) = Selector::parse(&transfer.source) else {
+            continue;
+        };
+        for (k, node) in doc.elements.iter().enumerate() {
+            *remaining = remaining.saturating_sub(1);
+            if *remaining == 0 {
+                return;
+            }
+            if !sel.matches(&doc.elements, k, None, remaining) {
+                continue;
+            }
+            if let Some(fragment) = doc.fragments.iter().find(|f| f.origin == node.at) {
+                if creations.len() + fragment.facts.len() > 512 {
+                    *remaining = 0;
+                    return;
+                }
+                emit(
+                    j,
+                    transfer.at,
+                    "fragment-source",
+                    &transfer.source,
+                    i,
+                    node.at,
+                );
+                let start = creations.len();
+                creations
+                    .to_mut()
+                    .extend(fragment.facts.iter().cloned().map(|mut el| {
+                        el.at = transfer.at;
+                        el.parent = el.parent.map(|idx| idx + start);
+                        Creation {
+                            node: el,
+                            host: Some(transfer.host.clone()),
+                            actions: vec![],
+                        }
+                    }));
+            }
+            break;
+        }
+    }
+    if creations.is_empty() {
         return;
     }
+    let ordered = facts.needs_order() || rules.iter().any(|r| r.3.needs_order());
     // Only materialize a page overlay for scripts with insertions.
-    let mut nodes = if facts.creations.iter().any(|c| c.host.is_some()) {
+    let mut nodes = if creations.iter().any(|c| c.host.is_some()) {
         doc.elements.clone()
     } else {
         Vec::new()
     };
     let base = nodes.len();
-    let mut siblings = Siblings::index(&mut nodes);
+    let mut siblings = if ordered {
+        Siblings::index(&mut nodes)
+    } else {
+        Siblings::default()
+    };
     let replacements: BTreeSet<_> = facts
         .queries
         .iter()
@@ -121,7 +205,7 @@ pub(super) fn join(
         .map(|q| q.at)
         .collect();
     let mut replaced = HashMap::<usize, (Pos, Siblings)>::new();
-    for v in &facts.creations {
+    for v in creations.iter() {
         let mut node = v.node.clone();
         if let Some(parent) = node.parent {
             node.parent = Some(base + parent);
@@ -141,6 +225,9 @@ pub(super) fn join(
         }
         let k = nodes.len();
         nodes.push(node);
+        if !ordered {
+            continue;
+        }
         // An innerHTML assignment starts a fresh sibling list for this host.
         let mut order = &mut siblings;
         if let Some(parent) = nodes[k].parent.filter(|&p| p < base) {
@@ -156,7 +243,7 @@ pub(super) fn join(
         order.add(&mut nodes, k);
     }
     // Structural selectors require the complete sibling list.
-    for (k, v) in (base..).zip(&facts.creations) {
+    for (k, v) in (base..).zip(creations.iter()) {
         let node = &nodes[k];
         for a in &v.actions {
             if let Some((kind, s)) = &a.change {

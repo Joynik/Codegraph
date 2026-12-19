@@ -254,3 +254,17 @@ fn let_in_for_does_not_escape() {
         );
     }
 }
+
+#[test]
+fn writes_respect_nested_scopes_and_parameters() {
+    let rows = links(&[(
+        "a.ts",
+        "class A{save(){}} class B{save(){}} function run(){let x=new A(); function inner(x:B){x=new B();} {let x=new B();x=new B();} x.save();} function change(){let x=new A();x=new B();x=new A();x.save();}",
+    )]);
+    for f in ["run", "change"] {
+        assert!(
+            rows.iter().any(|(a, b, _)| a == f && b == "A.save"),
+            "{rows:?}"
+        );
+    }
+}

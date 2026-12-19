@@ -1,4 +1,5 @@
 //! A single syntax tree per changed file feeds both language and bridge extractors.
+mod embedded;
 mod related;
 use crate::language;
 use anyhow::{Context, Result};
@@ -29,6 +30,7 @@ pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
         Some("typescript") => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
         _ => return Ok(None),
     };
+    let input = embedded::prepare(path, text);
     let mut parser = Parser::new();
     parser.set_language(&grammar.into())?;
     let timeout = std::time::Duration::from_millis(timeout_ms());
@@ -44,7 +46,7 @@ pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
     Ok(Some(
         parser
             .parse_with_options(
-                &mut |offset, _| text.as_bytes().get(offset..).unwrap_or_default(),
+                &mut |offset, _| input.get(offset..).unwrap_or_default(),
                 None,
                 Some(options),
             )

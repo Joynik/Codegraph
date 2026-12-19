@@ -27,7 +27,23 @@ fn css(m: &mut Module, text: &str, root: Node, origin: (usize, usize)) {
         dom::rule(m, text, n, origin);
         let s = raw(text, n);
         match n.kind() {
-            "class_name" => emit(m, "selector", &format!(".{s}"), n, text, origin),
+            "at_rule" if s.starts_with("@custom-variant") => {
+                if let Some(name) = s.split_whitespace().nth(1) {
+                    emit(
+                        m,
+                        "css-variant",
+                        name.trim_end_matches(';'),
+                        n,
+                        text,
+                        origin,
+                    );
+                }
+            }
+            "class_name"
+                if text.as_bytes().get(n.start_byte().saturating_sub(1)) == Some(&b'.') =>
+            {
+                emit(m, "selector", &format!(".{s}"), n, text, origin)
+            }
             "id_name" => emit(m, "selector", &format!("#{s}"), n, text, origin),
             "property_name" if s.starts_with("--") => {
                 emit(m, "custom-property", s, n, text, origin)
@@ -74,7 +90,7 @@ pub(super) fn collect(m: &mut Module, text: &str, root: Node) -> bool {
                 let (row, col) = super::extract::coordinates(text, n);
                 match parse(Path::new("inline.css"), body) {
                     Ok(Some(tree)) => css(m, body, tree.root_node(), (row - 1, col - 1)),
-                    _ => m.incomplete = true,
+                    _ => m.flag(crate::graph::AnalysisIssue::Embedded),
                 }
             }
             if !matches!(n.kind(), "start_tag" | "self_closing_tag") {

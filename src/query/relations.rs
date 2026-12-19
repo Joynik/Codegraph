@@ -27,6 +27,7 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
                             | "script"
                             | "hyperlink"
                             | "css-import"
+                            | "css-variant"
                             | "selector"
                             | "selector-candidate"
                             | "dom-id"

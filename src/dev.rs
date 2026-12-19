@@ -169,6 +169,32 @@ impl Inventory {
             result.add("configs", file.display().to_string());
         }
         for module in &graph.files {
+            use codegraph::graph::AnalysisIssue;
+            let mut diagnostic = |key: &str, reason: String| {
+                *result
+                    .counts
+                    .entry(format!("incomplete.{key}"))
+                    .or_default() += 1;
+                if warnings.len() < 32 {
+                    warnings.push(format!("{}: {reason}", module.path.display()));
+                }
+            };
+            for issue in &module.issues {
+                match issue {
+                    AnalysisIssue::Syntax(line, column) => {
+                        diagnostic("syntax", format!("syntax error at {line}:{column}"))
+                    }
+                    AnalysisIssue::Embedded => {
+                        diagnostic("embedded", "embedded source parse failed".into())
+                    }
+                    AnalysisIssue::FragmentLimit => {
+                        diagnostic("fragment_limit", "fragment limit reached".into())
+                    }
+                }
+            }
+            if module.links_incomplete {
+                diagnostic("relation_limit", "relation limit reached".into());
+            }
             for r in &module.relations {
                 *result
                     .counts

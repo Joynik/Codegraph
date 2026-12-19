@@ -37,6 +37,21 @@ pub struct Graph {
     reverse: std::sync::OnceLock<Reverse>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AnalysisIssue {
+    Syntax(usize, usize),
+    Embedded,
+    FragmentLimit,
+}
+impl Module {
+    pub(crate) fn flag(&mut self, issue: AnalysisIssue) {
+        self.incomplete = true;
+        if !self.issues.contains(&issue) {
+            self.issues.push(issue);
+        }
+    }
+}
+
 // Preserve definition and source order, including unresolved receiver calls.
 // Resolved aliases belong to the destination's bucket, not the spelling at the call site.
 #[derive(Default)]
@@ -71,6 +86,8 @@ pub struct Module {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swift_hashes: Option<(u128, Option<u128>)>,
     pub incomplete: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issues: Vec<AnalysisIssue>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub links_incomplete: bool,
     pub indirect: Vec<String>,

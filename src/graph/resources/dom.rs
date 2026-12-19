@@ -52,6 +52,13 @@ impl Siblings {
     }
 }
 type Pos = (usize, usize);
+use crate::graph::inference::Fragment;
+#[derive(Clone, Serialize, Deserialize)]
+struct Transfer {
+    at: Pos,
+    source: String,
+    host: String,
+}
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(in crate::graph) struct Data {
     elements: Vec<Element>,
@@ -61,6 +68,10 @@ pub(in crate::graph) struct Data {
     handlers: Vec<(Pos, String, String, Pos)>,
     functions: Vec<(String, Pos)>,
     creations: Vec<generated::Creation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fragments: Vec<Fragment<Vec<Element>>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    transfers: Vec<Transfer>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Element {
@@ -82,6 +93,22 @@ struct Query {
     at: Pos,
     change: Option<(String, String)>,
     handler: Option<Pos>,
+}
+impl Data {
+    fn needs_order(&self) -> bool {
+        fn structural(s: &str) -> bool {
+            s.contains(['+', '~']) || s.contains("-child") || s.contains("-of-type")
+        }
+        self.queries.iter().any(|q| structural(&q.selector))
+            || self
+                .creations
+                .iter()
+                .any(|v| v.host.as_deref().is_some_and(structural))
+            || self
+                .transfers
+                .iter()
+                .any(|v| structural(&v.source) || structural(&v.host))
+    }
 }
 fn data(m: &mut Module) -> &mut Data {
     m.dom.get_or_insert_default()
@@ -142,6 +169,18 @@ impl Document {
             .collect();
         let at = pos(text, tag, (0, 0));
         markup::attributes(m, text, n, at, &mut tokens, false);
+        if name == "textarea"
+            && let Some(end) = n
+                .parent()
+                .and_then(|owner| {
+                    owner.child_by_field_name("end_tag").or_else(|| {
+                        owner.named_child(owner.named_child_count().checked_sub(1)? as _)
+                    })
+                })
+                .filter(|end| end.kind() == "end_tag")
+        {
+            generated::capture(m, at, &text[n.end_byte()..end.start_byte()]);
+        }
         let elements = &mut data(m).elements;
         let parent = self.stack.last().map(|v| v.1);
         self.stack.push((end, elements.len()));
@@ -150,7 +189,7 @@ impl Document {
             tag: name.into(),
             tokens,
             parent,
-            at: pos(text, tag, (0, 0)),
+            at,
         });
     }
 }
@@ -169,16 +208,13 @@ pub(super) fn inline(m: &mut Module, text: &str, n: Node) {
         Ok(Some(tree)) => walk(tree.root_node(), |s| {
             script::observe(m, body, s, (row - 1, col - 1))
         }),
-        _ => m.incomplete = true,
+        _ => m.flag(crate::graph::AnalysisIssue::Embedded),
     }
 }
 
 pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBuf, usize>) {
     for m in &mut g.files {
         m.relations.retain(|r| !edge(&r.kind));
-        if let Some(doc) = m.dom.as_mut() {
-            Siblings::index(&mut doc.elements);
-        }
     }
     let mut additions: HashMap<usize, Vec<Relation>> = HashMap::new();
     let mut limited = HashSet::new();
@@ -240,6 +276,18 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
                 }
             }
         }
+        let needs_order = rules.iter().any(|r| r.3.needs_order())
+            || scripts
+                .iter()
+                .any(|&j| g.files[j].dom.as_deref().is_some_and(Data::needs_order));
+        let mut indexed;
+        let doc = if needs_order && !doc.elements.is_empty() {
+            indexed = doc.clone();
+            Siblings::index(&mut indexed.elements);
+            &indexed
+        } else {
+            doc
+        };
         let mut matched = HashSet::new();
         let mut overlay = None;
         let mut emit = |src: usize, at: Pos, kind: &str, symbol: &str, dst: usize, to: Pos| {
@@ -390,6 +438,7 @@ pub fn edge(kind: &str) -> bool {
     matches!(
         kind,
         "dom-target"
+            | "fragment-source"
             | "dom-style"
             | "class-change"
             | "class-style"

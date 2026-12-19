@@ -693,9 +693,19 @@ pub(crate) fn extract(
         swift_hashes: None,
         swift: None,
         incomplete: tree.has_error(),
+        issues: Vec::new(),
         links_incomplete: false,
         indirect: vec![],
     };
+    if tree.has_error() {
+        let mut cursor = tree.walk();
+        while !cursor.node().is_error() && !cursor.node().is_missing() && cursor.goto_first_child()
+        {
+            while !cursor.node().has_error() && cursor.goto_next_sibling() {}
+        }
+        let (line, col) = coordinates(text, cursor.node());
+        module.flag(AnalysisIssue::Syntax(line, col));
+    }
     if resources::collect(&mut module, text, tree) {
         return module;
     }

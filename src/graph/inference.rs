@@ -587,3 +587,79 @@ pub(super) fn linearize<T: Clone + Eq + std::hash::Hash>(
     }
     visit(root, &parents, &mut HashMap::new())
 }
+
+/// A preorder traversal needs only the active scopes to associate mutations
+/// with declarations. Keep historical bindings for deferred expression queries.
+pub(super) struct ScopeIndex<'a, T> {
+    active: Vec<(T, usize, Option<T>)>,
+    declarations: HashMap<usize, HashMap<&'a str, T>>,
+    cache: HashMap<&'a str, Option<T>>,
+    writes: HashMap<usize, Vec<T>>,
+}
+impl<T> Default for ScopeIndex<'_, T> {
+    fn default() -> Self {
+        Self {
+            active: vec![],
+            declarations: HashMap::new(),
+            cache: HashMap::new(),
+            writes: HashMap::new(),
+        }
+    }
+}
+impl<'a, T: Copy> ScopeIndex<'a, T> {
+    pub fn advance(&mut self, start: usize) {
+        while self.active.last().is_some_and(|s| s.1 <= start) {
+            self.active.pop();
+            self.cache.clear();
+        }
+    }
+    pub fn scopes(&self) -> impl Iterator<Item = T> + '_ {
+        self.active.iter().rev().map(|s| s.0)
+    }
+    pub fn enter(&mut self, id: T, end: usize, shadow: Option<T>) {
+        self.active.push((id, end, shadow));
+        self.cache.clear();
+    }
+    pub fn declare(&mut self, scope: usize, name: &'a str, value: T) {
+        self.declarations
+            .entry(scope)
+            .or_default()
+            .insert(name, value);
+        self.cache.remove(name);
+    }
+    pub fn get(&self, scope: usize, name: &str) -> Option<T> {
+        self.declarations.get(&scope)?.get(name).copied()
+    }
+    pub fn assign(
+        &mut self,
+        name: &'a str,
+        site: T,
+        shadows: impl Fn(T) -> bool,
+        id: impl Fn(T) -> usize,
+    ) {
+        let decl = *self.cache.entry(name).or_insert_with(|| {
+            for &(scope, _, guard) in self.active.iter().rev() {
+                if guard.is_some_and(&shadows) {
+                    return None;
+                }
+                if let Some(v) = self.declarations.get(&id(scope)).and_then(|m| m.get(name)) {
+                    return Some(*v);
+                }
+            }
+            None
+        });
+        if let Some(v) = decl {
+            self.writes.entry(id(v)).or_default().push(site);
+        }
+    }
+    pub fn last_write(&self, id: usize, visible: impl Fn(&T) -> bool) -> Option<T> {
+        self.writes.get(&id)?.iter().rev().copied().find(visible)
+    }
+}
+
+/// Only structured facts cross a language boundary. Never persist raw literals.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Fragment<T> {
+    pub origin: (usize, usize),
+    pub facts: T,
+}

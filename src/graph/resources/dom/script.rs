@@ -280,7 +280,20 @@ fn record(
         });
     } else if let Some(selector) = target(text, receiver) {
         if op == "html" {
-            generated::fragment(m, site, selector.clone(), &v);
+            if let Some(read) = resolve(text, at)
+                && field(text, read, "property") == Some("value")
+                && let Some(source) = read
+                    .child_by_field_name("object")
+                    .and_then(|obj| target(text, obj))
+            {
+                data(m).transfers.push(Transfer {
+                    at: site,
+                    source,
+                    host: selector.clone(),
+                });
+            } else {
+                generated::fragment(m, site, selector.clone(), &v);
+            }
         }
         data(m).queries.push(Query {
             at: site,

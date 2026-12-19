@@ -223,3 +223,24 @@ fn diff_separates_test_pairs_and_indirect_paths() {
         1
     );
 }
+
+#[test]
+fn diagnostics_distinguish_unfinished_source_and_fragment_budget() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("broken.js"), "function incomplete(){\n").unwrap();
+    fs::write(
+        d.path().join("large.html"),
+        format!("<textarea><b>{}</b></textarea>", "x".repeat(65536)),
+    )
+    .unwrap();
+    let v = read(d.path(), &["dev", "stats", "--json"]);
+    assert_eq!(v["codegraph"]["incomplete.syntax"], 1);
+    assert_eq!(v["codegraph"]["incomplete.fragment_limit"], 1);
+    assert!(
+        v["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("broken.js: syntax error at"))
+    );
+}
