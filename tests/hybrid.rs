@@ -12,7 +12,7 @@ impl Fixture {
         let fixture = Self(temp);
         fixture.write(
             "config.toml",
-            "analysis.rust.mode='dynamic'\nanalysis.python.mode='dynamic'\nanalysis.typescript.mode='dynamic'\nrust=['./missing-lsp']\npython=['./missing-lsp']\ntypescript=['./missing-lsp']\n",
+            "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nanalysis.python.mode='dynamic'\npython-lsp.enabled=true\nanalysis.typescript.mode='dynamic'\njavascript-lsp.enabled=true\nrust=['./missing-lsp']\npython=['./missing-lsp']\ntypescript=['./missing-lsp']\n",
         );
         fixture
     }
@@ -149,7 +149,7 @@ fn unresolved_receiver_uses_lsp_and_duplicate_definition_requests_location() {
     f.build();
     let unresolved = f.query(&["callers", "S.save"]);
     assert!(
-        String::from_utf8_lossy(&unresolved.stdout).contains("missing-lsp"),
+        String::from_utf8_lossy(&unresolved.stdout).contains("static analysis incomplete"),
         "{unresolved:?}"
     );
     f.write("use.rs", "fn save(){}");
@@ -275,7 +275,7 @@ fn selective_resolution_keeps_graph_edges_and_invalidates_after_an_edit() {
     let f = Fixture::new();
     f.write(
         "config.toml",
-        "analysis.typescript.mode='dynamic'\ntypescript=['python3','peer.py']",
+        "analysis.typescript.mode='dynamic'\njavascript-lsp.enabled=true\ntypescript=['python3','peer.py']",
     );
     f.write(
         "peer.py",
@@ -422,7 +422,7 @@ fn trait_declaration_is_distinct_from_implementation_and_dispatch_is_optional() 
     let f = Fixture::new();
     f.write(
         "config.toml",
-        "analysis.rust.mode='dynamic'\nrust=['python3','.contracts.py']",
+        "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['python3','.contracts.py']",
     );
     f.write(
         "lib.rs",
@@ -529,7 +529,7 @@ fn rust_lsp_excludes_only_calls_inside_the_test_module() {
     f.write(
         "config.toml",
         &format!(
-            "analysis.rust.mode='dynamic'\nrust=['python3','{}/tests/scope_peer.py']",
+            "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['python3','{}/tests/scope_peer.py']",
             env!("CARGO_MANIFEST_DIR")
         ),
     );

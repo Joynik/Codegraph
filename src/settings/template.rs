@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(super) const VERSION: i64 = 5;
+pub(super) const VERSION: i64 = 7;
 
 pub(super) fn fresh(local: bool) -> String {
     if !local {
@@ -42,7 +42,9 @@ fn generated(line: &str) -> bool {
             .any(|v| v.trim() == line.trim())
         || matches!(
             line.trim(),
-            "# Analysis defaults for each language. Use indexed or dynamic to enable LSP."
+            "# Override automatic server discovery for TypeScript and JavaScript."
+                | "# Choose syntax, indexed or dynamic."
+                | "# Analysis defaults for each language. Use indexed or dynamic to enable LSP."
                 | "# Project only. Re-include selected files skipped by normal discovery."
                 | "# Codegraph settings. Uncomment only the values you want to change."
                 | "# Keep top-level keys above all [sections]. Leave section headers active."
@@ -187,6 +189,7 @@ impl Overrides {
                 {
                     (field, "command")
                 }
+                (section, key) if section.ends_with("-lsp") => (section, key),
                 ("idle_timeout", lang) => (lang, "idle_timeout"),
                 (
                     "",

@@ -75,7 +75,7 @@ fn live_references_cannot_reintroduce_an_excluded_file() {
     fs::write(p.join("sample.py"), "  a\n  b\n  c\n  hidden\n").unwrap();
     assert!(run(p, &["init", "--index-only"]).status.success());
     let entry = format!(
-        "analysis.python.mode='dynamic'\npython=['python3','{}/tests/server.py','normal']\n",
+        "analysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','{}/tests/server.py','normal']\n",
         env!("CARGO_MANIFEST_DIR")
     );
     let file = p.join(".codegraph/config.toml");
@@ -217,7 +217,7 @@ fn global_rule_invalidates_saved_callers_of_an_already_ignored_file() {
     fs::write(
         p.join(".codegraph/config.toml"),
         format!(
-            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/server.py','normal']",
+            "analysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','{}/tests/server.py','normal']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -277,7 +277,7 @@ while h:=sys.stdin.buffer.readline():
         fs::write(
             p.join(".codegraph/config.toml"),
             format!(
-                "analysis.python.mode='dynamic'\npython=['python3','peer.py'{extra}]\n{exclude}"
+                "analysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','peer.py'{extra}]\n{exclude}"
             ),
         )
         .unwrap();

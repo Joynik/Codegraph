@@ -58,7 +58,7 @@ fn init_creates_private_persistent_state_and_preserves_overrides() {
             table["javascript-lsp"]["prefer_project_tsc"].as_bool(),
             Some(false)
         );
-        assert_eq!(table["config_version"].as_integer(), Some(5));
+        assert_eq!(table["config_version"].as_integer(), Some(7));
         assert!(!table["global"].as_table().unwrap().contains_key("agent"));
     }
 }
@@ -91,13 +91,13 @@ fn init_starts_detected_server_with_local_override() {
     );
     fs::write(
         root.join(".config/codegraph/config.toml"),
-        "analysis.python.mode='dynamic'\npython=['./missing']",
+        "analysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['./missing']",
     )
     .unwrap();
     fs::write(
         root.join(".codegraph/config.toml"),
         format!(
-            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/server.py','normal']",
+            "analysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','{}/tests/server.py','normal']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -806,7 +806,7 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
             ]
         };
         assert!(contents.contains("agent ="));
-        assert_eq!(table["config_version"].as_integer(), Some(5));
+        assert_eq!(table["config_version"].as_integer(), Some(7));
         if file == &global {
             assert_eq!(
                 table["global"].get("agent").and_then(toml::Value::as_bool),
@@ -997,7 +997,7 @@ fn stale_templates_refresh_on_first_use_without_overwriting_values() {
     );
     for f in [&global, &local] {
         let text = fs::read_to_string(f).unwrap();
-        assert!(text.starts_with("config_version = 5\n"), "{text}");
+        assert!(text.contains("\n\n# Codegraph manages this version. Do not change it manually.\nconfig_version = 7\n"), "{text}");
         let key = "# idle_timeout = 1800";
         assert!(text.lines().any(|l| l == key), "{text}");
         let uncommented = text.replace(key, &key[2..]).parse::<toml::Table>().unwrap();
@@ -1099,7 +1099,7 @@ fn migration_ignores_explicit_and_safe_settings_then_handles_concurrent_clients(
     }
     for f in [&local, &global] {
         let updated = fs::read_to_string(f).unwrap();
-        assert!(updated.starts_with("config_version = 5\r\n"));
+        assert!(updated.contains("config_version = 7\r\n"));
         assert!(updated.contains("agent = false # mine\r\n"));
         assert!(updated.contains("logging.enabled = false\r\n"));
         assert!(!updated.contains("[logging]"));
@@ -1284,7 +1284,7 @@ fn syntax_defaults_are_independent_of_server_commands_and_other_languages() {
     assert!(!p.join("ran").exists());
     fs::write(
         &config,
-        "[analysis.swift]\nmode='indexed'\n[analysis.python]\nmode='dynamic'",
+        "[swift]\nmode='indexed'\n[swift-lsp]\nenabled=true\ncommand=['python3']\n[python]\nmode='dynamic'\n[python-lsp]\nenabled=true\ncommand=['python3']",
     )
     .unwrap();
     let override_modes = status(&args);
@@ -1350,9 +1350,92 @@ mode = "dynamic"
         ("typescript", "dynamic"),
         ("python", "syntax"),
     ] {
-        assert_eq!(status["analysis"][lang]["effective"], mode, "{status}");
+        assert_eq!(status["analysis"][lang]["configured"], mode, "{status}");
+        assert_eq!(status["analysis"][lang]["effective"], "syntax", "{status}");
     }
     assert!(run().status.success());
     assert_eq!(text, fs::read_to_string(global).unwrap());
     assert_eq!(project, fs::read_to_string(local).unwrap());
+}
+
+#[test]
+fn server_opt_in_requires_both_keys_even_with_dynamic_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    fs::write(p.join("lib.rs"), "fn leaf(){} fn caller(){leaf()}").unwrap();
+    let file = p.join("explicit.toml");
+    let command = r#"command = ["python3","-c","open('launched','w').close()"]"#;
+    for (mode, settings, expected) in [
+        ("dynamic", String::new(), "syntax"),
+        ("dynamic", command.into(), "syntax"),
+        ("indexed", "enabled=true".into(), "syntax"),
+        (
+            "dynamic",
+            "enabled=true\ncommand=['./missing']".into(),
+            "syntax",
+        ),
+        ("indexed", format!("enabled=false\n{command}"), "syntax"),
+        ("syntax", format!("enabled=true\n{command}"), "syntax"),
+        ("indexed", format!("enabled=true\n{command}"), "dynamic"),
+        ("dynamic", format!("enabled=true\n{command}"), "dynamic"),
+    ] {
+        let mut text = String::new();
+        for name in ["rust", "javascript", "python", "swift"] {
+            text.push_str(&format!(
+                "[{name}]\nmode='{mode}'\ndynamic_fallback=true\n[{name}-lsp]\n{settings}\n"
+            ));
+        }
+        fs::write(&file, text).unwrap();
+        let run = |op| {
+            cli(p)
+                .args(["--config", "explicit.toml", op, "--json"])
+                .output()
+                .unwrap()
+        };
+        let status = run("status");
+        let data: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+        for lang in ["rust", "typescript", "python", "swift"] {
+            assert_eq!(data["analysis"][lang]["configured"], mode, "{status:?}");
+            assert_eq!(data["analysis"][lang]["effective"], expected, "{status:?}");
+        }
+        if expected == "syntax" {
+            let out = cli(p)
+                .args(["--config", "explicit.toml", "index"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert!(!p.join("launched").exists());
+        }
+    }
+}
+
+#[test]
+fn local_disable_overrides_global_command_and_enabled_flag() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    let global = p.join(".config/codegraph/config.toml");
+    let local = p.join(".codegraph/config.toml");
+    fs::create_dir_all(global.parent().unwrap()).unwrap();
+    fs::create_dir(local.parent().unwrap()).unwrap();
+    fs::set_permissions(local.parent().unwrap(), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&global,"config_version=5\n[rust]\nmode='dynamic'\n[rust-lsp]\ncommand=['python3']\nenabled=true # keep\n").unwrap();
+    for (key, expected) in [
+        ("# enabled = true", "dynamic"),
+        ("enabled=false", "syntax"),
+        ("enabled=true", "dynamic"),
+    ] {
+        fs::write(&local, format!("[rust-lsp]\n{key}\n")).unwrap();
+        fs::set_permissions(&local, fs::Permissions::from_mode(0o600)).unwrap();
+        let out = cli(p).args(["index", "--syntax-only"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let out = cli(p).args(["status", "--json"]).output().unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(data["analysis"]["rust"]["effective"], expected);
+        assert!(
+            fs::read_to_string(&global)
+                .unwrap()
+                .contains("enabled=true # keep")
+        );
+    }
 }

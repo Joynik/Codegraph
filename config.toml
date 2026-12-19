@@ -1,11 +1,20 @@
-config_version = 5
+# Analysis modes
+# syntax  - Build and query the graph with Tree-sitter alone.
+# indexed - Add LSP results during indexing and watching. Queries use the saved graph.
+# dynamic - Also ask LSP when a query needs more information. Save verified links for reuse.
+# If LSP is disabled, unconfigured or unavailable, indexed and dynamic use syntax.
+
+# Codegraph manages this version. Do not change it manually.
+config_version = 7
 
 [global]
 # Include source excerpts in compact impact, callers and callees results.
 agent = true
 
 [rust]
-# Choose syntax, indexed or dynamic.
+# Choose syntax, indexed or dynamic. For indexed and dynamic, uncomment
+# both enabled and command in [rust-lsp]. If LSP is disabled, the command
+# is missing or the server is unavailable, Codegraph uses syntax.
 mode = "syntax"
 
 # In indexed mode, use dynamic queries when the watcher is unavailable.
@@ -15,6 +24,9 @@ dynamic_fallback = false
 # syntax = "tree-sitter"
 
 [rust-lsp]
+# Allow LSP with an explicit command. Set false to disable it for this project.
+# enabled = true
+
 # Rust language server executable and arguments.
 # command = ["rust-analyzer"]
 
@@ -25,7 +37,9 @@ dynamic_fallback = false
 # servers = ["rust-analyzer"]
 
 [swift]
-# Choose syntax, indexed or dynamic.
+# Choose syntax, indexed or dynamic. For indexed and dynamic, uncomment
+# both enabled and command in [swift-lsp]. If LSP is disabled, the command
+# is missing or the server is unavailable, Codegraph uses syntax.
 mode = "syntax"
 
 # In indexed mode, use dynamic queries when the watcher is unavailable.
@@ -35,6 +49,9 @@ dynamic_fallback = false
 # syntax = "tree-sitter"
 
 [swift-lsp]
+# Allow LSP with an explicit command. Set false to disable it for this project.
+# enabled = true
+
 # Swift language server executable and arguments.
 # command = ["sourcekit-lsp"]
 
@@ -52,7 +69,9 @@ dynamic_fallback = false
 # optimize_modules = true
 
 [python]
-# Choose syntax, indexed or dynamic.
+# Choose syntax, indexed or dynamic. For indexed and dynamic, uncomment
+# both enabled and command in [python-lsp]. If LSP is disabled, the command
+# is missing or the server is unavailable, Codegraph uses syntax.
 mode = "syntax"
 
 # In indexed mode, use dynamic queries when the watcher is unavailable.
@@ -62,6 +81,9 @@ dynamic_fallback = false
 # syntax = "tree-sitter"
 
 [python-lsp]
+# Allow LSP with an explicit command. Set false to disable it for this project.
+# enabled = true
+
 # Python language server executable and arguments.
 # command = ["ty", "server"]
 
@@ -69,7 +91,9 @@ dynamic_fallback = false
 # idle_timeout = 30
 
 [javascript]
-# Choose syntax, indexed or dynamic.
+# Choose syntax, indexed or dynamic. For indexed and dynamic, uncomment
+# both enabled and command in [javascript-lsp]. If LSP is disabled, the command
+# is missing or the server is unavailable, Codegraph uses syntax.
 mode = "syntax"
 
 # In indexed mode, use dynamic queries when the watcher is unavailable.
@@ -79,8 +103,11 @@ dynamic_fallback = false
 # syntax = "tree-sitter"
 
 [javascript-lsp]
-# Override automatic server discovery for TypeScript and JavaScript.
-# command = ["/opt/homebrew/bin/tsc", "--lsp", "--stdio"]
+# Allow LSP with an explicit command. Set false to disable it for this project.
+# enabled = true
+
+# Use TypeScript 7 for both TypeScript and JavaScript.
+# command = ["tsc", "--lsp", "--stdio"]
 
 # Stop the shared server after this many idle seconds.
 # idle_timeout = 300

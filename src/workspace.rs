@@ -431,13 +431,10 @@ pub fn hash_search_path(hash: &mut impl Hasher, program: &str) {
     }
 }
 
-pub fn command_id(root: &Path, cmd: &[String]) -> Option<u64> {
+pub(crate) fn executable(root: &Path, name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt;
-    let mut hash = Xxh3::new();
-    cmd.hash(&mut hash);
     let path = std::env::var_os("PATH")?;
-    hash_search_path(&mut hash, cmd.first()?);
-    let program = Path::new(cmd.first()?);
+    let program = Path::new(name);
     let binary = if program.components().count() > 1 {
         root.join(program)
     } else {
@@ -452,6 +449,15 @@ pub fn command_id(root: &Path, cmd: &[String]) -> Option<u64> {
     if !metadata.is_file() || metadata.mode() & 0o111 == 0 {
         return None;
     }
+    Some(binary)
+}
+
+pub fn command_id(root: &Path, cmd: &[String]) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let mut hash = Xxh3::new();
+    cmd.hash(&mut hash);
+    hash_search_path(&mut hash, cmd.first()?);
+    let binary = executable(root, cmd.first()?)?;
     let scripts = cmd
         .iter()
         .skip(1)

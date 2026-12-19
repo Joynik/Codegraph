@@ -15,7 +15,14 @@ impl Workspace {
     fn write(&self, path: &str, text: &str) {
         let settings;
         let text = if path == "config.toml" {
-            settings = format!("analysis.typescript.mode='dynamic'\n{text}");
+            let command = if text.contains("typescript=") {
+                ""
+            } else {
+                "typescript=['tsc','--lsp','--stdio']\n"
+            };
+            settings = format!(
+                "{command}analysis.typescript.mode='dynamic'\njavascript-lsp.enabled=true\n{text}"
+            );
             &settings
         } else {
             text

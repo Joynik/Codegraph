@@ -25,7 +25,7 @@ fn stalled_reference_request_keeps_completed_callers() {
     fs::write(
         root.join("config.toml"),
         format!(
-            "analysis.rust.mode='dynamic'\nrust=['python3','{}/tests/scope_peer.py']",
+            "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['python3','{}/tests/scope_peer.py']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -139,7 +139,7 @@ fn failed_server_retains_resolved_sites_without_guessing_unresolved_calls() {
     fs::write(r.join("lib.rs"),"struct S; impl S {fn leaf(&self){} fn parent(&self){self.leaf()}} fn unknown<T>(x:T){x.leaf()}").unwrap();
     fs::write(
         r.join("config.toml"),
-        "analysis.rust.mode='dynamic'\nrust=['./no-server']",
+        "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['./no-server']",
     )
     .unwrap();
     ok(run(r, &["index"]));
@@ -190,7 +190,7 @@ fn timeout_log_identifies_the_method_without_disclosing_query_or_path() {
     fs::write(
         cfg.join("config.toml"),
         format!(
-            "analysis.rust.mode='dynamic'\nrust=['python3','{}/tests/scope_peer.py']\n[logging]\nenabled=true",
+            "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['python3','{}/tests/scope_peer.py']\n[logging]\nenabled=true",
             env!("CARGO_MANIFEST_DIR")
         ),
     )

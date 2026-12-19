@@ -55,7 +55,9 @@ impl State {
     fn effective(&self, options: &settings::Options) -> analysis::Policies {
         let mut modes = options.policies.clone();
         for (lang, mode) in &mut modes {
-            if *mode == analysis::Policy::Indexed
+            if self.errors.contains_key(lang) {
+                *mode = analysis::Policy::Syntax;
+            } else if *mode == analysis::Policy::Indexed
                 && options.dynamic_fallback.get(lang) == Some(&true)
                 && !self.watches(lang)
             {
@@ -72,9 +74,11 @@ pub(crate) fn query_policies(
     base: &Path,
     options: &settings::Options,
 ) -> Result<analysis::Policies> {
-    if !options.policies.iter().any(|(lang, mode)| {
-        *mode == analysis::Policy::Indexed && options.dynamic_fallback.get(lang) == Some(&true)
-    }) {
+    if options
+        .policies
+        .values()
+        .all(|m| *m == analysis::Policy::Syntax)
+    {
         return Ok(options.policies.clone());
     }
     let Some(dir) = Index::existing_session_dir(base)? else {
@@ -392,12 +396,11 @@ fn failed_index_is_incomplete_even_with_ready_servers() {
 }
 
 fn report(args: &Args, roots: &[workspace::Workspace], state: &State) -> Result<bool> {
-    let watching = !args.detach && roots.iter().any(|(_, l)| !state.errors.contains_key(l));
+    let watching = !args.detach && !state.failed;
     if watching {
         args.indexed(false, None, incomplete(state));
     }
     let mut rows = vec![];
-    let mut ok = true;
     for (root, lang) in roots {
         let idle = state
             .idle_timeout
@@ -421,14 +424,12 @@ fn report(args: &Args, roots: &[workspace::Workspace], state: &State) -> Result<
                 &format!("Language server unavailable ({lang})"),
                 json!({"language":lang,"error":e}),
             );
-            if roots.len() == 1 {
-                bail!("{e}")
-            }
+            row["effective"] = json!("syntax");
+            row["ready"] = json!(!state.failed);
             row["error"] = json!(e);
             if !args.json {
-                eprintln!("{lang}: {e}");
+                eprintln!("{lang}: {e}. Using syntax.");
             }
-            ok = false;
         } else {
             row["ready"] = json!(true);
             if args.events {
@@ -449,7 +450,7 @@ fn report(args: &Args, roots: &[workspace::Workspace], state: &State) -> Result<
             println!("{}", json!(rows));
         }
     }
-    Ok(ok)
+    Ok(!state.failed)
 }
 
 pub fn control(base: &Path, args: &Args) -> Result<bool> {
@@ -495,8 +496,9 @@ pub fn control(base: &Path, args: &Args) -> Result<bool> {
     status.policies = state.effective(&options);
     if args.json {
         let mut result = query::semantic::summary(base, &status)?;
-        for (lang, configured) in &options.policies {
+        for (lang, configured) in &options.configured {
             result["analysis"][lang] = json!({"configured":configured,"effective":status.policy(lang),
+                "lsp_enabled":options.lsp_enabled.get(lang)==Some(&true),
                 "dynamic_fallback":options.dynamic_fallback.get(lang).copied().unwrap_or(false)});
         }
         result["running"] = json!(running);
@@ -535,12 +537,17 @@ pub fn control(base: &Path, args: &Args) -> Result<bool> {
             " · LSP idle"
         };
         println!("{active} · Index {index}{server}");
-        for (lang, configured) in &options.policies {
+        for (lang, configured) in &options.configured {
             let effective = status.policy(lang);
             println!(
-                "{lang} · configured {} · effective {}",
+                "{lang} · configured {} · effective {} · LSP {}",
                 json!(configured).as_str().unwrap_or_default(),
-                json!(effective).as_str().unwrap_or_default()
+                json!(effective).as_str().unwrap_or_default(),
+                if options.lsp_enabled.get(lang) == Some(&true) {
+                    "enabled"
+                } else {
+                    "disabled"
+                }
             );
         }
     }

@@ -695,7 +695,9 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         logging::configure(&base, args.config.as_deref(), args.operation);
         settings::startup_options(&base, args.config.as_deref())?
     };
-    args.policies = if matches!(
+    args.policies = if args.no_index && !options.dynamic_fallback.values().any(|v| *v) {
+        options.policies.clone()
+    } else if matches!(
         args.mode,
         Mode::Def | Mode::Refs | Mode::Callers | Mode::Callees | Mode::Impact
     ) || args.status
@@ -704,6 +706,13 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
     } else {
         options.policies.clone()
     };
+    // A server-only request cannot fall back to an index. Keep per-server
+    // diagnostics when the user explicitly enabled and configured that server.
+    if args.no_index {
+        for lang in &options.unavailable {
+            args.policies.insert(lang.clone(), options.configured[lang]);
+        }
+    }
     args.rust_servers = options
         .rust_servers
         .clone()
@@ -1169,6 +1178,20 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
             && let Ok(i) = Index::current(&base)
         {
             for target in failed {
+                // A failed live lookup can still return locally verified references.
+                if matches!(args.mode, Mode::Refs | Mode::Def) {
+                    let mut syntax = args.clone();
+                    syntax
+                        .policies
+                        .insert(lang.clone(), analysis::Policy::Syntax);
+                    if let Some(local) =
+                        query::semantic::static_lookup(&i, &base, &ws, target, &syntax)?
+                    {
+                        report.merge(local, Path::new(""));
+                        recovered = true;
+                        continue;
+                    }
+                }
                 report.suggest(&i, args, target);
                 if report.recover(&i, &base, &ws, target, args) {
                     report.errors.push(format!(

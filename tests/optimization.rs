@@ -57,7 +57,7 @@ fn edits_sync_open_buffers_and_config_changes_restart() {
     fs::write(
         root.join("config.toml"),
         format!(
-            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/sync_peer.py']",
+            "analysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','{}/tests/sync_peer.py']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -91,7 +91,7 @@ fn python_project(root: &Path) {
     fs::write(
         root.join("config.toml"),
         format!(
-            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/scope_peer.py']",
+            "analysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','{}/tests/scope_peer.py']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -138,7 +138,7 @@ fn enrichment_publishes_a_tree_for_a_later_session() {
     fs::write(
         root.join("config.toml"),
         format!(
-            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/sync_peer.py']",
+            "analysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','{}/tests/sync_peer.py']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )

@@ -23,6 +23,7 @@ Replace the example path with the path to your executable.
 mode = "indexed"
 
 [python-lsp]
+enabled = true
 command = ["/path/to/ty", "server"]
 ```
 
@@ -39,9 +40,12 @@ files. Existing `servers.toml` files are ignored and left untouched.
 
 Choose a mode independently in `[rust]`, `[python]`, `[javascript]` or `[swift]`. JavaScript shares
 the TypeScript graph. Every language defaults to `syntax` with `dynamic_fallback = false`. An
-explicit mode in global or project settings takes precedence. A server command alone does not enable
-LSP. To retain LSP after upgrading, choose `indexed` or `dynamic` for each language that needs it.
-This example configures two languages.
+explicit mode in global or project settings takes precedence. To enable LSP, set both
+`enabled = true` and a command in the language's `-lsp` section. Either setting can be inherited.
+Set `enabled = false` locally to override a global opt-in. Without both settings or an available
+server, Codegraph uses the syntax graph even when the configured mode is `indexed` or `dynamic`. A
+server failure can leave partial results. The watcher continues updating the syntax graph. With
+`--no-index`, no graph is available for recovery. This example configures two languages.
 
 ```toml
 [rust]
@@ -49,10 +53,15 @@ mode = "indexed"
 dynamic_fallback = true
 
 [rust-lsp]
-servers = ["rust-analyzer"]
+enabled = true
+command = ["rust-analyzer"]
 
 [python]
 mode = "dynamic"
+
+[python-lsp]
+enabled = true
+command = ["ty", "server"]
 ```
 
 | Value | Index and watch | Queries |
@@ -73,8 +82,9 @@ the watcher again. An idle server still counts as watched. A server kept alive b
 not. Codegraph leaves the configured mode unchanged.
 
 Run `codegraph status` to see configured and effective modes. For example, `status --json` reports
-`analysis.rust.configured`, `analysis.rust.effective` and `analysis.rust.dynamic_fallback`. A query
-with fallback can start a server after the last watcher client disconnects.
+`analysis.rust.configured`, `analysis.rust.effective`, `analysis.rust.dynamic_fallback` and
+`analysis.rust.lsp_enabled`. A query with fallback can start a server after the last watcher client
+disconnects.
 
 Earlier experimental settings still accept `lsp` as an alias for `mode`, `off` for `syntax`, `index`
 for `indexed` and `auto` or `adaptive` for `dynamic`.
@@ -107,10 +117,11 @@ checks the version during normal parsing. It skips the merge for a current file.
 project settings update independently, including projects reopened after a long break. Use
 `codegraph init --index-only --no-skill` to create missing files.
 
-Version 5 groups analyzer settings under each language. Server commands, timeouts and
-server-specific options move to `[rust-lsp]`, `[swift-lsp]`, `[python-lsp]` and `[javascript-lsp]`.
-JavaScript and TypeScript share `[javascript]` and `[javascript-lsp]`. Older `[analysis.*]` tables
-and server options in language sections remain readable.
+Version 6 requires explicit LSP opt-in. Existing commands stay in place. Version 5 groups analyzer
+settings under each language. Server commands, timeouts and server-specific options move to
+`[rust-lsp]`, `[swift-lsp]`, `[python-lsp]` and `[javascript-lsp]`. JavaScript and TypeScript share
+`[javascript]` and `[javascript-lsp]`. Older `[analysis.*]` tables and server options in language
+sections remain readable.
 
 The update retains active values and inline comments, verifies the parsed values and replaces the
 file atomically. Commented examples can change. Invalid files, unknown active settings and newer
@@ -151,18 +162,20 @@ apply when `--config` selects a separate server file.
 
 ## JavaScript and TypeScript
 
-By default Codegraph looks for Microsoft TypeScript 7+ on PATH. Check with `tsc --version`. Older
-projects can keep their compiler. The server runs with `tsc --lsp --stdio`.
+With the standard command enabled, Codegraph looks for Microsoft TypeScript 7+ on PATH. Check with
+`tsc --version`. Older projects can keep their compiler. The server runs with `tsc --lsp --stdio`.
 
 To try `node_modules/.bin/tsc` first, add the exact workspace root to the global configuration or an
 explicit `--config` file. A project cannot grant itself trust.
 
 ```toml
 [javascript-lsp]
+enabled = true
+command = ["tsc", "--lsp", "--stdio"]
 trusted_projects = ["/absolute/path/to/workspace"]
 ```
 
-Set `prefer_project_tsc = false` to skip this lookup. An explicit `command` in `[javascript-lsp]`
+Set `prefer_project_tsc = false` to skip this lookup. A custom `command` in `[javascript-lsp]`
 overrides both discovery paths. Remove old `typescript-language-server` overrides.
 
 ## Swift

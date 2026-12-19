@@ -18,7 +18,7 @@ fn peer() -> tempfile::TempDir {
     let p = d.path();
     fs::write(
         p.join("config.toml"),
-        "analysis.python.mode='dynamic'\npython=['python3','peer.txt']",
+        "analysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','peer.txt']",
     )
     .unwrap();
     fs::write(

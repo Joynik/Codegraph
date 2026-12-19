@@ -29,7 +29,8 @@ with `cargo install --path . --locked --bin codegraph`.
 ## Dependencies
 
 The default `syntax` mode uses built-in parsers. Language servers are optional. For
-[indexed or dynamic analysis](docs/servers.md#analysis-modes), choose one server per language.
+[indexed or dynamic analysis](docs/servers.md#analysis-modes), choose one server per language. Set
+both `enabled = true` and `command` in its `-lsp` section.
 
 | Language | Recommended setup | Homebrew alternative |
 | --- | --- | --- |

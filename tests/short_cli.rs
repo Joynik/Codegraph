@@ -81,7 +81,7 @@ fn short_refs_and_callees_match_explicit_compact_queries() {
     fs::write(
         p.join("server.toml"),
         format!(
-            "analysis.python.mode='dynamic'\npython=['python3','{}/tests/server.py','normal']",
+            "analysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','{}/tests/server.py','normal']",
             env!("CARGO_MANIFEST_DIR")
         ),
     )

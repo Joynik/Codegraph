@@ -16,7 +16,7 @@ fn fixture() -> tempfile::TempDir {
     let p = d.path();
     fs::write(
         p.join("server.toml"),
-        "analysis.rust.mode='dynamic'\nrust=['python3','peer.py']",
+        "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['python3','peer.py']",
     )
     .unwrap();
     fs::write(
@@ -795,7 +795,7 @@ fn lifecycle_failed_server_keeps_index_events_machine_readable() {
     let p = d.path();
     fs::write(
         p.join("server.toml"),
-        "analysis.rust.mode='dynamic'\nrust=['/missing/example-server']",
+        "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['python3','-c','exit(1)']",
     )
     .unwrap();
     let index = run(p, &["index", "--lang", "rust", "--events"]);
@@ -815,13 +815,21 @@ fn lifecycle_failed_server_keeps_index_events_machine_readable() {
         ])
         .output()
         .unwrap();
-    assert!(!out.status.success());
+    assert!(out.status.success(), "{out:?}");
     let rows = String::from_utf8(out.stdout)
         .unwrap()
         .lines()
         .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap()["event"].clone())
         .collect::<Vec<_>>();
-    assert_eq!(rows, ["start.started", "server.failed", "command.failed"]);
+    assert!(
+        rows.contains(&serde_json::json!("server.failed")),
+        "{rows:?}"
+    );
+    assert!(rows.contains(&serde_json::json!("watch.started")));
+    let status: serde_json::Value = serde_json::from_str(&run(p, &["status", "--json"])).unwrap();
+    assert_eq!(status["analysis"]["rust"]["effective"], "syntax");
+    assert!(run(p, &["callers", "emit"]).contains("send"));
+    run(p, &["stop", "--all"]);
 }
 
 #[test]
@@ -924,7 +932,7 @@ fn hook_minutes_inherit_and_override_without_changing_idle_seconds() {
     }
     fs::write(
         global,
-        "analysis.rust.mode='dynamic'\nrust=['python3','peer.py']\n[session]\nhook_timeout_minutes = 12",
+        "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['python3','peer.py']\n[session]\nhook_timeout_minutes = 12",
     )
     .unwrap();
     for (minutes, value) in [(12, "[session]"), (3, "[session]\nhook_timeout_minutes=3")] {
@@ -990,7 +998,7 @@ fn shared_start_keeps_the_parent_workspace() {
     fs::write(
         sub.join("server.toml"),
         format!(
-            "analysis.rust.mode='dynamic'\nrust=['python3','{}/peer.py']",
+            "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['python3','{}/peer.py']",
             p.display()
         ),
     )
@@ -1060,7 +1068,7 @@ fn ambiguous_language_does_not_suppress_other_semantic_layers() {
     }
     fs::write(
         p.join("server.toml"),
-        "analysis.rust.mode='indexed'\nanalysis.python.mode='dynamic'\npython=['python3','peer.py']",
+        "analysis.rust.mode='indexed'\nrust-lsp.enabled=true\nrust=['python3','peer.py']\nanalysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','peer.py']",
     )
     .unwrap();
     fs::write(
@@ -1181,14 +1189,14 @@ fn idle_timeouts_merge_per_language_and_report_effective_watcher_values() {
     let start = ["start", "--json", "--lang", "rust"];
     fs::write(
         &global,
-        "analysis.rust.mode='dynamic'\nrust=['python3','peer.py']",
+        "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['python3','peer.py']",
     )
     .unwrap();
     assert_eq!(json(&start)["idle"], 1800);
     assert!(cli(&["stop", "--all"]).status.success());
     fs::write(
         &global,
-        "analysis.rust.mode='dynamic'\nrust=['python3','peer.py']\n[idle_timeout]\nrust=601\npython=17",
+        "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['python3','peer.py']\n[idle_timeout]\nrust=601\npython=17",
     )
     .unwrap();
     fs::write(&local, "[idle_timeout]\npython=2").unwrap();
@@ -1215,7 +1223,7 @@ fn configured_rust_idle_expires_and_restarts_after_inactivity() {
     let p = d.path();
     fs::write(
         p.join("server.toml"),
-        "analysis.rust.mode='dynamic'\nrust=['python3','peer.py']\n[idle_timeout]\nrust=1",
+        "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['python3','peer.py']\n[idle_timeout]\nrust=1",
     )
     .unwrap();
     let query = || run(p, &["refs", "lib.rs:2:12", "--no-index"]);
@@ -1238,7 +1246,7 @@ fn mixed_watcher_releases_only_the_expired_language() {
     let root = d.path();
     fs::write(
         root.join("server.toml"),
-        "analysis.rust.mode='dynamic'\nanalysis.python.mode='dynamic'\nrust=['python3','peer.py']\npython=['python3','peer.py']\n[idle_timeout]\npython=1",
+        "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nanalysis.python.mode='dynamic'\npython-lsp.enabled=true\nrust=['python3','peer.py']\npython=['python3','peer.py']\n[idle_timeout]\npython=1",
     )
     .unwrap();
     let status =
@@ -1271,7 +1279,7 @@ fn swift_layer_reuses_verified_calls_and_invalidates_on_edit() {
     fs::write(p.join("Package.swift"), "// fixture").unwrap();
     fs::write(
         p.join("server.toml"),
-        "analysis.swift.mode='dynamic'\nswift=['python3','peer.py']",
+        "analysis.swift.mode='dynamic'\nswift-lsp.enabled=true\nswift=['python3','peer.py']",
     )
     .unwrap();
     let file = p.join("Demo.swift");
@@ -1316,7 +1324,7 @@ fn swift_first_generated_package_keeps_the_snapshot() {
     fs::write(
         p.join("server.toml"),
         format!(
-            "analysis.swift.mode='dynamic'\nswift=['python3','{}']",
+            "analysis.swift.mode='dynamic'\nswift-lsp.enabled=true\nswift=['python3','{}']",
             p.join("peer.py").display()
         ),
     )
@@ -1345,7 +1353,7 @@ fn swift_generated_test_targets_preserve_module_and_deployment_target() {
     fs::write(
         p.join("server.toml"),
         format!(
-            "analysis.swift.mode='dynamic'\nswift=['python3','{}']",
+            "analysis.swift.mode='dynamic'\nswift-lsp.enabled=true\nswift=['python3','{}']",
             p.join("peer.py").display()
         ),
     )
@@ -1392,7 +1400,7 @@ fn swift_trivia_reuses_layer_and_moves_both_call_endpoints() {
     fs::write(root.join("Package.swift"), "// fixture").unwrap();
     fs::write(
         root.join("server.toml"),
-        "analysis.swift.mode='dynamic'\nswift=['python3','peer.py']",
+        "analysis.swift.mode='dynamic'\nswift-lsp.enabled=true\nswift=['python3','peer.py']",
     )
     .unwrap();
     let source = root.join("Demo.swift");
@@ -1434,7 +1442,7 @@ fn swift_watcher_refreshes_indirect_references_and_reuses_unrelated_targets() {
     fs::write(root.join("Package.swift"), "// fixture").unwrap();
     fs::write(
         root.join("server.toml"),
-        "analysis.swift.mode='dynamic'\nswift=['python3','peer.py']",
+        "analysis.swift.mode='dynamic'\nswift-lsp.enabled=true\nswift=['python3','peer.py']",
     )
     .unwrap();
     let peer = root.join("peer.py");
@@ -1499,7 +1507,7 @@ finally:
 }
 
 fn set_policy(root: &Path, mode: &str) {
-    fs::write(root.join("server.toml"),format!("rust=['python3','peer.py']\n[analysis.rust]\nmode='{mode}'\nservers=['rust-analyzer']\nsyntax='tree-sitter'")).unwrap();
+    fs::write(root.join("server.toml"),format!("rust-lsp.enabled=true\nrust=['python3','peer.py']\n[analysis.rust]\nmode='{mode}'\nservers=['rust-analyzer']\nsyntax='tree-sitter'")).unwrap();
 }
 #[test]
 fn rust_queries_never_contact_a_server_in_syntax_or_indexed_mode() {
@@ -1568,7 +1576,7 @@ fn inherited_rust_policy_keeps_typescript_enabled() {
     fs::set_permissions(&local, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(
         global.join("config.toml"),
-        "rust=['python3','peer.py']\ntypescript=['python3','ts.py']\nanalysis.typescript.mode='indexed'\n[analysis.rust]\nmode='syntax'",
+        "rust-lsp.enabled=true\nrust=['python3','peer.py']\ntypescript=['python3','ts.py']\nanalysis.typescript.mode='indexed'\njavascript-lsp.enabled=true\n[analysis.rust]\nmode='syntax'",
     )
     .unwrap();
     let file = local.join("config.toml");
@@ -1658,13 +1666,13 @@ fn static_def_and_partial_refs_use_call_coordinates() {
 }
 
 #[test]
-fn index_profile_survives_missing_binary_but_not_dependency_changes() {
+fn missing_binary_uses_syntax_and_restored_profile_detects_dependency_changes() {
     use std::os::unix::fs::PermissionsExt;
     let d = fixture();
     let p = d.path();
     fs::write(
         p.join("server.toml"),
-        "rust=['./server']\n[analysis.rust]\nmode='indexed'",
+        "rust-lsp.enabled=true\nrust=['./server']\n[analysis.rust]\nmode='indexed'",
     )
     .unwrap();
     let server = p.join("server");
@@ -1672,12 +1680,18 @@ fn index_profile_survives_missing_binary_but_not_dependency_changes() {
     fs::set_permissions(&server, fs::Permissions::from_mode(0o700)).unwrap();
     run(p, &["index"]);
     let before = fs::read(p.join("events")).unwrap();
-    fs::remove_file(server).unwrap();
+    fs::rename(&server, p.join("offline")).unwrap();
     let state = || {
         serde_json::from_str::<serde_json::Value>(&run(p, &["index", "--status", "--json"]))
             .unwrap()["languages"]["rust"]["state"]
             .clone()
     };
+    assert_eq!(state(), "disabled");
+    assert!(run(p, &["callers", "emit"]).contains("send"));
+    assert_eq!(before, fs::read(p.join("events")).unwrap());
+    fs::rename(p.join("offline"), &server).unwrap();
+    run(p, &["index"]);
+    let before = fs::read(p.join("events")).unwrap();
     assert_eq!(state(), "current");
     assert!(run(p, &["refs", "emit"]).contains("lib.rs:3:16"));
     assert_eq!(before, fs::read(p.join("events")).unwrap());
@@ -1860,7 +1874,7 @@ fn language_modes_control_indexing_and_live_reference_reuse() {
         let config = |mode: &str| {
             fs::write(
                 p.join("server.toml"),
-                format!("{lang}=['python3','peer.py']\n[analysis.{lang}]\nmode='{mode}'"),
+                format!("{lang}-lsp.enabled=true\n{lang}=['python3','peer.py']\n[analysis.{lang}]\nmode='{mode}'"),
             )
             .unwrap()
         };
@@ -1941,7 +1955,7 @@ fn dynamic_discards_a_response_when_the_source_changes_in_flight() {
 fn indexed_fallback_tracks_project_watcher_per_language() {
     let d = fixture();
     let p = d.path();
-    let config = "rust=['python3','peer.py']\n[analysis.rust]\nmode='indexed'\ndynamic_fallback=true\n[analysis.python]\nmode='indexed'\ndynamic_fallback=true\n[analysis.swift]\nmode='syntax'\ndynamic_fallback=true\n[analysis.typescript]\nmode='indexed'\n";
+    let config = "python-lsp.enabled=true\npython=['python3']\njavascript-lsp.enabled=true\ntypescript=['python3']\nrust-lsp.enabled=true\nrust=['python3','peer.py']\n[analysis.rust]\nmode='indexed'\ndynamic_fallback=true\n[analysis.python]\nmode='indexed'\ndynamic_fallback=true\n[analysis.swift]\nmode='syntax'\ndynamic_fallback=true\n[analysis.typescript]\nmode='indexed'\n";
     fs::write(p.join("server.toml"), config).unwrap();
     let check = |mode: &str| {
         let status: serde_json::Value =
@@ -2005,7 +2019,7 @@ fn fallback_only_applies_to_explicitly_enabled_indexed_languages() {
         ] {
             fs::write(
                 p.join("server.toml"),
-                format!("[analysis.{lang}]\nmode='{mode}'\ndynamic_fallback={enabled}"),
+                format!("{lang}-lsp.enabled=true\n{lang}=['python3']\n[analysis.{lang}]\nmode='{mode}'\ndynamic_fallback={enabled}"),
             )
             .unwrap();
             let status: serde_json::Value =
@@ -2026,7 +2040,9 @@ fn mixed_watcher_keeps_idle_languages_indexed_until_stop() {
     let languages = ["rust", "python", "typescript", "swift"];
     let mut config = String::new();
     for lang in languages {
-        config.push_str(&format!("{lang}=['python3','peer.py']\n"));
+        config.push_str(&format!(
+            "{lang}-lsp.enabled=true\n{lang}=['python3','peer.py']\n"
+        ));
     }
     config.push_str("[idle_timeout]\npython=1\nrust=15\n");
     for lang in languages {
@@ -2052,4 +2068,40 @@ fn mixed_watcher_keeps_idle_languages_indexed_until_stop() {
     }
     run(p, &["stop", "--all"]);
     check("dynamic");
+}
+
+#[test]
+fn dynamic_refs_recover_static_sites_when_server_exits() {
+    let d = fixture();
+    let p = d.path();
+    fs::write(
+        p.join("server.toml"),
+        "[rust]\nmode='dynamic'\n[rust-lsp]\nenabled=true\ncommand=['python3','-c','exit(1)']",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args([
+            "--config",
+            "server.toml",
+            "refs",
+            "emit",
+            "--json",
+            "--idle",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        data["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["site"] == "lib.rs:3:16"),
+        "{data}"
+    );
+    assert_eq!(data["status"], "partial");
 }

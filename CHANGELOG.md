@@ -75,6 +75,8 @@
 
 ### Changed
 
+- Require an explicit command and `enabled = true` per language server. Fall back to syntax when a
+  server is disabled, missing or unavailable. Keep the syntax watcher running on errors.
 - Group analyzer defaults by language and move server options into separate `-lsp` sections. Project
   templates inherit the global mode and fallback settings.
 - Default Rust, Python, JavaScript/TypeScript and Swift to syntax analysis with dynamic fallback

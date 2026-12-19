@@ -5,7 +5,7 @@ fn refs(files: [&str; 2], extra: &[&str]) -> std::process::Output {
     let root = d.path();
     fs::write(
         root.join("srv.toml"),
-        "analysis.python.mode='dynamic'\npython=['python3','peer']",
+        "analysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','peer']",
     )
     .unwrap();
     fs::write(root.join("peer"), include_str!("batch_peer.py")).unwrap();

@@ -166,6 +166,10 @@ fn normalize(entries: &mut toml::Table) -> Result<()> {
         Some(_) => anyhow::bail!("Use a language section for analysis settings"),
         None => toml::Table::new(),
     };
+    ensure!(
+        !analysis.values().any(|v| v.get("lsp_enabled").is_some()),
+        "Set enabled in the language's -lsp section"
+    );
     let mut idle = match entries.remove("idle_timeout") {
         Some(Value::Table(t)) => t,
         Some(_) => anyhow::bail!("Use idle_timeout in a language section"),
@@ -183,6 +187,17 @@ fn normalize(entries: &mut toml::Table) -> Result<()> {
             Some(_) => anyhow::bail!("Use a [{lsp}] section"),
             None => toml::Table::new(),
         };
+        if let Some(enabled) = server.remove("enabled") {
+            let settings = analysis
+                .entry(lang)
+                .or_insert_with(|| Value::Table(toml::Table::new()))
+                .as_table_mut()
+                .context("Expected language settings")?;
+            ensure!(
+                settings.insert("lsp_enabled".into(), enabled).is_none(),
+                "Duplicate {lsp}.enabled"
+            );
+        }
         if server
             .keys()
             .any(|k| matches!(k.as_str(), "mode" | "dynamic_fallback" | "syntax" | "lsp"))
@@ -383,6 +398,9 @@ struct Journal {
 }
 #[derive(Default)]
 pub struct Options {
+    pub unavailable: Vec<String>,
+    pub configured: crate::analysis::Policies,
+    pub lsp_enabled: std::collections::BTreeMap<String, bool>,
     pub policies: crate::analysis::Policies,
     pub dynamic_fallback: std::collections::BTreeMap<String, bool>,
     pub rust_servers: Option<Vec<crate::lsp::adapter::Adapter>>,
@@ -413,6 +431,9 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
         );
         if let Some(v) = entries.remove("analysis") {
             for (lang, cfg) in crate::analysis::parse(v)? {
+                if let Some(enabled) = cfg.lsp_enabled {
+                    options.lsp_enabled.insert(lang.clone(), enabled);
+                }
                 if let Some(enabled) = cfg.dynamic_fallback {
                     options.dynamic_fallback.insert(lang.clone(), enabled);
                 }
@@ -485,6 +506,48 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
         codegraph::Exclusions::from_paths(base, paths)?;
     }
     table.insert("swift".into(), toml::Value::Table(swift));
+    // Evaluate the opt-in only after both files have been merged. Built-in
+    // command examples must never count as an explicitly selected server.
+    options.configured = options.policies.clone();
+    for (lang, mode) in &mut options.policies {
+        if *mode == crate::analysis::Policy::Syntax {
+            continue;
+        }
+        let command = if lang == "swift" {
+            table["swift"].get("command")
+        } else {
+            table.get(lang)
+        };
+        let executable = command.and_then(|v| v.as_array()?.first()?.as_str());
+        if options.lsp_enabled.get(lang) != Some(&true) || executable.is_none() {
+            *mode = crate::analysis::Policy::Syntax;
+            continue;
+        }
+        let standard_tsc = lang == "typescript" && is_standard_tsc(command);
+        let found = if standard_tsc {
+            crate::typescript::system_path(base).is_some()
+                || (table
+                    .get("prefer_project_tsc")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true)
+                    && table
+                        .get("trusted_projects")
+                        .and_then(|v| v.as_array())
+                        .is_some_and(|paths| {
+                            paths
+                                .iter()
+                                .filter_map(|v| v.as_str())
+                                .any(|s| Path::new(s).canonicalize().is_ok_and(|p| p == base))
+                        })
+                    && crate::typescript::project(base).is_some())
+        } else {
+            executable.is_some_and(|exe| crate::workspace::executable(base, exe).is_some())
+        };
+        if !found {
+            options.unavailable.push(lang.clone());
+            *mode = crate::analysis::Policy::Syntax;
+        }
+    }
     Ok((table, options))
 }
 // Safe queries never inherit execution options. Only a session opt-in permits
@@ -517,10 +580,21 @@ pub fn startup_options(base: &Path, explicit: Option<&Path>) -> Result<Options> 
 pub fn options(base: &Path, explicit: Option<&Path>) -> Result<Options> {
     Ok(load(base, explicit, false)?.1)
 }
+fn is_standard_tsc(command: Option<&toml::Value>) -> bool {
+    command.and_then(|v| v.as_array()).is_some_and(|args| {
+        args.iter()
+            .map(|v| v.as_str())
+            .eq(["tsc", "--lsp", "--stdio"].map(Some))
+    })
+}
 impl Config {
     pub(super) fn load(base: &Path, explicit: Option<&Path>) -> Result<Self> {
         let mut table = toml::from_str::<toml::Table>(DEFAULTS)?;
         table.extend(load(base, explicit, false)?.0);
+        // Preserve version and project trust checks for the standard tsc invocation.
+        if is_standard_tsc(table.get("typescript")) {
+            table.remove("typescript");
+        }
         Ok(table.try_into()?)
     }
 }
