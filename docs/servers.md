@@ -1,25 +1,28 @@
 # Language servers
 
 [Initialization](commands.md#init) writes a settings template to `~/.config/codegraph/config.toml`
-and a local override template to `.codegraph/config.toml`. Uncomment the analysis header and the
-settings you need. Keep active section headers in place. Codegraph loads built-in defaults, then
-global settings, then local keys from the query root. Keep the project directory `.codegraph/`
-private (0700) and its settings file private (0600). Use `--config PATH` to apply one file directly
-over embedded defaults. Commands are argument arrays. Set `prefer_project_tsc = false` to skip
-project-local TypeScript discovery. Use only trusted configurations and repositories. The CLI runs
-installed tools and can execute the local TypeScript binary. Servers can write caches or run build
-tools. Rust build scripts and procedural macros are disabled in initialization options, which can
-reduce coverage.
+and a local override template to `.codegraph/config.toml`. Global mode and fallback settings are
+active. Project settings inherit them until you uncomment a value. Codegraph loads built-in
+defaults, then global settings, then local keys from the query root. Keep the project directory
+`.codegraph/` private (0700) and its settings file private (0600). Use `--config PATH` to apply one
+file directly over embedded defaults. Commands are argument arrays. Set `prefer_project_tsc = false`
+to skip project-local TypeScript discovery. Use only trusted configurations and repositories. The
+CLI runs installed tools and can execute the local TypeScript binary. Servers can write caches or
+run build tools. Rust build scripts and procedural macros are disabled in initialization options,
+which can reduce coverage.
 
 Set [server idle timeouts](sessions.md#server-idle-timeouts) with `idle_timeout` in each language
-section. Set `hook_timeout_minutes` under `[session]` in either file. A local value overrides the
-global value. The default is 30 minutes. See [hook behavior](sessions.md#optional-hook).
+server section. Set `hook_timeout_minutes` under `[session]` in either file. A local value overrides
+the global value. The default is 30 minutes. See [hook behavior](sessions.md#optional-hook).
 
 For example, to use a specific Python server, add this entry to `~/.config/codegraph/config.toml`.
 Replace the example path with the path to your executable.
 
 ```toml
 [python]
+mode = "indexed"
+
+[python-lsp]
 command = ["/path/to/ty", "server"]
 ```
 
@@ -34,20 +37,21 @@ files. Existing `servers.toml` files are ignored and left untouched.
 
 ## Analysis modes
 
-Choose a mode independently in `[analysis.rust]`, `[analysis.python]`, `[analysis.typescript]` or
-`[analysis.swift]`. JavaScript shares the TypeScript graph. Every language defaults to `syntax` with
-`dynamic_fallback = false`. An explicit mode in global or project settings takes precedence. A
-server command alone does not enable LSP. To retain LSP after upgrading, choose `indexed` or
-`dynamic` for each language that needs it. This example configures two languages.
+Choose a mode independently in `[rust]`, `[python]`, `[javascript]` or `[swift]`. JavaScript shares
+the TypeScript graph. Every language defaults to `syntax` with `dynamic_fallback = false`. An
+explicit mode in global or project settings takes precedence. A server command alone does not enable
+LSP. To retain LSP after upgrading, choose `indexed` or `dynamic` for each language that needs it.
+This example configures two languages.
 
 ```toml
-[analysis.rust]
-syntax = "tree-sitter"
+[rust]
 mode = "indexed"
 dynamic_fallback = true
+
+[rust-lsp]
 servers = ["rust-analyzer"]
 
-[analysis.python]
+[python]
 mode = "dynamic"
 ```
 
@@ -75,7 +79,7 @@ with fallback can start a server after the last watcher client disconnects.
 Earlier experimental settings still accept `lsp` as an alias for `mode`, `off` for `syntax`, `index`
 for `indexed` and `auto` or `adaptive` for `dynamic`.
 
-Use `[rust].command` for the executable and arguments. The only Rust adapter is `rust-analyzer`.
+Use `[rust-lsp].command` for the executable and arguments. The only Rust adapter is `rust-analyzer`.
 Changing the executable name does not change the adapter. Global and local keys merge separately.
 Explicit configuration replaces both.
 
@@ -103,9 +107,10 @@ checks the version during normal parsing. It skips the merge for a current file.
 project settings update independently, including projects reopened after a long break. Use
 `codegraph init --index-only --no-skill` to create missing files.
 
-Version 3 moves server commands and timeouts into `[rust]`, `[swift]`, `[python]` and
-`[javascript]`. JavaScript and TypeScript share one server. Both use `[javascript]`. Agent mode
-moves to `[global]`.
+Version 5 groups analyzer settings under each language. Server commands, timeouts and
+server-specific options move to `[rust-lsp]`, `[swift-lsp]`, `[python-lsp]` and `[javascript-lsp]`.
+JavaScript and TypeScript share `[javascript]` and `[javascript-lsp]`. Older `[analysis.*]` tables
+and server options in language sections remain readable.
 
 The update retains active values and inline comments, verifies the parsed values and replaces the
 file atomically. Commented examples can change. Invalid files, unknown active settings and newer
@@ -153,11 +158,11 @@ To try `node_modules/.bin/tsc` first, add the exact workspace root to the global
 explicit `--config` file. A project cannot grant itself trust.
 
 ```toml
-[javascript]
+[javascript-lsp]
 trusted_projects = ["/absolute/path/to/workspace"]
 ```
 
-Set `prefer_project_tsc = false` to skip this lookup. An explicit `command` in `[javascript]`
+Set `prefer_project_tsc = false` to skip this lookup. An explicit `command` in `[javascript-lsp]`
 overrides both discovery paths. Remove old `typescript-language-server` overrides.
 
 ## Swift
@@ -187,12 +192,12 @@ Unsupported layouts retain syntax indexing. XCTest can require additional shared
 
 ### Swift module cache
 
-Set these options in the existing `[swift]` section of either settings file. Each local key
+Set these options in the existing `[swift-lsp]` section of either settings file. Each local key
 overrides only its global counterpart. The template update moves the old top-level
 `swift = ["sourcekit-lsp"]` command to `command` in this section.
 
 ```toml
-[swift]
+[swift-lsp]
 module_cache = "shared"
 optimize_modules = true
 # module_cache_dir = "/Volumes/Data/Caches/Codegraph/Swift"

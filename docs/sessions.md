@@ -35,16 +35,16 @@ Set positive whole seconds in `~/.config/codegraph/config.toml`. Override indivi
 `.codegraph/config.toml`. These are the defaults.
 
 ```toml
-[rust]
+[rust-lsp]
 idle_timeout = 1800
 
-[swift]
+[swift-lsp]
 idle_timeout = 300
 
-[python]
+[python-lsp]
 idle_timeout = 30
 
-[javascript]
+[javascript-lsp]
 idle_timeout = 300
 ```
 

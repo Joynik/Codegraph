@@ -160,25 +160,63 @@ fn normalize(entries: &mut toml::Table) -> Result<()> {
             );
         }
     }
+    // Normalize old analysis tables and new language sections before layering files.
+    let mut analysis = match entries.remove("analysis") {
+        Some(Value::Table(t)) => t,
+        Some(_) => anyhow::bail!("Use a language section for analysis settings"),
+        None => toml::Table::new(),
+    };
     let mut idle = match entries.remove("idle_timeout") {
         Some(Value::Table(t)) => t,
         Some(_) => anyhow::bail!("Use idle_timeout in a language section"),
         None => toml::Table::new(),
     };
-    for section in ["rust", "python", "swift", "typescript", "javascript"] {
-        let Some(value) = entries.remove(section) else {
-            continue;
-        };
-        let Value::Table(mut fields) = value else {
-            ensure!(section != "javascript", "Use a [javascript] section");
-            entries.insert(section.into(), value);
-            continue;
-        };
+    for section in ["rust", "swift", "python", "typescript", "javascript"] {
         let lang = if section == "javascript" {
             "typescript"
         } else {
             section
         };
+        let lsp = format!("{section}-lsp");
+        let mut server = match entries.remove(&lsp) {
+            Some(Value::Table(t)) => t,
+            Some(_) => anyhow::bail!("Use a [{lsp}] section"),
+            None => toml::Table::new(),
+        };
+        if server
+            .keys()
+            .any(|k| matches!(k.as_str(), "mode" | "dynamic_fallback" | "syntax" | "lsp"))
+        {
+            anyhow::bail!("Put analyzer settings in [{section}]");
+        }
+        let fields = match entries.remove(section) {
+            Some(Value::Table(t)) => t,
+            Some(v) if v.is_array() && section != "javascript" => {
+                toml::Table::from_iter([("command".into(), v)])
+            }
+            Some(_) => anyhow::bail!("Use a [{section}] section"),
+            None => toml::Table::new(),
+        };
+        for (key, v) in fields {
+            ensure!(
+                server.insert(key.clone(), v).is_none(),
+                "Duplicate setting {key} for {section}"
+            );
+        }
+        for key in ["mode", "dynamic_fallback", "syntax", "servers", "lsp"] {
+            if let Some(value) = server.remove(key) {
+                let settings = analysis
+                    .entry(lang)
+                    .or_insert_with(|| Value::Table(toml::Table::new()))
+                    .as_table_mut()
+                    .context("Expected language settings")?;
+                ensure!(
+                    settings.insert(key.into(), value).is_none(),
+                    "Duplicate {section}.{key}"
+                );
+            }
+        }
+        let mut fields = server;
         if let Some(timeout) = fields.remove("idle_timeout") {
             ensure!(
                 idle.get(lang).is_none_or(|v| v == &timeout),
@@ -204,6 +242,19 @@ fn normalize(entries: &mut toml::Table) -> Result<()> {
             );
             entries.insert(target.into(), v);
         }
+    }
+    for (_, v) in &mut analysis {
+        if let Some(fields) = v.as_table_mut()
+            && let Some(mode) = fields.remove("lsp")
+        {
+            ensure!(
+                fields.insert("mode".into(), mode).is_none(),
+                "Duplicate analysis mode"
+            );
+        }
+    }
+    if !analysis.is_empty() {
+        entries.insert("analysis".into(), Value::Table(analysis));
     }
     if !idle.is_empty() {
         entries.insert("idle_timeout".into(), Value::Table(idle));

@@ -1,17 +1,40 @@
-config_version = 4
+config_version = 5
 
 [global]
 # Include source excerpts in compact impact, callers and callees results.
 agent = true
 
 [rust]
+# Choose syntax, indexed or dynamic.
+mode = "syntax"
+
+# In indexed mode, use dynamic queries when the watcher is unavailable.
+dynamic_fallback = false
+
+# Select the syntax parser.
+# syntax = "tree-sitter"
+
+[rust-lsp]
 # Rust language server executable and arguments.
 # command = ["rust-analyzer"]
 
 # Stop the server after this many idle seconds.
 # idle_timeout = 1800
 
+# Select the Rust language server adapter.
+# servers = ["rust-analyzer"]
+
 [swift]
+# Choose syntax, indexed or dynamic.
+mode = "syntax"
+
+# In indexed mode, use dynamic queries when the watcher is unavailable.
+dynamic_fallback = false
+
+# Select the syntax parser.
+# syntax = "tree-sitter"
+
+[swift-lsp]
 # Swift language server executable and arguments.
 # command = ["sourcekit-lsp"]
 
@@ -29,6 +52,16 @@ agent = true
 # optimize_modules = true
 
 [python]
+# Choose syntax, indexed or dynamic.
+mode = "syntax"
+
+# In indexed mode, use dynamic queries when the watcher is unavailable.
+dynamic_fallback = false
+
+# Select the syntax parser.
+# syntax = "tree-sitter"
+
+[python-lsp]
 # Python language server executable and arguments.
 # command = ["ty", "server"]
 
@@ -36,6 +69,16 @@ agent = true
 # idle_timeout = 30
 
 [javascript]
+# Choose syntax, indexed or dynamic.
+mode = "syntax"
+
+# In indexed mode, use dynamic queries when the watcher is unavailable.
+dynamic_fallback = false
+
+# Select the syntax parser.
+# syntax = "tree-sitter"
+
+[javascript-lsp]
 # Override automatic server discovery for TypeScript and JavaScript.
 # command = ["/opt/homebrew/bin/tsc", "--lsp", "--stdio"]
 
@@ -71,20 +114,3 @@ agent = true
 # Use [] to clear only this file's additions.
 # /legacy/ matches the root folder, generated/ matches at any depth.
 # paths = ["/legacy/", "generated/", "/src/old.rs", "*.generated.ts"]
-
-# Analysis defaults for each language. Use indexed or dynamic to enable LSP.
-# [analysis.rust]
-# mode = "syntax"
-# dynamic_fallback = false
-
-# [analysis.python]
-# mode = "syntax"
-# dynamic_fallback = false
-
-# [analysis.typescript]
-# mode = "syntax"
-# dynamic_fallback = false
-
-# [analysis.swift]
-# mode = "syntax"
-# dynamic_fallback = false

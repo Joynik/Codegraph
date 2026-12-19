@@ -75,6 +75,8 @@
 
 ### Changed
 
+- Group analyzer defaults by language and move server options into separate `-lsp` sections. Project
+  templates inherit the global mode and fallback settings.
 - Default Rust, Python, JavaScript/TypeScript and Swift to syntax analysis with dynamic fallback
   disabled. Select indexed or dynamic explicitly to enable language servers.
 - Keep watching after `start` until the terminal closes. Release idle language servers

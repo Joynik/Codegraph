@@ -55,10 +55,10 @@ fn init_creates_private_persistent_state_and_preserves_overrides() {
         );
         let table: toml::Table = text.parse().unwrap();
         assert_eq!(
-            table["javascript"]["prefer_project_tsc"].as_bool(),
+            table["javascript-lsp"]["prefer_project_tsc"].as_bool(),
             Some(false)
         );
-        assert_eq!(table["config_version"].as_integer(), Some(4));
+        assert_eq!(table["config_version"].as_integer(), Some(5));
         assert!(!table["global"].as_table().unwrap().contains_key("agent"));
     }
 }
@@ -783,10 +783,10 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
         let table = contents.parse::<toml::Table>().unwrap();
         let sections = if file == &local {
             vec![
-                "rust",
-                "python",
-                "javascript",
-                "swift",
+                "rust-lsp",
+                "python-lsp",
+                "javascript-lsp",
+                "swift-lsp",
                 "logging",
                 "journal",
                 "session",
@@ -795,10 +795,10 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
             ]
         } else {
             vec![
-                "rust",
-                "python",
-                "javascript",
-                "swift",
+                "rust-lsp",
+                "python-lsp",
+                "javascript-lsp",
+                "swift-lsp",
                 "logging",
                 "journal",
                 "session",
@@ -806,17 +806,26 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
             ]
         };
         assert!(contents.contains("agent ="));
-        assert_eq!(table["config_version"].as_integer(), Some(4));
+        assert_eq!(table["config_version"].as_integer(), Some(5));
         if file == &global {
             assert_eq!(
                 table["global"].get("agent").and_then(toml::Value::as_bool),
                 Some(true)
             );
-            assert_eq!(table.len(), sections.len() + 2);
+            assert_eq!(table.len(), sections.len() + 6);
         } else {
             assert!(contents.lines().any(|line| line == "# agent = true"));
             assert!(table["global"].as_table().unwrap().is_empty());
-            assert_eq!(table.len(), sections.len() + 2);
+            assert_eq!(table.len(), sections.len() + 6);
+        }
+        assert!(table.get("analysis").is_none());
+        for lang in ["rust", "swift", "python", "javascript"] {
+            if file == &global {
+                assert_eq!(table[lang]["mode"].as_str(), Some("syntax"));
+                assert_eq!(table[lang]["dynamic_fallback"].as_bool(), Some(false));
+            } else {
+                assert!(table[lang].as_table().unwrap().is_empty());
+            }
         }
         for section in sections {
             assert!(table[section].as_table().unwrap().is_empty());
@@ -865,7 +874,7 @@ fn init_ignores_legacy_settings_and_preserves_old_files() {
         .unwrap()
         .parse::<toml::Table>()
         .unwrap();
-    assert!(table["javascript"].get("prefer_project_tsc").is_none());
+    assert!(table["javascript-lsp"].get("prefer_project_tsc").is_none());
     assert!(table["logging"].as_table().unwrap().is_empty());
     assert_eq!(table["global"]["agent"].as_bool(), Some(true));
     let project = fs::read_to_string(local.join("config.toml"))
@@ -979,8 +988,8 @@ fn stale_templates_refresh_on_first_use_without_overwriting_values() {
     }
     assert!(!text.contains("# command = [\"ty\""));
     let parsed = text.parse::<toml::Table>().unwrap();
-    assert_eq!(parsed["python"]["command"][1].as_str(), Some("mine.py"));
-    assert_eq!(parsed["python"]["idle_timeout"].as_integer(), Some(17));
+    assert_eq!(parsed["python-lsp"]["command"][1].as_str(), Some("mine.py"));
+    assert_eq!(parsed["python-lsp"]["idle_timeout"].as_integer(), Some(17));
     assert!(
         fs::read_to_string(&local)
             .unwrap()
@@ -988,11 +997,14 @@ fn stale_templates_refresh_on_first_use_without_overwriting_values() {
     );
     for f in [&global, &local] {
         let text = fs::read_to_string(f).unwrap();
-        assert!(text.starts_with("config_version = 4\n"), "{text}");
+        assert!(text.starts_with("config_version = 5\n"), "{text}");
         let key = "# idle_timeout = 1800";
         assert!(text.lines().any(|l| l == key), "{text}");
         let uncommented = text.replace(key, &key[2..]).parse::<toml::Table>().unwrap();
-        assert_eq!(uncommented["rust"]["idle_timeout"].as_integer(), Some(1800));
+        assert_eq!(
+            uncommented["rust-lsp"]["idle_timeout"].as_integer(),
+            Some(1800)
+        );
         let before = f.metadata().unwrap().ino();
         assert!(check().status.success());
         assert_eq!(before, f.metadata().unwrap().ino());
@@ -1087,7 +1099,7 @@ fn migration_ignores_explicit_and_safe_settings_then_handles_concurrent_clients(
     }
     for f in [&local, &global] {
         let updated = fs::read_to_string(f).unwrap();
-        assert!(updated.starts_with("config_version = 4\r\n"));
+        assert!(updated.starts_with("config_version = 5\r\n"));
         assert!(updated.contains("agent = false # mine\r\n"));
         assert!(updated.contains("logging.enabled = false\r\n"));
         assert!(!updated.contains("[logging]"));
@@ -1111,7 +1123,7 @@ fn swift_settings_upgrade_preserves_server_command_and_rejects_invalid_cache_opt
     assert!(out.status.success(), "{out:?}");
     let text = fs::read_to_string(&file).unwrap();
     let table: toml::Table = text.parse().unwrap();
-    assert_eq!(table["swift"]["command"][1].as_str(), Some("--flag"));
+    assert_eq!(table["swift-lsp"]["command"][1].as_str(), Some("--flag"));
     assert!(text.contains("# mine") && text.contains("# module_cache_dir"));
     for bad in [
         "module_cache='other'",
@@ -1178,12 +1190,12 @@ module_cache = "project"
     let table: toml::Table = text.parse().unwrap();
     assert_eq!(table["global"]["agent"].as_bool(), Some(false));
     assert!(table.get("typescript").is_none() && table.get("idle_timeout").is_none());
-    let js = &table["javascript"];
+    let js = &table["javascript-lsp"];
     assert_eq!(js["idle_timeout"].as_integer(), Some(61));
     assert_eq!(js["prefer_project_tsc"].as_bool(), Some(false));
     assert_eq!(js["trusted_projects"][0].as_str(), Some("/example"));
-    assert_eq!(table["swift"]["idle_timeout"].as_integer(), Some(17));
-    assert_eq!(table["swift"]["module_cache"].as_str(), Some("project"));
+    assert_eq!(table["swift-lsp"]["idle_timeout"].as_integer(), Some(17));
+    assert_eq!(table["swift-lsp"]["module_cache"].as_str(), Some("project"));
     assert!(init().status.success());
     fs::write(&local, "[javascript]\ntrusted_projects = ['/example']").unwrap();
     assert!(!init().status.success());
@@ -1280,4 +1292,67 @@ fn syntax_defaults_are_independent_of_server_commands_and_other_languages() {
     assert_eq!(override_modes["python"]["effective"], "dynamic");
     assert_eq!(override_modes["rust"], defaults["rust"]);
     assert_eq!(override_modes["typescript"], defaults["typescript"]);
+}
+
+#[test]
+fn split_language_sections_preserve_settings_and_inheritance() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    let global = p.join(".config/codegraph/config.toml");
+    let local = p.join(".codegraph/config.toml");
+    fs::create_dir_all(global.parent().unwrap()).unwrap();
+    fs::create_dir(local.parent().unwrap()).unwrap();
+    fs::set_permissions(local.parent().unwrap(), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        &global,
+        r#"config_version = 4
+[rust]
+command = ["custom"] # binary
+idle_timeout = 121
+[swift]
+module_cache = "project"
+[analysis.rust]
+mode = "indexed" # retain
+dynamic_fallback = true
+servers = ["rust-analyzer"]
+[analysis.typescript]
+mode = "dynamic"
+"#,
+    )
+    .unwrap();
+    fs::write(&local,"config_version = 4\n[analysis.rust]\ndynamic_fallback = false # local\n[analysis.swift]\nlsp = 'index' # old lsp\n").unwrap();
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o600)).unwrap();
+    let run = || cli(p).args(["index", "--syntax-only"]).output().unwrap();
+    let out = run();
+    assert!(out.status.success(), "{out:?}");
+    let text = fs::read_to_string(&global).unwrap();
+    let project = fs::read_to_string(&local).unwrap();
+    assert!(text.contains("# binary") && text.contains("# retain"));
+    assert!(project.contains("# old lsp") && project.contains("# local"));
+    let g = text.parse::<toml::Table>().unwrap();
+    let l = project.parse::<toml::Table>().unwrap();
+    assert!(!g.contains_key("analysis") && !l.contains_key("analysis"));
+    assert_eq!(g["rust"]["mode"].as_str(), Some("indexed"));
+    assert_eq!(g["rust"]["dynamic_fallback"].as_bool(), Some(true));
+    assert_eq!(g["rust-lsp"]["command"][0].as_str(), Some("custom"));
+    assert_eq!(g["rust-lsp"]["servers"][0].as_str(), Some("rust-analyzer"));
+    assert_eq!(g["rust-lsp"]["idle_timeout"].as_integer(), Some(121));
+    assert_eq!(g["swift-lsp"]["module_cache"].as_str(), Some("project"));
+    assert_eq!(g["javascript"]["mode"].as_str(), Some("dynamic"));
+    assert!(l["rust"].get("mode").is_none());
+    assert_eq!(l["rust"]["dynamic_fallback"].as_bool(), Some(false));
+    let out = cli(p).args(["status", "--json"]).output().unwrap();
+    let status = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
+    for (lang, mode) in [
+        ("rust", "indexed"),
+        ("swift", "indexed"),
+        ("typescript", "dynamic"),
+        ("python", "syntax"),
+    ] {
+        assert_eq!(status["analysis"][lang]["effective"], mode, "{status}");
+    }
+    assert!(run().status.success());
+    assert_eq!(text, fs::read_to_string(global).unwrap());
+    assert_eq!(project, fs::read_to_string(local).unwrap());
 }

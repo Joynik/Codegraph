@@ -3,13 +3,16 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(super) const VERSION: i64 = 4;
+pub(super) const VERSION: i64 = 5;
 
 pub(super) fn fresh(local: bool) -> String {
     if !local {
         return TEMPLATE.to_owned();
     }
-    let inherited = TEMPLATE.replacen("agent = true", "# agent = true", 1);
+    let inherited = TEMPLATE
+        .replacen("agent = true", "# agent = true", 1)
+        .replace("\nmode = ", "\n# mode = ")
+        .replace("\ndynamic_fallback = ", "\n# dynamic_fallback = ");
     format!("{inherited}{LOCAL}")
 }
 
@@ -39,7 +42,8 @@ fn generated(line: &str) -> bool {
             .any(|v| v.trim() == line.trim())
         || matches!(
             line.trim(),
-            "# Project only. Re-include selected files skipped by normal discovery."
+            "# Analysis defaults for each language. Use indexed or dynamic to enable LSP."
+                | "# Project only. Re-include selected files skipped by normal discovery."
                 | "# Codegraph settings. Uncomment only the values you want to change."
                 | "# Keep top-level keys above all [sections]. Leave section headers active."
                 | "# Compact impact, callers and callees with source evidence. Set false to disable."
@@ -75,6 +79,22 @@ struct Overrides {
     fields: BTreeMap<(String, String), String>,
     notes: String,
 }
+// Route legacy keys before formatting so comments and values stay untouched.
+fn destination<'a>(group: &str, key: &'a str) -> (String, &'a str) {
+    let group = match group {
+        "typescript" => "javascript",
+        "typescript-lsp" => "javascript-lsp",
+        other => other,
+    };
+    if matches!(group, "rust" | "swift" | "python" | "javascript") {
+        match key {
+            "lsp" => return (group.into(), "mode"),
+            "mode" | "dynamic_fallback" | "syntax" => {}
+            _ => return (format!("{group}-lsp"), key),
+        }
+    }
+    (group.into(), key)
+}
 impl Overrides {
     fn parse(text: &str) -> Result<Self> {
         let mut result = Self::default();
@@ -92,7 +112,9 @@ impl Overrides {
             }
             if let Some(name) = section(line) {
                 current = name;
-                if name == "idle_timeout" || name == "typescript" {
+                if matches!(name, "idle_timeout" | "typescript" | "analysis")
+                    || name.starts_with("analysis.")
+                {
                     if let Some((_, comment)) = line.split_once('#') {
                         notes.push_str(&format!("#{comment}\n"));
                     }
@@ -121,11 +143,42 @@ impl Overrides {
                 continue;
             }
             let (group, field) = if current.is_empty() {
-                key.split_once('.')
+                key.rsplit_once('.')
                     .map_or((current, key), |(a, b)| (a.trim(), b.trim()))
+            } else if current == "analysis" && key.contains('.') {
+                key.split_once('.').context("missing language")?
             } else {
                 (current, key)
             };
+            let group = group.strip_prefix("analysis.").unwrap_or(group);
+            if (current.is_empty() && (key == "analysis" || group == "analysis"))
+                || (current == "analysis" && !key.contains('.'))
+            {
+                // Inline analysis maps are already validated. Expand their leaf settings.
+                let parsed = raw.parse::<toml::Table>()?;
+                let languages = if current == "analysis" {
+                    &parsed
+                } else {
+                    parsed["analysis"]
+                        .as_table()
+                        .context("expected analysis table")?
+                };
+                for (lang, settings) in languages {
+                    for (k, v) in settings.as_table().context("expected language table")? {
+                        let (group, key) = destination(lang, k);
+                        result
+                            .fields
+                            .insert((group, key.into()), format!("{notes}{key} = {v}\n"));
+                        notes.clear();
+                    }
+                }
+                if let Some((_, comment)) =
+                    raw.rsplit_once('}').and_then(|(_, s)| s.split_once('#'))
+                {
+                    notes.push_str(&format!("#{comment}\n"));
+                }
+                continue;
+            }
             let (group, field) = match (group, field) {
                 ("", "agent") => ("global", "agent"),
                 ("", "prefer_project_tsc" | "trusted_projects") => ("javascript", field),
@@ -150,13 +203,9 @@ impl Overrides {
                         } else {
                             (field, name.as_str())
                         };
-                        let section = if section == "typescript" {
-                            "javascript"
-                        } else {
-                            section
-                        };
+                        let (section, setting) = destination(section, setting);
                         result.fields.insert(
-                            (section.into(), setting.into()),
+                            (section, setting.into()),
                             format!("{notes}{setting} = {value}\n"),
                         );
                         notes.clear();
@@ -174,18 +223,14 @@ impl Overrides {
                 }
                 _ => (current, key),
             };
-            let group = if group == "typescript" {
-                "javascript"
-            } else {
-                group
-            };
+            let (group, field) = destination(group, field);
             if field != key {
                 let end = raw.find('=').context("missing assignment")?;
                 raw.replace_range(..raw[..end].trim_end().len(), field);
             }
             result
                 .fields
-                .insert((group.into(), field.into()), format!("{notes}{raw}\n"));
+                .insert((group, field.into()), format!("{notes}{raw}\n"));
             notes.clear();
         }
         result.notes = notes;
@@ -234,6 +279,8 @@ fn merge(text: &str, local: bool, before: &toml::Table) -> Result<String> {
             }
         } else if skip {
             continue;
+        } else if line.starts_with("mode = ") || line.starts_with("dynamic_fallback = ") {
+            saved.emit(&mut out, current, line.split_once(' ').unwrap().0, line);
         } else if line == "agent = true" {
             saved.emit(&mut out, current, "agent", "# agent = true");
         } else if let Some(key) = example(line) {
@@ -241,23 +288,6 @@ fn merge(text: &str, local: bool, before: &toml::Table) -> Result<String> {
         } else {
             out.push_str(line);
             out.push('\n');
-        }
-    }
-    // Experimental sections can precede their first generated template.
-    for section in [
-        "analysis",
-        "analysis.rust",
-        "analysis.python",
-        "analysis.typescript",
-        "analysis.swift",
-    ] {
-        if let Some(header) = saved.headers.get(section) {
-            out.push_str(&format!("\n{header}\n"));
-            for ((group, _), raw) in &saved.fields {
-                if group == section {
-                    out.push_str(raw);
-                }
-            }
         }
     }
     out.push_str(&saved.notes);
@@ -273,12 +303,25 @@ fn merge(text: &str, local: bool, before: &toml::Table) -> Result<String> {
     );
     normalize(&mut after)?;
     let mut expected = before.clone();
-    if let Some(v) = expected.get_mut("swift")
-        && v.is_array()
-    {
-        let mut swift = toml::Table::new();
-        swift.insert("command".into(), v.clone());
-        *v = toml::Value::Table(swift);
+    if !local {
+        let modes = expected
+            .entry("analysis")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .context("expected analysis table")?;
+        for lang in crate::analysis::LANGUAGES {
+            let settings = modes
+                .entry(lang)
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+                .as_table_mut()
+                .context("expected settings table")?;
+            settings
+                .entry("mode")
+                .or_insert(toml::Value::String("syntax".into()));
+            settings
+                .entry("dynamic_fallback")
+                .or_insert(toml::Value::Boolean(false));
+        }
     }
     after.retain(|key, v| {
         before.contains_key(key) || !v.as_table().is_some_and(toml::Table::is_empty)
