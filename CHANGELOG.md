@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-19
+
 ### Added
 
 - Trace markup from textarea values to possible DOM insertions, targets and styles. Recognize
