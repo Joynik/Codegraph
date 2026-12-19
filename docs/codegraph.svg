@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 292" width="960" height="292" role="img" aria-labelledby="title desc">
+  <title id="title">Two paths through a codebase</title>
+  <desc id="desc">A React handler invokes a registered Rust command through Tauri. A JavaScript query selects an HTML button that matches a CSS rule.</desc>
+  <defs>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="1" fill="#304159"/>
+    </pattern>
+    <linearGradient id="bg" x2="1" y2="1">
+      <stop stop-color="#101e30"/><stop offset="1" stop-color="#0c1120"/>
+    </linearGradient>
+    <g id="links" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round">
+      <path d="M277 0h56m-8-7 8 7-8 7M625 0h56m-8-7 8 7-8 7"/>
+      <circle cx="277" r="4" fill="currentColor"/><circle cx="625" r="4" fill="currentColor"/>
+    </g>
+    <g id="nodes" fill="#142336" stroke="currentColor" stroke-opacity=".55" stroke-width="1.5">
+      <rect width="247" height="78" x="30" rx="12"/>
+      <rect width="292" height="78" x="333" rx="12"/>
+      <rect width="249" height="78" x="681" rx="12"/>
+    </g>
+  </defs>
+  <rect width="960" height="292" rx="20" fill="url(#bg)"/>
+  <rect width="960" height="292" rx="20" fill="url(#grid)" opacity=".65"/>
+  <g font-family="Menlo,Consolas,monospace" font-size="18" fill="#f3f7ff">
+    <g color="#61e5ca">
+      <text x="32" y="34" fill="currentColor">$ cg ipc save_note</text>
+      <use href="#nodes" y="48"/><use href="#links" y="87"/>
+      <g fill="currentColor" font-family="Helvetica,Arial,sans-serif" font-weight="bold" font-size="14" letter-spacing="1.4">
+        <text x="50" y="76">REACT · TSX</text><text x="353" y="76">TAURI · IPC</text><text x="701" y="76">RUST</text>
+      </g>
+      <text x="50" y="106">handleSave()</text><text x="353" y="106">invoke("save_note")</text><text x="701" y="106">fn save_note()</text>
+    </g>
+    <g color="#b6a3ff">
+      <text x="32" y="174" fill="currentColor">$ cg relations dom-style</text>
+      <use href="#nodes" y="188"/><use href="#links" y="227"/>
+      <g fill="currentColor" font-family="Helvetica,Arial,sans-serif" font-weight="bold" font-size="14" letter-spacing="1.4">
+        <text x="50" y="216">JAVASCRIPT</text><text x="353" y="216">HTML</text><text x="701" y="216">CSS</text>
+      </g>
+      <text x="50" y="246">getElementById("go")</text><text x="353" y="246">&lt;button id="go"&gt;</text><text x="701" y="246">#go { color: red }</text>
+    </g>
+  </g>
+</svg>
