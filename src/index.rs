@@ -15,7 +15,7 @@ use std::{
 use xxhash_rust::xxh3::Xxh3;
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 43;
+const VERSION: u32 = 44;
 
 // Stream serialization into the atomic temporary file. Hash only bytes
 // successfully written, outside the serializer's small writes.
@@ -167,13 +167,14 @@ impl Snapshot {
 }
 #[derive(Serialize, Deserialize)]
 struct Header {
+    rules: Vec<(u16, u16)>,
     version: u32,
     incomplete: bool,
     skipped: BTreeSet<PathBuf>,
     deferred: BTreeSet<PathBuf>,
     snapshot: Snapshot,
-    facts: Vec<tauri::Fact>,
-    edges: Vec<tauri::Edge>,
+    facts: Vec<bridges::Fact>,
+    edges: Vec<bridges::Link>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Generation(FileId, Option<FileId>);
@@ -192,8 +193,8 @@ pub struct Index {
     incomplete: bool,
     skipped: BTreeSet<PathBuf>,
     deferred: BTreeSet<PathBuf>,
-    facts: Vec<tauri::Fact>,
-    pub edges: Vec<tauri::Edge>,
+    facts: Vec<bridges::Fact>,
+    pub edges: Vec<bridges::Link>,
     snapshot: Snapshot,
     data: Vec<u8>,
     offset: usize,
@@ -350,6 +351,7 @@ impl Index {
             .position(|&x| x == b'\n')
             .context("missing header")?;
         let Header {
+            rules,
             incomplete,
             skipped,
             deferred,
@@ -359,7 +361,8 @@ impl Index {
             edges,
         } = serde_json::from_slice(&body[..end])?;
         ensure!(
-            version == VERSION
+            rules == bridges::versions()
+                && version == VERSION
                 && snapshot.root == root
                 && body.len() - end - 1 > snapshot.files.len() * WIDTH,
             "invalid index layout"
@@ -612,7 +615,7 @@ impl Index {
             }
             if let Some(Some(tree)) = tree {
                 let start = facts.len();
-                tauri::extract(path, &text, tree.root_node(), &mut facts);
+                bridges::extract(path, &text, tree.root_node(), &mut facts);
                 let registrations = facts[start..]
                     .iter()
                     .filter(|f| f.registration().is_some())
@@ -647,9 +650,10 @@ impl Index {
         };
         ensure!(snapshot == current, "sources changed during indexing");
         graph.link();
-        let edges = tauri::link(&facts, &snapshot.apps);
+        let edges = bridges::link(&facts, &snapshot.apps);
         Ok((
             Header {
+                rules: bridges::versions(),
                 version: VERSION,
                 incomplete: !skipped.is_empty(),
                 skipped,

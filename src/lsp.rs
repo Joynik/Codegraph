@@ -1,3 +1,6 @@
+pub(crate) mod adapter;
+mod process;
+mod transport;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -13,6 +16,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use transport::frame;
 use url::Url;
 
 #[derive(Debug)]
@@ -66,32 +70,6 @@ impl std::fmt::Display for RpcError {
 }
 impl std::error::Error for RpcError {}
 
-fn frame(input: &mut impl BufRead) -> Result<Value> {
-    let mut len = None;
-    let mut remaining = 16 * 1024;
-    use std::io::Read;
-    loop {
-        let mut s = String::new();
-        let n = input.by_ref().take(remaining).read_line(&mut s)?;
-        ensure!(n > 0, Failure::Disconnected("server closed stdout"));
-        remaining -= n as u64;
-        ensure!(remaining > 0, "oversize LSP header");
-        if s.trim().is_empty() {
-            break;
-        }
-        if let Some((k, v)) = s.split_once(':')
-            && k.eq_ignore_ascii_case("content-length")
-        {
-            len = Some(v.trim().parse::<usize>()?)
-        }
-    }
-    let n = len.context("missing Content-Length")?;
-    ensure!(n <= 64 * 1024 * 1024, "oversize LSP response");
-    let mut bytes = vec![0; n];
-    input.read_exact(&mut bytes)?;
-    Ok(serde_json::from_slice(&bytes)?)
-}
-
 pub struct Server {
     pub client: Option<std::fs::File>,
     child: Child,
@@ -109,32 +87,6 @@ pub struct Server {
     pub root: Url,
     ready: Arc<AtomicBool>,
 }
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.client = None;
-        if self.reusable && !self.cancelled() {
-            self.deadline = Instant::now() + Duration::from_millis(200);
-            if self.exchange("shutdown", &Value::Null).is_ok()
-                && self.send(json!({"method":"exit"})).is_ok()
-            {
-                // EOF acknowledges exit. Keep the leader unreaped until group cleanup.
-                let _ = self.output.recv_timeout(Duration::from_millis(100));
-            }
-        }
-        // The child owns a new process group. Never signal the caller's group.
-        let group = -(self.child.id() as i32);
-        // SAFETY: kill only takes integer arguments. The child is still unreaped.
-        unsafe {
-            libc::kill(group, libc::SIGTERM);
-        }
-        let _ = self.output.recv_timeout(Duration::from_millis(30));
-        // SAFETY: the leader is still unreaped and owns the process group.
-        unsafe {
-            libc::kill(group, libc::SIGKILL);
-        }
-        let _ = self.child.wait();
-    }
-}
 impl Server {
     pub fn start(
         cmd: &[String],
@@ -145,7 +97,7 @@ impl Server {
         swift_package: Option<crate::swift::Package>,
     ) -> Result<Self> {
         let root = swift_package.as_ref().map_or(root, |p| p.dir.as_path());
-        let rust = language == "rust";
+        let adapter = adapter::Adapter::for_language(language);
         let language = match language {
             "rust" => "rust",
             "typescript" => "typescript",
@@ -167,34 +119,7 @@ impl Server {
                 .as_ref()
                 .map_err(|e| anyhow::anyhow!("install signal handlers: {e}"))?,
         );
-        let program = cmd.first().context("empty server command")?;
-        let mut command = Command::new(program);
-        // ty extracts vendored stubs to its cache. Sandboxes may allow reads
-        // but silently lose external definitions when extraction fails.
-        let mut ty_cache = None;
-        if language == "python" && Path::new(program).file_name().is_some_and(|s| s == "ty") {
-            let normal = std::env::var_os("XDG_CACHE_HOME")
-                .map(std::path::PathBuf::from)
-                .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache")));
-            if normal.is_none_or(|dir| {
-                let path = dir.join("ty/vendored");
-                let parent = path.ancestors().find(|p| p.is_dir()).unwrap_or(&dir);
-                tempfile::tempfile_in(parent).is_err()
-            }) {
-                let tmp = tempfile::Builder::new().prefix("codegraph-ty-").tempdir()?;
-                command.env("XDG_CACHE_HOME", tmp.path());
-                ty_cache = Some(tmp);
-            }
-        }
-        let mut child = command
-            .args(&cmd[1..])
-            .current_dir(root)
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .with_context(|| format!("start {program}"))?;
+        let (mut child, ty_cache) = process::spawn(cmd, root, language)?;
         let (input, rx) = mpsc::sync_channel::<Value>(4);
         let (tx, output) = mpsc::sync_channel(1);
         let mut stdin = child.stdin.take().context("stdin")?;
@@ -214,7 +139,7 @@ impl Server {
             caps: Value::Null,
             root: Url::from_directory_path(root).map_err(|_| anyhow::anyhow!("invalid root"))?,
             swift_package,
-            ready: Arc::new(AtomicBool::new(!rust)),
+            ready: Arc::new(AtomicBool::new(!adapter.waits_for_status())),
         };
         thread::spawn(move || {
             for msg in rx {
@@ -268,18 +193,13 @@ impl Server {
                 }
             }
         });
-        let options = if rust {
-            json!({"checkOnSave":false,"cargo":{"buildScripts":{"enable":false}},"procMacro":{"enable":false}})
-        } else {
-            Value::Null
-        };
         let init = s.call(
             "initialize",
             json!({
                 "processId": std::process::id(),
                 "rootUri": s.root.as_str(),
                 "workspaceFolders": [{"uri":s.root.as_str(),"name":"project"}],
-                "initializationOptions": options,
+                "initializationOptions": adapter.options(),
                 "capabilities": {
                     "experimental":{"serverStatusNotification":true},
                     "window":{"workDoneProgress":true},

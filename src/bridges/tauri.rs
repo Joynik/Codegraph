@@ -1,67 +1,12 @@
 //! Static Tauri edges require evidence at all three sites. No global name joins.
+use super::*;
 use crate::language;
 use crate::syntax::*;
-use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
 use tree_sitter::Node;
-
-#[derive(Serialize, Deserialize, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct Site {
-    pub file: PathBuf,
-    pub line: usize,
-    pub column: usize,
-    pub utf16_offset: usize,
-}
-impl Site {
-    fn at(file: &Path, text: &str, node: Node) -> Self {
-        let start = node.start_position();
-        Self {
-            file: file.to_owned(),
-            line: start.row + 1,
-            utf16_offset: text[node.start_byte() - start.column..node.start_byte()]
-                .encode_utf16()
-                .count(),
-            column: text[node.start_byte() - start.column..node.start_byte()]
-                .chars()
-                .count()
-                + 1,
-        }
-    }
-    pub fn location(&self) -> String {
-        format!("{}:{}:{}", self.file.display(), self.line, self.column)
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-enum Kind {
-    Invoke(String),
-    Command,
-    Register(String),
-}
-#[derive(Serialize, Deserialize, Clone)]
-pub(crate) struct Fact {
-    pub file_site: Site,
-    name: String,
-    kind: Kind,
-}
-
-impl Fact {
-    pub(crate) fn registration(&self) -> Option<&str> {
-        matches!(self.kind, Kind::Register(_)).then_some(&self.name)
-    }
-}
-
-#[derive(Serialize, Deserialize, Ord, PartialOrd, Eq, PartialEq)]
-pub struct Edge {
-    pub frontend: Site,
-    pub caller: String,
-    pub command: String,
-    pub backend: Site,
-    pub registration: Site,
-}
 
 fn literal(s: &str) -> Option<&str> {
     let quote = s.chars().next()?;
@@ -171,6 +116,7 @@ fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
             }
         }
         out.push(Fact {
+            mechanism: RULE.id,
             file_site: Site::at(file, text, function),
             name: name.into(),
             kind: Kind::Invoke(caller.unwrap_or("<module>").into()),
@@ -198,6 +144,7 @@ fn rust(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
                     && !compact.contains("rename=")
                 {
                     out.push(Fact {
+                        mechanism: RULE.id,
                         file_site: Site::at(file, text, id),
                         name: raw(text, id).into(),
                         kind: Kind::Command,
@@ -243,6 +190,7 @@ fn rust(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
                 "," | "]" | ")" | "}" => {
                     if let (Some(id), Some(name)) = (last.take(), module.pop()) {
                         out.push(Fact {
+                            mechanism: RULE.id,
                             file_site: Site::at(file, text, id),
                             name: name.into(),
                             kind: Kind::Register(module.join("/")),
@@ -286,7 +234,7 @@ fn matches_module(file: &Path, module: &str) -> bool {
     };
     path.ends_with(module)
 }
-pub(crate) fn link(facts: &[Fact], scopes: &std::collections::BTreeSet<PathBuf>) -> Vec<Edge> {
+pub(crate) fn link(facts: &[&Fact], scopes: &std::collections::BTreeSet<PathBuf>) -> Vec<Edge> {
     let mut edges = Vec::new();
     for reg in facts {
         let Kind::Register(module) = &reg.kind else {
@@ -328,6 +276,15 @@ pub(crate) fn link(facts: &[Fact], scopes: &std::collections::BTreeSet<PathBuf>)
     edges.dedup();
     edges
 }
+
+pub(super) const RULE: Rule = Rule {
+    id: 1,
+    version: 1,
+    languages: &["rust", "typescript"],
+    extensions: &["rs", "js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"],
+    extract,
+    link,
+};
 
 #[cfg(test)]
 mod tests {

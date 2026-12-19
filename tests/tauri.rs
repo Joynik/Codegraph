@@ -168,3 +168,18 @@ fn empty_nested_app_blocks_parent_commands_and_relinks_on_removal() {
     fs::remove_dir(nested).unwrap();
     assert_eq!(app.ipc(&[])["rows"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn renaming_command_requires_all_three_sites() {
+    let app = App::new();
+    assert_eq!(app.ipc(&[])["rows"][0]["kind"], "ipc");
+    for (file, text) in [
+        ("src-tauri/src/commands/mod.rs", HANDLER),
+        ("src-tauri/src/main.rs", REGISTRY),
+        ("src/api.ts", UI),
+    ] {
+        app.write(file, &text.replace("read_data", "read_fresh"));
+        assert_eq!(app.ipc(&["read_data"])["rows"][0]["kind"], "none");
+    }
+    assert_eq!(app.ipc(&["read_fresh"])["rows"][0]["symbol"], "load");
+}

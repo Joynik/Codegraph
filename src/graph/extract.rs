@@ -1,5 +1,7 @@
+mod rust;
 use super::*;
 use crate::syntax::{ancestors, field, js_binds, raw, walk};
+use rust::{rust_operation, rust_receiver, rust_use};
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -264,49 +266,6 @@ impl LocalImports {
         });
         result
     }
-    fn rust_scope(&mut self, text: &str, scope: Node) {
-        let mut cursor = scope.walk();
-        for decl in scope
-            .named_children(&mut cursor)
-            .filter(|n| n.kind() == "use_declaration")
-        {
-            let Some(item) = decl.child_by_field_name("argument") else {
-                continue;
-            };
-            rust_paths(text, item, |part, full| {
-                let Some((src, name)) = full.rsplit_once("::") else {
-                    return;
-                };
-                if name == "*" {
-                    return;
-                }
-                let key = field(text, part, "alias").unwrap_or(name);
-                // Relative external imports cannot establish a same-file destination.
-                let receiver = if src == "crate"
-                    || src.starts_with("crate::")
-                    || src == "super"
-                    || src.starts_with("super::")
-                {
-                    match rust_receiver(src, decl) {
-                        Receiver::Named(path) => Receiver::Imported(path, name.into()),
-                        _ => Receiver::Unknown,
-                    }
-                } else {
-                    Receiver::Unknown
-                };
-                self.0
-                    .entry(scope.id())
-                    .or_default()
-                    .entry(key.into())
-                    .and_modify(|old| old.receiver = Receiver::Unknown)
-                    .or_insert(LocalImport {
-                        end: 0,
-                        receiver,
-                        replaced: None,
-                    });
-            });
-        }
-    }
     fn lookup(&self, call: Node, name: &str) -> Option<Receiver> {
         if self.0.is_empty() {
             return None;
@@ -330,75 +289,6 @@ impl LocalImports {
     }
 }
 
-fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
-    rust_paths(text, node, |part, full| {
-        if part.kind() == "use_wildcard" {
-            m.globs.push(full);
-            return;
-        }
-        if let Some((module, name)) = full.rsplit_once("::") {
-            let key = field(text, part, "alias").unwrap_or(name).to_owned();
-            let binding = (module.into(), name.into());
-            if public {
-                m.exports.insert(key.clone(), binding.clone());
-            }
-            let (line, column) = coordinates(text, part);
-            m.relations.push(Relation {
-                kind: if public { "export" } else { "import" }.into(),
-                symbol: key.clone(),
-                detail: full,
-                line,
-                column,
-            });
-            m.imports.insert(key, binding);
-        }
-    });
-}
-fn rust_paths(text: &str, node: Node, mut visit: impl FnMut(Node, String)) {
-    // Reuse the path buffer across nested lists. Restore the parent prefix for siblings.
-    let mut prefix = String::new();
-    let mut pending = vec![(node, 0)];
-    while let Some((node, len)) = pending.pop() {
-        prefix.truncate(len);
-        match node.kind() {
-            "scoped_use_list" => {
-                if let (Some(path), Some(list)) =
-                    (field(text, node, "path"), node.child_by_field_name("list"))
-                {
-                    prefix.push_str(path);
-                    prefix.push_str("::");
-                    pending.push((list, prefix.len()));
-                }
-            }
-            "use_list" => {
-                let mut cursor = node.walk();
-                let start = pending.len();
-                pending.extend(
-                    node.named_children(&mut cursor)
-                        .map(|child| (child, prefix.len())),
-                );
-                pending[start..].reverse();
-            }
-            "use_wildcard" => {
-                visit(node, format!("{prefix}{}", raw(text, node)));
-            }
-            "self" | "identifier" | "scoped_identifier" | "use_as_clause" => {
-                let path = if node.kind() == "use_as_clause" {
-                    field(text, node, "path").unwrap_or("")
-                } else {
-                    raw(text, node)
-                };
-                let full = if path == "self" && !prefix.is_empty() {
-                    prefix.trim_end_matches("::").to_owned()
-                } else {
-                    format!("{prefix}{path}")
-                };
-                visit(node, full);
-            }
-            _ => {}
-        }
-    }
-}
 fn bindings(m: &mut Module, text: &str, n: Node) {
     if let Some((binding, source)) = import(text, n) {
         if language(&m.path) == Some("python") {
@@ -481,27 +371,6 @@ fn bindings(m: &mut Module, text: &str, n: Node) {
 }
 
 // super first exits any modules declared inside this source file.
-fn rust_receiver(mut qualifier: &str, call: Node) -> Receiver {
-    if qualifier == "Self" {
-        return Receiver::This;
-    }
-    if qualifier == "super" || qualifier.starts_with("super::") {
-        for _ in ancestors(call).filter(|a| a.kind() == "mod_item") {
-            if qualifier == "super" {
-                qualifier = "self";
-            } else if let Some(rest) = qualifier.strip_prefix("super::") {
-                qualifier = rest;
-                if !rest.starts_with("super::") && rest != "super" {
-                    return Receiver::Named(format!("self::{rest}"));
-                }
-            } else {
-                return Receiver::Unknown;
-            }
-        }
-    }
-    Receiver::Named(qualifier.into())
-}
-
 // Spellings are hints only. Never store argument text or infer a runtime operation.
 fn effect(module: &Module, text: &str, node: Node) -> Option<Effect> {
     use Effect::*;
@@ -784,66 +653,6 @@ fn variants(text: &str, pattern: Node, output: &mut Vec<String>) {
         }
     }
 }
-// Only keep syntax that clarifies a branch or fallible step. Never copy argument text.
-fn rust_operation(text: &str, n: Node, name: &str) -> Option<Box<str>> {
-    let parent = n.parent()?;
-    let propagate = parent.kind() == "try_expression";
-    let returns = parent.kind() == "return_expression";
-    let guard = parent.child_by_field_name("condition") == Some(n);
-    let chained = parent.kind() == "field_expression";
-    let args = n.child_by_field_name("arguments")?;
-    let count = args.named_child_count();
-    let mut absent = None;
-    if count <= 8 {
-        let mut cursor = args.walk();
-        for (i, arg) in args.named_children(&mut cursor).enumerate() {
-            if arg.is_extra() {
-                absent = None;
-                break;
-            }
-            if arg.kind() == "identifier" && raw(text, arg) == "None" {
-                *absent.get_or_insert(0u8) |= 1 << i;
-            }
-        }
-    }
-    if !(propagate || returns || guard || chained || absent.is_some()) || name.len() > 48 {
-        return None;
-    }
-    let fun = n.child_by_field_name("function")?;
-    let mut label = String::new();
-    if returns {
-        label.push_str("return ");
-    } else if guard && parent.kind() == "if_expression" {
-        label.push_str("if ");
-    }
-    let (field, separator) = match fun.kind() {
-        "scoped_identifier" => ("path", "::"),
-        _ => ("value", "."),
-    };
-    if let Some(owner) = fun.child_by_field_name(field)
-        && matches!(owner.kind(), "identifier" | "self" | "type_identifier")
-        && owner.byte_range().len() <= 32
-    {
-        label.push_str(raw(text, owner));
-        label.push_str(separator);
-    }
-    label.push_str(name);
-    if let Some(mask) = absent {
-        label.push('(');
-        for i in 0..count {
-            if i > 0 {
-                label.push(',');
-            }
-            label.push_str(if mask & (1 << i) == 0 { "_" } else { "None" });
-        }
-        label.push(')');
-    }
-    if propagate {
-        label.push('?');
-    }
-    (label != name).then(|| label.into_boxed_str())
-}
-
 pub(crate) fn extract(
     path: &Path,
     text: &str,

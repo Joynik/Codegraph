@@ -28,7 +28,8 @@ pub use discovery::{Exclusions, global_settings, visit_with_apps};
 pub mod graph;
 mod syntax;
 pub use syntax::{RustTestScopes, evidence, parse as parse_source};
-pub mod tauri;
+pub mod bridges;
+pub use bridges as tauri;
 
 pub fn is_test_file(path: &Path) -> bool {
     path.iter().any(|part| {

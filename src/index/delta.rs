@@ -15,7 +15,7 @@ struct Delta {
     base: u64,
     revision: u32,
     changes: BTreeMap<PathBuf, Change>,
-    facts: Vec<tauri::Fact>,
+    facts: Vec<bridges::Fact>,
 }
 impl Index {
     pub(super) fn overlay(&mut self, dir: &Path) -> Result<()> {
@@ -66,7 +66,7 @@ impl Index {
         self.facts
             .retain(|f| !self.changes.contains_key(&f.file_site.file));
         self.facts.extend(delta.facts);
-        self.edges = tauri::link(&self.facts, &self.snapshot.apps);
+        self.edges = bridges::link(&self.facts, &self.snapshot.apps);
         Ok(())
     }
     pub(super) fn publish_changes(
