@@ -1,6 +1,7 @@
 //! A bounded, disposable semantic layer per workspace language. Only exact local
 //! coordinates cross the process boundary. Never persist opaque server objects.
 mod delta;
+mod swift;
 use super::*;
 use codegraph::graph::{Graph, Id};
 pub(crate) use delta::Delta;
@@ -21,6 +22,8 @@ impl Point {
 }
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Layer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    swift: Option<swift::Layout>,
     key: u64,
     settings: u64,
     definitions: Vec<Point>,
@@ -29,7 +32,7 @@ pub(crate) struct Layer {
 }
 pub(crate) fn path(base: &Path, lang: &str) -> Result<PathBuf> {
     ensure!(
-        matches!(lang, "rust" | "typescript" | "python"),
+        matches!(lang, "rust" | "typescript" | "python" | "swift"),
         "unsupported semantic language"
     );
     Ok(Index::cache_dir(base)?.join(format!("semantic-1-{lang}")))
@@ -68,11 +71,12 @@ fn read(file: &Path) -> Result<Layer> {
     );
     Ok(serde_json::from_slice(data)?)
 }
-pub fn refresh(base: &Path, args: &Args) -> bool {
-    if args.syntax_only {
-        return true;
-    }
-    let (roots, ambiguous) = match workspace::grouped(base, args) {
+pub fn refresh(
+    base: &Path,
+    args: &Args,
+    groups: Result<(Vec<workspace::Workspace>, Vec<String>)>,
+) -> bool {
+    let (roots, ambiguous) = match groups {
         Ok(grouped) => grouped,
         Err(e) => {
             logging::error("semantic_index", &e);
@@ -87,7 +91,7 @@ pub fn refresh(base: &Path, args: &Args) -> bool {
     }
     let mut complete = ambiguous.is_empty();
     for result in parallel(&roots, |(root, lang)| {
-        if !matches!(lang.as_str(), "rust" | "typescript" | "python")
+        if !matches!(lang.as_str(), "rust" | "typescript" | "python" | "swift")
             || !(workspace::marker(root, lang)
                 || args.config.is_some()
                 || base.join(".codegraph").exists())
@@ -111,7 +115,10 @@ pub fn warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) {
 }
 pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) -> Result<()> {
     if !args.no_index
-        && matches!(project.lang.as_str(), "rust" | "typescript" | "python")
+        && matches!(
+            project.lang.as_str(),
+            "rust" | "typescript" | "python" | "swift"
+        )
         && let Some(base) = args.root.as_deref()
     {
         build(
@@ -139,10 +146,24 @@ fn build(
     if previous.as_ref().is_some_and(|l| l.key == key) {
         return Ok(());
     }
+    if lang == "swift"
+        && let Some(old) = &previous
+        && reuse_swift(base, root, args, &index, old, key, &file)?
+    {
+        return Ok(());
+    }
     let g = index.graph()?;
+    let generated = lang == "swift" && crate::swift::generated(root)?;
+    let layout = generated
+        .then(|| crate::swift::Layout::read(root))
+        .transpose()?;
     let local = |id: Id| {
-        language(&g.files[id.0].path) == Some(lang)
-            && base.join(&g.files[id.0].path).starts_with(root)
+        let path = &g.files[id.0].path;
+        language(path) == Some(lang)
+            && base
+                .join(path)
+                .strip_prefix(root)
+                .is_ok_and(|file| layout.as_ref().is_none_or(|l| l.includes(file)))
     };
     let names: HashSet<_> = g
         .definitions()
@@ -152,6 +173,7 @@ fn build(
     if names.is_empty() {
         return Ok(());
     }
+    let _exclusive;
     let mut owned;
     let mut config = config;
     let initial_lock = lang == "rust" && !root.join("Cargo.lock").try_exists()?;
@@ -175,7 +197,15 @@ fn build(
         p
     } else {
         let cmd = Config::load(base, args.config.as_deref())?.command(lang, root)?;
-        owned = Project::start(root, lang, &cmd, args.timeout, None)?;
+        if lang == "rust" {
+            let mut request = args.clone();
+            request.root = Some(base.to_owned());
+            match session::rust_owner(root, &cmd, &request)? {
+                session::RustAccess::Exclusive(owner, dir) => _exclusive = (owner, dir),
+                session::RustAccess::Served(_) => return Ok(()),
+            }
+        }
+        owned = Project::start(root, lang, &cmd, args, None)?;
         // Cargo metadata can create the first lockfile before quiescence.
         if initial_lock && root.join("Cargo.lock").is_file() {
             ensure!(
@@ -187,11 +217,19 @@ fn build(
         &mut owned
     };
     p.excluded = codegraph::Exclusions::load(base)?;
+    if lang == "swift" && !generated {
+        p.server.sync_swift_index()?;
+    }
     let caps = &p.server.caps["definitionProvider"];
     ensure!(caps == true || caps.is_object(), "no definition provider");
     p.server.request_limit = Some(std::time::Duration::from_secs(args.rpc_timeout));
     let mut layer = Layer {
         key,
+        swift: if lang == "swift" {
+            swift::Layout::capture(&index)
+        } else {
+            None
+        },
         settings: config,
         ..Default::default()
     };
@@ -207,12 +245,46 @@ fn build(
     if references == true || references.is_object() {
         layer.references = Some(Vec::new());
     }
-    let saved = p
-        .semantic_delta
-        .take()
-        .and_then(|d| d.reusable(base, &index, lang, previous.as_ref()?, p));
+    let saved = if lang == "swift" {
+        None
+    } else {
+        p.semantic_delta
+            .take()
+            .and_then(|d| d.reusable(base, &index, lang, previous.as_ref()?, p))
+    };
     let files: HashSet<_> = g.files.iter().map(|m| m.path.as_path()).collect();
+    // References are expensive for protocol witnesses like SwiftUI body. Only
+    // index possible call targets. Other symbols use live lookup.
+    let called: HashSet<_> = g
+        .definitions()
+        .filter(|(id, _)| lang == "swift" && local(*id))
+        .flat_map(|(_, f)| f.calls.iter().map(|c| c.name.as_str()))
+        .collect();
+    // Keep only one extra Swift document open. SourceKit schedules diagnostics
+    // for every open file, including files already processed by this pass.
+    let mut opened_here: Option<String> = None;
     for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
+        if lang == "swift" {
+            if !called.contains(f.name.as_str())
+                || g.files[id.0]
+                    .relations
+                    .iter()
+                    .any(|r| r.kind == "computed-property" && (r.line, r.column) == (f.line, f.col))
+            {
+                continue;
+            }
+            let next = uri_of(&base.join(&g.files[id.0].path))?;
+            if opened_here.as_ref().is_some_and(|uri| *uri != next)
+                && let Some(uri) = opened_here.take()
+            {
+                p.server
+                    .notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))?;
+                p.opened.remove(&uri);
+            }
+            if !p.opened.contains(&next) {
+                opened_here = Some(next);
+            }
+        }
         let uri = p.open(&base.join(&g.files[id.0].path))?;
         let line = p.source_line(&uri, f.line - 1)?;
         let ch = utf16(line, f.col)?;
@@ -247,9 +319,15 @@ fn build(
                     }
                 }
                 Ok(())
-            })?;
+            })
+            .with_context(|| format!("references for {}", f.label()))?;
         }
         defs.insert((uri, f.line - 1, ch), target);
+    }
+    if let Some(uri) = opened_here {
+        p.server
+            .notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))?;
+        p.opened.remove(&uri);
     }
     // Reuse a saved target only if the current references still identify
     // that exact call site uniquely. Overloads and changed bindings need definition.
@@ -273,13 +351,26 @@ fn build(
         .collect();
     for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
         let path = &g.files[id.0].path;
-        let uri = p.open(&base.join(path))?;
+        let uri = if lang == "swift" && layer.references.is_some() {
+            uri_of(&base.join(path))?
+        } else {
+            p.open(&base.join(path))?
+        };
         for c in f
             .calls
             .iter()
             .filter(|c| names.contains(c.name.as_str()) || lang == "python" && c.to.is_some())
         {
             let site = Point(path.clone(), c.line, c.col);
+            // Swift references describe the identifier of the resolved overload. Join only
+            // unique references at parser-confirmed call sites, never arbitrary name uses.
+            if lang == "swift" && layer.references.is_some() {
+                if let Some(Some(to)) = current.get(&site) {
+                    charge(&site, to)?;
+                    layer.calls.push((site, (*to).clone()));
+                }
+                continue;
+            }
             if let Some(to) = reusable.get(&site) {
                 charge(&site, to)?;
                 layer.calls.push((site, (*to).clone()));
@@ -322,7 +413,58 @@ fn build(
             && p.command_id == Config::load(base, args.config.as_deref())?.identity(lang, root),
         "changed during semantic indexing"
     );
-    let bytes = serde_json::to_vec(&layer)?;
+    publish(base, &file, layer)?;
+    if index.skipped().is_empty() {
+        p.semantic_delta = Some(Delta::published(key, index.semantic_scope(lang)));
+    }
+    Ok(())
+}
+
+// The monitor checks before starting a replacement server. A stale
+// document cache must never be labelled as synchronized by this shortcut.
+pub(crate) fn refresh_swift(base: &Path, root: &Path, args: &Args) -> Result<bool> {
+    let index = Index::current(base)?;
+    let file = path(base, "swift")?;
+    let Ok(old) = read(&file) else {
+        return Ok(false);
+    };
+    if old.settings != settings(base, root, "swift", args, &index)? {
+        return Ok(false);
+    }
+    let key = index.semantic_key("swift");
+    if old.key == key {
+        return Ok(true);
+    }
+    reuse_swift(base, root, args, &index, &old, key, &file)
+}
+
+fn reuse_swift(
+    base: &Path,
+    root: &Path,
+    args: &Args,
+    index: &Index,
+    old: &Layer,
+    key: u64,
+    file: &Path,
+) -> Result<bool> {
+    let Some(layer) = swift::Layout::capture(index).and_then(|layout| layout.rebase(old, key))
+    else {
+        return Ok(false);
+    };
+    ensure!(
+        Index::current(base)?.semantic_key("swift") == key
+            && settings(base, root, "swift", args, index)? == old.settings,
+        "changed during Swift coordinate update"
+    );
+    publish(base, file, layer)?;
+    Ok(true)
+}
+
+fn publish(base: &Path, file: &Path, mut layer: Layer) -> Result<()> {
+    let mut bytes = serde_json::to_vec(&layer)?;
+    if bytes.len() + 8 > LIMIT as usize && layer.swift.take().is_some() {
+        bytes = serde_json::to_vec(&layer)?;
+    }
     ensure!(
         bytes.len() + 8 <= LIMIT as usize,
         "semantic layer too large"
@@ -331,12 +473,8 @@ fn build(
     tmp.write_all(&xxhash_rust::xxh3::xxh3_64(&bytes).to_le_bytes())?;
     tmp.write_all(&bytes)?;
     tmp.persist(file)?;
-    if index.skipped().is_empty() {
-        p.semantic_delta = Some(Delta::published(key, index.semantic_scope(lang)));
-    }
     Ok(())
 }
-
 pub fn available(base: &Path, args: &Args) -> bool {
     !args.safe
         && !args.no_index
@@ -436,6 +574,12 @@ impl Layer {
         } else {
             None
         }
+    }
+    pub fn covers(&self, index: &Index, base: &Path, target: &str) -> bool {
+        index
+            .graph()
+            .ok()
+            .is_some_and(|g| self.resolve(g, base, target).is_some())
     }
     pub fn answer(
         &self,
@@ -597,6 +741,11 @@ impl Layer {
                 ));
             }
         }
+        if ws.1 == "swift" && args.mode != Mode::Def {
+            out.errors.push(format!(
+                "{target}: Swift index coverage unverified; results may be incomplete"
+            ));
+        }
         if out.rows.is_empty() && out.errors.is_empty() && out.tests.is_empty() {
             out.add(args, target, "none", "", String::new(), String::new());
         }
@@ -621,7 +770,7 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
         let mut roots = args.clone();
         roots.root = Some(base.to_owned());
         let (workspaces, ambiguous) = workspace::grouped(base, &roots)?;
-        for lang in ["rust", "typescript", "python"] {
+        for lang in ["rust", "typescript", "python", "swift"] {
             if args.lang.as_deref().is_some_and(|v| v != lang) {
                 continue;
             }

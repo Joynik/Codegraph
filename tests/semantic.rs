@@ -1088,3 +1088,305 @@ fn transient_initial_warmup_retries_without_file_changes() {
     assert_eq!(status["languages"]["rust"]["state"], "current", "{status}");
     assert_eq!(status["partial"], false);
 }
+
+#[test]
+fn concurrent_rust_clients_share_across_agent_and_terminal_scopes() {
+    let d = fixture();
+    let p = d.path();
+    let peer = p.join("peer.py");
+    let script = fs::read_to_string(&peer).unwrap();
+    fs::write(peer, format!("open('Cargo.lock','a').close()\n{script}")).unwrap();
+    let launch = |name: &str, idle: &str| {
+        Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(p)
+            .env("HOME", p)
+            .env("TMPDIR", p)
+            .env("CODEX_THREAD_ID", name)
+            .env("CODEGRAPH_SESSION", name)
+            .args([
+                "--config",
+                "server.toml",
+                "refs",
+                "lib.rs:2:12",
+                "--idle",
+                idle,
+                "--no-index",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let children = [launch("a", "2"), launch("b", "3")];
+    for child in children {
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).contains("lib.rs:3:16"),
+            "{out:?}"
+        );
+    }
+    let starts = || {
+        fs::read_to_string(p.join("events"))
+            .unwrap()
+            .matches("initialize ")
+            .count()
+    };
+    assert_eq!(starts(), 1);
+    run(p, &["index"]);
+    assert_eq!(starts(), 1);
+    run(p, &["start", "--lang", "rust", "--idle", "2"]);
+    let before = starts();
+    assert!(launch("c", "3").wait().unwrap().success());
+    assert_eq!(starts(), before);
+    run(p, &["stop", "--all"]);
+}
+
+#[test]
+fn idle_timeouts_merge_per_language_and_report_effective_watcher_values() {
+    let d = fixture();
+    let p = d.path();
+    run(p, &["init", "--index-only", "--no-skill"]);
+    let global = p.join(".config/codegraph/config.toml");
+    let local = p.join(".codegraph/config.toml");
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(p)
+            .env("HOME", p)
+            .env("TMPDIR", p)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let json = |args: &[&str]| {
+        let out = cli(args);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let start = ["start", "--json", "--lang", "rust"];
+    fs::write(&global, "rust=['python3','peer.py']").unwrap();
+    assert_eq!(json(&start)["idle"], 1800);
+    assert!(cli(&["stop", "--all"]).status.success());
+    fs::write(
+        &global,
+        "rust=['python3','peer.py']\n[idle_timeout]\nrust=601\npython=17",
+    )
+    .unwrap();
+    fs::write(&local, "[idle_timeout]\npython=2").unwrap();
+    assert_eq!(json(&start)["idle"], 601);
+    fs::write(&local, "[idle_timeout]\nrust=123").unwrap();
+    assert_eq!(json(&start)["idle"], 123);
+    assert_eq!(
+        json(&["start", "--lang", "rust", "--idle", "1840", "--json"])["idle"],
+        1840
+    );
+    let status = json(&["status", "--json"]);
+    assert_eq!(status["server_idle_seconds"], 1840);
+    assert_eq!(status["idle_timeout"]["rust"], 1840);
+    assert!(cli(&["stop", "--all"]).status.success());
+    for bad in ["rust=-1", "rust=0", "python=1.5", "unknown=2", "swift='60'"] {
+        fs::write(&local, format!("[idle_timeout]\n{bad}")).unwrap();
+        assert!(!cli(&["start", "--lang", "rust"]).status.success(), "{bad}");
+    }
+}
+
+#[test]
+fn configured_rust_idle_expires_and_restarts_after_inactivity() {
+    let d = fixture();
+    let p = d.path();
+    fs::write(
+        p.join("server.toml"),
+        "rust=['python3','peer.py']\n[idle_timeout]\nrust=1",
+    )
+    .unwrap();
+    let query = || run(p, &["refs", "lib.rs:2:12", "--no-index"]);
+    let events = || fs::read_to_string(p.join("events")).unwrap();
+    query();
+    query();
+    assert_eq!(events().matches("initialize ").count(), 1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while !events().contains("exit False") {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    query();
+    assert_eq!(events().matches("initialize ").count(), 2);
+}
+
+#[test]
+fn mixed_watcher_releases_only_the_expired_language() {
+    let d = fixture();
+    let root = d.path();
+    fs::write(
+        root.join("server.toml"),
+        "rust=['python3','peer.py']\npython=['python3','peer.py']\n[idle_timeout]\npython=1",
+    )
+    .unwrap();
+    let status =
+        || serde_json::from_str::<serde_json::Value>(&run(root, &["status", "--json"])).unwrap();
+    run(root, &["start"]);
+    let initial = status();
+    assert_eq!(
+        initial["idle_timeout"],
+        serde_json::json!({"rust":1800,"python":1})
+    );
+    assert_eq!(initial["servers"]["python"], "ready");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let current = status();
+        assert_eq!(current["servers"]["rust"], "ready", "{current}");
+        if current["servers"]["python"] == "idle" {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{current}");
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    run(root, &["stop", "--all"]);
+}
+
+#[test]
+fn swift_layer_reuses_verified_calls_and_invalidates_on_edit() {
+    let d = fixture();
+    let p = d.path();
+    fs::remove_file(p.join("lib.rs")).unwrap();
+    fs::write(p.join("Package.swift"), "// fixture").unwrap();
+    fs::write(p.join("server.toml"), "swift=['python3','peer.py']").unwrap();
+    let file = p.join("Demo.swift");
+    fs::write(
+        &file,
+        "struct A {\n      func emit() {} }\nfunc send(){ a.emit() }\n",
+    )
+    .unwrap();
+    run(p, &["index", "--lang", "swift"]);
+    let events = fs::read_to_string(p.join("events")).unwrap();
+    assert!(events.contains("workspace/synchronize"));
+    let status = run(p, &["index", "--status", "--json"]);
+    assert!(
+        status.contains("\"swift\"") && status.contains("current"),
+        "{status}"
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args(["callers", "A.emit", "--config", "server.toml", "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("Demo.swift:3:16") && text.contains("partial"),
+        "{text}"
+    );
+    assert_eq!(fs::read_to_string(p.join("events")).unwrap(), events);
+    fs::write(file, "struct A { func emit() {} }\n").unwrap();
+    run(p, &["index", "--syntax-only"]);
+    assert!(run(p, &["index", "--status", "--json"]).contains("stale"));
+}
+
+#[test]
+fn swift_first_generated_package_keeps_the_snapshot() {
+    let d = fixture();
+    let p = d.path();
+    fs::remove_file(p.join("lib.rs")).unwrap();
+    fs::write(p.join("project.yml"), "name: Demo\n").unwrap();
+    fs::create_dir(p.join("Sources")).unwrap();
+    fs::write(
+        p.join("server.toml"),
+        format!("swift=['python3','{}']", p.join("peer.py").display()),
+    )
+    .unwrap();
+    fs::write(
+        p.join("Sources/Demo.swift"),
+        "struct A {\n      func emit() {} }\nfunc send(){ a.emit() }\nlet a = A()\n",
+    )
+    .unwrap();
+    run(p, &["index", "--lang", "swift"]);
+    let status: serde_json::Value =
+        serde_json::from_str(&run(p, &["index", "--status", "--json"])).unwrap();
+    assert_eq!(status["index"], "current", "{status}");
+    assert_eq!(status["languages"]["swift"]["state"], "current", "{status}");
+}
+
+#[test]
+fn swift_generated_test_targets_preserve_module_and_deployment_target() {
+    let d = fixture();
+    let p = d.path();
+    fs::remove_file(p.join("lib.rs")).unwrap();
+    fs::write(p.join("project.yml"), "options:\n  deploymentTarget:\n    macOS: \"15.0\"\ntargets:\n  Desktop:\n    type: application\n    settings:\n      base:\n        PRODUCT_MODULE_NAME: Example\n  ExampleTests:\n    type: bundle.unit-test\n    sources:\n      - path: Tests/Unit\n  ExampleUI:\n    type: bundle.ui-testing\n    sources:\n      - path: Tests/UI\n").unwrap();
+    for path in ["Sources", "Tests/Unit", "Tests/UI"] {
+        fs::create_dir_all(p.join(path)).unwrap();
+    }
+    fs::write(
+        p.join("server.toml"),
+        format!("swift=['python3','{}']", p.join("peer.py").display()),
+    )
+    .unwrap();
+    fs::write(p.join("Sources/Demo.swift"), "struct A { func emit() {} }").unwrap();
+    fs::write(
+        p.join("Tests/Unit/DemoTests.swift"),
+        "@testable import Example\nfunc testDemo(){ A().emit() }",
+    )
+    .unwrap();
+    fs::write(
+        p.join("Tests/UI/Window.swift"),
+        "import XCTest\nfunc testWindow() {}",
+    )
+    .unwrap();
+    run(p, &["index", "--lang", "swift"]);
+    let pkg = fs::read_dir(p.join(".codegraph/swift"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let manifest = fs::read_to_string(pkg.join("Package.swift")).unwrap();
+    assert!(
+        manifest.contains("executableTarget(name: \"Example\""),
+        "{manifest}"
+    );
+    assert_eq!(manifest.matches(".testTarget(").count(), 2);
+    assert!(manifest.contains(".macOS(\"15.0\")"));
+    for path in ["Tests/Unit", "Tests/UI"] {
+        assert!(manifest.contains(path));
+        assert_eq!(
+            pkg.join(path).canonicalize().unwrap(),
+            p.join(path).canonicalize().unwrap()
+        );
+    }
+}
+
+#[test]
+fn swift_trivia_reuses_layer_and_moves_both_call_endpoints() {
+    let d = fixture();
+    let root = d.path();
+    fs::remove_file(root.join("lib.rs")).unwrap();
+    fs::write(root.join("Package.swift"), "// fixture").unwrap();
+    fs::write(root.join("server.toml"), "swift=['python3','peer.py']").unwrap();
+    let source = root.join("Demo.swift");
+    let initial = "struct A {\n      func emit() {} }\nfunc send(){ a.emit() }\nlet a = A()\n";
+    fs::write(&source, initial).unwrap();
+    let index = || run(root, &["index", "--lang", "swift"]);
+    let events = || fs::read_to_string(root.join("events")).unwrap();
+    index();
+    let baseline = events();
+    for content in [format!("{initial}\n// trailing\n"),format!("// header\n{initial}"),"// header\nstruct A {\n    func emit() {} }\n\nfunc send(){   a.emit() } // note\nlet a = A()\n".to_owned()] {
+        fs::write(&source,content).unwrap();
+        index();
+        assert_eq!(events(),baseline);
+    }
+    let def = run(root, &["def", "Demo.swift:5:18", "--json"]);
+    assert!(def.contains("Demo.swift:3:10"), "{def}");
+    for mode in ["callers", "refs"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("TMPDIR", root)
+            .args([mode, "Demo.swift:3:10", "--config", "server.toml", "--json"])
+            .output()
+            .unwrap();
+        let reply = String::from_utf8(output.stdout).unwrap();
+        assert!(reply.contains("Demo.swift:5:18"), "{reply}");
+    }
+    assert_eq!(events(), baseline);
+    fs::write(source, initial.replace("a.emit()", "A().emit()")).unwrap();
+    index();
+    assert_ne!(events(), baseline);
+}

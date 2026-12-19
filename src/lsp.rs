@@ -95,6 +95,7 @@ fn frame(input: &mut impl BufRead) -> Result<Value> {
 pub struct Server {
     pub client: Option<std::fs::File>,
     child: Child,
+    swift_package: Option<crate::swift::Package>,
     _ty_cache: Option<tempfile::TempDir>,
     pub reusable: bool,
     input: SyncSender<Value>,
@@ -141,7 +142,9 @@ impl Server {
         language: &str,
         seconds: u64,
         client: Option<std::fs::File>,
+        swift_package: Option<crate::swift::Package>,
     ) -> Result<Self> {
+        let root = swift_package.as_ref().map_or(root, |p| p.dir.as_path());
         let rust = language == "rust";
         let language = match language {
             "rust" => "rust",
@@ -210,6 +213,7 @@ impl Server {
             id: 0,
             caps: Value::Null,
             root: Url::from_directory_path(root).map_err(|_| anyhow::anyhow!("invalid root"))?,
+            swift_package,
             ready: Arc::new(AtomicBool::new(!rust)),
         };
         thread::spawn(move || {
@@ -311,6 +315,9 @@ impl Server {
         self.send(json!({"method":m,"params":p}))
     }
     fn send(&self, mut msg: Value) -> Result<()> {
+        if let Some(package) = &self.swift_package {
+            package.outgoing(&mut msg);
+        }
         msg["jsonrpc"] = json!("2.0");
         loop {
             self.check()?;
@@ -382,6 +389,16 @@ impl Server {
             e,
         );
     }
+    pub fn sync_swift_index(&mut self) -> Result<()> {
+        // Older servers can still return partial results without this extension.
+        match self.call("workspace/synchronize", json!({"index": true})) {
+            Ok(_) => Ok(()),
+            Err(e) if matches!(e.downcast_ref::<RpcError>(), Some(RpcError(Some(-32601)))) => {
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
     pub fn call(&mut self, m: &'static str, p: Value) -> Result<Value> {
         let start = Instant::now();
         let overall = self.deadline;
@@ -450,6 +467,9 @@ impl Server {
                     msg["error"].is_null(),
                     RpcError(msg["error"]["code"].as_i64())
                 );
+                if let Some(package) = &self.swift_package {
+                    package.incoming(&mut msg);
+                }
                 return Ok(msg
                     .get_mut("result")
                     .map(Value::take)

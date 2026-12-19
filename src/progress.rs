@@ -3,7 +3,8 @@ use super::*;
 
 impl Args {
     pub(crate) fn progress(&self, event: &'static str, message: &str, mut fields: Value) {
-        if self.json || self.detach || !matches!(self.mode, Mode::Start | Mode::Index) {
+        if self.json || self.detach || !matches!(self.mode, Mode::Start | Mode::Index | Mode::Init)
+        {
             return;
         }
         if self.events {

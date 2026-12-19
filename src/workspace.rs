@@ -37,20 +37,38 @@ pub struct Stamp {
     pub boundaries: u64,
     pub files: std::collections::BTreeMap<PathBuf, u64>,
 }
+fn file_stamp(meta: fs::Metadata) -> Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let mut h = Xxh3::new();
+    (
+        meta.len(),
+        meta.modified()?,
+        meta.ino(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    )
+        .hash(&mut h);
+    Ok(h.finish())
+}
+impl Stamp {
+    // Cargo can create a lockfile during initial server loading. Record only
+    // this new input. Never mask edits to existing inputs made during startup.
+    pub fn record_initial_lock(&mut self, root: &Path, lang: &str) -> Result<()> {
+        if lang == "rust" {
+            let lock = root.join("Cargo.lock");
+            if !self.files.contains_key(&lock)
+                && let Ok(meta) = lock.metadata()
+            {
+                self.files.insert(lock, file_stamp(meta)?);
+            }
+        }
+        Ok(())
+    }
+}
 pub fn stamp(root: &Path, explicit: &[PathBuf], lang: &str) -> Result<Stamp> {
     let mut files = std::collections::BTreeMap::new();
     let mut record = |path: &Path, meta: fs::Metadata| -> Result<()> {
-        use std::os::unix::fs::MetadataExt;
-        let mut h = Xxh3::new();
-        (
-            meta.len(),
-            meta.modified()?,
-            meta.ino(),
-            meta.ctime(),
-            meta.ctime_nsec(),
-        )
-            .hash(&mut h);
-        files.insert(path.to_owned(), h.finish());
+        files.insert(path.to_owned(), file_stamp(meta)?);
         Ok(())
     };
     let mut apps = std::collections::BTreeSet::new();
@@ -278,15 +296,16 @@ pub fn grouped(base: &Path, args: &Args) -> Result<(Vec<Workspace>, Vec<String>)
     let mut candidates = HashSet::new();
     visit(base, &mut |p| {
         if let Some(lang) = language(p)
-            && (lang != "swift" || args.mode == Mode::Doctor)
             && args.lang.as_deref().is_none_or(|l| l == lang)
         {
-            candidates.insert(nearest(
-                p.parent().unwrap_or(base),
-                base,
-                lang,
-                args.root.is_some(),
-            ));
+            let ws = nearest(p.parent().unwrap_or(base), base, lang, args.root.is_some());
+            if lang != "swift"
+                || args.mode == Mode::Doctor
+                || args.lang.is_some()
+                || marker(&ws.0, lang)
+            {
+                candidates.insert(ws);
+            }
         }
         Ok(())
     })?;
@@ -308,7 +327,7 @@ pub fn for_start(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
     }
     ensure!(
         !roots.is_empty(),
-        "no Rust, Python or JS/TS workspace found"
+        "no Rust, Python, Swift or JS/TS workspace found"
     );
     Ok(roots)
 }
@@ -324,6 +343,7 @@ pub fn hash_environment(hash: &mut impl Hasher) {
         "CONDA_PREFIX",
         "UV_PROJECT_ENVIRONMENT",
         "TY_PYTHON",
+        "SWIFTPM_MODULECACHE_OVERRIDE",
         "RUSTUP_TOOLCHAIN",
         "RUSTFLAGS",
         "CARGO_HOME",
@@ -645,6 +665,12 @@ pub fn dependency_files(lang: &str) -> &'static [&'static str] {
             "rust-toolchain.toml",
             ".cargo/config.toml",
             ".cargo/config",
+        ],
+        "swift" => &[
+            "Package.swift",
+            "Package.resolved",
+            "project.yml",
+            "buildServer.json",
         ],
         "typescript" => &[
             "package-lock.json",

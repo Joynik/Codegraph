@@ -26,10 +26,24 @@ impl Slot {
         let setup = service(&root, lang, &cmd);
         let dir = endpoint(&setup)?;
         let lock = File::open(&dir)?;
+        if lang == "rust" && locked(&lock)? {
+            let marker = dir.join("watch-request");
+            // The private worker releases its server between jobs. A crashed
+            // watcher leaves no live lock that could evict the next worker.
+            let request = tempfile::NamedTempFile::new_in(&dir)?;
+            request.as_file().lock()?;
+            let _request = request.persist(&marker)?;
+            let deadline = Instant::now() + Duration::from_secs(args.timeout);
+            while locked(&lock)? && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            fs::remove_file(marker)?;
+        }
         lock.try_lock()?;
         let monitor = Monitor::new(&selected, &setup).context("unsupported server")?;
-        let stamp = workspace::stamp(&root, &[], lang)?;
-        let mut p = Project::start(&root, lang, &cmd, args.timeout, None)?;
+        let mut stamp = workspace::stamp(&root, &[], lang)?;
+        let mut p = Project::start(&root, lang, &cmd, args, None)?;
+        stamp.record_initial_lock(&root, lang)?;
         let partial = query::semantic::try_warm(&mut p, &stamp, &selected)
             .inspect_err(|e| logging::error("semantic_index", e))
             .is_err();
@@ -98,14 +112,12 @@ pub fn serve() -> Result<()> {
     let mut slots = BTreeMap::<String, Slot>::new();
     let mut state = State {
         pid: std::process::id(),
-        server_idle: args.idle.unwrap_or(15).min(15),
         ..State::default()
     };
     let mut first = true;
     let mut retry = None;
     let mut failures = 0;
     let mut next = Instant::now();
-    let idle = Duration::from_secs(state.server_idle);
     loop {
         if !dir.is_dir() {
             break;
@@ -141,6 +153,16 @@ pub fn serve() -> Result<()> {
                 }
             }
             dirty |= state.clients.len() != current.len();
+            if dirty {
+                // Keep a language available until every active lease permits expiry.
+                state.idle_timeout.clear();
+                for lease in current.values() {
+                    for (lang, &seconds) in &lease.idle_timeout {
+                        let limit = state.idle_timeout.entry(lang.clone()).or_default();
+                        *limit = (*limit).max(seconds);
+                    }
+                }
+            }
             state.clients = current;
         }
         let retry_due = retry.is_some_and(|t| Instant::now() >= t);
@@ -247,8 +269,13 @@ pub fn serve() -> Result<()> {
             }
             first = false;
         }
-        for slot in slots.values_mut() {
-            dirty |= slot.step(idle)?;
+        for (lang, slot) in &mut slots {
+            let seconds = state
+                .idle_timeout
+                .get(lang)
+                .copied()
+                .unwrap_or_else(|| args.server_idle(lang));
+            dirty |= slot.step(Duration::from_secs(seconds))?;
         }
         if dirty {
             state.servers = slots

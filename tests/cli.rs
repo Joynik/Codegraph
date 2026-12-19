@@ -826,3 +826,241 @@ fn enrichment_timeout_releases_server_before_idle_deadline() {
     }
     check_exit(&d);
 }
+
+#[test]
+fn swift_references_wait_for_the_package_index() {
+    check_swift_reference("swift");
+}
+
+#[test]
+fn swift_references_still_work_without_the_sync_extension() {
+    check_swift_reference("swift-legacy");
+}
+
+fn check_swift_reference(mode: &str) {
+    let (dir, mut cmd) = fixture("swift");
+    fs::write(dir.path().join("Package.swift"), "// package").unwrap();
+    fs::write(
+        dir.path().join("Demo.swift"),
+        "func greet() {}\nfunc run() { greet() }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("config.toml"),
+        format!(
+            "swift = ['python3', '{}/tests/server.py', '{mode}']",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    let output = cmd.args(["refs", "Demo.swift:1:6"]).output().unwrap();
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.contains("Demo.swift:2:14"), "{report}");
+    assert!(
+        report.contains("Swift index coverage unverified"),
+        "{report}"
+    );
+}
+
+#[test]
+fn swift_xcode_package_maps_paths_and_preserves_native_manifests() {
+    let (dir, mut cmd) = fixture("swift-overlay");
+    let desktop = dir.path().join("desktop");
+    let sources = desktop.join("Sources/App");
+    fs::create_dir_all(&sources).unwrap();
+    fs::write(desktop.join("project.yml"), "name: Demo").unwrap();
+    fs::write(
+        sources.join("Demo.swift"),
+        "func greet() {}\nfunc run() { greet() }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("config.toml"),
+        format!(
+            "swift = ['python3', '{}/tests/server.py', 'swift-overlay']",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    cmd.args(["refs", "desktop/Sources/App/Demo.swift:1:6", "--idle", "0"]);
+    let query = |cmd: &mut Command| {
+        let report = String::from_utf8(cmd.output().unwrap().stdout).unwrap();
+        assert!(
+            report.contains("desktop/Sources/App/Demo.swift:2:14"),
+            "{report}"
+        );
+        assert!(!report.contains(".codegraph"), "{report}");
+    };
+    query(&mut cmd);
+    let cache = dir.path().join(".codegraph/swift");
+    let package = fs::read_dir(cache).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(
+        package.join("Sources").canonicalize().unwrap(),
+        desktop.join("Sources").canonicalize().unwrap()
+    );
+    assert!(!desktop.join("Package.swift").exists());
+    query(&mut cmd);
+    fs::write(package.join("Package.swift"), "// foreign").unwrap();
+    let report = String::from_utf8(cmd.output().unwrap().stdout).unwrap();
+    assert!(report.contains("unexpected Swift manifest"), "{report}");
+    assert_eq!(
+        fs::read_to_string(package.join("Package.swift")).unwrap(),
+        "// foreign"
+    );
+    let log = dir.path().join(".codegraph/logs/errors.jsonl");
+    assert!(!log.exists());
+    let config = dir.path().join("config.toml");
+    let options = fs::read_to_string(&config).unwrap();
+    fs::write(config, format!("{options}\n[logging]\nenabled=true\n")).unwrap();
+    assert_eq!(cmd.output().unwrap().stdout, report.as_bytes());
+    let events = fs::read_to_string(log).unwrap();
+    assert!(events.contains("swift_package"));
+    assert!(!events.contains("Demo.swift"));
+    fs::write(desktop.join("Package.swift"), "// existing").unwrap();
+    query(&mut cmd);
+}
+
+#[test]
+fn generated_swift_packages_share_only_the_private_module_cache() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("sourcekit-lsp");
+    fs::write(
+        &bin,
+        format!(
+            r#"#!/bin/sh
+printf '%s\n' "$@" > "$HOME/flags"
+exec python3 "{}/tests/server.py" swift-overlay
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(home.path().to_owned())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let run = |project: &str| {
+        let root = home.path().join(project);
+        fs::create_dir_all(root.join("Sources/App")).unwrap();
+        fs::write(root.join("project.yml"), "name: Demo").unwrap();
+        fs::write(
+            root.join("Sources/App/Demo.swift"),
+            "func greet() {}\nfunc run() { greet() }\n",
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(&root)
+            .env("HOME", home.path())
+            .env("PATH", &path)
+            .env_remove("SWIFTPM_MODULECACHE_OVERRIDE")
+            .args([
+                "refs",
+                "Sources/App/Demo.swift:1:6",
+                "--idle",
+                "0",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("Demo.swift:2:14"),
+            "{out:?}"
+        );
+        fs::read_to_string(home.path().join("flags")).unwrap()
+    };
+    let flags = run("one");
+    let cache = std::path::PathBuf::from(
+        flags
+            .strip_prefix("-Xswiftc\n-module-cache-path\n-Xswiftc\n")
+            .expect("missing module cache")
+            .lines()
+            .next()
+            .unwrap(),
+    );
+    assert!(cache.starts_with(home.path()));
+    assert_eq!(
+        cache.metadata().unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert!(
+        flags.contains("-detailed-preprocessing-record") && flags.contains("-fmodule-format=raw")
+    );
+    assert_eq!(run("two"), flags);
+    let global = home.path().join(".config/codegraph/config.toml");
+    fs::create_dir_all(global.parent().unwrap()).unwrap();
+    fs::write(
+        &global,
+        "[swift]\nmodule_cache_dir = '~/Custom Cache/modules'\noptimize_modules = false\n",
+    )
+    .unwrap();
+    let custom = run("one");
+    assert_eq!(
+        custom,
+        format!(
+            "-Xswiftc\n-module-cache-path\n-Xswiftc\n{}/Custom Cache/modules\n",
+            home.path().display()
+        )
+    );
+    assert!(home.path().join("Custom Cache/modules").is_dir());
+    let local = home.path().join("one/.codegraph/config.toml");
+    fs::write(&local, "[swift]\nmodule_cache = 'project'\n").unwrap();
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(run("one").trim().is_empty());
+    fs::write(&local, "[swift]\noptimize_modules = true\n").unwrap();
+    let merged = run("one");
+    assert!(merged.starts_with(&custom) && merged.contains("-fmodule-format=raw"));
+    assert_eq!(run("two"), custom);
+    fs::remove_file(global).unwrap();
+    fs::remove_dir(&cache).unwrap();
+    symlink(home.path(), &cache).unwrap();
+    assert!(run("fallback").trim().is_empty());
+    fs::write(
+        home.path().join("fallback/.codegraph/config.toml"),
+        "[logging]\nenabled=true",
+    )
+    .unwrap();
+    fs::set_permissions(
+        home.path().join("fallback/.codegraph/config.toml"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let log = home.path().join("fallback/.codegraph/logs/errors.jsonl");
+    assert!(!log.exists());
+    assert!(run("fallback").trim().is_empty());
+    assert!(
+        fs::read_to_string(log)
+            .unwrap()
+            .contains("swift_module_cache")
+    );
+}
+
+#[test]
+fn generated_swift_definition_waits_for_the_index_at_startup() {
+    let (dir, mut cmd) = fixture("swift-definition");
+    fs::create_dir(dir.path().join("Sources")).unwrap();
+    fs::write(dir.path().join("project.yml"), "name: Demo").unwrap();
+    fs::write(
+        dir.path().join("Sources/Demo.swift"),
+        "func greet() {}\nfunc run() { greet() }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("config.toml"),
+        format!(
+            "swift = ['python3', '{}/tests/server.py', 'swift-definition']",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    let out = cmd
+        .args(["def", "Sources/Demo.swift:2:14", "--idle", "0"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("Sources/Demo.swift:1:6"),
+        "{out:?}"
+    );
+}

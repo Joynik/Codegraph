@@ -223,3 +223,24 @@ fn safe_diagnostics_require_session_and_project_consent_and_omit_content() {
     assert_eq!(query().stdout, baseline.stdout);
     assert_eq!(events(p).len(), 1);
 }
+
+#[test]
+fn stale_named_caller_query_refreshes_before_contacting_unavailable_server() {
+    let d = project();
+    let p = d.path();
+    fs::write(
+        p.join("lib.rs"),
+        "fn leaf(){}\n#[test]\nfn check(){leaf();}",
+    )
+    .unwrap();
+    fs::write(
+        p.join(".codegraph/config.toml"),
+        "rust=['./missing']\n[journal]\nenabled=true",
+    )
+    .unwrap();
+    let out = run(p, &["callers", "leaf", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["tests"]["leaf"], 1);
+    assert_eq!(events(p)[0]["assessment"], "answered");
+}

@@ -11,6 +11,7 @@ mod query;
 mod session;
 mod settings;
 mod skill;
+mod swift;
 mod typescript;
 mod workspace;
 use anyhow::{Context, Result, bail, ensure};
@@ -103,6 +104,9 @@ struct Args {
     hook_minutes: u64,
     #[arg(skip)]
     #[serde(default)]
+    idle_timeout: std::collections::BTreeMap<String, u64>,
+    #[arg(skip)]
+    #[serde(default)]
     parent_workspace: bool,
     /// Stream versioned JSON Lines events for index or foreground start.
     #[arg(long, conflicts_with_all=["json","status","detach"])]
@@ -133,7 +137,7 @@ struct Args {
     #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u64).range(1..=600))]
     rpc_timeout: u64,
     /// Idle timeout in seconds. Terminal start keeps watching after server release.
-    #[arg(long,value_parser=clap::value_parser!(u64).range(0..=300))]
+    #[arg(long)]
     idle: Option<u64>,
     /// Print elapsed milliseconds and server reuse to stderr.
     #[arg(long)]
@@ -185,7 +189,7 @@ struct Config {
     rust: Vec<String>,
     python: Vec<String>,
     typescript: Option<Vec<String>>,
-    swift: Vec<String>,
+    swift: swift::Settings,
     prefer_project_tsc: bool,
     #[serde(default)]
     trusted_projects: Vec<PathBuf>,
@@ -204,7 +208,7 @@ impl Config {
             return workspace::command_id(root, &self.rust);
         }
         if lang == "swift" {
-            return workspace::command_id(root, &self.swift);
+            return workspace::command_id(root, &self.swift.server_args(root, false).ok()?);
         }
         if lang == "python" {
             return workspace::command_id(root, &self.python);
@@ -228,7 +232,7 @@ impl Config {
         match lang {
             "rust" => Ok(self.rust),
             "python" => Ok(self.python),
-            "swift" => Ok(self.swift),
+            "swift" => self.swift.server_args(root, true),
             _ => typescript::command(root, self.trusted_tsc(root), self.typescript),
         }
     }
@@ -262,11 +266,22 @@ impl Project {
         root: &Path,
         lang: &str,
         cmd: &[String],
-        timeout: u64,
+        args: &Args,
         client: Option<std::fs::File>,
     ) -> Result<Self> {
         let command_id = workspace::command_id(root, cmd);
-        let server = lsp::Server::start(cmd, root, lang, timeout, client)?;
+        let package = if lang == "swift" {
+            swift::Package::prepare(args.root.as_deref().unwrap_or(root), root)
+                .inspect_err(|e| logging::error("swift_package", e))?
+        } else {
+            None
+        };
+        let prepare_index = package.is_some();
+        let mut server = lsp::Server::start(cmd, root, lang, args.timeout, client, package)?;
+        // A generated package needs its first build before the shorter per-query deadline.
+        if prepare_index {
+            server.sync_swift_index()?;
+        }
         Ok(Self {
             semantic_delta: None,
             retained: None,
@@ -389,26 +404,44 @@ impl Args {
         }
     }
 }
+impl Args {
+    fn server_idle(&self, lang: &str) -> u64 {
+        self.idle
+            .or_else(|| self.idle_timeout.get(lang).copied())
+            .unwrap_or(match lang {
+                "rust" => 1800,
+                "typescript" | "swift" => 300,
+                _ => 30,
+            })
+    }
+}
+
 fn warm(base: &Path, args: &Args) -> Result<bool> {
     let roots = workspace::for_start(base, args)?;
     let mut request = args.clone();
     request.root = Some(base.to_owned());
     request.parent_workspace = roots.iter().any(|(root, _)| !root.starts_with(base));
-    let idle = args.idle.unwrap_or(session::DEFAULT_IDLE);
+    let idle = roots
+        .iter()
+        .map(|(_, lang)| args.server_idle(lang))
+        .max()
+        .context("no workspace")?;
     ensure!(idle > 0, "start requires a nonzero idle timeout");
     if !args.no_index {
+        swift::prepare_state(base, &roots)?;
         return session::shared::start(base, &request, &roots, idle);
     }
     let results = parallel(&roots, |(root, lang)| {
         let start = Instant::now();
         let cmd = Config::load(base, args.config.as_deref())?.command(lang, root)?;
-        let lease = session::prewarm(root, lang, &cmd, &request, idle)?;
+        let lease = session::prewarm(root, lang, &cmd, &request, args.server_idle(lang))?;
         args.elapsed(&format!("{lang}_warm"), start);
         Ok(lease)
     });
     let mut rows = Vec::new();
     let mut ok = true;
     for ((root, lang), result) in roots.iter().zip(&results) {
+        let idle = args.server_idle(lang);
         let mut row = json!({"root":root,"lang":lang,"idle":idle});
         match result {
             Ok(_) => {
@@ -495,14 +528,16 @@ fn query_group(
         if deferred && (ws.1 != "rust" || !base.join("src-tauri").is_dir()) {
             drop(Index::automatic(base));
         }
-        let idle = args.idle.unwrap_or_else(|| {
-            if !args.no_index
-                && matches!(lang.as_str(), "rust" | "typescript")
-                && workspace::marker(root, lang)
-            {
-                session::DEFAULT_IDLE
+        let configured = args.server_idle(lang);
+        if args.idle_timeout.contains_key(lang) || (!args.no_index && workspace::marker(root, lang))
+        {
+            request.idle = Some(configured);
+        }
+        let idle = request.idle.unwrap_or_else(|| {
+            if session::running_for(root, lang, &cmd, configured) {
+                configured
             } else {
-                session::active_idle(root, lang, &cmd)
+                0
             }
         });
         let live = if args.idle != Some(0)
@@ -534,6 +569,7 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         "--events requires index or start"
     );
     match args.mode {
+        Mode::Init => args.progress("init.started", "Initialization started", json!({})),
         Mode::Index if !args.status => args.progress(
             "index.started",
             if args.syntax_only {
@@ -566,8 +602,9 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         settings::Options::default()
     } else {
         logging::configure(&base, args.config.as_deref(), args.operation);
-        settings::options(&base, args.config.as_deref())?
+        settings::startup_options(&base, args.config.as_deref())?
     };
+    args.idle_timeout.clone_from(&options.idle_timeout);
     args.hook_minutes = options.hook_timeout_minutes.unwrap_or(30);
     if !args.safe
         && !matches!(
@@ -697,26 +734,51 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
             indexer::run(&base, args)?;
             return Ok(true);
         }
+        args.progress(
+            "init.settings",
+            "Preparing project storage and settings",
+            json!({}),
+        );
         {
             let _transition = session::shared::gate(&base)?;
             settings::initialize(&base)?;
         }
         if !args.no_skill {
-            skill::install(&base, false)
+            args.progress("init.skill", "Installing project skill", json!({}));
+            let status = skill::install(&base, false)
                 .context("install project skill (use init --no-skill to skip)")?;
+            let message = match status {
+                "modified" => "Kept locally modified project skill",
+                "external" => "Kept externally managed project skill",
+                _ => "Project skill ready",
+            };
+            args.progress("init.skill.completed", message, json!({}));
         }
+        args.progress("init.index", "Building source index", json!({}));
         Index::require(&base)?;
-        if args.index_only {
+        let ready = if args.index_only {
             if args.json {
                 println!("{}", json!({"ready":true,"root":base}));
             } else {
                 println!("ready {}", base.display());
             }
-            return Ok(true);
-        }
-        let mut start = args.clone();
-        start.mode = Mode::Start;
-        return warm(&base, &start);
+            true
+        } else {
+            args.progress("init.servers", "Starting language servers", json!({}));
+            let mut start = args.clone();
+            start.mode = Mode::Start;
+            warm(&base, &start)?
+        };
+        args.progress(
+            "init.finished",
+            if ready {
+                "Initialization complete"
+            } else {
+                "Initialization incomplete"
+            },
+            json!({}),
+        );
+        return Ok(ready);
     }
     if args.mode == Mode::Start {
         ensure!(
@@ -757,13 +819,17 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
         Some(Index::isolated(&base)?)
     } else if args.effects {
         Some(Index::require(&base)?)
-    } else if !args.no_index && !swift_only {
+    } else if !args.no_index && (!swift_only || Index::generation(&base).is_ok()) {
         if args
             .targets
             .iter()
             .any(|t| t.contains('.') && position(t).is_none())
+            || (matches!(args.mode, Mode::Callers | Mode::Callees | Mode::Impact)
+                && args.targets.iter().any(|t| position(t).is_none())
+                && Index::generation(&base).is_ok())
         {
-            // The first qualified query also needs owner information for routing.
+            // Route named graph queries against the refreshed snapshot. Otherwise
+            // a live server can fail before the background index is published.
             Index::require(&base)
                 .inspect_err(|e| logging::error("index", e))
                 .ok()
@@ -860,6 +926,10 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
                 if let Some(Some(layer)) = layers.get(&ws)
                     && let Some(i) = index.as_ref()
                 {
+                    if ws.1 == "swift" && !layer.covers(i, &base, target) {
+                        groups.entry(ws).or_default().push(target.clone());
+                        continue;
+                    }
                     let local = layer.answer(i, &base, &ws, target, args)?;
                     report.merge(local, Path::new(""));
                     continue;

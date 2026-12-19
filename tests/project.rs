@@ -48,10 +48,18 @@ fn init_creates_private_persistent_state_and_preserves_overrides() {
     }
     init();
     for path in [".config/codegraph/config.toml", ".codegraph/config.toml"] {
-        assert_eq!(
-            fs::read_to_string(root.join(path)).unwrap(),
-            "prefer_project_tsc = false"
+        let text = fs::read_to_string(root.join(path)).unwrap();
+        assert!(
+            text.lines()
+                .any(|line| line == "prefer_project_tsc = false")
         );
+        let table: toml::Table = text.parse().unwrap();
+        assert_eq!(
+            table["javascript"]["prefer_project_tsc"].as_bool(),
+            Some(false)
+        );
+        assert_eq!(table["config_version"].as_integer(), Some(3));
+        assert!(!table["global"].as_table().unwrap().contains_key("agent"));
     }
 }
 
@@ -774,20 +782,41 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
         let contents = fs::read_to_string(file).unwrap();
         let table = contents.parse::<toml::Table>().unwrap();
         let sections = if file == &local {
-            vec!["logging", "journal", "session", "index", "exclude"]
+            vec![
+                "rust",
+                "python",
+                "javascript",
+                "swift",
+                "logging",
+                "journal",
+                "session",
+                "index",
+                "exclude",
+            ]
         } else {
-            vec!["logging", "journal", "session", "exclude"]
+            vec![
+                "rust",
+                "python",
+                "javascript",
+                "swift",
+                "logging",
+                "journal",
+                "session",
+                "exclude",
+            ]
         };
         assert!(contents.contains("agent ="));
+        assert_eq!(table["config_version"].as_integer(), Some(3));
         if file == &global {
             assert_eq!(
-                table.get("agent").and_then(toml::Value::as_bool),
+                table["global"].get("agent").and_then(toml::Value::as_bool),
                 Some(true)
             );
-            assert_eq!(table.len(), sections.len() + 1);
+            assert_eq!(table.len(), sections.len() + 2);
         } else {
             assert!(contents.lines().any(|line| line == "# agent = true"));
-            assert_eq!(table.len(), sections.len());
+            assert!(table["global"].as_table().unwrap().is_empty());
+            assert_eq!(table.len(), sections.len() + 2);
         }
         for section in sections {
             assert!(table[section].as_table().unwrap().is_empty());
@@ -836,9 +865,9 @@ fn init_ignores_legacy_settings_and_preserves_old_files() {
         .unwrap()
         .parse::<toml::Table>()
         .unwrap();
-    assert!(!table.contains_key("prefer_project_tsc"));
+    assert!(table["javascript"].get("prefer_project_tsc").is_none());
     assert!(table["logging"].as_table().unwrap().is_empty());
-    assert_eq!(table["agent"].as_bool(), Some(true));
+    assert_eq!(table["global"]["agent"].as_bool(), Some(true));
     let project = fs::read_to_string(local.join("config.toml"))
         .unwrap()
         .parse::<toml::Table>()
@@ -913,4 +942,249 @@ def attribute(obj, items):
             ("direct".into(), "work".into())
         ]
     );
+}
+
+#[test]
+fn stale_templates_refresh_on_first_use_without_overwriting_values() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    fs::write(p.join("app.py"), "def hello(): pass").unwrap();
+    assert!(
+        cli(p)
+            .args(["init", "--index-only"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let global = p.join(".config/codegraph/config.toml");
+    let local = p.join(".codegraph/config.toml");
+    let lines = "# keep this note\npython = [\n  'python3', # custom\n  'mine.py'\n]\nagent=false # exact\n[journal]\nenabled = true # custom journal\n[idle_timeout]\npython=17\n";
+    fs::write(&global, lines).unwrap();
+    fs::write(
+        &local,
+        "config_version=0\n# [logging]\n[session]\nhook_timeout_minutes=12\n",
+    )
+    .unwrap();
+    let check = || cli(p).args(["index", "--syntax-only"]).output().unwrap();
+    let out = check();
+    assert!(out.status.success(), "{out:?}");
+    let text = fs::read_to_string(&global).unwrap();
+    let migrated = lines
+        .replace("python = [", "command = [")
+        .replace("[idle_timeout]\npython=17", "[python]\nidle_timeout=17");
+    for line in migrated.lines() {
+        assert!(text.lines().any(|v| v == line), "{line}: {text}");
+    }
+    assert!(!text.contains("# command = [\"ty\""));
+    let parsed = text.parse::<toml::Table>().unwrap();
+    assert_eq!(parsed["python"]["command"][1].as_str(), Some("mine.py"));
+    assert_eq!(parsed["python"]["idle_timeout"].as_integer(), Some(17));
+    assert!(
+        fs::read_to_string(&local)
+            .unwrap()
+            .contains("hook_timeout_minutes=12")
+    );
+    for f in [&global, &local] {
+        let text = fs::read_to_string(f).unwrap();
+        assert!(text.starts_with("config_version = 3\n"), "{text}");
+        let key = "# idle_timeout = 1800";
+        assert!(text.lines().any(|l| l == key), "{text}");
+        let uncommented = text.replace(key, &key[2..]).parse::<toml::Table>().unwrap();
+        assert_eq!(uncommented["rust"]["idle_timeout"].as_integer(), Some(1800));
+        let before = f.metadata().unwrap().ino();
+        assert!(check().status.success());
+        assert_eq!(before, f.metadata().unwrap().ino());
+    }
+    for invalid in ["config_version=999\nagent=true", "agent = [", "typo = 7"] {
+        fs::write(&local, invalid).unwrap();
+        assert!(!check().status.success());
+        assert_eq!(fs::read_to_string(&local).unwrap(), invalid);
+    }
+}
+#[test]
+fn init_progress_matches_work_and_keeps_json_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    fs::write(p.join("lib.rs"), "fn hello(){}").unwrap();
+    let run = |extra: &[&str]| {
+        cli(p)
+            .args(["init", "--index-only"])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let out = run(&[]);
+    assert!(out.status.success(), "{out:?}");
+    let log = String::from_utf8(out.stderr).unwrap();
+    let mut lines = log.lines();
+    for stage in [
+        "Initialization started",
+        "Preparing project storage and settings",
+        "Installing project skill",
+        "Building source index",
+        "Initialization complete",
+    ] {
+        assert!(lines.any(|l| l == format!("[Codegraph] {stage}")), "{log}");
+    }
+    let out = run(&["--no-skill"]);
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("skill"));
+    let out = run(&["--json"]);
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["ready"],
+        true
+    );
+}
+
+#[test]
+fn migration_ignores_explicit_and_safe_settings_then_handles_concurrent_clients() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    fs::write(p.join("lib.rs"), "fn leaf(){}\nfn caller(){leaf();}").unwrap();
+    assert!(
+        cli(p)
+            .args(["init", "--index-only", "--no-skill"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let local = p.join(".codegraph/config.toml");
+    let global = p.join(".config/codegraph/config.toml");
+    let explicit = p.join("manual.toml");
+    let old = "# config_version = 1\r\nagent = false # mine\r\nlogging.enabled = false\r\n";
+    for f in [&local, &global, &explicit] {
+        fs::write(f, old).unwrap();
+    }
+    let safe = cli(p).args(["callers", "leaf", "--safe"]).output().unwrap();
+    assert!(safe.status.success(), "{safe:?}");
+    let one = cli(p)
+        .args(["doctor", "--config", "manual.toml", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        serde_json::from_slice::<serde_json::Value>(&one.stdout).is_ok(),
+        "{one:?}"
+    );
+    for f in [&local, &global, &explicit] {
+        assert_eq!(fs::read_to_string(f).unwrap(), old);
+    }
+    let children: Vec<_> = (0..4)
+        .map(|_| {
+            cli(p)
+                .args(["index", "--syntax-only"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for child in children {
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    for f in [&local, &global] {
+        let updated = fs::read_to_string(f).unwrap();
+        assert!(updated.starts_with("config_version = 3\r\n"));
+        assert!(updated.contains("agent = false # mine\r\n"));
+        assert!(updated.contains("logging.enabled = false\r\n"));
+        assert!(!updated.contains("[logging]"));
+    }
+    assert_eq!(fs::read_to_string(&explicit).unwrap(), old);
+}
+
+#[test]
+fn swift_settings_upgrade_preserves_server_command_and_rejects_invalid_cache_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let file = root.join(".config/codegraph/config.toml");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(
+        &file,
+        "config_version=1\nswift = [\n 'my-lsp', '--flag'\n] # mine\n",
+    )
+    .unwrap();
+    let check = || cli(root).args(["index", "--syntax-only"]).output().unwrap();
+    let out = check();
+    assert!(out.status.success(), "{out:?}");
+    let text = fs::read_to_string(&file).unwrap();
+    let table: toml::Table = text.parse().unwrap();
+    assert_eq!(table["swift"]["command"][1].as_str(), Some("--flag"));
+    assert!(text.contains("# mine") && text.contains("# module_cache_dir"));
+    for bad in [
+        "module_cache='other'",
+        "module_cache_dir='relative'",
+        "module_cache_dir=2",
+        "optimize_modules='yes'",
+        "command=[]",
+    ] {
+        let invalid = format!("[swift]\n{bad}");
+        fs::write(&file, &invalid).unwrap();
+        assert!(!check().status.success(), "{bad}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), invalid);
+    }
+}
+
+#[test]
+fn version_two_groups_shared_server_and_keeps_trust_global() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let file = root.join(".config/codegraph/config.toml");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(
+        &file,
+        r#"config_version = 2
+agent = false
+typescript = ["my-tsc", "--lsp"] # shared
+prefer_project_tsc = false
+trusted_projects = ["/example"]
+idle_timeout.typescript = 61
+idle_timeout.swift = 17
+[swift]
+module_cache = "project"
+"#,
+    )
+    .unwrap();
+    let init = || {
+        cli(root)
+            .args(["init", "--index-only", "--no-skill"])
+            .output()
+            .unwrap()
+    };
+    let result = init();
+    assert!(result.status.success(), "{result:?}");
+    let local = root.join(".codegraph/config.toml");
+    for path in [&file, &local] {
+        let text = fs::read_to_string(path).unwrap();
+        for block in text.split("\n\n").skip(1).filter(|s| !s.trim().is_empty()) {
+            let mut lines = block.lines();
+            let first = lines.next().unwrap();
+            let description = if first.starts_with('[') {
+                lines.next().unwrap()
+            } else {
+                first
+            };
+            assert!(
+                description.starts_with("# ") && !description.contains(" = "),
+                "{block}"
+            );
+            assert!(block.lines().last().unwrap().contains(" = "), "{block}");
+        }
+    }
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("command = [\"my-tsc\", \"--lsp\"] # shared"));
+    let table: toml::Table = text.parse().unwrap();
+    assert_eq!(table["global"]["agent"].as_bool(), Some(false));
+    assert!(table.get("typescript").is_none() && table.get("idle_timeout").is_none());
+    let js = &table["javascript"];
+    assert_eq!(js["idle_timeout"].as_integer(), Some(61));
+    assert_eq!(js["prefer_project_tsc"].as_bool(), Some(false));
+    assert_eq!(js["trusted_projects"][0].as_str(), Some("/example"));
+    assert_eq!(table["swift"]["idle_timeout"].as_integer(), Some(17));
+    assert_eq!(table["swift"]["module_cache"].as_str(), Some("project"));
+    assert!(init().status.success());
+    fs::write(&local, "[javascript]\ntrusted_projects = ['/example']").unwrap();
+    assert!(!init().status.success());
 }

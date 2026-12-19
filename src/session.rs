@@ -22,7 +22,7 @@ struct Setup {
     idle: u64,
     terminal: Option<libc::pid_t>,
 }
-pub const DEFAULT_IDLE: u64 = 30;
+
 fn poll_delay(elapsed: Duration) -> Duration {
     Duration::from_millis(if elapsed < Duration::from_millis(150) {
         3
@@ -66,11 +66,22 @@ type Reply = std::result::Result<Batch, String>;
 fn address(setup: &Setup) -> Result<PathBuf> {
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
     let exe = std::env::current_exe()?;
-    (exe.metadata()?.modified()?, exe, setup).hash(&mut hash);
+    (exe.metadata()?.modified()?, exe).hash(&mut hash);
+    if setup.lang == "rust" {
+        // A Rust workspace has one queue regardless of client, terminal or idle policy.
+        (&setup.root, &setup.lang, &setup.cmd).hash(&mut hash);
+        std::env::var_os("HOME").hash(&mut hash);
+    } else {
+        setup.hash(&mut hash);
+        if setup.lang == "swift" {
+            std::env::var_os("HOME").hash(&mut hash);
+            std::env::var_os("SWIFTPM_MODULECACHE_OVERRIDE").hash(&mut hash);
+        }
+    }
     let program = setup.cmd.first().context("empty server command")?;
     workspace::hash_search_path(&mut hash, program);
     // Explicit sharing is scoped to a trusted project and the same sandbox environment.
-    if setup.idle != 0 {
+    if setup.idle != 0 && setup.lang != "rust" {
         let named = std::env::var_os("CODEGRAPH_SESSION").filter(|v| !v.is_empty());
         named.is_some().hash(&mut hash);
         named
@@ -109,7 +120,7 @@ pub fn locked(file: &File) -> Result<bool> {
     }
 }
 // Lock the private directory itself so a clean exit leaves no lock file.
-struct SessionDir(PathBuf);
+pub(crate) struct SessionDir(PathBuf);
 impl Drop for SessionDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir(&self.0);
@@ -130,7 +141,7 @@ fn discard_job(job: &Path) {
 }
 fn start(setup: &Setup, initial: Option<&Args>) -> Result<()> {
     let mut command = Command::new(std::env::current_exe()?);
-    if initial.is_some() {
+    if initial.is_some() || setup.lang == "rust" {
         // SAFETY: setsid is async-signal-safe. This child is not a process group leader.
         unsafe {
             command.pre_exec(|| {
@@ -225,7 +236,7 @@ fn setup(root: &Path, lang: &str, cmd: &[String], idle: u64) -> Setup {
         lang: lang.into(),
         cmd: cmd.to_vec(),
         idle,
-        terminal: terminal_session(),
+        terminal: (lang != "rust").then(terminal_session).flatten(),
     }
 }
 
@@ -242,8 +253,8 @@ fn available(mut local: Setup) -> Option<Setup> {
     local.terminal.take()?;
     running(&local).then_some(local)
 }
-pub fn active_idle(root: &Path, lang: &str, cmd: &[String]) -> u64 {
-    available(setup(root, lang, cmd, DEFAULT_IDLE)).map_or(0, |s| s.idle)
+pub fn running_for(root: &Path, lang: &str, cmd: &[String], idle: u64) -> bool {
+    available(setup(root, lang, cmd, idle)).is_some()
 }
 // Keep the client lock alive until the entire foreground start has completed.
 pub fn prewarm(
@@ -264,9 +275,40 @@ pub fn prewarm(
     batch.finish(args, lang);
     Ok(Some(lease))
 }
+// A standalone index or one-shot query either owns the Rust queue for its
+// lifetime or runs inside the existing owner. Never race it with a fallback.
+pub(crate) enum RustAccess {
+    Exclusive(File, SessionDir),
+    Served(query::Report),
+}
+pub(crate) fn rust_owner(root: &Path, cmd: &[String], args: &Args) -> Result<RustAccess> {
+    // If a transient owner exits between the probe and submission, let
+    // submit elect a replacement to service the still-pending job.
+    let target = setup(root, "rust", cmd, 1);
+    let dir = endpoint(&target)?;
+    let owner = File::open(&dir)?;
+    match owner.try_lock() {
+        Ok(()) => Ok(RustAccess::Exclusive(owner, SessionDir(dir))),
+        Err(TryLockError::WouldBlock) => {
+            let (reply, _) = submit(&target, args)?;
+            Ok(RustAccess::Served(
+                reply.map_err(anyhow::Error::msg)?.finish(args, "rust"),
+            ))
+        }
+        Err(TryLockError::Error(e)) => Err(e.into()),
+    }
+}
 pub fn once(root: &Path, lang: &str, cmd: &[String], args: &Args) -> Result<query::Report> {
+    let _exclusive = if lang == "rust" {
+        match rust_owner(root, cmd, args)? {
+            RustAccess::Exclusive(owner, dir) => Some((owner, dir)),
+            RustAccess::Served(report) => return Ok(report),
+        }
+    } else {
+        None
+    };
     let start = Instant::now();
-    let mut project = Project::start(root, lang, cmd, args.timeout, None)?;
+    let mut project = Project::start(root, lang, cmd, args, None)?;
     Ok(Batch::run(&mut project, args, Some(start)).finish(args, lang))
 }
 pub fn request(
@@ -280,6 +322,7 @@ pub fn request(
         available(setup(root, lang, cmd, idle)).unwrap_or_else(|| setup(root, lang, cmd, idle));
     match submit(&setup, args) {
         Ok((response, _)) => Ok(response.map_err(anyhow::Error::msg)?.finish(args, lang)),
+        Err(e) if lang == "rust" => Err(e),
         Err(e) => {
             logging::error("session_fallback", &e);
             eprintln!("session unavailable ({e:#}); using one-shot server");
@@ -295,12 +338,15 @@ fn execute(
     args: &Args,
 ) -> Result<Batch> {
     ensure!((1..=600).contains(&args.timeout), "invalid timeout");
-    let stamp = workspace::stamp(
+    let mut stamp = workspace::stamp(
         &setup.root,
         &workspace::explicit_files(args.root.as_deref().unwrap_or(&setup.root), &args.targets),
         &setup.lang,
     )?;
     let mut start = None;
+    if args.idle == Some(0) {
+        cached.take();
+    }
     let reuse = if let Some((old, project)) = cached {
         project.server.client = Some(client.try_clone()?);
         project.server.reset_deadline(args.timeout);
@@ -320,23 +366,36 @@ fn execute(
     if !reuse {
         drop(cached.take());
         start = Some(Instant::now());
-        *cached = Some((
-            stamp,
-            Project::start(
-                &setup.root,
-                &setup.lang,
-                &setup.cmd,
-                args.timeout,
-                Some(client.try_clone()?),
-            )?,
-        ));
+        let project = Project::start(
+            &setup.root,
+            &setup.lang,
+            &setup.cmd,
+            args,
+            Some(client.try_clone()?),
+        )?;
+        stamp.record_initial_lock(&setup.root, &setup.lang)?;
+        *cached = Some((stamp, project));
     } else if let Some((old, _)) = cached {
         *old = stamp;
     }
-    let project = &mut cached.as_mut().context("no server")?.1;
-    let result = Batch::run(project, args, start);
+    let (stamp, project) = cached.as_mut().context("no server")?;
+    let result = if args.mode == Mode::Index {
+        let startup_ms = start.map_or(0., |s| s.elapsed().as_secs_f64() * 1000.);
+        let before = Instant::now();
+        query::semantic::try_warm(project, stamp, args).map(|()| Batch {
+            report: Default::default(),
+            reused: reuse,
+            startup_ms,
+            query_ms: before.elapsed().as_secs_f64() * 1000.,
+        })
+    } else {
+        Ok(Batch::run(project, args, start))
+    };
     project.server.client = None;
-    Ok(result)
+    if args.idle == Some(0) {
+        cached.take();
+    }
+    result
 }
 
 fn next_job(dir: &Path) -> Result<Option<PathBuf>> {
@@ -388,7 +447,12 @@ struct Monitor {
 }
 impl Monitor {
     fn new(args: &Args, setup: &Setup) -> Option<Self> {
-        if args.no_index || !matches!(setup.lang.as_str(), "rust" | "typescript" | "python") {
+        if args.no_index
+            || !matches!(
+                setup.lang.as_str(),
+                "rust" | "typescript" | "python" | "swift"
+            )
+        {
             return None;
         }
         let base = args.root.as_deref()?;
@@ -438,6 +502,13 @@ impl Monitor {
             identity.is_some() && identity == workspace::command_id(&setup.root, &setup.cmd),
             "server configuration changed, restart the session"
         );
+        if setup.lang == "swift" && query::semantic::refresh_swift(base, &setup.root, &self.args)? {
+            // Keep the old document stamp. A live job must synchronize
+            // against that stamp or restart before using the server.
+            self.generation = Some(current);
+            self.dependency_key = dependency_key;
+            return Ok(true);
+        }
         if let Some((old, p)) = cached {
             p.server.reset_deadline(self.args.timeout);
             if !p.server.reusable
@@ -454,7 +525,7 @@ impl Monitor {
                 cmd == setup.cmd,
                 "server configuration changed, restart the session"
             );
-            let p = Project::start(&setup.root, &setup.lang, &cmd, self.args.timeout, None)?;
+            let p = Project::start(&setup.root, &setup.lang, &cmd, &self.args, None)?;
             *cached = Some((stamp, p));
         } else if let Some((old, _)) = cached {
             *old = stamp;
@@ -473,7 +544,7 @@ pub fn serve() -> Result<()> {
     let (setup, initial): (Setup, Option<Args>) = Deserialize::deserialize(
         &mut serde_json::Deserializer::from_reader(std::io::stdin().lock()),
     )?;
-    ensure!((1..=300).contains(&setup.idle), "invalid idle period");
+    ensure!(setup.idle > 0, "invalid idle period");
     let dir = endpoint(&setup)?;
     let owner = File::open(&dir)?;
     // Concurrent launchers can race. Only the lock holder starts a language server.
@@ -488,7 +559,7 @@ pub fn serve() -> Result<()> {
         return Ok(());
     }
     let _cleanup = SessionDir(dir.clone());
-    let idle = Duration::from_secs(setup.idle);
+    let mut idle = Duration::from_secs(setup.idle);
 
     let mut cached: Option<(workspace::Stamp, Project)> = None;
     if let Some(args) = initial {
@@ -498,13 +569,13 @@ pub fn serve() -> Result<()> {
             args.operation,
         );
         let stamp = workspace::stamp(&setup.root, &[], &setup.lang)?;
-        let mut project = Project::start(&setup.root, &setup.lang, &setup.cmd, args.timeout, None)?;
+        let mut project = Project::start(&setup.root, &setup.lang, &setup.cmd, &args, None)?;
         query::semantic::warm(&mut project, &stamp, &args);
         cached = Some((stamp, project));
     }
     let mut since = Instant::now();
     let mut warming: Vec<File> = Vec::new();
-    while !setup.terminal.is_some_and(terminal_closed) {
+    while !setup.terminal.is_some_and(terminal_closed) && dir.is_dir() {
         // Fast servers must not expire while sibling servers are still starting.
         warming.retain(|file| locked(file).unwrap_or(false));
         if !warming.is_empty() {
@@ -516,6 +587,13 @@ pub fn serve() -> Result<()> {
             break;
         }
         let Some(job) = next_job(&dir)? else {
+            // Yield to a watcher only between requests, after dropping the live server.
+            if setup.lang == "rust"
+                && let Ok(request) = File::open(dir.join("watch-request"))
+                && locked(&request)?
+            {
+                break;
+            }
             thread::sleep(if warming.is_empty() {
                 poll_delay(since.elapsed())
             } else {
@@ -524,6 +602,9 @@ pub fn serve() -> Result<()> {
             continue;
         };
         if let Some((client, args)) = handle_job(&setup, &mut cached, &job)? {
+            if let Some(seconds) = args.idle.filter(|n| *n > 0) {
+                idle = Duration::from_secs(seconds);
+            }
             if args.mode == Mode::Start {
                 warming.push(client);
             }

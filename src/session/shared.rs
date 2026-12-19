@@ -19,13 +19,16 @@ struct Lease {
     kind: String,
     pid: Option<i32>,
     languages: Vec<String>,
+    #[serde(default)]
+    idle_timeout: BTreeMap<String, u64>,
     seconds: Option<u64>,
     token: u64,
 }
 #[derive(Default, serde::Serialize, Deserialize)]
 struct State {
     pid: u32,
-    server_idle: u64,
+    #[serde(default)]
+    idle_timeout: BTreeMap<String, u64>,
     clients: BTreeMap<String, Lease>,
     servers: BTreeMap<String, String>,
     errors: BTreeMap<String, String>,
@@ -177,6 +180,7 @@ fn signature(args: &Args) -> Result<u64> {
     let base = args.root.as_deref().context("missing project")?;
     let cfg = Config::load(base, args.config.as_deref())?;
     for program in [
+        cfg.swift.command.first(),
         cfg.rust.first(),
         cfg.python.first(),
         cfg.typescript.as_ref().and_then(|cmd| cmd.first()),
@@ -225,6 +229,10 @@ fn register(
         pid,
         seconds,
         languages: roots.iter().map(|(_, l)| l.clone()).collect(),
+        idle_timeout: roots
+            .iter()
+            .map(|(_, l)| (l.clone(), args.server_idle(l)))
+            .collect(),
         token: args.operation,
     };
     save(&dir, &path(&dir, &id), &lease)?;
@@ -286,7 +294,7 @@ pub fn start(base: &Path, args: &Args, roots: &[workspace::Workspace], idle: u64
                 state
             };
             if revision.is_none() {
-                let ok = report(args, roots, idle, &state)?;
+                let ok = report(args, roots, &state)?;
                 if !args.foreground || !ok {
                     return Ok(ok);
                 }
@@ -326,12 +334,7 @@ fn failed_index_is_incomplete_even_with_ready_servers() {
     assert!(incomplete(&state));
 }
 
-fn report(args: &Args, roots: &[workspace::Workspace], idle: u64, state: &State) -> Result<bool> {
-    let idle = if args.detach {
-        idle.min(15)
-    } else {
-        state.server_idle
-    };
+fn report(args: &Args, roots: &[workspace::Workspace], state: &State) -> Result<bool> {
     let watching = !args.detach && roots.iter().any(|(_, l)| !state.errors.contains_key(l));
     if watching {
         args.indexed(false, None, incomplete(state));
@@ -339,6 +342,11 @@ fn report(args: &Args, roots: &[workspace::Workspace], idle: u64, state: &State)
     let mut rows = vec![];
     let mut ok = true;
     for (root, lang) in roots {
+        let idle = state
+            .idle_timeout
+            .get(lang)
+            .copied()
+            .unwrap_or_else(|| args.server_idle(lang));
         let mut row = json!({"root":root,"lang":lang,"idle":idle});
         if args.detach {
             row["requested"] = json!(true);
@@ -432,7 +440,8 @@ pub fn control(base: &Path, args: &Args) -> Result<bool> {
         result["pid"] = json!((state.pid != 0).then_some(state.pid));
         result["clients"] = json!(state.clients.values().collect::<Vec<_>>());
         result["servers"] = json!(state.servers);
-        result["server_idle_seconds"] = json!((state.pid != 0).then_some(state.server_idle));
+        result["server_idle_seconds"] = json!(state.idle_timeout.values().max());
+        result["idle_timeout"] = json!(state.idle_timeout);
         result["errors"] = json!(state.errors);
         result["partial"] = json!(state.partial || state.failed);
         println!("{result}");

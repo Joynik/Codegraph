@@ -8,7 +8,7 @@ fn relevant(root: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else {
         return true;
     };
-    if ["rust", "typescript"].iter().any(|lang| {
+    if ["rust", "typescript", "swift"].iter().any(|lang| {
         super::workspace::dependency_files(lang)
             .iter()
             .any(|file| relative.ends_with(file))
@@ -50,8 +50,13 @@ fn poll(root: &Path, options: &super::Args, previous: &mut Option<u64>) -> bool 
 }
 
 pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
+    let grouped = (!options.syntax_only).then(|| crate::workspace::grouped(root, options));
+    if let Some(Ok((roots, _))) = &grouped {
+        crate::swift::prepare_state(root, roots)?;
+    }
     let changed = Index::refresh_count(root, !options.events)?;
-    let complete = super::query::semantic::refresh(root, options);
+    let complete =
+        grouped.is_none_or(|groups| super::query::semantic::refresh(root, options, groups));
     options.indexed(false, Some(changed.unwrap_or_default()), !complete);
     Ok(())
 }

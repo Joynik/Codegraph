@@ -21,10 +21,7 @@ pub fn run(base: &Path, args: &Args) -> Result<bool> {
                     healthy = false;
                     hints.push(format!("Check the {lang} server command and PATH."));
                 }
-                if lang != "swift"
-                    && index["index"] == "current"
-                    && index["languages"][&lang]["state"] != "current"
-                {
+                if index["index"] == "current" && index["languages"][&lang]["state"] != "current" {
                     hints.push(format!(
                         "Refresh {lang} with codegraph index --lang {lang}."
                     ));

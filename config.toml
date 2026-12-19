@@ -1,36 +1,73 @@
-# Codegraph settings. Uncomment only the values you want to change.
-# Keep top-level keys above all [sections]. Leave section headers active.
-# Compact impact, callers and callees with source evidence. Set false to disable.
+config_version = 3
+
+[global]
+# Include source excerpts in compact impact, callers and callees results.
 agent = true
-#
-# Server commands are arrays. The first item is the executable.
-# rust = ["rust-analyzer"]
-# python = ["ty", "server"]
-# swift = ["sourcekit-lsp"]
-# typescript = ["/opt/homebrew/bin/tsc", "--lsp", "--stdio"]
+
+[rust]
+# Rust language server executable and arguments.
+# command = ["rust-analyzer"]
+
+# Stop the server after this many idle seconds.
+# idle_timeout = 1800
+
+[swift]
+# Swift language server executable and arguments.
+# command = ["sourcekit-lsp"]
+
+# Stop the server after this many idle seconds.
+# idle_timeout = 300
+
+# Use "shared" for a private user cache or "project" for .codegraph/swift/.
+# module_cache = "shared"
+
+# Override the shared cache with a private directory. Use an absolute path or ~/.
+# The example shows the macOS default.
+# module_cache_dir = "~/Library/Caches/codegraph/swift-modules"
+
+# Use detailed Clang modules for package preparation and indexing.
+# optimize_modules = true
+
+[python]
+# Python language server executable and arguments.
+# command = ["ty", "server"]
+
+# Stop the server after this many idle seconds.
+# idle_timeout = 30
+
+[javascript]
+# Override automatic server discovery for TypeScript and JavaScript.
+# command = ["/opt/homebrew/bin/tsc", "--lsp", "--stdio"]
+
+# Stop the shared server after this many idle seconds.
+# idle_timeout = 300
+
+# Look for node_modules/.bin/tsc first in trusted projects.
 # prefer_project_tsc = true
-# Global or explicit config only. Trust exact roots before running project tools.
+
+# Trust only these exact roots to run project tools. Global or explicit config only.
 # trusted_projects = ["/absolute/path/to/project"]
-#
-# Errors only, under .codegraph/logs/ in each project. No source or arguments.
+
 [logging]
+# Write errors to .codegraph/logs/ without source code or command arguments.
 # enabled = false
-#
-# Query history under .codegraph/journal/ for seven UTC days by default.
-# Responses can contain source and secrets. Keep them off unless needed.
+
 [journal]
+# Record query history in .codegraph/journal/.
 # enabled = false
+
+# Save responses with each query. Responses can contain source code and secrets.
 # include_responses = false
-# Positive number of UTC days, including today.
+
+# Keep history for this many UTC days, including today.
 # retention_days = 7
 
-# Detached hook inactivity in minutes. Queries renew this lease.
 [session]
+# Stop the detached hook after this many idle minutes. Queries restart the timer.
 # hook_timeout_minutes = 30
 
-# Built-in directory exclusions include node_modules/, target/, .venv/, venv/,
-# __pycache__/, .*_cache/ and virtual environments containing pyvenv.cfg.
-# Project paths add to global paths. [] clears only this file's additions.
-# /legacy/ matches the root folder, generated/ matches at any depth.
 [exclude]
+# Add paths to the built-in exclusions. Project paths extend global paths.
+# Use [] to clear only this file's additions.
+# /legacy/ matches the root folder, generated/ matches at any depth.
 # paths = ["/legacy/", "generated/", "/src/old.rs", "*.generated.ts"]

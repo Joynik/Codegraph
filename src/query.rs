@@ -679,6 +679,9 @@ impl Project {
             return Ok(());
         }
         let loc = self.resolve(target, args, index)?;
+        if self.lang == "swift" && args.mode != Mode::Def {
+            self.server.sync_swift_index()?;
+        }
         let before = out.rows.len();
         match args.mode {
             Mode::Def => {

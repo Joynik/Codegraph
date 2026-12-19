@@ -1,3 +1,4 @@
+mod template;
 use super::Config;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -11,14 +12,13 @@ const TEMPLATE: &str = include_str!("../config.toml");
 const DEFAULTS: &str = r#"
 rust = ["rust-analyzer"]
 python = ["ty","server"]
-swift = ["sourcekit-lsp"]
 prefer_project_tsc = true
 "#;
 
 fn global_dir() -> Option<PathBuf> {
     codegraph::global_settings()?.parent().map(Path::to_owned)
 }
-fn create(path: &Path, content: &str) -> Result<()> {
+pub(crate) fn create(path: &Path, content: &str) -> Result<()> {
     let dir = path.parent().context("missing settings directory")?;
     fs::create_dir_all(dir)?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
@@ -58,7 +58,7 @@ pub fn state(base: &Path) -> Result<PathBuf> {
     }
     Ok(dir)
 }
-fn read(path: &Path, local: bool) -> Result<toml::Table> {
+fn read(path: &Path, local: bool, update: bool) -> Result<toml::Table> {
     if local {
         let m = path
             .parent()
@@ -81,11 +81,40 @@ fn read(path: &Path, local: bool) -> Result<toml::Table> {
         path.display()
     );
     let mut text = String::new();
-    file.take(1048577).read_to_string(&mut text)?;
+    (&file).take(1048577).read_to_string(&mut text)?;
     ensure!(text.len() <= 1048576, "settings too large");
-    let entries = parse_config(path, &text)?;
+    let mut entries = parse_config(path, &text)?;
+    let version = match entries.remove("config_version") {
+        Some(v) => v
+            .as_integer()
+            .filter(|v| *v >= 0)
+            .context("config_version expects a nonnegative integer")?,
+        None => 0,
+    };
+    ensure!(
+        version <= template::VERSION,
+        "{} requires a newer Codegraph (config_version {version})",
+        path.display()
+    );
+    normalize(&mut entries)
+        .with_context(|| format!("Configuration error in {}", path.display()))?;
     validate(&entries, local)
         .with_context(|| format!("Configuration error in {}", path.display()))?;
+    if update
+        && version < template::VERSION
+        && let Err(e) = template::refresh(path, local, &file, &text, &entries)
+    {
+        crate::logging::error("config_update", &e);
+        // Read-only clients can still use a valid previous configuration.
+        if !e.downcast_ref::<std::io::Error>().is_some_and(|e| {
+            matches!(
+                e.kind(),
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+            )
+        }) {
+            return Err(e).with_context(|| format!("Cannot update {}", path.display()));
+        }
+    }
     Ok(entries)
 }
 fn parse_config(path: &Path, text: &str) -> Result<toml::Table> {
@@ -109,6 +138,70 @@ fn parse_config(path: &Path, text: &str) -> Result<toml::Table> {
     })
 }
 
+// Translate both file layouts to the same runtime keys before applying precedence.
+fn normalize(entries: &mut toml::Table) -> Result<()> {
+    use toml::Value;
+    if let Some(v) = entries.remove("global") {
+        let global = v.as_table().context("Use a [global] section")?;
+        for (key, value) in global {
+            ensure!(key == "agent", "Unknown setting '{key}' in [global]");
+            ensure!(
+                entries.insert(key.clone(), value.clone()).is_none(),
+                "Duplicate global.{key}"
+            );
+        }
+    }
+    let mut idle = match entries.remove("idle_timeout") {
+        Some(Value::Table(t)) => t,
+        Some(_) => anyhow::bail!("Use idle_timeout in a language section"),
+        None => toml::Table::new(),
+    };
+    for section in ["rust", "python", "swift", "typescript", "javascript"] {
+        let Some(value) = entries.remove(section) else {
+            continue;
+        };
+        let Value::Table(mut fields) = value else {
+            ensure!(section != "javascript", "Use a [javascript] section");
+            entries.insert(section.into(), value);
+            continue;
+        };
+        let lang = if section == "javascript" {
+            "typescript"
+        } else {
+            section
+        };
+        if let Some(timeout) = fields.remove("idle_timeout") {
+            ensure!(
+                idle.get(lang).is_none_or(|v| v == &timeout),
+                "Conflicting idle_timeout for {lang} in [{section}]"
+            );
+            idle.insert(lang.into(), timeout);
+        }
+        if lang == "swift" {
+            if !fields.is_empty() {
+                entries.insert(lang.into(), Value::Table(fields));
+            }
+            continue;
+        }
+        for (key, v) in fields {
+            let target = match key.as_str() {
+                "command" => lang,
+                "prefer_project_tsc" | "trusted_projects" if lang == "typescript" => &key,
+                _ => anyhow::bail!("Unknown setting '{key}' in [{section}]"),
+            };
+            ensure!(
+                entries.get(target).is_none_or(|old| old == &v),
+                "Conflicting {lang}.{key} in [{section}]"
+            );
+            entries.insert(target.into(), v);
+        }
+    }
+    if !idle.is_empty() {
+        entries.insert("idle_timeout".into(), Value::Table(idle));
+    }
+    Ok(())
+}
+
 fn validate(entries: &toml::Table, local: bool) -> Result<()> {
     for (key, value) in entries {
         let strings = || value.as_array().filter(|a| a.iter().all(|v| v.is_str()));
@@ -116,6 +209,7 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
             "agent" | "prefer_project_tsc" => {
                 ensure!(value.is_bool(), "{key} expects true or false")
             }
+            "swift" if value.is_table() => crate::swift::validate(value)?,
             "rust" | "python" | "swift" | "typescript" => ensure!(
                 strings()
                     .and_then(|a| a.first())
@@ -138,7 +232,7 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
             "enabled" => anyhow::bail!(
                 "Put enabled under [logging] or [journal]. Leave the section header active."
             ),
-            "session" | "logging" | "journal" | "index" | "exclude" => {
+            "idle_timeout" | "session" | "logging" | "journal" | "index" | "exclude" => {
                 ensure!(
                     local || key != "index",
                     "[{key}] belongs in .codegraph/config.toml"
@@ -153,6 +247,10 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
                         | ("index", "respect_gitignore") => {
                             ensure!(v.is_bool(), "{key}.{field} expects true or false")
                         }
+                        ("idle_timeout", "rust" | "typescript" | "python" | "swift") => ensure!(
+                            v.as_integer().is_some_and(|n| n > 0),
+                            "idle_timeout.{field} expects positive whole seconds"
+                        ),
                         ("session", "hook_timeout_minutes") => ensure!(
                             v.as_integer().is_some_and(|n| n > 0 && n <= i64::MAX / 60),
                             "session.hook_timeout_minutes expects positive whole minutes"
@@ -166,7 +264,7 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
                             "{key}.{field} expects a list of strings"
                         ),
                         _ => anyhow::bail!(
-                            "Unknown setting '{field}' in [{key}]. Check section headers and put server commands before all sections."
+                            "Unknown setting '{field}' in [{key}]. Check section headers and put command in its language section."
                         ),
                     }
                 }
@@ -180,9 +278,11 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
 }
 
 const LOCAL: &str = r#"
-# Project only. Re-include selected files skipped by normal discovery.
 [index]
+# Skip files excluded by Git during project discovery.
 # respect_gitignore = true
+
+# Re-include selected files skipped by normal discovery.
 # include = ["/build/keep.rs"]
 
 "#;
@@ -190,57 +290,11 @@ const LOCAL: &str = r#"
 fn initialize_file(dir: &Path, local: bool) -> Result<()> {
     let path = dir.join("config.toml");
     if path.try_exists()? {
-        let entries = read(&path, local)?;
-        let meta = path.symlink_metadata()?;
-        if !private(&meta) || meta.nlink() != 1 {
-            return Ok(());
-        }
-        let old = fs::read_to_string(&path)?;
-        // Upgrade only generated templates. Never discard hand-written files.
-        if !old.contains("# Codegraph settings. Uncomment only the values you want to change.") {
-            return Ok(());
-        }
-        let mut updated = old.clone();
-        if !entries.contains_key("session") {
-            updated.push_str("\n[session]\n# hook_timeout_minutes = 30\n");
-        }
-        if !local && !entries.contains_key("exclude") {
-            updated.push_str("\n[exclude]\n# paths = [\"legacy/\", \"*.generated.ts\"]\n");
-        }
-        for section in ["logging", "journal", "index", "exclude"] {
-            updated = updated.replace(&format!("\n# [{section}]\n"), &format!("\n[{section}]\n"));
-        }
-        if updated == old {
-            return Ok(());
-        }
-        let Ok(mut after) = toml::from_str::<toml::Table>(&updated) else {
-            return Ok(());
-        };
-        after.retain(|key, v| {
-            entries.contains_key(key) || !v.as_table().is_some_and(toml::Table::is_empty)
-        });
-        if after != entries {
-            return Ok(());
-        }
-        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-        tmp.write_all(updated.as_bytes())?;
-        ensure!(
-            fs::read(&path)? == old.as_bytes(),
-            "settings changed during initialization"
-        );
-        tmp.persist(path)?;
-        return Ok(());
+        read(&path, local, true)?;
+        Ok(())
+    } else {
+        create(&path, &template::fresh(local))
     }
-    if !local {
-        return create(&path, TEMPLATE);
-    }
-    let inherited = TEMPLATE.replacen("agent = true", "# agent = true", 1);
-    create(
-        &path,
-        &format!(
-            "# Local settings override global keys. Exclusions add to global rules.\n{inherited}{LOCAL}"
-        ),
-    )
 }
 pub fn initialize(base: &Path) -> Result<()> {
     let dir = state(base)?;
@@ -267,22 +321,37 @@ struct Journal {
 #[derive(Default)]
 pub struct Options {
     pub agent: bool,
+    pub idle_timeout: std::collections::BTreeMap<String, u64>,
     pub hook_timeout_minutes: Option<u64>,
     pub logging: bool,
     pub journal: bool,
     pub retention_days: Option<std::num::NonZeroU64>,
     pub include_responses: bool,
 }
-fn load(base: &Path, explicit: Option<&Path>) -> Result<(toml::Table, Options)> {
+fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Table, Options)> {
     let mut options = Options::default();
     let mut table = toml::Table::new();
     let mut paths = Vec::new();
+    let mut swift = toml::Table::new();
     let mut merge = |file: &Path, local: bool| -> Result<()> {
-        let mut entries = read(file, local)?;
+        let mut entries = read(file, local, update && explicit.is_none())?;
         ensure!(
             !local || !entries.contains_key("trusted_projects"),
             "trusted_projects requires global settings or explicit --config"
         );
+        if let Some(v) = entries.remove("swift") {
+            match v {
+                toml::Value::Table(fields) => swift.extend(fields),
+                legacy => {
+                    swift.insert("command".into(), legacy);
+                }
+            }
+        }
+        if let Some(v) = entries.remove("idle_timeout") {
+            options
+                .idle_timeout
+                .extend(v.try_into::<std::collections::BTreeMap<String, u64>>()?);
+        }
         if let Some(v) = entries.remove("session")
             && let Some(n) = v
                 .get("hook_timeout_minutes")
@@ -330,6 +399,7 @@ fn load(base: &Path, explicit: Option<&Path>) -> Result<(toml::Table, Options)> 
     if !paths.is_empty() {
         codegraph::Exclusions::from_paths(base, paths)?;
     }
+    table.insert("swift".into(), toml::Value::Table(swift));
     Ok((table, options))
 }
 // Safe queries never inherit execution options. Only a session opt-in permits
@@ -338,7 +408,7 @@ pub fn safe_journal_days(base: &Path) -> Option<u64> {
     if std::env::var_os("CODEGRAPH_JOURNAL_SAFE")?.as_os_str() != "1" {
         return None;
     }
-    let mut local = read(&base.join(".codegraph/config.toml"), true).ok()?;
+    let mut local = read(&base.join(".codegraph/config.toml"), true, false).ok()?;
     let policy: Journal = local.remove("journal")?.try_into().ok()?;
     if policy.enabled != Some(true) {
         return None;
@@ -348,7 +418,7 @@ pub fn safe_journal_days(base: &Path) -> Option<u64> {
     }
     if let Some(path) = codegraph::global_settings()
         && path.try_exists().ok()?
-        && let Some(table) = read(&path, false).ok()?.remove("journal")
+        && let Some(table) = read(&path, false, false).ok()?.remove("journal")
     {
         let defaults: Journal = table.try_into().ok()?;
         return Some(defaults.retention_days.map_or(7, |days| days.get()));
@@ -356,13 +426,16 @@ pub fn safe_journal_days(base: &Path) -> Option<u64> {
     Some(7)
 }
 
+pub fn startup_options(base: &Path, explicit: Option<&Path>) -> Result<Options> {
+    Ok(load(base, explicit, true)?.1)
+}
 pub fn options(base: &Path, explicit: Option<&Path>) -> Result<Options> {
-    Ok(load(base, explicit)?.1)
+    Ok(load(base, explicit, false)?.1)
 }
 impl Config {
     pub(super) fn load(base: &Path, explicit: Option<&Path>) -> Result<Self> {
         let mut table = toml::from_str::<toml::Table>(DEFAULTS)?;
-        table.extend(load(base, explicit)?.0);
+        table.extend(load(base, explicit, false)?.0);
         Ok(table.try_into()?)
     }
 }

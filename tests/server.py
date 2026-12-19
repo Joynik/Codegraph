@@ -34,6 +34,7 @@ mode = sys.argv[1]
 if mode == "stall":
     child.wait()
 
+indexed = mode == "swift-legacy"
 stream = sys.stdin.buffer
 while header := stream.readline():
     size = int(header.split(b":")[1])
@@ -56,6 +57,30 @@ while header := stream.readline():
             {"from": item(i), "fromRanges": [span(i)]}
             for i in {"a": [0, 1, 2], "b": [3], "c": [3], "d": []}[name]
         ]
+    elif mode == "swift-definition" and method == "workspace/synchronize":
+        indexed = params == {"index": True}
+        result = None
+    elif mode == "swift-definition" and method == "textDocument/definition":
+        pos = {"line": 0, "character": 5}
+        result = [{"uri": params["textDocument"]["uri"], "range": {"start": pos, "end": pos}}] if indexed else []
+    elif mode == "swift-overlay" and method == "textDocument/references":
+        uri = params["textDocument"]["uri"]
+        assert uri == Path.cwd().as_uri() + "/Sources/App/Demo.swift"
+        pos = {"line": 1, "character": 13}
+        result = [{"uri": uri, "range": {"start": pos, "end": pos}}] if indexed else []
+    elif mode == "swift-overlay" and method == "workspace/synchronize":
+        indexed = (Path("Package.swift").is_file() and
+                   (Path("Sources").is_symlink() or Path("Package.swift").read_text() == "// existing"))
+        result = None
+    elif mode == "swift" and method == "workspace/synchronize":
+        indexed = params == {"index": True}
+        result = None
+    elif mode == "swift-legacy" and method == "workspace/synchronize":
+        send({"id": request["id"], "error": {"code": -32601, "message": "Method not found"}})
+        continue
+    elif mode in ("swift", "swift-legacy") and method == "textDocument/references":
+        pos = {"line": 1, "character": 13}
+        result = [{"uri": params["textDocument"]["uri"], "range": {"start": pos, "end": pos}}] if indexed else []
     elif method == "textDocument/references":
         result = [{"uri": item(0)["uri"], "range": span(3)}]
     else:
