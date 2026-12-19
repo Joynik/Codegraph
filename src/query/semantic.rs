@@ -3,6 +3,7 @@
 mod body;
 pub(crate) use body::Buffers;
 mod delta;
+pub(crate) mod dynamic;
 mod swift;
 use super::*;
 use codegraph::graph::{Graph, Id};
@@ -24,6 +25,9 @@ impl Point {
 }
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Layer {
+    // A partial layer lists only declarations with a complete references response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    partial: Option<Vec<Point>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     swift: Option<swift::Layout>,
     key: u64,
@@ -82,7 +86,7 @@ impl Layer {
     fn compatible(&self, base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) -> bool {
         match settings(base, root, lang, args, index) {
             Ok(profile) => profile == self.settings,
-            Err(_) if lang == "rust" && args.rust_policy == analysis::Policy::Index => {
+            Err(_) if lang == "rust" && args.policy(lang) == analysis::Policy::Indexed => {
                 Config::load(base, args.config.as_deref()).is_ok_and(|config| {
                     config.identity(lang, root).is_none()
                         && self.offline == Some(offline_profile(root, &config))
@@ -481,7 +485,7 @@ fn build(
     );
     if lang == "rust" {
         ensure!(
-            crate::settings::options(base, args.config.as_deref())?.rust_policy == args.rust_policy,
+            crate::settings::options(base, args.config.as_deref())?.policies == args.policies,
             "Rust analysis policy changed during enrichment"
         );
         layer.offline = Some(offline_profile(
@@ -494,8 +498,8 @@ fn build(
             ensure!(
                 Index::current(base)?.semantic_key(lang) == key
                     && settings(base, root, lang, args, &index)? == config
-                    && crate::settings::options(base, args.config.as_deref())?.rust_policy
-                        == args.rust_policy,
+                    && crate::settings::options(base, args.config.as_deref())?.policies
+                        == args.policies,
                 "obsolete Rust snapshot"
             );
         }
@@ -569,11 +573,11 @@ fn publish(
     let _guard = if layer.offline.is_some() {
         let dir = fs::File::open(Index::cache_dir(base)?)?;
         dir.lock()?;
-        validate()?;
         Some(dir)
     } else {
         None
     };
+    validate()?;
     tmp.persist(file)?;
     Ok(())
 }
@@ -596,17 +600,53 @@ pub fn load(
     if !args.saved(lang) {
         return None;
     }
-    let layer = read(&path(base, lang).ok()?).ok()?;
-    if args.rust_policy == analysis::Policy::Auto
-        && lang == "rust"
-        && args.mode == Mode::Refs
-        && layer.references.is_none()
-    {
-        return None;
-    }
-    if layer.key != index.semantic_key(lang) || !layer.compatible(base, root, lang, args, index) {
-        return None;
-    }
+    let valid = |l: &Layer| {
+        l.key == index.semantic_key(lang) && l.compatible(base, root, lang, args, index)
+    };
+    let full = read(&path(base, lang).ok()?).ok().filter(valid);
+    let extra = if args.policy(lang) == analysis::Policy::Dynamic {
+        read(&dynamic::path(base, lang).ok()?).ok().filter(valid)
+    } else {
+        None
+    };
+    let layer = match (full, extra) {
+        (Some(mut all), Some(extra)) => {
+            let mut additions: HashMap<_, _> = extra.calls.into_iter().collect();
+            for (site, _) in &all.calls {
+                additions.remove(site);
+            }
+            all.calls.extend(additions);
+            let known: HashSet<_> = all.definitions.iter().collect();
+            let added: Vec<_> = extra
+                .definitions
+                .into_iter()
+                .filter(|def| !known.contains(def))
+                .collect();
+            if all.references.is_none() && args.mode == Mode::Refs {
+                all.partial = extra.partial;
+                all.references = extra.references;
+            } else if let Some(refs) = &mut all.references {
+                refs.extend(
+                    extra
+                        .references
+                        .into_iter()
+                        .flatten()
+                        .filter(|(_, def, _)| !known.contains(def)),
+                );
+            }
+            all.definitions.extend(added);
+            all
+        }
+        (Some(all), None)
+            if args.policy(lang) == analysis::Policy::Dynamic
+                && args.mode == Mode::Refs
+                && all.references.is_none() =>
+        {
+            return None;
+        }
+        (Some(all), _) => all,
+        (None, extra) => extra?,
+    };
     let graph = index.graph_mut().ok()?;
     let ids: HashMap<_, _> = graph
         .definitions()
@@ -692,6 +732,35 @@ impl Layer {
             matches.into_iter().next()
         } else {
             None
+        }
+    }
+    pub fn applicable(&self, index: &Index, base: &Path, target: &str, args: &Args) -> bool {
+        let Some(covered) = &self.partial else {
+            return true;
+        };
+        if !matches!(args.mode, Mode::Refs | Mode::Def) {
+            return false;
+        }
+        let Ok(graph) = index.graph() else {
+            return false;
+        };
+        if position(target).is_none()
+            && graph
+                .definitions()
+                .filter(|(id, f)| f.matches_target(&graph.files[id.0].path, target))
+                .take(2)
+                .count()
+                != 1
+        {
+            return false;
+        }
+        let Some(def) = self.resolve(graph, base, target) else {
+            return false;
+        };
+        match args.mode {
+            Mode::Refs => covered.contains(&def),
+            Mode::Def => position(target).is_some(),
+            _ => false,
         }
     }
     pub fn covers(&self, index: &Index, base: &Path, target: &str) -> bool {
@@ -880,7 +949,7 @@ pub fn static_lookup(
     target: &str,
     args: &Args,
 ) -> Result<Option<Report>> {
-    if args.mode != Mode::Def && !(args.mode == Mode::Refs && !args.live("rust")) {
+    if args.mode != Mode::Def && !(args.mode == Mode::Refs && !args.live(&ws.1)) {
         return Ok(None);
     }
     let graph = index.graph()?;
@@ -889,7 +958,7 @@ pub fn static_lookup(
     for (id, f) in graph.definitions() {
         let m = &graph.files[id.0];
         if m.incomplete
-            || language(&m.path) != Some("rust")
+            || language(&m.path) != Some(ws.1.as_str())
             || !base.join(&m.path).starts_with(&ws.0)
         {
             continue;
@@ -1021,6 +1090,17 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
                         }
                     }
                 }
+            }
+            if args.policy(lang) == analysis::Policy::Dynamic
+                && args.saved(lang)
+                && let Some((root, _)) = workspaces.iter().find(|(_, l)| l == lang)
+                && let Ok(extra) = read(&dynamic::path(base, lang)?)
+                && extra.key == i.semantic_key(lang)
+                && extra.compatible(base, root, lang, args, &i)
+            {
+                row["dynamic_calls"] = json!(extra.calls.len());
+                row["dynamic_reference_targets"] =
+                    json!(extra.partial.as_ref().map_or(0, Vec::len));
             }
             result["languages"][lang] = row;
         }

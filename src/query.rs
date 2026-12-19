@@ -718,6 +718,11 @@ impl Project {
         let before = out.rows.len();
         match args.mode {
             Mode::Def => {
+                let source = if self.evidence.is_some() {
+                    self.location_site(&loc)
+                } else {
+                    None
+                };
                 let res = self.server.call("textDocument/definition", loc)?;
                 for d in res
                     .as_array()
@@ -730,6 +735,12 @@ impl Project {
                         continue;
                     }
                     let (site, text) = self.site(uri.as_str().context("definition URI")?, pos)?;
+                    if let (Some(evidence), Some(source), Some(base)) =
+                        (&mut self.evidence, &source, args.root.as_deref())
+                        && res.as_array().is_none_or(|items| items.len() == 1)
+                    {
+                        evidence.link(&self.root, base, source, &site);
+                    }
                     out.add(args, target, "def", "", site, text);
                 }
             }
@@ -746,15 +757,29 @@ impl Project {
                         None,
                     );
                 }
+                let definition = if self.evidence.is_some() {
+                    self.location_site(&loc)
+                } else {
+                    None
+                };
+                let mut sites = Vec::new();
                 self.references(loc, |p, uri, pos| {
                     if out.rows.len() >= args.max_results as usize {
                         out.omitted += 1;
                     } else {
                         let (site, text) = p.site(uri, pos)?;
+                        if definition.is_some() {
+                            sites.push(site.clone());
+                        }
                         out.add(args, target, "ref", "", site, text);
                     }
                     Ok(())
                 })?;
+                if let (Some(def), Some(base), Some(i)) = (definition, args.root.as_deref(), index)
+                    && out.omitted == 0
+                {
+                    self.learn_references(base, i, &def, sites);
+                }
             }
             Mode::Impact
                 if args.include_possible && matches!(self.lang.as_str(), "rust" | "typescript") =>
@@ -765,10 +790,9 @@ impl Project {
             _ => self.walk(target, args, out, loc, index)?,
         }
         ensure!(!self.server.indexing(), "indexing incomplete");
-        ensure!(
-            self.lang != "swift" || args.mode == Mode::Def,
-            "Swift index coverage unverified; results may be incomplete"
-        );
+        if self.lang == "swift" && args.mode != Mode::Def {
+            return Ok(());
+        }
         if out.rows.len() == before && out.omitted == 0 && !out.tests.contains_key(target) {
             out.add(args, target, "none", "", String::new(), String::new())
         }
@@ -920,6 +944,17 @@ impl Project {
                         && !python_sites.insert((next["uri"].as_str(), child, site.clone()))
                     {
                         continue;
+                    }
+                    if self.evidence.is_some()
+                        && let Some(base) = args.root.as_deref()
+                    {
+                        let dest = if outgoing { next } else { &item };
+                        if let Some(u) = dest["uri"].as_str()
+                            && let Ok((to, _)) = self.site(u, &dest["selectionRange"]["start"])
+                            && let Some(evidence) = &mut self.evidence
+                        {
+                            evidence.link(&self.root, base, &site, &to);
+                        }
                     }
                     sites.insert(site.clone());
                     out.add(

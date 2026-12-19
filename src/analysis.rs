@@ -8,19 +8,21 @@ pub(crate) enum Policy {
     #[default]
     #[serde(rename = "legacy")]
     Legacy,
-    Off,
-    Index,
-    Auto,
+    #[serde(alias = "off")]
+    Syntax,
+    #[serde(alias = "index")]
+    Indexed,
+    #[serde(alias = "auto", alias = "adaptive")]
+    Dynamic,
 }
+pub(crate) type Policies = std::collections::BTreeMap<String, Policy>;
+pub(crate) const LANGUAGES: [&str; 4] = ["rust", "python", "typescript", "swift"];
+
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct Analysis {
-    pub rust: Rust,
-}
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct Rust {
-    pub lsp: Option<Policy>,
+pub(crate) struct Language {
+    #[serde(alias = "lsp")]
+    pub mode: Option<Policy>,
     pub servers: Option<Vec<Adapter>>,
     pub syntax: Option<Syntax>,
 }
@@ -29,53 +31,59 @@ pub(crate) enum Syntax {
     #[serde(rename = "tree-sitter")]
     TreeSitter,
 }
-impl Analysis {
-    pub fn parse(value: toml::Value) -> anyhow::Result<Self> {
-        let settings: Self = value.try_into()?;
+pub(crate) fn parse(
+    value: toml::Value,
+) -> anyhow::Result<std::collections::BTreeMap<String, Language>> {
+    let settings: std::collections::BTreeMap<String, Language> = value.try_into()?;
+    for (lang, cfg) in &settings {
         anyhow::ensure!(
-            settings.rust.lsp != Some(Policy::Legacy),
-            "analysis.rust.lsp expects off, index or auto"
+            LANGUAGES.contains(&lang.as_str()),
+            "unsupported analysis language: {lang}"
         );
-        if let Some(ids) = &settings.rust.servers {
+        anyhow::ensure!(
+            cfg.mode != Some(Policy::Legacy),
+            "analysis.{lang}.mode expects syntax, indexed or dynamic"
+        );
+        if let Some(ids) = &cfg.servers {
             anyhow::ensure!(
-                ids.as_slice() == [Adapter::RustAnalyzer],
-                "analysis.rust.servers expects one rust-analyzer adapter"
+                lang == "rust" && ids.as_slice() == [Adapter::RustAnalyzer],
+                "only analysis.rust.servers supports the rust-analyzer adapter"
             );
         }
-        Ok(settings)
     }
+    Ok(settings)
 }
 impl Args {
+    pub fn policy(&self, lang: &str) -> Policy {
+        self.policies.get(lang).copied().unwrap_or_default()
+    }
     // Preserve the pre-policy contract for inferred methods and --safe.
     pub fn destination(&self, call: &codegraph::graph::Call) -> Option<codegraph::graph::Id> {
-        if self.rust_policy == Policy::Legacy && call.typed_receiver() && !call.confirmed {
+        if self.policy("rust") == Policy::Legacy && call.typed_receiver() && !call.confirmed {
             None
         } else {
             call.to
         }
     }
     pub fn saved(&self, lang: &str) -> bool {
-        !self.safe
-            && !self.no_index
-            && !self.syntax_only
-            && (lang != "rust" || self.rust_policy != Policy::Off)
+        !self.safe && !self.no_index && !self.syntax_only && self.policy(lang) != Policy::Syntax
     }
     pub fn live(&self, lang: &str) -> bool {
         !self.safe
             && !self.syntax_only
-            && (lang != "rust"
-                || match self.rust_policy {
-                    Policy::Off => false,
-                    Policy::Index => {
-                        !self.no_index
-                            && matches!(self.mode, Mode::Index | Mode::Start | Mode::Init)
-                    }
-                    _ => true,
-                })
+            && match self.policy(lang) {
+                Policy::Syntax => false,
+                Policy::Indexed => {
+                    !self.no_index && matches!(self.mode, Mode::Index | Mode::Start | Mode::Init)
+                }
+                Policy::Legacy | Policy::Dynamic => true,
+            }
     }
-    pub fn rust_snapshot(&self) -> bool {
+    pub fn needs_snapshot(&self) -> bool {
         !self.no_index
-            && self.rust_policy != Policy::Legacy
-            && self.lang.as_deref().is_none_or(|l| l == "rust")
+            && self.lang.as_deref().map_or_else(
+                || !self.policies.is_empty(),
+                |lang| self.policies.contains_key(lang),
+            )
     }
 }

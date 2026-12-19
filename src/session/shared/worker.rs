@@ -174,11 +174,11 @@ pub fn serve() -> Result<()> {
                 .flat_map(|c| c.languages.iter().cloned())
                 .collect();
             let options = settings::options(&base, args.config.as_deref())?;
-            if args.rust_policy != options.rust_policy {
-                slots.remove("rust");
+            if args.policies != options.policies {
+                slots.retain(|lang, _| args.policies.get(lang) == options.policies.get(lang));
                 failures = 0;
             }
-            args.rust_policy = options.rust_policy;
+            args.policies = options.policies;
             wanted.retain(|lang| args.live(lang));
             wanted.sort();
             wanted.dedup();

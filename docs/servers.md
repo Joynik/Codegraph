@@ -31,23 +31,35 @@ skips user settings.
 Codegraph discovers only `config.toml`. Run `codegraph init --index-only` to create missing settings
 files. Existing `servers.toml` files are ignored and left untouched.
 
-## Rust analysis
+## Analysis modes
 
-The optional policy below keeps live Rust analysis in indexing and watch jobs. Omit the section to
-keep the original routing. Other languages keep their own settings.
+Choose a mode independently in `[analysis.rust]`, `[analysis.python]`, `[analysis.typescript]` or
+`[analysis.swift]`. JavaScript shares the TypeScript graph. Omit a mode to keep the original
+routing. This example configures two languages.
 
 ```toml
 [analysis.rust]
 syntax = "tree-sitter"
-lsp = "index"
+mode = "indexed"
 servers = ["rust-analyzer"]
+
+[analysis.python]
+mode = "dynamic"
 ```
 
 | Value | Index and watch | Queries |
 | --- | --- | --- |
-| `off` | Build the syntax graph only for Rust | Ignore saved Rust evidence and never contact a Rust server |
-| `index` | Enrich Rust when available | Read current evidence and the graph, including after server removal |
-| `auto` | Enrich Rust when available | Try saved evidence and static resolution before live fallback |
+| `syntax` | Tree-sitter only | Use the syntax graph without LSP |
+| `indexed` | Enrich with LSP when available | Use current saved data and syntax without live requests |
+| `dynamic` | Enrich with LSP when available | Ask LSP when needed and save verified local relationships |
+
+With a watcher, `indexed` keeps server work out of queries. Without a watcher, a source change can
+invalidate the saved layer. A query in `dynamic` mode can then start a server. For example, `refs`
+at a declaration can confirm call sites that a later `callers` query reads from the graph. See
+[semantic coverage](graph.md#semantic-coverage) for limits.
+
+Earlier experimental settings still accept `lsp` as an alias for `mode`, `off` for `syntax`, `index`
+for `indexed` and `auto` or `adaptive` for `dynamic`.
 
 Use `[rust].command` for the executable and arguments. The only Rust adapter is `rust-analyzer`.
 Changing the executable name does not change the adapter. Global and local keys merge separately.
@@ -63,7 +75,7 @@ Dynamic dispatch, macro expansion, conditional compilation and complex receiver 
 live analysis. A process effect is a candidate. Check the indicated source.
 
 `index --syntax-only` applies to one build. It cannot forbid later live queries. `--safe` retains
-its isolated, named-query restrictions. Rust queries and `start` with `--no-index` require a policy
+its isolated, named-query restrictions. Queries and `start` with `--no-index` require a policy
 allowing live access. A failed Rust startup in an indexed policy can delay another attempt for up to
 three seconds. Replacing the tool changes the key.
 

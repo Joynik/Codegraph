@@ -239,7 +239,10 @@ impl Inventory {
         result.entries.entry("syntax_pairs").or_default();
         let mut confirmed = HashMap::<PathBuf, BTreeSet<(usize, usize)>>::new();
         for lang in ["rust", "python", "typescript", "swift"] {
-            if !args.saved(lang) || !crate::query::semantic::path(base, lang)?.try_exists()? {
+            if !args.saved(lang)
+                || (!crate::query::semantic::path(base, lang)?.try_exists()?
+                    && !crate::query::semantic::dynamic::path(base, lang)?.try_exists()?)
+            {
                 continue;
             }
             args.lang = Some(lang.to_owned());
@@ -529,7 +532,7 @@ impl Options {
         let mut args = crate::Args::try_parse_from(["codegraph", "index"])?;
         args.root = Some(base.clone());
         args.config = self.config.clone();
-        args.rust_policy = crate::settings::options(&base, args.config.as_deref())?.rust_policy;
+        args.policies = crate::settings::options(&base, args.config.as_deref())?.policies;
         let local = Inventory::local(&mut index, &base, &mut args, &mut layers, &mut warnings)?;
         let counts = local.totals();
         let mut data = json!({"codegraph":counts,"indexed_commit":index.indexed_commit(),"semantic_layers":layers});

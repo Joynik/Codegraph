@@ -31,9 +31,19 @@ Explicit indexing and startup store Rust, Python and JS/TS function positions, r
 resolved calls in separate checksummed files. Each file has a 32 MiB limit. The CLI checks source
 metadata and server settings before reading the layer. With a current layer, a local function query
 uses the graph, including exact indexed positions. Use `--no-index` for other symbols, external
-targets and live dispatch checks. Missing or stale layers allow the usual syntax and live fallback.
+targets and live dispatch checks when the [analysis mode](servers.md#analysis-modes) permits LSP.
 Automatic source refresh and `init --index-only` only build syntax. Run `index` to refresh
 semantics.
+
+In `dynamic` mode, a live query can add verified local edges to the graph. The CLI stores these
+additions separately from the full layer. It checks source and server versions again before
+publishing. A change invalidates the additions for that language. A complete `refs` response at a
+declaration covers only that function. Codegraph can probe up to 12 unresolved or conflicting calls
+per reference lookup. External targets, ambiguous results and truncated responses can require
+another live query. Queries with `--no-index` never update the graph.
+
+`index --status` shows `dynamic_calls` and `dynamic_reference_targets` when current additions exist.
+The full index can still be stale or missing. Swift keeps its coverage warning.
 
 The Codex network restriction flag separates live language server sessions. A change to that flag
 alone does not invalidate saved semantic layers or call trees. Changes to compilation settings such

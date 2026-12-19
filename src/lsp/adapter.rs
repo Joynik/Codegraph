@@ -45,7 +45,8 @@ pub(crate) fn connect<T>(
         io::{Read, Write},
         os::unix::fs::OpenOptionsExt,
     };
-    if args.rust_policy == crate::analysis::Policy::Legacy || args.no_index || identity.is_none() {
+    if args.policy("rust") == crate::analysis::Policy::Legacy || args.no_index || identity.is_none()
+    {
         return attempt();
     }
     let base = args.root.as_deref().unwrap_or(root);

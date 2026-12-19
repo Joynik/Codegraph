@@ -65,8 +65,8 @@ def measure(binary, patchbay, output, mode, trial, patch):
         if mode == "missing":
             wrapper = d / "absent"
         config = d / "config.toml"
-        policy = "" if mode in ("syntax", "normal", "missing") else (
-            f'[analysis.rust]\nlsp="{mode}"\nservers=["rust-analyzer"]\n')
+        policy = "" if mode in ("legacy-syntax", "normal", "missing") else (
+            f'[analysis.rust]\nmode="{mode}"\nservers=["rust-analyzer"]\n')
         config.write_text(f'[rust]\ncommand=["{wrapper}"]\n' + policy)
         config.chmod(0o600)
         env = dict(os.environ, HOME=str(home), TMPDIR=str(d),
@@ -112,7 +112,7 @@ def measure(binary, patchbay, output, mode, trial, patch):
             if case in ("cold", "edit"):
                 print(mode, patch, trial, case, ms, row["enriched"], err[:180], flush=True)
 
-        index = "index --syntax-only" if mode == "syntax" else "index"
+        index = "index --syntax-only" if mode == "legacy-syntax" else "index"
         run("cold", index)
         if trial == 0:
             audit(cache, output.with_suffix(f".{patch}.sites.json"))

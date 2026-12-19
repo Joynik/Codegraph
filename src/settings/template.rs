@@ -244,7 +244,13 @@ fn merge(text: &str, local: bool, before: &toml::Table) -> Result<String> {
         }
     }
     // Experimental sections can precede their first generated template.
-    for section in ["analysis", "analysis.rust"] {
+    for section in [
+        "analysis",
+        "analysis.rust",
+        "analysis.python",
+        "analysis.typescript",
+        "analysis.swift",
+    ] {
         if let Some(header) = saved.headers.get(section) {
             out.push_str(&format!("\n{header}\n"));
             for ((group, _), raw) in &saved.fields {

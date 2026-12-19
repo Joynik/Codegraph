@@ -8,7 +8,8 @@
 - Resolve Rust crate-root aliases and simple typed receivers. Show Tauri registration and definition
   sites in compact traversal results. Prefer effect locations over repeated command signatures under
   tight text budgets.
-- Select Rust analysis with `[analysis.rust]` and `lsp = "off"`, `"index"` or `"auto"`.
+- Choose `syntax`, `indexed` or `dynamic` independently for Rust, Python, JS/TS and Swift. Dynamic
+  queries save verified local call edges and references for other queries.
 - Group server settings by language and agent mode under `[global]`. JavaScript and TypeScript share
   `[javascript]`. Existing settings migrate automatically.
 - Refresh Swift references faster in watch mode after editing several functions in the same file,

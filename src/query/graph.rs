@@ -92,13 +92,15 @@ pub(super) fn route(
     strict: bool,
 ) -> Option<Report> {
     if !matches!(args.mode, Mode::Callers | Mode::Callees | Mode::Impact)
-        || strict && position(target).is_some()
+        || strict
+            && position(target).is_some()
+            && args.policy(&workspace.1) == analysis::Policy::Legacy
     {
         return None;
     }
     let graph = index.graph().ok()?;
     let (root, lang) = workspace;
-    if strict && lang == "swift" && !args.safe {
+    if strict && lang == "swift" && !args.safe && args.policy(lang) == analysis::Policy::Legacy {
         return None;
     }
     let mut ids = graph.definitions().filter(|(id, f)| {
@@ -200,6 +202,11 @@ pub(super) fn route(
     // A completed saved traversal can legitimately have no edges.
     if strict && report.rows.len() == before && report.omitted == 0 && report.tests.is_empty() {
         return None;
+    }
+    if strict && lang == "swift" && !args.safe {
+        report.errors.push(format!(
+            "{target}: Swift index coverage unverified; results may be incomplete"
+        ));
     }
     Some(report)
 }
@@ -378,8 +385,8 @@ impl Traversal<'_> {
                 };
                 let provenance = if destination(call).is_some()
                     && !(call.confirmed
-                        && self.args.rust_policy != analysis::Policy::Legacy
-                        && language(&src.path) == Some("rust"))
+                        && language(&src.path)
+                            .is_some_and(|l| self.args.policy(l) != analysis::Policy::Legacy))
                 {
                     "graph"
                 } else {
@@ -409,7 +416,7 @@ impl Traversal<'_> {
 impl Project {
     // Match a unique definition by file and exact Unicode position. Never infer
     // dispatch from a shared method name or from an enclosing source range.
-    fn probe(&mut self, g: &Graph, base: &Path, from: Id, call: &Call) -> Option<Id> {
+    pub(super) fn probe(&mut self, g: &Graph, base: &Path, from: Id, call: &Call) -> Option<Id> {
         let caps = &self.server.caps["definitionProvider"];
         if !(caps == true || caps.is_object()) {
             return None;
@@ -442,15 +449,19 @@ impl Project {
         let path = file.strip_prefix(base).ok()?;
         let line = usize::try_from(pos["line"].as_u64()?).ok()?;
         let ch = usize::try_from(pos["character"].as_u64()?).ok()?;
-        let mut hits = g.definitions().filter(|(id, f)| {
+        let hits = g.definitions().filter(|(id, f)| {
             let m = &g.files[id.0];
             m.path == path && !m.incomplete && f.line.checked_sub(1) == Some(line)
         });
-        let (id, f) = hits.find(|(_, f)| f.name == call.name)?;
-        if hits.any(|(_, other)| other.name == f.name) {
+        let source = self.source(uri).ok()?.lines().nth(line)?;
+        let mut exact = hits.filter(|(_, f)| utf16(source, f.col).ok() == Some(ch));
+        let (id, f) = exact.next()?;
+        if exact.next().is_some() || (self.evidence.is_none() && f.name != call.name) {
             return None;
         }
-        let source = self.source(uri).ok()?.lines().nth(line)?;
-        (utf16(source, f.col).ok()? == ch).then_some(id)
+        if let Some(evidence) = &mut self.evidence {
+            evidence.probe(g, from, call.line, call.col, id);
+        }
+        Some(id)
     }
 }

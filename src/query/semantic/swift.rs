@@ -103,6 +103,7 @@ impl Layout {
             ),
         };
         Some(Layer {
+            partial: None,
             key,
             settings: previous.settings,
             offline: None,

@@ -74,7 +74,10 @@ struct Args {
     operation: u64,
     #[arg(skip)]
     #[serde(default)]
-    rust_policy: analysis::Policy,
+    policies: analysis::Policies,
+    #[arg(skip)]
+    #[serde(default)]
+    snapshot: Option<(u64, u64)>,
     #[arg(skip)]
     #[serde(default)]
     rust_servers: Vec<lsp::adapter::Adapter>,
@@ -250,6 +253,7 @@ fn position(s: &str) -> Option<(&Path, usize, usize)> {
     Some((Path::new(f), l.parse().ok()?, c.parse().ok()?))
 }
 struct Project {
+    evidence: Option<query::semantic::dynamic::Evidence>,
     swift_buffers: query::semantic::Buffers,
     semantic_delta: Option<query::semantic::Delta>,
     // Retained only in a worker with a matching workspace stamp and publication.
@@ -330,6 +334,7 @@ impl Project {
         Ok(Self {
             swift_buffers: Default::default(),
             semantic_delta: None,
+            evidence: None,
             retained: None,
             excluded: Default::default(),
             command_id,
@@ -362,9 +367,11 @@ impl Project {
         };
         self.server.request_limit = Some(std::time::Duration::from_secs(args.rpc_timeout));
         let index = if !args.no_index
-            && self.lang != "swift"
+            && (args.snapshot.is_some() || self.lang != "swift")
             && !args.targets.is_empty()
-            && (self.lang == "rust" || args.targets.iter().any(|t| position(t).is_none()))
+            && (args.snapshot.is_some()
+                || self.lang == "rust"
+                || args.targets.iter().any(|t| position(t).is_none()))
         {
             args.root
                 .as_deref()
@@ -385,6 +392,16 @@ impl Project {
         } else {
             None
         };
+        self.evidence = args
+            .snapshot
+            .filter(|(key, _)| {
+                args.policy(&self.lang) == analysis::Policy::Dynamic
+                    && args.saved(&self.lang)
+                    && index
+                        .as_ref()
+                        .is_some_and(|i| i.semantic_key(&self.lang) == *key)
+            })
+            .map(|_| Default::default());
         let mut report = query::Report::default();
         for target in &args.targets {
             let mut per_target = query::Report::default();
@@ -393,6 +410,28 @@ impl Project {
                 report.errors.push(format!("{target}: {e:#}"));
             }
             report.merge(per_target, Path::new(""));
+        }
+        if let Some(evidence) = self.evidence.take()
+            && report.errors.is_empty()
+            && report.omitted == 0
+            && let Some(i) = &index
+            && let Err(e) = evidence.commit(self, args, i)
+        {
+            logging::error("dynamic_graph", &e);
+        }
+        // Even a successful SourceKit response has unverified workspace coverage.
+        if self.lang == "swift" && args.mode != Mode::Def {
+            for target in &args.targets {
+                if !report
+                    .errors
+                    .iter()
+                    .any(|e| e.starts_with(&format!("{target}: ")))
+                {
+                    report.errors.push(format!(
+                        "{target}: Swift index coverage unverified; results may be incomplete"
+                    ));
+                }
+            }
         }
         if let Some(index) = index
             && args.root.as_deref() == Some(self.root.as_path())
@@ -466,7 +505,7 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
     let roots = workspace::for_start(base, args)?;
     ensure!(
         !args.no_index || roots.iter().all(|(_, lang)| args.live(lang)),
-        "Rust LSP policy conflicts with start --no-index"
+        "Analysis mode conflicts with start --no-index"
     );
     let mut request = args.clone();
     request.root = Some(base.to_owned());
@@ -579,6 +618,7 @@ fn query_group(
         if deferred && (ws.1 != "rust" || !base.join("src-tauri").is_dir()) {
             drop(Index::automatic(base));
         }
+        request.snapshot = query::semantic::dynamic::snapshot(base, ws, args);
         let configured = args.server_idle(lang);
         if args.idle_timeout.contains_key(lang) || (!args.no_index && workspace::marker(root, lang))
         {
@@ -655,7 +695,7 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         logging::configure(&base, args.config.as_deref(), args.operation);
         settings::startup_options(&base, args.config.as_deref())?
     };
-    args.rust_policy = options.rust_policy;
+    args.policies.clone_from(&options.policies);
     args.rust_servers = options
         .rust_servers
         .clone()
@@ -863,7 +903,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
     let clock = Instant::now();
     // Positions need no graph for routing. Verify saved answers using their own
     // workspace revision before opening the potentially large source index.
-    let deferred = !args.rust_snapshot()
+    let deferred = !args.needs_snapshot()
         && !query::semantic::available(&base, args)
         && !args.no_index
         && !swift_only
@@ -874,7 +914,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
         None
     } else if args.safe {
         Some(Index::isolated(&base)?)
-    } else if args.effects || args.rust_snapshot() {
+    } else if args.effects || args.needs_snapshot() {
         Some(Index::require(&base)?)
     } else if !args.no_index && (!swift_only || Index::generation(&base).is_ok()) {
         if args
@@ -970,13 +1010,14 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
             Ok(ws) => {
                 if args.no_index && !args.live(&ws.1) {
                     report.errors.push(format!(
-                        "{target}: --no-index conflicts with Rust LSP policy"
+                        "{target}: --no-index conflicts with the analysis mode"
                     ));
                     continue;
                 }
-                if ws.1 == "rust"
-                    && args.rust_snapshot()
+                if args.policy(&ws.1) != analysis::Policy::Legacy
+                    && args.needs_snapshot()
                     && let Some(i) = &index
+                    && ws.1 == "rust"
                     && report.ambiguous_rust(i, &base, &ws.0, target, args)?
                 {
                     continue;
@@ -995,9 +1036,10 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
                 }
                 if let Some(Some(layer)) = layers.get(&ws)
                     && let Some(i) = index.as_ref()
+                    && layer.applicable(i, &base, target, args)
                 {
-                    if (ws.1 == "swift"
-                        || ws.1 == "rust" && args.rust_policy == analysis::Policy::Auto)
+                    if (ws.1 == "swift" && args.live(&ws.1)
+                        || args.policy(&ws.1) == analysis::Policy::Dynamic)
                         && !layer.covers(i, &base, target)
                     {
                         groups.entry(ws).or_default().push(target.clone());
@@ -1007,8 +1049,8 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
                     report.merge(local, Path::new(""));
                     continue;
                 }
-                if ws.1 == "rust"
-                    && args.rust_snapshot()
+                if args.policy(&ws.1) != analysis::Policy::Legacy
+                    && args.needs_snapshot()
                     && let Some(i) = &index
                     && let Some(local) =
                         query::semantic::static_lookup(i, &base, &ws, target, args)?

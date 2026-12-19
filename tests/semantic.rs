@@ -1460,11 +1460,11 @@ finally:
 }
 
 fn set_policy(root: &Path, mode: &str) {
-    fs::write(root.join("server.toml"),format!("rust=['python3','peer.py']\n[analysis.rust]\nlsp='{mode}'\nservers=['rust-analyzer']\nsyntax='tree-sitter'")).unwrap();
+    fs::write(root.join("server.toml"),format!("rust=['python3','peer.py']\n[analysis.rust]\nmode='{mode}'\nservers=['rust-analyzer']\nsyntax='tree-sitter'")).unwrap();
 }
 #[test]
-fn rust_queries_never_contact_a_server_in_off_or_index_mode() {
-    for mode in ["off", "index"] {
+fn rust_queries_never_contact_a_server_in_syntax_or_indexed_mode() {
+    for mode in ["syntax", "indexed"] {
         let d = fixture();
         let p = d.path();
         set_policy(p, mode);
@@ -1474,7 +1474,7 @@ fn rust_queries_never_contact_a_server_in_off_or_index_mode() {
             }
             let events = || fs::read(p.join("events")).unwrap_or_default();
             let before = events();
-            assert_eq!(!before.is_empty(), mode == "index" && phase == "indexed");
+            assert_eq!(!before.is_empty(), mode == "indexed" && phase == "indexed");
             for op in [
                 "def",
                 "refs",
@@ -1501,10 +1501,10 @@ fn rust_queries_never_contact_a_server_in_off_or_index_mode() {
     }
 }
 #[test]
-fn off_watch_updates_syntax_without_a_rust_process() {
+fn syntax_watch_updates_syntax_without_a_rust_process() {
     let d = fixture();
     let p = d.path();
-    set_policy(p, "off");
+    set_policy(p, "syntax");
     run(p, &["init", "--index-only", "--no-skill"]);
     run(p, &["start", "--lang", "rust", "--idle", "5"]);
     fs::write(p.join("lib.rs"), "fn fresh(){} fn entry(){fresh()}").unwrap();
@@ -1529,7 +1529,7 @@ fn inherited_rust_policy_keeps_typescript_enabled() {
     fs::set_permissions(&local, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(
         global.join("config.toml"),
-        "rust=['python3','peer.py']\ntypescript=['python3','ts.py']\n[analysis.rust]\nlsp='off'",
+        "rust=['python3','peer.py']\ntypescript=['python3','ts.py']\n[analysis.rust]\nmode='syntax'",
     )
     .unwrap();
     let file = local.join("config.toml");
@@ -1556,11 +1556,11 @@ fn inherited_rust_policy_keeps_typescript_enabled() {
     assert!(result.status.success(), "{result:?}");
     assert!(p.join("ts-events").exists());
     assert!(!p.join("events").exists());
-    fs::write(&file, "[analysis.rust]\nlsp='index'").unwrap();
+    fs::write(&file, "[analysis.rust]\nmode='indexed'").unwrap();
     let result = index();
     assert!(result.status.success(), "{result:?}");
     assert!(p.join("events").exists(), "{result:?}");
-    fs::write(&file, "[analysis.rust]\nlsp='unknown'").unwrap();
+    fs::write(&file, "[analysis.rust]\nmode='unknown'").unwrap();
     let result = index();
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("unknown"));
@@ -1570,7 +1570,7 @@ fn inherited_rust_policy_keeps_typescript_enabled() {
 fn index_queries_do_not_probe_the_active_watcher() {
     let d = fixture();
     let p = d.path();
-    set_policy(p, "index");
+    set_policy(p, "indexed");
     run(p, &["start", "--lang", "rust", "--idle", "8"]);
     let events = || fs::read(p.join("events")).unwrap();
     let before = events();
@@ -1599,7 +1599,7 @@ fn index_queries_do_not_probe_the_active_watcher() {
 fn static_def_and_partial_refs_use_call_coordinates() {
     let d = fixture();
     let p = d.path();
-    for policy in ["off", "auto", "index"] {
+    for policy in ["syntax", "dynamic", "indexed"] {
         set_policy(p, policy);
         assert!(run(p, &["def", "lib.rs:3:16"]).contains("lib.rs:2:12"));
         assert!(run(p, &["callers", "emit"]).contains("send"));
@@ -1625,7 +1625,7 @@ fn index_profile_survives_missing_binary_but_not_dependency_changes() {
     let p = d.path();
     fs::write(
         p.join("server.toml"),
-        "rust=['./server']\n[analysis.rust]\nlsp='index'",
+        "rust=['./server']\n[analysis.rust]\nmode='indexed'",
     )
     .unwrap();
     let server = p.join("server");
@@ -1659,7 +1659,7 @@ fn failed_rust_enrichment_keeps_static_graph_and_no_complete_layer() {
     ] {
         let d = fixture();
         let p = d.path();
-        set_policy(p, "index");
+        set_policy(p, "indexed");
         let peer = p.join("peer.py");
         let script = fs::read_to_string(&peer).unwrap();
         let broken = if failure == "unsupported" {
@@ -1684,7 +1684,7 @@ fn failed_rust_enrichment_keeps_static_graph_and_no_complete_layer() {
 fn delayed_enrichment_cannot_replace_the_newer_syntax_snapshot() {
     let d = fixture();
     let p = d.path();
-    set_policy(p, "index");
+    set_policy(p, "indexed");
     let peer = p.join("peer.py");
     fs::write(
         &peer,
@@ -1723,10 +1723,10 @@ fn delayed_enrichment_cannot_replace_the_newer_syntax_snapshot() {
 }
 
 #[test]
-fn auto_does_not_start_a_server_to_repeat_known_ambiguity() {
+fn dynamic_does_not_start_a_server_to_repeat_known_ambiguity() {
     let d = fixture();
     let p = d.path();
-    set_policy(p, "auto");
+    set_policy(p, "dynamic");
     fs::write(
         p.join("lib.rs"),
         "struct A; impl A {fn emit(&self){}}\nfn emit(){}",
@@ -1750,4 +1750,150 @@ fn auto_does_not_start_a_server_to_repeat_known_ambiguity() {
     assert!(!p.join("events").exists(), "{output:?}");
     let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(response["suggestions"]["emit"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn dynamic_reuses_references_for_other_queries_and_rejects_stale_sites() {
+    let d = fixture();
+    let p = d.path();
+    set_policy(p, "dynamic");
+    let code = "struct A; struct B;\nimpl A {fn emit(&self){}}\nfn send(){go().emit()}\nimpl B {fn emit(&self){}}\n";
+    fs::write(p.join("lib.rs"), code).unwrap();
+    let events = || fs::read_to_string(p.join("events")).unwrap();
+    let refs = || run(p, &["refs", "lib.rs:2:12", "--idle", "0"]);
+    assert!(refs().contains("lib.rs:3:16"));
+    let before = events();
+    assert!(before.contains("textDocument/references"));
+    let status: serde_json::Value =
+        serde_json::from_str(&run(p, &["index", "--status", "--json", "--lang", "rust"])).unwrap();
+    assert_eq!(status["languages"]["rust"]["dynamic_calls"], 1);
+    assert_eq!(status["languages"]["rust"]["state"], "missing");
+    assert!(refs().contains("lib.rs:3:16"));
+    assert!(run(p, &["def", "lib.rs:3:16"]).contains("lib.rs:2:12"));
+    assert!(run(p, &["callers", "lib.rs:2:12", "--depth", "1"]).contains("send"));
+    let callers = run(p, &["callers", "A.emit", "--depth", "1"]);
+    assert!(
+        callers.contains("send") && callers.contains("lspgraph"),
+        "{callers}"
+    );
+    assert_eq!(events(), before);
+    fs::write(p.join("lib.rs"), format!("{code}// changed\n")).unwrap();
+    refs();
+    assert_eq!(events().matches("textDocument/references").count(), 2);
+    run(p, &["index", "--lang", "rust"]);
+    assert!(events().matches("textDocument/references").count() > 2);
+}
+
+#[test]
+fn language_modes_control_indexing_and_live_reference_reuse() {
+    for (lang, file, code, def, site) in [
+        (
+            "python",
+            "app.py",
+            "def emit(): pass\ndef send(): emit()\n",
+            (0, 4),
+            (1, 12),
+        ),
+        (
+            "typescript",
+            "app.ts",
+            "function emit() {}\nfunction send() { emit() }\n",
+            (0, 9),
+            (1, 18),
+        ),
+        (
+            "swift",
+            "app.swift",
+            "func emit() {}\nfunc send() { emit() }\n",
+            (0, 5),
+            (1, 14),
+        ),
+    ] {
+        let d = fixture();
+        let p = d.path();
+        fs::write(p.join(file), code).unwrap();
+        let peer = fs::read_to_string(p.join("peer.py"))
+            .unwrap()
+            .replace("loc(1,11)", &format!("loc({},{})", def.0, def.1))
+            .replace("loc(2,15)", &format!("loc({},{})", site.0, site.1))
+            .replace("['line']==1", "['line']==0");
+        fs::write(p.join("peer.py"), peer).unwrap();
+        let config = |mode: &str| {
+            fs::write(
+                p.join("server.toml"),
+                format!("{lang}=['python3','peer.py']\n[analysis.{lang}]\nmode='{mode}'"),
+            )
+            .unwrap()
+        };
+        let events = || fs::read_to_string(p.join("events")).unwrap_or_default();
+        let target = format!("{file}:1:{}", def.1 + 1);
+        let expected = format!("{file}:2:{}", site.1 + 1);
+        let refs = || {
+            let result = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+                .current_dir(p)
+                .env("HOME", p)
+                .env("TMPDIR", p)
+                .args([
+                    "--config",
+                    "server.toml",
+                    "refs",
+                    &target,
+                    "--lang",
+                    lang,
+                    "--idle",
+                    "0",
+                ])
+                .output()
+                .unwrap();
+            if lang == "swift" {
+                assert_eq!(result.status.code(), Some(2), "{result:?}");
+                assert!(
+                    String::from_utf8_lossy(&result.stderr)
+                        .contains("Swift index coverage unverified"),
+                    "{result:?}"
+                );
+            } else {
+                assert!(result.status.success(), "{result:?}");
+            }
+            String::from_utf8(result.stdout).unwrap()
+        };
+        config("syntax");
+        run(p, &["index", "--lang", lang]);
+        assert!(run(p, &["def", &target, "--lang", lang]).contains(&target));
+        assert!(events().is_empty());
+        config("dynamic");
+        assert!(refs().contains(&expected), "{lang}");
+        let live = events();
+        assert!(live.contains("textDocument/references"));
+        assert!(refs().contains(&expected));
+        assert_eq!(events(), live, "{lang}");
+        config("indexed");
+        run(p, &["index", "--lang", lang]);
+        let indexed = events();
+        assert!(indexed.len() > live.len());
+        assert!(refs().contains(&expected));
+        assert_eq!(events(), indexed);
+    }
+}
+
+#[test]
+fn dynamic_discards_a_response_when_the_source_changes_in_flight() {
+    let d = fixture();
+    let p = d.path();
+    set_policy(p, "dynamic");
+    let peer=fs::read_to_string(p.join("peer.py")).unwrap().replace(" r=[]", " if m=='textDocument/references':\n  with open('lib.rs','a') as source: source.write('// edited\\n')\n r=[]");
+    fs::write(p.join("peer.py"), peer).unwrap();
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(p.join(".codegraph"))
+        .unwrap();
+    run(p, &["refs", "lib.rs:2:12", "--idle", "0"]);
+    assert!(p.join(".codegraph/cache/sources").is_file());
+    assert!(
+        fs::read_to_string(p.join("lib.rs"))
+            .unwrap()
+            .ends_with("// edited\n")
+    );
+    assert!(!p.join(".codegraph/cache/dynamic-1-rust").exists());
 }
