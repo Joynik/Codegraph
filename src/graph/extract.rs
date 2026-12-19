@@ -152,11 +152,12 @@ fn python_import(text: &str, n: Node) -> Option<(String, (String, String))> {
     ))
 }
 
-// Python binds imports throughout the enclosing function. A conditional,
-// late or competing binding cannot establish a static destination.
+// A conditional import is usable only inside its own block after the
+// import statement. Competing bindings remain unresolved.
 #[derive(Default)]
-struct LocalImports(HashMap<usize, HashMap<String, LocalImport>>);
+pub(super) struct LocalImports(HashMap<usize, HashMap<String, LocalImport>>);
 struct LocalImport {
+    block: Option<usize>,
     end: usize,
     receiver: Receiver,
     replaced: Option<(usize, Receiver)>,
@@ -195,6 +196,7 @@ impl LocalImports {
                         names.insert(
                             raw(text, part).into(),
                             LocalImport {
+                                block: None,
                                 end: 0,
                                 receiver: Receiver::Unknown,
                                 replaced: None,
@@ -242,12 +244,10 @@ impl LocalImports {
             }
             let key = field(text, item, "alias")
                 .unwrap_or_else(|| raw(text, item).split('.').next().unwrap_or(""));
-            let receiver = if stmt.parent() == scope.child_by_field_name("body") {
+            let receiver = {
                 python_import(text, item).map_or(Receiver::Unknown, |(_, (src, name))| {
                     Receiver::Imported(src, name)
                 })
-            } else {
-                Receiver::Unknown
             };
             result
                 .0
@@ -259,6 +259,7 @@ impl LocalImports {
                     binding.replaced = None;
                 })
                 .or_insert(LocalImport {
+                    block: stmt.parent().map(|b| b.id()),
                     end: stmt.end_byte(),
                     receiver,
                     replaced: None,
@@ -266,7 +267,7 @@ impl LocalImports {
         });
         result
     }
-    fn lookup(&self, call: Node, name: &str) -> Option<Receiver> {
+    pub(super) fn lookup(&self, call: Node, name: &str) -> Option<Receiver> {
         if self.0.is_empty() {
             return None;
         }
@@ -279,7 +280,11 @@ impl LocalImports {
                         && *end <= call.start_byte()
                     {
                         receiver.clone()
-                    } else if binding.end <= call.start_byte() {
+                    } else if binding.end <= call.start_byte()
+                        && binding
+                            .block
+                            .is_none_or(|b| ancestors(call).any(|a| a.id() == b))
+                    {
                         binding.receiver.clone()
                     } else {
                         Receiver::Unknown
@@ -675,8 +680,8 @@ pub(crate) fn extract(
         child_paths: BTreeMap::new(),
         exports: BTreeMap::new(),
         bases: BTreeMap::new(),
-        python_mro: if language(path) == Some("python") {
-            python::orders(text, tree)
+        python_bases: if language(path) == Some("python") {
+            python::bases(text, tree)
         } else {
             BTreeMap::new()
         },
@@ -688,8 +693,12 @@ pub(crate) fn extract(
         swift::collect(&mut module, text, tree);
         return module;
     }
+    let mut py_flow = python::Builder::default();
     let python = (language(path) == Some("python")).then(|| python::Bindings::collect(text, tree));
-    let mut local_imports = LocalImports::collect(path, text, tree);
+    let mut rust_imports = LocalImports::default();
+    if python.is_some() {
+        py_flow.imports = LocalImports::collect(path, text, tree);
+    }
     let file_test = crate::is_test_file(path);
     let rust = language(path) == Some("rust");
     let mut scopes: HashMap<usize, usize> = HashMap::new();
@@ -703,7 +712,7 @@ pub(crate) fn extract(
                 || n.kind() == "declaration_list"
                     && n.parent().is_some_and(|p| p.kind() == "mod_item"))
         {
-            local_imports.rust_scope(text, n);
+            rust_imports.rust_scope(text, n);
         }
         if rust
             && matches!(
@@ -712,6 +721,9 @@ pub(crate) fn extract(
             )
         {
             inference.declaration(text, n, module.functions.len());
+        }
+        if python.is_some() {
+            py_flow.observe(text, n, module.functions.len());
         }
         bindings(&mut module, text, n);
         relations::record(&mut module, text, n);
@@ -835,6 +847,11 @@ pub(crate) fn extract(
             })
             && let Some(from) = parent
         {
+            let local_imports = if rust {
+                &rust_imports
+            } else {
+                &py_flow.imports
+            };
             let name = raw(text, id);
             if let Some(found) = python.as_ref().and_then(|b| b.receiver(text, n)) {
                 receiver = found;
@@ -856,9 +873,17 @@ pub(crate) fn extract(
             {
                 receiver = match local {
                     Receiver::Imported(src, key)
-                        if key == "*" && !shadowed(&module, text, n, obj, &mut block_bindings) =>
+                        if !key.is_empty()
+                            && !shadowed(&module, text, n, obj, &mut block_bindings) =>
                     {
-                        Receiver::Imported(src, name.into())
+                        Receiver::Imported(
+                            if key == "*" {
+                                src
+                            } else {
+                                format!("{src}/{key}")
+                            },
+                            name.into(),
+                        )
                     }
                     _ => Receiver::Unknown,
                 };
@@ -880,6 +905,13 @@ pub(crate) fn extract(
                 && !callback
                 && receiver == Receiver::Unknown
                 && let Some(key) = inference.receiver(text, n, &mut block_bindings)
+            {
+                receiver = Receiver::Inferred(key);
+            }
+            if python.is_some()
+                && !callback
+                && receiver == Receiver::Unknown
+                && let Some(key) = py_flow.receiver(text, n)
             {
                 receiver = Receiver::Inferred(key);
             }
@@ -977,6 +1009,8 @@ pub(crate) fn extract(
     });
     if rust {
         module.facts = Some(Box::new(inference.facts));
+    } else if python.is_some() {
+        module.facts = Some(Box::new(py_flow.facts));
     }
     module.indirect = indirect.into_iter().collect();
     module

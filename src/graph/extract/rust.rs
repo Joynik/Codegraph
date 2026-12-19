@@ -215,6 +215,7 @@ impl LocalImports {
                     .entry(key.into())
                     .and_modify(|old| old.receiver = Receiver::Unknown)
                     .or_insert(LocalImport {
+                        block: None,
                         end: 0,
                         receiver,
                         replaced: None,

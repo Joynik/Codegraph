@@ -135,6 +135,11 @@ With [current semantic coverage](#semantic-coverage), local function queries can
 Otherwise, named call trees try the syntax graph. Unresolved calls may need a live server. Use
 `--no-index` for a direct server check.
 
+Python follows imported classes, typed parameters, constructor fields, simple factory returns, tuple
+unpacking and common collection elements. It computes the C3 method resolution order across files
+for inherited methods and zero-argument super calls. Conditional imports apply only inside their
+block. Dynamic bases, conflicting assignments and runtime changes can require a server check.
+
 Rust reads Cargo package names, library names and target paths without running Cargo. The indexer
 starts separate module trees at library, binary and integration test roots. It follows declared file
 modules, simple path attributes, package imports and chains of re-exports. Methods in separate impl

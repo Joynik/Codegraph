@@ -4,6 +4,8 @@
 
 ### Added
 
+- Follow Python calls across imported base classes, constructor fields, annotated returns, loops and
+  comprehensions. Resolve inherited methods and zero-argument super calls in the syntax graph.
 - Resolve Rust calls across Cargo library, binary and integration test targets. Follow re-exports,
   unambiguous wildcard imports, distributed impl blocks and nested iterator bindings.
 - Resolve Rust calls through iterators, closures, enum fields in match arms, block imports and

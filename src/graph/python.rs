@@ -176,88 +176,46 @@ pub(super) fn effect(
     })
 }
 
-// Python C3 linearization. Only use complete, local hierarchies.
-// Reject cycles, dynamic bases and inconsistent orders instead of guessing.
-type Orders = std::collections::BTreeMap<String, Vec<String>>;
-pub(super) fn orders(text: &str, tree: Node) -> Orders {
-    let mut bases = HashMap::new();
-    let mut cur = tree.walk();
-    for node in tree
-        .named_children(&mut cur)
-        .filter(|n| n.kind() == "class_definition")
-    {
-        let Some(name) = field(text, node, "name") else {
+mod flow;
+pub(super) use flow::{Builder, PythonRules};
+
+/// Store declarations, not file IDs. Rebuild the hierarchy at link time.
+pub(super) fn bases(text: &str, tree: Node) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut cursor = tree.walk();
+    for item in tree.named_children(&mut cursor) {
+        let n = item.child_by_field_name("definition").unwrap_or(item);
+        if n.kind() != "class_definition" {
+            continue;
+        }
+        let Some(name) = field(text, n, "name") else {
             continue;
         };
         let mut parents = Vec::new();
-        if let Some(list) = node.child_by_field_name("superclasses") {
+        if let Some(list) = n.child_by_field_name("superclasses") {
             let mut c = list.walk();
             for base in list.named_children(&mut c) {
-                if base.kind() != "identifier" || parents.len() >= 32 {
-                    parents = vec![name];
+                if base.kind() == "comment" {
+                    continue;
+                }
+                let path = raw(text, base).split('[').next().unwrap_or("").trim();
+                if parents.len() >= 32
+                    || path.is_empty()
+                    || !path
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || "._".contains(c))
+                {
+                    parents = vec![name.to_owned()];
                     break;
                 }
-                parents.push(raw(text, base));
+                parents.push(path.to_owned());
             }
         }
-        bases
-            .entry(name)
-            .and_modify(|v| *v = vec![name])
+        out.entry(name.to_owned())
+            .and_modify(|v| *v = vec![name.to_owned()])
             .or_insert(parents);
     }
-    fn linearize<'a>(
-        name: &'a str,
-        bases: &HashMap<&'a str, Vec<&'a str>>,
-        memo: &mut HashMap<&'a str, Option<Vec<&'a str>>>,
-        depth: usize,
-    ) -> Option<Vec<&'a str>> {
-        if name == "object" {
-            return Some(vec![name]);
-        }
-        if depth >= 64 {
-            return None;
-        }
-        if let Some(result) = memo.get(name) {
-            return result.clone();
-        }
-        memo.insert(name, None);
-        let parents = bases.get(name)?;
-        let mut seqs = Vec::new();
-        for parent in parents {
-            seqs.push(linearize(parent, bases, memo, depth + 1)?);
-        }
-        seqs.push(parents.clone());
-        let mut result = vec![name];
-        while seqs.iter().any(|s| !s.is_empty()) {
-            if result.len() >= 64 {
-                return None;
-            }
-            let head = seqs
-                .iter()
-                .filter_map(|s| s.first())
-                .find(|x| seqs.iter().all(|s| !s.iter().skip(1).any(|v| v == *x)))?;
-            let head = *head;
-            result.push(head);
-            for s in &mut seqs {
-                if s.first() == Some(&head) {
-                    s.remove(0);
-                }
-            }
-        }
-        memo.insert(name, Some(result.clone()));
-        Some(result)
-    }
-    let mut memo = HashMap::new();
-    let mut result = Orders::new();
-    for &name in bases.keys() {
-        if let Some(order) = linearize(name, &bases, &mut memo, 0) {
-            result.insert(
-                name.to_owned(),
-                order.into_iter().map(str::to_owned).collect(),
-            );
-        }
-    }
-    result
+    out
 }
 
 // Restrict inference to the first positional argument and a straight-line

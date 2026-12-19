@@ -52,7 +52,7 @@ pub struct Module {
     exports: BTreeMap<String, (String, String)>,
     bases: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    python_mro: BTreeMap<String, Vec<String>>,
+    python_bases: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swift_hashes: Option<(u128, Option<u128>)>,
     pub incomplete: bool,
@@ -578,19 +578,12 @@ impl Graph {
                         _ => &local(from).owner,
                     };
                     let skip = usize::from(call.receiver == Receiver::Super);
-                    if let Some(order) = module.python_mro.get(owner) {
-                        for class in order.iter().skip(skip) {
-                            let mut hits = names
-                                .get(&call.name)?
-                                .iter()
-                                .copied()
-                                .filter(|&id| id.0 == from.0 && local(id).owner == *class);
-                            if let Some(hit) = hits.next() {
-                                return hits.next().is_none().then_some(hit);
-                            }
-                        }
-                        return None;
+                    return python::PythonRules {
+                        graph: self,
+                        paths,
+                        names,
                     }
+                    .lookup(from.0, owner, &call.name, skip);
                 }
                 let mut owner = match &call.receiver {
                     Receiver::Named(s) => s,

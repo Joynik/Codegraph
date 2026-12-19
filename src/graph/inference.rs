@@ -47,6 +47,7 @@ pub(super) struct Signature {
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) enum Expr {
     Known(Ty),
+    Imported(String, String),
     Unit(String),
     Project(Key, String),
     Sequence(String, Vec<Key>),
@@ -100,6 +101,9 @@ impl Facts {
 // Each frontend supplies name resolution and library semantics. Tuple
 // projection, expression evaluation and parameter substitution are shared.
 pub(super) trait Rules {
+    fn imported(&self, _: usize, _: &str, _: &str) -> Option<Ty> {
+        None
+    }
     fn declaration(&self, ty: &Ty) -> Option<(usize, String)>;
     fn method(&self, ty: &Ty, name: &str) -> Option<Id>;
     fn deref<'a>(&self, ty: &'a Ty) -> &'a Ty;
@@ -138,6 +142,11 @@ pub(super) fn engine<'a>(
     names: &'a HashMap<String, Vec<Id>>,
 ) -> Option<Engine<'a>> {
     let rules: Box<dyn Rules + 'a> = match language(path)? {
+        "python" => Box::new(python::PythonRules {
+            graph,
+            paths,
+            names,
+        }),
         "rust" => Box::new(rust::RustRules {
             graph,
             paths,
@@ -251,6 +260,7 @@ impl Engine<'_> {
                     .contains(&key)
                     .then_some(ty)
             }
+            Expr::Imported(source, name) => self.rules.imported(from.0, source, name),
             Expr::Known(ty) => {
                 let mut env = Bindings::new();
                 let owner = module
@@ -380,4 +390,48 @@ impl Ty {
         self.2 = file;
         self
     }
+}
+
+/// C3 for frontends with ordered multiple inheritance. A missing external
+/// parent remains an opaque entry. Never search through it for a method.
+pub(super) fn linearize<T: Clone + Eq + std::hash::Hash>(
+    root: T,
+    parents: impl Fn(&T) -> Option<Vec<T>>,
+) -> Option<Vec<T>> {
+    fn visit<T: Clone + Eq + std::hash::Hash>(
+        node: T,
+        parents: &impl Fn(&T) -> Option<Vec<T>>,
+        memo: &mut HashMap<T, Option<Vec<T>>>,
+    ) -> Option<Vec<T>> {
+        if let Some(done) = memo.get(&node) {
+            return done.clone();
+        }
+        if memo.len() >= 64 {
+            return None;
+        }
+        memo.insert(node.clone(), None);
+        let bases = parents(&node)?;
+        let mut seqs = Vec::new();
+        for base in &bases {
+            seqs.push(visit(base.clone(), parents, memo)?)
+        }
+        seqs.push(bases);
+        let mut order = vec![node.clone()];
+        while seqs.iter().any(|s| !s.is_empty()) {
+            let head = seqs
+                .iter()
+                .filter_map(|s| s.first())
+                .find(|x| seqs.iter().all(|s| !s.iter().skip(1).any(|v| v == *x)))?
+                .clone();
+            for seq in &mut seqs {
+                if seq.first() == Some(&head) {
+                    seq.remove(0);
+                }
+            }
+            order.push(head);
+        }
+        memo.insert(node, Some(order.clone()));
+        Some(order)
+    }
+    visit(root, &parents, &mut HashMap::new())
 }

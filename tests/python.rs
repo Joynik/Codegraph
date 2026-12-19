@@ -936,3 +936,170 @@ def test_rebound(factory):
     );
     assert_eq!(report["rows"][0]["symbol"], "test_yield", "{report}");
 }
+
+fn resolved_python(app: &str, name: &str) -> Vec<String> {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("model.py"),
+        r#"
+class Root:
+    def save(self): pass
+class Left(Root): pass
+class Right(Root):
+    def save(self): pass
+def make() -> Root: return Root()
+def build(): return Right()
+def pair() -> tuple[Left, Right]: return Left(), Right()
+"#,
+    )
+    .unwrap();
+    fs::write(d.path().join("app.py"), app).unwrap();
+    targets(d.path(), name).into_iter().flatten().collect()
+}
+
+#[test]
+fn imported_fields_and_nested_receivers_keep_their_origin() {
+    let found = resolved_python(
+        r#"
+from model import Root as Record, Right
+class Holder:
+    def __init__(self, value: Record):
+        self.value = value
+        self.other = Right()
+    def work(self):
+        def inner():
+            self.value.save()
+            self.other.save()
+"#,
+        "Holder.work.inner",
+    );
+    assert_eq!(found, ["Root.save", "Right.save"]);
+}
+
+#[test]
+fn c3_merges_imported_generic_bases_before_searching_super() {
+    let found = resolved_python(
+        r#"
+from model import Left as L, Right
+class Child(L[int], Right):
+    def run(self):
+        self.save()
+        super().save()
+"#,
+        "Child.run",
+    );
+    assert_eq!(found, ["Right.save", "Right.save"]);
+}
+
+#[test]
+fn opaque_and_cyclic_bases_stop_lookup() {
+    let app = r#"
+from model import Right
+class A(B): pass
+class B(A):
+    def save(self): pass
+class C(External, Right): pass
+def run(a: A, c: C):
+    a.save()
+    c.save()
+"#;
+    assert!(resolved_python(app, "run").is_empty());
+}
+
+#[test]
+fn imported_factories_and_tuple_returns_keep_their_module() {
+    let found = resolved_python(
+        r#"
+import model
+def run():
+    model.make().save()
+    model.build().save()
+    a,b = model.pair()
+    b.save()
+"#,
+        "run",
+    );
+    assert_eq!(
+        found
+            .iter()
+            .filter(|label| label.ends_with(".save"))
+            .collect::<Vec<_>>(),
+        ["Root.save", "Right.save", "Right.save"]
+    );
+}
+
+#[test]
+fn typed_loops_and_comprehensions_distinguish_dictionary_values() {
+    let found = resolved_python(
+        r#"
+from model import Root, Right
+def run(xs: list[Root], pairs: dict[str,Right]):
+    for item in xs:
+        item.save()
+    pairs["key"].save()
+    return [value.save() for key,value in pairs.items()]
+"#,
+        "run",
+    );
+    assert_eq!(found, ["Root.save", "Right.save", "Right.save"]);
+}
+
+#[test]
+fn conditional_import_is_local_to_its_branch() {
+    let found = resolved_python(
+        r#"
+def run(flag):
+    if flag:
+        from model import make
+        make()
+    make()
+"#,
+        "run",
+    );
+    assert_eq!(found, ["make"]);
+}
+
+#[test]
+fn assignments_and_parameters_can_hide_an_import() {
+    let found = resolved_python(
+        r#"
+from model import Root
+def run(Root):
+    Root().save()
+    item = Root()
+    item.save()
+"#,
+        "run",
+    );
+    assert!(found.is_empty());
+}
+
+#[test]
+fn relink_python_after_a_factory_signature_changes() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    fs::write(
+        root.join("app.py"),
+        "from model import create\ndef run(): create().save()\n",
+    )
+    .unwrap();
+    for name in ["First", "Second"] {
+        fs::write(root.join("model.py"),format!("class First:\n    def save(self): pass\nclass Second:\n    def save(self): pass\ndef create() -> {name}: ...\n")).unwrap();
+        codegraph::Index::refresh(&root).unwrap();
+        let index = codegraph::Index::current(&root).unwrap();
+        let graph = index.graph().unwrap();
+        let f = graph
+            .definitions()
+            .find(|(_, f)| f.name == "run")
+            .unwrap()
+            .1;
+        let id = f
+            .calls
+            .iter()
+            .find(|c| c.name == "save")
+            .unwrap()
+            .to
+            .unwrap();
+        assert_eq!(graph.function(id).owner, name);
+    }
+}
