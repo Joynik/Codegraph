@@ -15,7 +15,7 @@ use std::{
 use xxhash_rust::xxh3::Xxh3;
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 47;
+const VERSION: u32 = 48;
 
 // Stream serialization into the atomic temporary file. Hash only bytes
 // successfully written, outside the serializer's small writes.
@@ -642,7 +642,7 @@ impl Index {
         }
 
         for file in snapshot.configs.keys() {
-            let info = if graph::config::is_ts(file) {
+            let info = if graph::config::is_ts(file) || file.ends_with("Cargo.toml") {
                 graph::config::ConfigFile::read(&root.join(file)).unwrap_or_default()
             } else {
                 Default::default()

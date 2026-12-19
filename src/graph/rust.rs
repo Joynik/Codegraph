@@ -1,4 +1,5 @@
 use super::*;
+pub(super) mod package;
 fn crate_dir(file: &Path) -> Option<&Path> {
     file.ancestors().find(|p| p.ends_with("src"))
 }
@@ -60,6 +61,9 @@ impl Graph {
         source: &str,
         paths: &HashMap<PathBuf, usize>,
     ) -> Option<usize> {
+        if self.modules.scope(file).is_some() {
+            return self.scoped_module(file, source);
+        }
         let module = &self.files[file];
         let head = source.split("::").next()?;
         if !matches!(head, "crate" | "super" | "self") {
@@ -115,6 +119,16 @@ impl Graph {
         name: &str,
         paths: &HashMap<PathBuf, usize>,
     ) -> Option<Id> {
+        if self.modules.scope(file).is_some() {
+            let target = match qualifier {
+                Some(src) => self.scoped_module(file, src)?,
+                None => file,
+            };
+            return match self.modules.value(target, name)? {
+                modules::Symbol::Function(id) => Some(id),
+                _ => None,
+            };
+        }
         let (head, suffix) = qualifier
             .map(|q| q.split_once("::").unwrap_or((q, "")))
             .unwrap_or((name, ""));
@@ -167,6 +181,16 @@ impl Graph {
         mut name: &'a str,
         paths: &HashMap<PathBuf, usize>,
     ) -> Option<(usize, &'a str)> {
+        if self.modules.scope(file).is_some() {
+            let (file, name) = match name.rsplit_once("::") {
+                Some((path, name)) => (self.scoped_module(file, path)?, name),
+                None => (file, name),
+            };
+            return match self.modules.get(file, name)? {
+                modules::Symbol::Type(i, j) => Some((i, &self.files[i].relations[j].symbol)),
+                _ => None,
+            };
+        }
         let mut seen = std::collections::HashSet::new();
         while seen.insert((file, name)) {
             let module = &self.files[file];
@@ -209,6 +233,9 @@ impl RustRules<'_> {
         }
         let module = &self.graph.files[ty.2];
         if let Some((path, key)) = module.imports.get(&ty.0) {
+            if path == "anyhow" && key == "Result" && ty.0 == "Result" {
+                return true;
+            }
             return key == &ty.0
                 && matches!(
                     path.split("::").next(),
@@ -255,6 +282,9 @@ impl Rules for RustRules<'_> {
         ty
     }
     fn project(&self, ty: &Ty, operation: &str) -> Option<Ty> {
+        if operation == "closure_result" {
+            return Some(Ty("<closure>".into(), vec![ty.clone()], ty.2));
+        }
         if operation == "then" {
             return Some(Ty("std::option::Option".into(), vec![ty.clone()], ty.2));
         }
@@ -263,10 +293,25 @@ impl Rules for RustRules<'_> {
             return None;
         }
         match (base.head(), operation) {
-            ("Vec" | "[]" | "<iter>", "for")
+            ("BTreeMap" | "HashMap", "map_values") => Some(Ty(
+                base.0.clone(),
+                vec![Ty::default(), base.1.first()?.clone()],
+                base.2,
+            )),
+            ("Vec" | "[]", "slice") => Some(Ty("[]".into(), vec![base.1.first()?.clone()], base.2)),
+            ("Option", "optional_branch") => Some(ty.clone()),
+            ("BTreeMap" | "HashMap", "for") if base.1.len() == 2 => {
+                Some(Ty("()".into(), base.1.clone(), base.2))
+            }
+            ("BTreeMap" | "HashMap", "index") => base.1.get(1).cloned(),
+            ("Vec" | "[]", "index" | "sort_by_key")
+            | ("Vec" | "[]" | "<iter>", "for")
             | ("Option" | "Result" | "<iter>", "map" | "filter")
-            | ("Option", "is_some_and")
-            | ("<iter>", "find" | "filter_map") => base.1.first().cloned(),
+            | ("Option", "is_some_and" | "is_none_or" | "and_then")
+            | ("Result", "is_ok_and" | "and_then")
+            | ("<iter>", "find" | "filter_map" | "any" | "all" | "find_map" | "sort_by_key") => {
+                base.1.first().cloned()
+            }
             _ => None,
         }
     }
@@ -275,15 +320,98 @@ impl Rules for RustRules<'_> {
             .then(|| ty.1.first().cloned())
             .flatten()
     }
+    fn compatible(&self, left: &Ty, right: &Ty) -> bool {
+        if left == right {
+            return true;
+        }
+        if left.1.len() != right.1.len() {
+            return false;
+        }
+        let same = match self.declaration(left) {
+            Some(origin) => self.declaration(right) == Some(origin),
+            None => {
+                left.head() == right.head()
+                    && matches!(left.head(), "Option" | "Result" | "Vec" | "()")
+                    && self.standard(left)
+                    && self.standard(right)
+            }
+        };
+        same && left
+            .1
+            .iter()
+            .zip(&right.1)
+            .all(|(a, b)| self.compatible(a, b))
+    }
+    fn uses_argument(&self, method: &str) -> bool {
+        matches!(method, "and_then" | "find_map" | "map" | "zip" | "then")
+    }
     fn intrinsic(
         &self,
         file: usize,
         call: &Call,
         object: Option<&Ty>,
         argument: Option<Ty>,
+        types: &[Ty],
     ) -> Option<Ty> {
         let name = call.name.as_str();
+        if name == "downcast_ref"
+            && let [ty] = types
+            && ty.1.is_empty()
+            && object.is_some_and(|o| self.standard(o) || o.0 == "anyhow::Error")
+        {
+            return Some(Ty(
+                "std::option::Option".into(),
+                vec![ty.clone().with_origin(file)],
+                file,
+            ));
+        }
         let Some(obj) = object else {
+            if let Receiver::Named(owner) = &call.receiver {
+                if owner == "serde_json"
+                    && matches!(
+                        name,
+                        "from_reader" | "from_slice" | "from_str" | "from_value"
+                    )
+                    && self.graph.scoped_module(file, owner).is_none()
+                    && let Some(result) = types.last()
+                {
+                    return Some(Ty(
+                        "std::result::Result".into(),
+                        vec![result.instantiate(file, &HashMap::new(), &mut 64)?],
+                        file,
+                    ));
+                }
+                if matches!(
+                    name,
+                    "from_arg_matches" | "from_arg_matches_mut" | "try_parse_from" | "try_parse"
+                ) {
+                    let ty = Ty::named(owner).with_origin(file);
+                    let (i, label) = self.declaration(&ty)?;
+                    let module = &self.graph.files[i];
+                    if module.facts.as_ref()?.parsers.contains(&label)
+                        && module.imports.values().any(|(src, _)| src == "clap")
+                    {
+                        return Some(Ty("std::result::Result".into(), vec![ty], file));
+                    }
+                }
+            }
+            if let (Receiver::Named(owner), "default") = (&call.receiver, name) {
+                let ty = Ty::named(owner).with_origin(file);
+                self.declaration(&ty)?;
+                return Some(ty);
+            }
+            if call.receiver == Receiver::Local && name.starts_with(char::is_uppercase) {
+                let ty = Ty::named(name).with_origin(file);
+                if let Some((i, label)) = self.declaration(&ty)
+                    && self.graph.files[i]
+                        .facts
+                        .as_ref()?
+                        .constructors
+                        .contains(&label)
+                {
+                    return Some(ty);
+                }
+            }
             let wrapper = match (&call.receiver, name) {
                 (Receiver::Named(owner), "new")
                     if matches!(
@@ -300,11 +428,69 @@ impl Rules for RustRules<'_> {
             let ty = Ty(wrapper.into(), vec![argument?], file);
             return self.standard(&ty).then_some(ty);
         };
+        if name == "clone" {
+            return Some(obj.clone());
+        }
         let base = self.deref(obj);
         if !self.standard(base) {
             return None;
         }
         match (base.head(), name) {
+            ("bool", "then") => Some(Ty("std::option::Option".into(), vec![argument?], file)),
+            ("Option", "transpose") if base.1.first()?.head() == "Result" => {
+                let inner = self.propagate(base.1.first()?)?;
+                Some(Ty(
+                    "std::result::Result".into(),
+                    vec![Ty("std::option::Option".into(), vec![inner], file)],
+                    file,
+                ))
+            }
+            ("Option" | "Result" | "<iter>", "map") => {
+                Some(Ty(base.0.clone(), vec![argument?], base.2))
+            }
+            ("<iter>", "zip") => {
+                let rhs = argument?;
+                let other = self.project(&rhs, "for")?;
+                Some(Ty(
+                    "<iter>".into(),
+                    vec![Ty("()".into(), vec![base.1.first()?.clone(), other], file)],
+                    file,
+                ))
+            }
+            ("HashMap" | "BTreeMap", "get" | "get_mut") => Some(Ty(
+                "std::option::Option".into(),
+                vec![base.1.get(1)?.clone()],
+                file,
+            )),
+            ("Option" | "Result", "and_then") | ("<iter>", "find_map") => {
+                let result = argument?;
+                let expected = if name == "find_map" {
+                    "Option"
+                } else {
+                    base.head()
+                };
+                (result.head() == expected && self.standard(&result)).then_some(result)
+            }
+            ("<iter>", "collect") if types.is_empty() || types.first()?.head() == "Vec" => {
+                Some(Ty("[]".into(), vec![base.1.first()?.clone()], file))
+            }
+            ("<iter>", "enumerate") => Some(Ty(
+                "<iter>".into(),
+                vec![Ty(
+                    "()".into(),
+                    vec![
+                        Ty::named("usize").with_origin(file),
+                        base.1.first()?.clone(),
+                    ],
+                    file,
+                )],
+                file,
+            )),
+            ("<iter>", "cloned" | "copied") => Some(base.clone()),
+            ("Option", "or") | ("Result", "inspect_err" | "with_context" | "context") => {
+                Some(base.clone())
+            }
+            ("Option", "take" | "as_deref" | "as_deref_mut") => Some(base.clone()),
             ("Vec" | "[]", "iter" | "iter_mut" | "into_iter") => {
                 Some(Ty("<iter>".into(), vec![base.1.first()?.clone()], file))
             }
@@ -319,7 +505,9 @@ impl Rules for RustRules<'_> {
                 vec![base.1.first()?.clone()],
                 file,
             )),
-            ("Result" | "Option", "unwrap" | "expect") => self.propagate(base),
+            ("Result" | "Option", "unwrap" | "expect" | "unwrap_or_default" | "unwrap_or_else") => {
+                self.propagate(base)
+            }
             ("Result", "map_err") => {
                 Some(Ty(base.0.clone(), vec![base.1.first()?.clone()], base.2))
             }
@@ -340,7 +528,7 @@ impl Rules for RustRules<'_> {
                 ))
             }
             ("Option", "as_ref" | "as_mut") => Some(base.clone()),
-            ("Vec", "first" | "last" | "get") => Some(Ty(
+            ("Vec" | "[]", "first" | "last" | "get" | "get_mut") => Some(Ty(
                 "std::option::Option".into(),
                 vec![base.1.first()?.clone()],
                 file,

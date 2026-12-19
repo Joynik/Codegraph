@@ -1,12 +1,40 @@
 pub(super) mod infer;
 use super::*;
+pub(super) fn module_declaration(m: &mut Module, text: &str, node: Node, name: &str) {
+    for attr in std::iter::successors(node.prev_named_sibling(), |v| v.prev_named_sibling())
+        .take_while(|v| v.kind() == "attribute_item")
+    {
+        let value = raw(text, attr);
+        if !value.contains("path") {
+            continue;
+        }
+        let Some((key, path)) = value
+            .trim_start_matches("#[")
+            .trim_end_matches(']')
+            .split_once('=')
+        else {
+            return;
+        };
+        if key.trim() != "path" {
+            return;
+        }
+        let Ok(path) = serde_json::from_str::<String>(path.trim()) else {
+            return;
+        };
+        m.child_paths.insert(name.into(), path.into());
+    }
+    m.children.push(name.into());
+}
 pub(super) fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
     rust_paths(text, node, |part, full| {
         if part.kind() == "use_wildcard" {
             m.globs.push(full);
             return;
         }
-        if let Some((module, name)) = full.rsplit_once("::") {
+        if let Some((module, name)) = full
+            .rsplit_once("::")
+            .or_else(|| field(text, part, "alias").map(|_| ("self", full.as_str())))
+        {
             let key = field(text, part, "alias").unwrap_or(name).to_owned();
             let binding = (module.into(), name.into());
             if public {

@@ -45,6 +45,8 @@ pub(crate) fn is_ts(file: &Path) -> bool {
 }
 #[derive(Serialize, Deserialize, Default)]
 pub struct ConfigFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) package: Option<rust::package::Package>,
     aliases: BTreeMap<String, Vec<String>>,
     base: Option<String>,
     parents: Vec<String>,
@@ -75,6 +77,12 @@ fn property<'a>(node: Node<'a>, text: &str, key: &str) -> Option<Node<'a>> {
 impl ConfigFile {
     // Parse JSON with comments and trailing commas using the existing TS grammar.
     pub(crate) fn read(path: &Path) -> Option<Self> {
+        if path.ends_with("Cargo.toml") {
+            return Some(Self {
+                package: rust::package::Package::read(path),
+                ..Self::default()
+            });
+        }
         let text = format!("({}\n)", crate::source::read(path.parent()?, path).ok()?);
         let tree = parse(Path::new("config.ts"), &text).ok()??;
         let root = tree.root_node();
@@ -133,6 +141,7 @@ impl ConfigFile {
             aliases.insert(key, targets);
         }
         Some(Self {
+            package: None,
             aliases,
             parents,
             has_paths: true,

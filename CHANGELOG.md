@@ -4,6 +4,8 @@
 
 ### Added
 
+- Resolve Rust calls across Cargo library, binary and integration test targets. Follow re-exports,
+  unambiguous wildcard imports, distributed impl blocks and nested iterator bindings.
 - Resolve Rust calls through iterators, closures, enum fields in match arms, block imports and
   nested calls in supported macros without starting a language server.
 - Follow Rust method calls through return types, tuples, generic arguments, fields and common

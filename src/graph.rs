@@ -3,6 +3,7 @@ pub(crate) mod config;
 pub use config::supported as is_configuration;
 mod extract;
 mod inference;
+mod modules;
 mod python;
 mod rust;
 
@@ -22,6 +23,8 @@ pub type Id = (usize, usize);
 pub struct Graph {
     pub files: Vec<Module>,
     pub configs: BTreeMap<PathBuf, config::ConfigFile>,
+    #[serde(skip)]
+    modules: modules::Modules,
     #[serde(skip)]
     reverse: std::sync::OnceLock<Reverse>,
 }
@@ -43,6 +46,8 @@ pub struct Module {
     pub relations: Vec<Relation>,
     globs: Vec<String>,
     children: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    child_paths: BTreeMap<String, PathBuf>,
     imports: BTreeMap<String, (String, String)>,
     exports: BTreeMap<String, (String, String)>,
     bases: BTreeMap<String, String>,
@@ -309,6 +314,7 @@ impl Graph {
             .enumerate()
             .map(|(i, m)| (m.path.clone(), i))
             .collect();
+        self.modules = modules::link(self, &paths);
         let mut resolutions = Vec::new();
         for (id, f) in self.definitions() {
             for call in &f.calls {
@@ -351,6 +357,7 @@ impl Graph {
                 }
             }
         }
+        self.modules = modules::Modules::default();
         for ((i, j), n, to) in inferred {
             self.files[i].functions[j].calls[n].to = Some(to);
         }
@@ -452,6 +459,12 @@ impl Graph {
             let m = &self.files[file];
             if m.incomplete || language(&m.path) != Some(lang) || !seen.insert((file, name)) {
                 return None;
+            }
+            if lang == "rust" && self.modules.scope(file).is_some() {
+                return match self.modules.value(file, name)? {
+                    modules::Symbol::Function(id) => Some(id),
+                    _ => None,
+                };
             }
             if lang == "python"
                 && let Some((src, original)) = m.imports.get(name)

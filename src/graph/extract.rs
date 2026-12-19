@@ -311,13 +311,7 @@ fn bindings(m: &mut Module, text: &str, n: Node) {
                 && n.child_by_field_name("body").is_none() =>
         {
             if let Some(name) = field(text, n, "name") {
-                let custom =
-                    std::iter::successors(n.prev_named_sibling(), |v| v.prev_named_sibling())
-                        .take_while(|v| v.kind() == "attribute_item")
-                        .any(|v| raw(text, v).contains("path"));
-                if !custom {
-                    m.children.push(name.into());
-                }
+                rust::module_declaration(m, text, n, name);
             }
         }
         "use_declaration" if n.parent().is_some_and(|p| p.kind() == "source_file") => {
@@ -678,6 +672,7 @@ pub(crate) fn extract(
         imports: BTreeMap::new(),
         globs: vec![],
         children: vec![],
+        child_paths: BTreeMap::new(),
         exports: BTreeMap::new(),
         bases: BTreeMap::new(),
         python_mro: if language(path) == Some("python") {
@@ -710,7 +705,12 @@ pub(crate) fn extract(
         {
             local_imports.rust_scope(text, n);
         }
-        if rust && matches!(n.kind(), "function_item" | "struct_item" | "enum_item") {
+        if rust
+            && matches!(
+                n.kind(),
+                "function_item" | "struct_item" | "enum_item" | "type_item"
+            )
+        {
             inference.declaration(text, n, module.functions.len());
         }
         bindings(&mut module, text, n);
@@ -870,8 +870,11 @@ pub(crate) fn extract(
                     receiver = local;
                 }
             }
-            if rust && name == "push" && n.kind() == "call_expression" {
-                inference.observe_push(text, n, &mut block_bindings);
+            if rust
+                && matches!(name, "push" | "insert" | "or_insert_with")
+                && n.kind() == "call_expression"
+            {
+                inference.observe_insert(text, n, &mut block_bindings);
             }
             if rust
                 && !callback

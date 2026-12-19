@@ -17,7 +17,7 @@ impl Ty {
         1 + self.1.iter().map(Self::size).sum::<usize>()
     }
     // Limit expansion as well as recursion: a generic may repeat a parameter.
-    fn instantiate(&self, file: usize, env: &Bindings, budget: &mut usize) -> Option<Self> {
+    pub fn instantiate(&self, file: usize, env: &Bindings, budget: &mut usize) -> Option<Self> {
         if let Some(value) = env.get(self.0.as_str()) {
             *budget = budget.checked_sub(value.size())?;
             return Some(value.clone());
@@ -50,6 +50,12 @@ pub(super) enum Expr {
     Unit(String),
     Project(Key, String),
     Sequence(String, Vec<Key>),
+    Join(Key, Key),
+    Callback {
+        call: Key,
+        argument: usize,
+        parameter: usize,
+    },
     Variant(Key, String, String, String),
     Field(Key, String),
     Element(Key, usize, usize),
@@ -73,6 +79,13 @@ pub(super) struct Facts {
     pub generic_owners: BTreeMap<usize, String>,
     pub variants: BTreeMap<String, Variants>,
     pub units: Vec<String>,
+    pub constructors: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub field_bases: BTreeMap<String, Ty>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parsers: Vec<String>,
+    pub aliases: BTreeMap<String, Ty>,
+    pub callbacks: BTreeMap<usize, BTreeMap<usize, Vec<Ty>>>,
     pub returns: BTreeMap<usize, Signature>,
     pub fields: BTreeMap<String, (Vec<String>, BTreeMap<String, Ty>)>,
 }
@@ -92,12 +105,15 @@ pub(super) trait Rules {
     fn deref<'a>(&self, ty: &'a Ty) -> &'a Ty;
     fn project(&self, ty: &Ty, operation: &str) -> Option<Ty>;
     fn propagate(&self, ty: &Ty) -> Option<Ty>;
+    fn compatible(&self, left: &Ty, right: &Ty) -> bool;
+    fn uses_argument(&self, method: &str) -> bool;
     fn intrinsic(
         &self,
         file: usize,
         call: &Call,
         object: Option<&Ty>,
         argument: Option<Ty>,
+        types: &[Ty],
     ) -> Option<Ty>;
 }
 
@@ -150,7 +166,44 @@ impl Engine<'_> {
         let module = &self.graph.files[from.0];
         let expr = module.facts.as_ref()?.expressions.get(key as usize)?;
         let mut eval = |k| self.eval(from, k, budget, depth + 1);
-        match expr {
+        let value = match expr {
+            Expr::Callback {
+                call,
+                argument,
+                parameter,
+            } => {
+                let Expr::Invoke { site, object, .. } =
+                    module.facts.as_ref()?.expressions.get(*call as usize)?
+                else {
+                    return None;
+                };
+                let c = self
+                    .graph
+                    .function(from)
+                    .calls
+                    .iter()
+                    .find(|c| !c.callback && (c.line, c.col) == *site)?;
+                let receiver = object.and_then(&mut eval);
+                let id =
+                    c.to.or_else(|| self.rules.method(receiver.as_ref()?, &c.name))?;
+                let param = self.graph.files[id.0]
+                    .facts
+                    .as_ref()?
+                    .callbacks
+                    .get(&id.1)?
+                    .get(argument)?
+                    .get(*parameter)?;
+                let mut env = Bindings::new();
+                if let Some(r) = receiver {
+                    env.insert("Self".into(), self.rules.deref(&r).clone());
+                }
+                param.instantiate(id.0, &env, &mut 64)
+            }
+            Expr::Join(a, b) => {
+                let left = eval(*a)?;
+                let right = eval(*b)?;
+                self.rules.compatible(&left, &right).then_some(left)
+            }
             Expr::Project(k, op) => self.rules.project(&eval(*k)?, op),
             Expr::Sequence(container, keys) => {
                 let (first, rest) = keys.split_first()?;
@@ -200,7 +253,12 @@ impl Engine<'_> {
             }
             Expr::Known(ty) => {
                 let mut env = Bindings::new();
-                let owner = &self.graph.function(from).owner;
+                let owner = module
+                    .facts
+                    .as_ref()?
+                    .generic_owners
+                    .get(&from.1)
+                    .unwrap_or(&self.graph.function(from).owner);
                 if !owner.is_empty() {
                     env.insert("Self".into(), Ty::named(owner).with_origin(from.0));
                 }
@@ -226,9 +284,22 @@ impl Engine<'_> {
                     return ty.1.get(name.parse::<usize>().ok()?).cloned();
                 }
                 let (file, owner) = self.rules.declaration(ty)?;
-                let (vars, fields) = self.graph.files[file].facts.as_ref()?.fields.get(&owner)?;
+                let facts = self.graph.files[file].facts.as_ref()?;
+                let (vars, fields) = facts.fields.get(&owner)?;
                 let env = vars.iter().cloned().zip(ty.1.iter().cloned()).collect();
-                fields.get(name)?.instantiate(file, &env, &mut 64)
+                if let Some(field) = fields.get(name) {
+                    field.instantiate(file, &env, &mut 64)
+                } else {
+                    let base = facts
+                        .field_bases
+                        .get(&owner)?
+                        .instantiate(file, &env, &mut 64)?;
+                    let (file, label) = self.rules.declaration(&base)?;
+                    let (params, fields) =
+                        self.graph.files[file].facts.as_ref()?.fields.get(&label)?;
+                    let env = params.iter().cloned().zip(base.1).collect();
+                    fields.get(name)?.instantiate(file, &env, &mut 64)
+                }
             }
             Expr::Invoke {
                 site,
@@ -247,12 +318,14 @@ impl Engine<'_> {
                     .to
                     .or_else(|| self.rules.method(receiver.as_ref()?, &call.name));
                 let Some(id) = target else {
-                    let arg = if object.is_none() {
+                    let arg = if object.is_none() || self.rules.uses_argument(&call.name) {
                         args.first().copied().flatten().and_then(eval)
                     } else {
                         None
                     };
-                    return self.rules.intrinsic(from.0, call, receiver.as_ref(), arg);
+                    return self
+                        .rules
+                        .intrinsic(from.0, call, receiver.as_ref(), arg, types);
                 };
                 let sig = self.graph.files[id.0].facts.as_ref()?.returns.get(&id.1)?;
                 let mut env = Bindings::new();
@@ -286,7 +359,20 @@ impl Engine<'_> {
                 }
                 sig.output.instantiate(id.0, &env, &mut 64)
             }
+        }?;
+        // Expand simple aliases only at the site that declared the type.
+        let mut ty = value;
+        for _ in 0..12 {
+            let Some(alias) = self.graph.files[ty.2]
+                .facts
+                .as_ref()
+                .and_then(|f| f.aliases.get(&ty.0))
+            else {
+                return Some(ty);
+            };
+            ty = alias.instantiate(ty.2, &Bindings::new(), &mut 64)?;
         }
+        None
     }
 }
 impl Ty {
