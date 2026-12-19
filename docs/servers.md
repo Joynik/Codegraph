@@ -41,6 +41,7 @@ routing. This example configures two languages.
 [analysis.rust]
 syntax = "tree-sitter"
 mode = "indexed"
+dynamic_fallback = true
 servers = ["rust-analyzer"]
 
 [analysis.python]
@@ -57,6 +58,16 @@ With a watcher, `indexed` keeps server work out of queries. Without a watcher, a
 invalidate the saved layer. A query in `dynamic` mode can then start a server. For example, `refs`
 at a declaration can confirm call sites that a later `callers` query reads from the graph. See
 [semantic coverage](graph.md#semantic-coverage) for limits.
+
+Set `dynamic_fallback = true` in any language's analysis section to let `indexed` queries use
+`dynamic` when the project watcher is absent or cannot maintain that language. The default is
+`false`. This setting has no effect on `syntax`, `dynamic` or an omitted mode. The next query checks
+the watcher again. An idle server still counts as watched. A server kept alive by a query alone does
+not. Codegraph leaves the configured mode unchanged.
+
+Run `codegraph status` to see configured and effective modes. For example, `status --json` reports
+`analysis.rust.configured`, `analysis.rust.effective` and `analysis.rust.dynamic_fallback`. A query
+with fallback can start a server after the last watcher client disconnects.
 
 Earlier experimental settings still accept `lsp` as an alias for `mode`, `off` for `syntax`, `index`
 for `indexed` and `auto` or `adaptive` for `dynamic`.

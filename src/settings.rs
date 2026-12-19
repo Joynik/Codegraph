@@ -333,6 +333,7 @@ struct Journal {
 #[derive(Default)]
 pub struct Options {
     pub policies: crate::analysis::Policies,
+    pub dynamic_fallback: std::collections::BTreeMap<String, bool>,
     pub rust_servers: Option<Vec<crate::lsp::adapter::Adapter>>,
     pub agent: bool,
     pub idle_timeout: std::collections::BTreeMap<String, u64>,
@@ -355,6 +356,9 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
         );
         if let Some(v) = entries.remove("analysis") {
             for (lang, cfg) in crate::analysis::parse(v)? {
+                if let Some(enabled) = cfg.dynamic_fallback {
+                    options.dynamic_fallback.insert(lang.clone(), enabled);
+                }
                 if let Some(mode) = cfg.mode {
                     options.policies.insert(lang, mode);
                 }

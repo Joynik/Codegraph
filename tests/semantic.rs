@@ -1897,3 +1897,120 @@ fn dynamic_discards_a_response_when_the_source_changes_in_flight() {
     );
     assert!(!p.join(".codegraph/cache/dynamic-1-rust").exists());
 }
+
+#[test]
+fn indexed_fallback_tracks_project_watcher_per_language() {
+    let d = fixture();
+    let p = d.path();
+    let config = "rust=['python3','peer.py']\n[analysis.rust]\nmode='indexed'\ndynamic_fallback=true\n[analysis.python]\nmode='indexed'\ndynamic_fallback=true\n[analysis.swift]\nmode='syntax'\ndynamic_fallback=true\n[analysis.typescript]\nmode='indexed'\n";
+    fs::write(p.join("server.toml"), config).unwrap();
+    let check = |mode: &str| {
+        let status: serde_json::Value =
+            serde_json::from_str(&run(p, &["status", "--json"])).unwrap();
+        let modes = &status["analysis"];
+        assert_eq!(modes["rust"]["configured"], "indexed");
+        assert_eq!(modes["rust"]["effective"], mode, "{status}");
+        assert_eq!(modes["python"]["effective"], "dynamic");
+        assert_eq!(modes["swift"]["effective"], "syntax");
+        assert_eq!(modes["typescript"]["effective"], "indexed");
+    };
+    let refs = || run(p, &["refs", "lib.rs:2:12", "--idle", "0"]);
+    let events = || fs::read_to_string(p.join("events")).unwrap();
+    check("dynamic");
+    assert!(refs().contains("lib.rs:3:16"));
+    let first = events();
+    assert!(first.contains("textDocument/references"));
+    assert!(refs().contains("lib.rs:3:16"));
+    assert_eq!(events(), first);
+    run(p, &["start", "--lang", "rust", "--idle", "15"]);
+    check("indexed");
+    let watched = events();
+    assert!(watched.len() > first.len());
+    assert!(refs().contains("lib.rs:3:16"));
+    // A position outside the saved layer distinguishes indexed from live fallback.
+    let miss = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args(["--config", "server.toml", "def", "lib.rs:3:9"])
+        .output()
+        .unwrap();
+    assert!(!miss.status.success(), "{miss:?}");
+    assert_eq!(events(), watched);
+    run(p, &["stop", "--all"]);
+    check("dynamic");
+    fs::write(
+        p.join("lib.rs"),
+        "struct A;\nimpl A {fn emit(&self){}}\nfn send(a:A){a.emit()}\n// changed\n",
+    )
+    .unwrap();
+    assert!(refs().contains("lib.rs:3:16"));
+    assert_eq!(
+        events().matches("textDocument/references").count(),
+        watched.matches("textDocument/references").count() + 1
+    );
+    assert!(run(p, &["status"]).contains("rust · configured indexed · effective dynamic"));
+    assert_eq!(fs::read_to_string(p.join("server.toml")).unwrap(), config);
+}
+
+#[test]
+fn fallback_only_applies_to_explicitly_enabled_indexed_languages() {
+    let d = fixture();
+    let p = d.path();
+    for lang in ["rust", "python", "swift", "typescript"] {
+        for (mode, enabled, expected) in [
+            ("indexed", true, "dynamic"),
+            ("indexed", false, "indexed"),
+            ("syntax", true, "syntax"),
+            ("dynamic", false, "dynamic"),
+        ] {
+            fs::write(
+                p.join("server.toml"),
+                format!("[analysis.{lang}]\nmode='{mode}'\ndynamic_fallback={enabled}"),
+            )
+            .unwrap();
+            let status: serde_json::Value =
+                serde_json::from_str(&run(p, &["status", "--json"])).unwrap();
+            assert_eq!(status["analysis"][lang]["effective"], expected);
+        }
+    }
+    assert!(!p.join("events").exists());
+}
+
+#[test]
+fn mixed_watcher_keeps_idle_languages_indexed_until_stop() {
+    let d = fixture();
+    let p = d.path();
+    fs::write(p.join("app.ts"), "function greet() {}").unwrap();
+    fs::write(p.join("Package.swift"), "// fixture").unwrap();
+    fs::write(p.join("App.swift"), "func greet() {}").unwrap();
+    let languages = ["rust", "python", "typescript", "swift"];
+    let mut config = String::new();
+    for lang in languages {
+        config.push_str(&format!("{lang}=['python3','peer.py']\n"));
+    }
+    config.push_str("[idle_timeout]\npython=1\nrust=15\n");
+    for lang in languages {
+        config.push_str(&format!(
+            "[analysis.{lang}]\nmode='indexed'\ndynamic_fallback=true\n"
+        ));
+    }
+    fs::write(p.join("server.toml"), config).unwrap();
+    let check = |mode: &str| {
+        let status: serde_json::Value =
+            serde_json::from_str(&run(p, &["status", "--json"])).unwrap();
+        for lang in languages {
+            assert_eq!(status["analysis"][lang]["effective"], mode, "{status}");
+        }
+        status
+    };
+    check("dynamic");
+    run(p, &["start"]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while check("indexed")["servers"]["python"] != "idle" {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    run(p, &["stop", "--all"]);
+    check("dynamic");
+}

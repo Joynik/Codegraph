@@ -4,6 +4,8 @@
 
 ### Added
 
+- Enable `dynamic_fallback` per language to let indexed queries use live analysis when the project
+  watcher cannot maintain that language. Show configured and effective modes in `status`.
 - Follow registered Tauri calls from a frontend function into Rust with `callees`.
 - Resolve Rust crate-root aliases and simple typed receivers. Show Tauri registration and definition
   sites in compact traversal results. Prefer effect locations over repeated command signatures under

@@ -292,7 +292,7 @@ impl Index {
         ))
     }
     // A worker started before init owns its original lock until its last client leaves.
-    pub fn session_dir(root: &Path) -> Result<PathBuf> {
+    pub fn existing_session_dir(root: &Path) -> Result<Option<PathBuf>> {
         let old = Self::temporary_path(root);
         if root.join(".codegraph").is_dir() && old.is_dir() {
             private_dir(&old)?;
@@ -302,7 +302,7 @@ impl Index {
                 .open(old.join("watch-owner"))
             {
                 Ok(file) => match file.try_lock() {
-                    Err(std::fs::TryLockError::WouldBlock) => return Ok(old),
+                    Err(std::fs::TryLockError::WouldBlock) => return Ok(Some(old)),
                     Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
                     Ok(()) => file.unlock()?,
                 },
@@ -310,7 +310,13 @@ impl Index {
                 Err(e) => return Err(e.into()),
             }
         }
-        directory(root)
+        Self::existing_cache_dir(root)
+    }
+    pub fn session_dir(root: &Path) -> Result<PathBuf> {
+        match Self::existing_session_dir(root)? {
+            Some(dir) => Ok(dir),
+            None => directory(root),
+        }
     }
     pub fn existing_cache_dir(root: &Path) -> Result<Option<PathBuf>> {
         let path = cache_path(root)?;

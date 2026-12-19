@@ -23,6 +23,7 @@ pub(crate) const LANGUAGES: [&str; 4] = ["rust", "python", "typescript", "swift"
 pub(crate) struct Language {
     #[serde(alias = "lsp")]
     pub mode: Option<Policy>,
+    pub dynamic_fallback: Option<bool>,
     pub servers: Option<Vec<Adapter>>,
     pub syntax: Option<Syntax>,
 }

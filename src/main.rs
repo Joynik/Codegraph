@@ -695,7 +695,15 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         logging::configure(&base, args.config.as_deref(), args.operation);
         settings::startup_options(&base, args.config.as_deref())?
     };
-    args.policies.clone_from(&options.policies);
+    args.policies = if matches!(
+        args.mode,
+        Mode::Def | Mode::Refs | Mode::Callers | Mode::Callees | Mode::Impact
+    ) || args.status
+    {
+        session::shared::query_policies(&base, &options)?
+    } else {
+        options.policies.clone()
+    };
     args.rust_servers = options
         .rust_servers
         .clone()

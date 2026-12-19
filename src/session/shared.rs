@@ -31,11 +31,68 @@ struct State {
     idle_timeout: BTreeMap<String, u64>,
     clients: BTreeMap<String, Lease>,
     servers: BTreeMap<String, String>,
+    #[serde(default)]
+    degraded: Vec<String>,
     errors: BTreeMap<String, String>,
     revision: u64,
     updated: usize,
     partial: bool,
     failed: bool,
+}
+
+impl State {
+    fn watches(&self, lang: &str) -> bool {
+        self.pid != 0
+            && !self.failed
+            && !self.errors.contains_key(lang)
+            && !self.degraded.iter().any(|l| l == lang)
+            && self.servers.contains_key(lang)
+            && self
+                .clients
+                .values()
+                .any(|lease| lease.languages.iter().any(|l| l == lang))
+    }
+    fn effective(&self, options: &settings::Options) -> analysis::Policies {
+        let mut modes = options.policies.clone();
+        for (lang, mode) in &mut modes {
+            if *mode == analysis::Policy::Indexed
+                && options.dynamic_fallback.get(lang) == Some(&true)
+                && !self.watches(lang)
+            {
+                *mode = analysis::Policy::Dynamic;
+            }
+        }
+        modes
+    }
+}
+
+// Only an owner holding the project lock can vouch for a published state.
+// An idle language server still has an active file monitor.
+pub(crate) fn query_policies(
+    base: &Path,
+    options: &settings::Options,
+) -> Result<analysis::Policies> {
+    if !options.policies.iter().any(|(lang, mode)| {
+        *mode == analysis::Policy::Indexed && options.dynamic_fallback.get(lang) == Some(&true)
+    }) {
+        return Ok(options.policies.clone());
+    }
+    let Some(dir) = Index::existing_session_dir(base)? else {
+        return Ok(State::default().effective(options));
+    };
+    let state = match File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join("watch-owner"))
+    {
+        Ok(owner) if locked(&owner)? => {
+            read::<State>(&dir.join("session-state")).unwrap_or_default()
+        }
+        Ok(_) => State::default(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(state.effective(options))
 }
 
 fn scope() -> u64 {
@@ -433,12 +490,15 @@ pub fn control(base: &Path, args: &Args) -> Result<bool> {
     } else {
         State::default()
     };
+    let options = settings::options(base, args.config.as_deref()).unwrap_or_default();
+    let mut status = args.clone();
+    status.policies = state.effective(&options);
     if args.json {
-        let mut status = args.clone();
-        status.policies = settings::options(base, args.config.as_deref())
-            .map(|o| o.policies)
-            .unwrap_or_default();
         let mut result = query::semantic::summary(base, &status)?;
+        for (lang, configured) in &options.policies {
+            result["analysis"][lang] = json!({"configured":configured,"effective":status.policy(lang),
+                "dynamic_fallback":options.dynamic_fallback.get(lang).copied().unwrap_or(false)});
+        }
         result["running"] = json!(running);
         result["watch"] = json!(running && state.pid != 0);
         result["pid"] = json!((state.pid != 0).then_some(state.pid));
@@ -475,6 +535,66 @@ pub fn control(base: &Path, args: &Args) -> Result<bool> {
             " · LSP idle"
         };
         println!("{active} · Index {index}{server}");
+        for (lang, configured) in &options.policies {
+            let effective = status.policy(lang);
+            println!(
+                "{lang} · configured {} · effective {}",
+                json!(configured).as_str().unwrap_or_default(),
+                json!(effective).as_str().unwrap_or_default()
+            );
+        }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+
+    #[test]
+    fn unlocked_state_and_failed_monitor_do_not_suppress_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(root.join(".codegraph"))
+            .unwrap();
+        let mut options = settings::Options::default();
+        for lang in ["rust", "python"] {
+            options
+                .policies
+                .insert(lang.into(), analysis::Policy::Indexed);
+            options.dynamic_fallback.insert(lang.into(), true);
+        }
+        let modes = || query_policies(&root, &options).unwrap();
+        assert_eq!(modes()["rust"], analysis::Policy::Dynamic);
+        assert!(!root.join(".codegraph/cache").exists());
+        let owner = watch_file(&root, "watch-owner").unwrap();
+        owner.lock().unwrap();
+        let cache = Index::session_dir(&root).unwrap();
+        let lease = Lease {
+            kind: "terminal".into(),
+            pid: None,
+            languages: vec!["rust".into(), "python".into()],
+            idle_timeout: Default::default(),
+            seconds: None,
+            token: 1,
+        };
+        let state = State {
+            pid: std::process::id(),
+            clients: BTreeMap::from([("fixture".into(), lease)]),
+            servers: BTreeMap::from([
+                ("rust".into(), "idle".into()),
+                ("python".into(), "ready".into()),
+            ]),
+            partial: true,
+            degraded: vec!["python".into()],
+            ..Default::default()
+        };
+        save(&cache, &cache.join("session-state"), &state).unwrap();
+        assert_eq!(modes()["rust"], analysis::Policy::Indexed);
+        assert_eq!(modes()["python"], analysis::Policy::Dynamic);
+        drop(owner);
+        assert_eq!(modes()["rust"], analysis::Policy::Dynamic);
+    }
 }

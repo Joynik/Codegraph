@@ -160,9 +160,11 @@ impl Evidence {
                     && p.command_id.is_some()
                     && p.command_id
                         == Config::load(base, args.config.as_deref())?.identity(lang, root)
-                    && crate::settings::options(base, args.config.as_deref())?
-                        .policies
-                        .get(lang)
+                    && session::shared::query_policies(
+                        base,
+                        &crate::settings::options(base, args.config.as_deref())?
+                    )?
+                    .get(lang)
                         == Some(&analysis::Policy::Dynamic),
                 "discarded obsolete dynamic evidence"
             );

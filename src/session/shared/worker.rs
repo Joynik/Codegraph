@@ -253,13 +253,20 @@ pub fn serve() -> Result<()> {
                     }
                 }
             }
-            let partial = slots.values().any(|slot| slot.partial) || !state.errors.is_empty();
+            let degraded: Vec<_> = slots
+                .iter()
+                .filter(|(_, slot)| slot.partial)
+                .map(|(lang, _)| lang.clone())
+                .collect();
+            let partial = !degraded.is_empty() || !state.errors.is_empty();
             let published = first
                 || changed.is_some()
                 || refreshed
+                || degraded != state.degraded
                 || partial != state.partial
                 || state.failed != was_failed;
             dirty |= published;
+            state.degraded = degraded;
             state.partial = partial;
             retry = if (state.failed || partial) && failures < 2 {
                 failures += 1;
