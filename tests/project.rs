@@ -58,7 +58,7 @@ fn init_creates_private_persistent_state_and_preserves_overrides() {
             table["javascript-lsp"]["prefer_project_tsc"].as_bool(),
             Some(false)
         );
-        assert_eq!(table["config_version"].as_integer(), Some(8));
+        assert_eq!(table["config_version"].as_integer(), Some(9));
         assert!(!table["global"].as_table().unwrap().contains_key("agent"));
     }
 }
@@ -789,6 +789,7 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
                 "swift-lsp",
                 "html-lsp",
                 "css-lsp",
+                "dart-lsp",
                 "logging",
                 "journal",
                 "session",
@@ -803,6 +804,7 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
                 "swift-lsp",
                 "html-lsp",
                 "css-lsp",
+                "dart-lsp",
                 "logging",
                 "journal",
                 "session",
@@ -810,20 +812,28 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
             ]
         };
         assert!(contents.contains("agent ="));
-        assert_eq!(table["config_version"].as_integer(), Some(8));
+        assert_eq!(table["config_version"].as_integer(), Some(9));
         if file == &global {
             assert_eq!(
                 table["global"].get("agent").and_then(toml::Value::as_bool),
                 Some(true)
             );
-            assert_eq!(table.len(), sections.len() + 8);
+            assert_eq!(table.len(), sections.len() + 9);
         } else {
             assert!(contents.lines().any(|line| line == "# agent = true"));
             assert!(table["global"].as_table().unwrap().is_empty());
-            assert_eq!(table.len(), sections.len() + 8);
+            assert_eq!(table.len(), sections.len() + 9);
         }
         assert!(table.get("analysis").is_none());
-        for lang in ["rust", "swift", "python", "javascript", "html", "css"] {
+        for lang in [
+            "rust",
+            "swift",
+            "python",
+            "javascript",
+            "html",
+            "css",
+            "dart",
+        ] {
             if file == &global {
                 assert_eq!(table[lang]["mode"].as_str(), Some("syntax"));
                 assert_eq!(table[lang]["dynamic_fallback"].as_bool(), Some(false));
@@ -1001,7 +1011,7 @@ fn stale_templates_refresh_on_first_use_without_overwriting_values() {
     );
     for f in [&global, &local] {
         let text = fs::read_to_string(f).unwrap();
-        assert!(text.contains("\n\n# Codegraph manages this version. Do not change it manually.\nconfig_version = 8\n"), "{text}");
+        assert!(text.contains("\n\n# Codegraph manages this version. Do not change it manually.\nconfig_version = 9\n"), "{text}");
         let key = "# idle_timeout = 1800";
         assert!(text.lines().any(|l| l == key), "{text}");
         let uncommented = text.replace(key, &key[2..]).parse::<toml::Table>().unwrap();
@@ -1103,7 +1113,7 @@ fn migration_ignores_explicit_and_safe_settings_then_handles_concurrent_clients(
     }
     for f in [&local, &global] {
         let updated = fs::read_to_string(f).unwrap();
-        assert!(updated.contains("config_version = 8\r\n"));
+        assert!(updated.contains("config_version = 9\r\n"));
         assert!(updated.contains("agent = false # mine\r\n"));
         assert!(updated.contains("logging.enabled = false\r\n"));
         assert!(!updated.contains("[logging]"));
@@ -1384,7 +1394,15 @@ fn server_opt_in_requires_both_keys_even_with_dynamic_fallback() {
         ("dynamic", format!("enabled=true\n{command}"), "dynamic"),
     ] {
         let mut text = String::new();
-        for name in ["rust", "javascript", "python", "swift", "html", "css"] {
+        for name in [
+            "rust",
+            "javascript",
+            "python",
+            "swift",
+            "html",
+            "css",
+            "dart",
+        ] {
             text.push_str(&format!(
                 "[{name}]\nmode='{mode}'\ndynamic_fallback=true\n[{name}-lsp]\n{settings}\n"
             ));
@@ -1398,7 +1416,15 @@ fn server_opt_in_requires_both_keys_even_with_dynamic_fallback() {
         };
         let status = run("status");
         let data: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
-        for lang in ["rust", "typescript", "python", "swift", "html", "css"] {
+        for lang in [
+            "rust",
+            "typescript",
+            "python",
+            "swift",
+            "html",
+            "css",
+            "dart",
+        ] {
             assert_eq!(data["analysis"][lang]["configured"], mode, "{status:?}");
             assert_eq!(data["analysis"][lang]["effective"], expected, "{status:?}");
         }

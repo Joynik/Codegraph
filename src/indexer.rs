@@ -8,7 +8,7 @@ fn relevant(root: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else {
         return true;
     };
-    if ["rust", "typescript", "swift"].iter().any(|lang| {
+    if crate::analysis::LANGUAGES.iter().any(|lang| {
         super::workspace::dependency_files(lang)
             .iter()
             .any(|file| relative.ends_with(file))

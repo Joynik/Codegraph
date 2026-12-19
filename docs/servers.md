@@ -38,14 +38,14 @@ files. Existing `servers.toml` files are ignored and left untouched.
 
 ## Analysis modes
 
-Choose a mode independently in `[rust]`, `[python]`, `[javascript]` or `[swift]`. JavaScript shares
-the TypeScript graph. Every language defaults to `syntax` with `dynamic_fallback = false`. An
-explicit mode in global or project settings takes precedence. To enable LSP, set both
-`enabled = true` and a command in the language's `-lsp` section. Either setting can be inherited.
-Set `enabled = false` locally to override a global opt-in. Without both settings or an available
-server, Codegraph uses the syntax graph even when the configured mode is `indexed` or `dynamic`. A
-server failure can leave partial results. The watcher continues updating the syntax graph. With
-`--no-index`, no graph is available for recovery. This example configures two languages.
+Choose a mode in `[rust]`, `[python]`, `[javascript]`, `[swift]`, `[html]`, `[css]` or `[dart]`.
+JavaScript shares the TypeScript graph. Every language defaults to `syntax` with
+`dynamic_fallback = false`. An explicit mode in global or project settings takes precedence. To
+enable LSP, set both `enabled = true` and a command in the language's `-lsp` section. Either setting
+can be inherited. Set `enabled = false` locally to override a global opt-in. Without both settings
+or an available server, Codegraph uses the syntax graph even when the configured mode is `indexed`
+or `dynamic`. A server failure can leave partial results. The watcher continues updating the syntax
+graph. With `--no-index`, no graph is available for recovery. This example configures two languages.
 
 ```toml
 [rust]
@@ -109,8 +109,8 @@ three seconds. Replacing the tool changes the key.
 
 ## Settings updates
 
-Keep `config_version = 3` active at the top of both settings files. This number tracks the settings
-template independently of the CLI version. A missing version means version 0.
+Codegraph manages `config_version` in both settings files. This number tracks the settings template
+independently of the CLI version. A missing version means version 0.
 
 The first regular command that loads an older file refreshes its examples and descriptions. The CLI
 checks the version during normal parsing. It skips the merge for a current file. Global settings and
@@ -177,6 +177,28 @@ trusted_projects = ["/absolute/path/to/workspace"]
 
 Set `prefer_project_tsc = false` to skip this lookup. A custom `command` in `[javascript-lsp]`
 overrides both discovery paths. Remove old `typescript-language-server` overrides.
+
+## Dart and Flutter
+
+Use the same settings for Dart packages and Flutter apps. Run from the package directory with
+`pubspec.yaml`. Restore dependencies with `flutter pub get` or `dart pub get` in a trusted project.
+The Dart SDK included with Flutter provides the language server.
+
+```toml
+[dart]
+mode = "indexed"
+dynamic_fallback = false
+
+[dart-lsp]
+enabled = true
+command = ["dart", "language-server", "--protocol=lsp"]
+```
+
+Syntax tracks functions, methods, constructors, local imports and direct callback references in
+widget arguments. Indexed mode asks the server for definitions at candidate call sites. Saved
+references cover resolved calls and callbacks and report partial coverage. Use dynamic mode for live
+symbol references, including uses outside calls. Generated Dart files participate when project
+exclusions allow them.
 
 ## Swift
 

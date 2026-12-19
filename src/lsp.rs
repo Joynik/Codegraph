@@ -106,6 +106,7 @@ impl Server {
             "swift" => "swift",
             "html" => "html",
             "css" => "css",
+            "dart" => "dart",
             _ => "unknown",
         };
         // Signal handlers belong to the process, including across workspace restarts.

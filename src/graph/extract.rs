@@ -697,6 +697,10 @@ pub(crate) fn extract(
     if resources::collect(&mut module, text, tree) {
         return module;
     }
+    if language(path) == Some("dart") {
+        dart::collect(&mut module, text, tree);
+        return module;
+    }
     if language(path) == Some("swift") {
         swift::collect(&mut module, text, tree);
         return module;

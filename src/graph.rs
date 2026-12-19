@@ -7,6 +7,7 @@ mod modules;
 mod python;
 mod rust;
 
+mod dart;
 mod forwarding;
 mod relations;
 pub mod resources;
@@ -343,6 +344,7 @@ impl Graph {
             .enumerate()
             .map(|(i, m)| (m.path.clone(), i))
             .collect();
+        dart::link(&mut self.files, &self.configs);
         resources::link(&mut self.files, &paths);
         resources::dom::link(self, &paths);
         self.modules = modules::link(self, &paths);
@@ -563,6 +565,9 @@ impl Graph {
     ) -> Option<Id> {
         let module = &self.files[from.0];
         let lang = language(&module.path)?;
+        if lang == "dart" {
+            return dart::resolve(self, from, call, names.get(&call.name)?, paths);
+        }
         if lang == "swift" {
             return swift::resolve(self, from, call, names.get(&call.name)?);
         }

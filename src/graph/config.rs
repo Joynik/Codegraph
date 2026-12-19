@@ -8,6 +8,7 @@ pub fn supported(path: &Path) -> bool {
     matches!(
         name,
         "project.yml"
+            | "pubspec.yaml"
             | "project.pbxproj"
             | "Cargo.toml"
             | "pyproject.toml"
@@ -47,6 +48,8 @@ pub(crate) fn is_ts(file: &Path) -> bool {
 }
 #[derive(Serialize, Deserialize, Default)]
 pub struct ConfigFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) dart_package: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) targets: Vec<targets::Build>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,6 +84,22 @@ fn property<'a>(node: Node<'a>, text: &str, key: &str) -> Option<Node<'a>> {
 impl ConfigFile {
     // Parse JSON with comments and trailing commas using the existing TS grammar.
     pub(crate) fn read(path: &Path) -> Option<Self> {
+        if path.ends_with("pubspec.yaml") {
+            let text = crate::source::read(path.parent()?, path).ok()?;
+            let name = text
+                .lines()
+                .find_map(|l| l.strip_prefix("name:"))?
+                .split('#')
+                .next()?
+                .trim()
+                .trim_matches(['\'', '"']);
+            return (!name.is_empty()
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+            .then(|| Self {
+                dart_package: Some(name.into()),
+                ..Self::default()
+            });
+        }
         if path.ends_with("project.yml") || path.ends_with("project.pbxproj") {
             let text = crate::source::read(path.parent()?, path).ok()?;
             return Some(Self {
@@ -152,6 +171,7 @@ impl ConfigFile {
             aliases.insert(key, targets);
         }
         Some(Self {
+            dart_package: None,
             package: None,
             targets: vec![],
             aliases,

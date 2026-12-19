@@ -41,10 +41,7 @@ pub(crate) struct Layer {
 }
 pub(crate) fn path(base: &Path, lang: &str) -> Result<PathBuf> {
     ensure!(
-        matches!(
-            lang,
-            "rust" | "typescript" | "python" | "swift" | "html" | "css"
-        ),
+        crate::analysis::LANGUAGES.contains(&lang),
         "unsupported semantic language"
     );
     Ok(Index::cache_dir(base)?.join(format!("semantic-1-{lang}")))
@@ -141,10 +138,7 @@ pub fn refresh(
     let mut complete = ambiguous.is_empty();
     for result in parallel(&roots, |(root, lang)| {
         if !args.live(lang)
-            || !matches!(
-                lang.as_str(),
-                "rust" | "typescript" | "python" | "swift" | "html" | "css"
-            )
+            || !crate::analysis::LANGUAGES.contains(&lang.as_str())
             || !(workspace::marker(root, lang)
                 || args.config.is_some()
                 || base.join(".codegraph").exists())
@@ -168,10 +162,7 @@ pub fn warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) {
 }
 pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) -> Result<()> {
     if args.saved(&project.lang)
-        && matches!(
-            project.lang.as_str(),
-            "rust" | "typescript" | "python" | "swift" | "html" | "css"
-        )
+        && crate::analysis::LANGUAGES.contains(&project.lang.as_str())
         && let Some(base) = args.root.as_deref()
     {
         build(
@@ -307,7 +298,9 @@ fn build(
     };
     let mut defs = HashMap::new();
     let references = &p.server.caps["referencesProvider"];
-    if references == true || references.is_object() {
+    if !crate::analysis::CALL_SITE_SERVERS.contains(&lang)
+        && (references == true || references.is_object())
+    {
         layer.references.get_or_insert_default();
     }
     let mut swift_sites = if lang == "swift" && layer.references.is_some() {
@@ -911,6 +904,10 @@ impl Layer {
                             out.rows[idx].detail = text.trim().chars().take(140).collect();
                         }
                     }
+                } else if crate::analysis::CALL_SITE_SERVERS.contains(&ws.1.as_str())
+                    && let Some(report) = static_lookup(i, base, ws, target, args)?
+                {
+                    return Ok(report);
                 } else {
                     out.errors
                         .push(format!("{target}: references unavailable, use --no-index"));
@@ -1045,6 +1042,11 @@ pub fn static_lookup(
         layer.references = Some(
             graph
                 .incoming(id)
+                .chain(
+                    graph
+                        .callbacks_to(id)
+                        .filter(|_| crate::analysis::CALL_SITE_SERVERS.contains(&ws.1.as_str())),
+                )
                 .take(args.max_results as usize + 1)
                 .map(|(from, c)| {
                     (

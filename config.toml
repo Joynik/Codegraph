@@ -5,7 +5,7 @@
 # If LSP is disabled, unconfigured or unavailable, indexed and dynamic use syntax.
 
 # Codegraph manages this version. Do not change it manually.
-config_version = 8
+config_version = 9
 
 [global]
 # Include source excerpts in compact impact, callers and callees results.
@@ -153,6 +153,24 @@ dynamic_fallback = false
 # enabled = true
 # command = ["node", "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/css-language-features/server/dist/node/cssServerMain.js", "--stdio"]
 # idle_timeout = 30
+
+[dart]
+# Choose syntax, indexed or dynamic. For indexed and dynamic, uncomment
+# both enabled and command in [dart-lsp]. If LSP is disabled, the command
+# is missing or the server is unavailable, Codegraph uses syntax.
+mode = "syntax"
+
+# In indexed mode, use dynamic queries when the watcher is unavailable.
+dynamic_fallback = false
+
+# Select the syntax parser.
+# syntax = "tree-sitter"
+
+[dart-lsp]
+# Use the Dart SDK language server for Dart and Flutter projects.
+# enabled = true
+# command = ["dart", "language-server", "--protocol=lsp"]
+# idle_timeout = 300
 
 [logging]
 # Write errors to .codegraph/logs/ without source code or command arguments.

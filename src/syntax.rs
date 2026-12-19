@@ -20,6 +20,7 @@ pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
         Some("rust") => tree_sitter_rust::LANGUAGE,
         Some("html") => tree_sitter_html::LANGUAGE,
         Some("css") => tree_sitter_css::LANGUAGE,
+        Some("dart") => tree_sitter_dart::LANGUAGE,
         Some("swift") => tree_sitter_swift::LANGUAGE,
         Some("python") => tree_sitter_python::LANGUAGE,
         Some("typescript") if path.extension().is_some_and(|x| x == "tsx" || x == "jsx") => {
@@ -51,12 +52,18 @@ pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
     ))
 }
 pub fn walk<'tree>(root: Node<'tree>, mut f: impl FnMut(Node<'tree>)) {
+    walk_pruned(root, |node| {
+        f(node);
+        true
+    })
+}
+
+/// Visit named nodes in source order. Return false to skip a node's descendants.
+pub(crate) fn walk_pruned<'tree>(root: Node<'tree>, mut descend: impl FnMut(Node<'tree>) -> bool) {
     let mut cursor = root.walk();
     loop {
-        if cursor.node().is_named() {
-            f(cursor.node())
-        }
-        if cursor.goto_first_child() {
+        let node = cursor.node();
+        if (!node.is_named() || descend(node)) && cursor.goto_first_child() {
             continue;
         }
         while !cursor.goto_next_sibling() {

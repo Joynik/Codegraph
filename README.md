@@ -4,9 +4,10 @@ Codegraph helps you and your AI agent see what a code change could affect. Run i
 find where a function is defined, who calls it and which parts of the app depend on it. Results
 point to files and lines in your local project.
 
-Codegraph supports Rust, Python, TypeScript and JavaScript on Apple Silicon Macs. In Tauri apps, it
-can trace a Rust command back to the React components that use it. Swift support is experimental.
-Use `relations dom-target` and `relations dom-style` to trace scripts through HTML to CSS. See
+Codegraph supports Rust, Python, TypeScript, JavaScript and
+[Dart for Flutter](docs/servers.md#dart-and-flutter) on Apple Silicon Macs. In Tauri apps, it can
+trace a Rust command back to the React components that use it. Swift support is experimental. Use
+`relations dom-target` and `relations dom-style` to trace scripts through HTML to CSS. See
 [HTML and CSS servers](docs/servers.md#html-and-css).
 
 ## Install

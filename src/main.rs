@@ -199,7 +199,7 @@ struct Config {
     rust: Vec<String>,
     python: Vec<String>,
     #[serde(skip)]
-    resources: std::collections::BTreeMap<String, Vec<String>>,
+    generic_servers: std::collections::BTreeMap<String, Vec<String>>,
     typescript: Option<Vec<String>>,
     swift: swift::Settings,
     prefer_project_tsc: bool,
@@ -225,8 +225,8 @@ impl Config {
         if lang == "python" {
             return workspace::command_id(root, &self.python);
         }
-        if codegraph::graph::resources::supports(lang) {
-            return workspace::command_id(root, self.resources.get(lang)?);
+        if analysis::GENERIC_SERVERS.contains(&lang) {
+            return workspace::command_id(root, self.generic_servers.get(lang)?);
         }
         if let Some(cmd) = &self.typescript {
             return workspace::command_id(root, cmd);
@@ -247,11 +247,11 @@ impl Config {
         match lang {
             "rust" => Ok(self.rust),
             "python" => Ok(self.python),
-            l if codegraph::graph::resources::supports(l) => self
-                .resources
+            l if analysis::GENERIC_SERVERS.contains(&l) => self
+                .generic_servers
                 .get(l)
                 .cloned()
-                .context("resource server is not configured"),
+                .context("language server is not configured"),
             "swift" => self.swift.server_args(root, true),
             _ => typescript::command(root, self.trusted_tsc(root), self.typescript),
         }
@@ -505,7 +505,7 @@ impl Args {
             .or_else(|| self.idle_timeout.get(lang).copied())
             .unwrap_or(match lang {
                 "rust" => 1800,
-                "typescript" | "swift" => 300,
+                "typescript" | "swift" | "dart" => 300,
                 _ => 30,
             })
     }

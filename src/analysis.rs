@@ -16,7 +16,19 @@ pub(crate) enum Policy {
     Dynamic,
 }
 pub(crate) type Policies = std::collections::BTreeMap<String, Policy>;
-pub(crate) const LANGUAGES: [&str; 6] = ["rust", "python", "typescript", "swift", "html", "css"];
+// Servers that scan the entire workspace per references request use definition
+// probes at syntax call sites. Dynamic queries can still request full references.
+pub(crate) const CALL_SITE_SERVERS: [&str; 1] = ["dart"];
+pub(crate) const GENERIC_SERVERS: [&str; 3] = ["html", "css", "dart"];
+pub(crate) const LANGUAGES: [&str; 7] = [
+    "rust",
+    "python",
+    "typescript",
+    "swift",
+    "html",
+    "css",
+    "dart",
+];
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]

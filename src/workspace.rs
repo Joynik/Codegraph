@@ -8,6 +8,7 @@ pub(crate) fn marker(root: &Path, lang: &str) -> bool {
         "rust" => &["Cargo.toml"],
         "python" => &["pyproject.toml", "setup.py"],
         "typescript" => &["jsconfig.json", "tsconfig.json", "package.json"],
+        "dart" => &["pubspec.yaml"],
         "swift" => &["Package.swift", "project.yml"],
         _ => &[],
     };
@@ -327,7 +328,7 @@ pub fn for_start(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
     }
     ensure!(
         !roots.is_empty(),
-        "no Rust, Python, Swift or JS/TS workspace found"
+        "no Rust, Python, Swift, Dart or JS/TS workspace found"
     );
     Ok(roots)
 }
@@ -671,6 +672,12 @@ pub fn dependency_files(lang: &str) -> &'static [&'static str] {
             "rust-toolchain.toml",
             ".cargo/config.toml",
             ".cargo/config",
+        ],
+        "dart" => &[
+            "pubspec.yaml",
+            "pubspec.lock",
+            "analysis_options.yaml",
+            ".dart_tool/package_config.json",
         ],
         "swift" => &[
             "Package.swift",

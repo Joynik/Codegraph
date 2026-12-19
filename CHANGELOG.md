@@ -4,6 +4,8 @@
 
 ### Added
 
+- Analyze Dart and Flutter code with Tree-sitter. Enable the Dart SDK language server to verify call
+  targets and look up references. Existing settings migrate to template version 9.
 - Follow DOM event handlers, resolvable selector expressions, possible generated nodes and style
   changes. Match structural CSS selectors and static JSX, TSX, Vue and Svelte templates. Store index
   relations in compact rows. Rebuild older indexes on first use.

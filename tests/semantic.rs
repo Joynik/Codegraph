@@ -2105,3 +2105,59 @@ fn dynamic_refs_recover_static_sites_when_server_exits() {
     );
     assert_eq!(data["status"], "partial");
 }
+
+#[test]
+fn dart_index_probes_calls_and_dynamic_reuses_live_references() {
+    for mode in ["indexed", "dynamic"] {
+        let d = fixture();
+        let p = d.path();
+        fs::write(
+            p.join("server.toml"),
+            format!(
+                "[dart]\nmode='{mode}'\n[dart-lsp]\nenabled=true\ncommand=['python3','peer.py']"
+            ),
+        )
+        .unwrap();
+        fs::write(p.join("pubspec.yaml"), "name: demo\n").unwrap();
+        fs::write(
+            p.join("main.dart"),
+            "class A {\n      void emit(){} }\nvoid send(){ x.emit(); }\n",
+        )
+        .unwrap();
+        let query = |op: &str| run(p, &[op, "main.dart:2:12", "--lang", "dart", "--idle", "0"]);
+        if mode == "indexed" {
+            run(p, &["index", "--lang", "dart"]);
+            let events = fs::read_to_string(p.join("events")).unwrap();
+            assert!(
+                events.contains("textDocument/definition")
+                    && !events.contains("textDocument/references")
+            );
+            assert!(query("callers").contains("send"));
+            let refs = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+                .current_dir(p)
+                .env("HOME", p)
+                .env("TMPDIR", p)
+                .args([
+                    "--config",
+                    "server.toml",
+                    "refs",
+                    "main.dart:2:12",
+                    "--lang",
+                    "dart",
+                    "--json",
+                ])
+                .output()
+                .unwrap();
+            let data: serde_json::Value = serde_json::from_slice(&refs.stdout).unwrap();
+            assert_eq!(data["status"], "partial");
+            assert_eq!(data["rows"][0]["site"], "main.dart:3:16");
+            assert_eq!(fs::read_to_string(p.join("events")).unwrap(), events);
+        } else {
+            assert!(query("refs").contains("main.dart:3:16"));
+            let events = fs::read_to_string(p.join("events")).unwrap();
+            assert!(events.contains("textDocument/references"));
+            assert!(query("refs").contains("main.dart:3:16"));
+            assert_eq!(fs::read_to_string(p.join("events")).unwrap(), events);
+        }
+    }
+}

@@ -13,6 +13,7 @@ pub fn language(file: &Path) -> Option<&'static str> {
         "py" | "pyi" => Some("python"),
         "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => Some("typescript"),
         "swift" => Some("swift"),
+        "dart" => Some("dart"),
         "html" | "htm" | "vue" | "svelte" => Some("html"),
         "css" => Some("css"),
         _ => None,
@@ -43,5 +44,6 @@ pub fn is_test_file(path: &Path) -> bool {
             || s.contains(".test.")
             || s.contains(".spec.")
             || s.ends_with("Tests.swift")
+            || s.ends_with("_test.dart")
     })
 }

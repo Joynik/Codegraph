@@ -183,6 +183,7 @@ fn normalize(entries: &mut toml::Table) -> Result<()> {
         "javascript",
         "html",
         "css",
+        "dart",
     ] {
         let lang = if section == "javascript" {
             "typescript"
@@ -296,7 +297,7 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
                 ensure!(value.is_bool(), "{key} expects true or false")
             }
             "swift" if value.is_table() => crate::swift::validate(value)?,
-            "rust" | "python" | "swift" | "html" | "css" | "typescript" => ensure!(
+            "rust" | "python" | "swift" | "html" | "css" | "dart" | "typescript" => ensure!(
                 strings()
                     .and_then(|a| a.first())
                     .and_then(|v| v.as_str())
@@ -335,7 +336,7 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
                         }
                         (
                             "idle_timeout",
-                            "rust" | "typescript" | "python" | "swift" | "html" | "css",
+                            "rust" | "typescript" | "python" | "swift" | "html" | "css" | "dart",
                         ) => ensure!(
                             v.as_integer().is_some_and(|n| n > 0),
                             "idle_timeout.{field} expects positive whole seconds"
@@ -613,14 +614,14 @@ impl Config {
         if is_standard_tsc(table.get("typescript")) {
             table.remove("typescript");
         }
-        let mut resources = std::collections::BTreeMap::new();
-        for lang in codegraph::graph::resources::LANGUAGES {
+        let mut generic_servers = std::collections::BTreeMap::new();
+        for lang in crate::analysis::GENERIC_SERVERS {
             if let Some(command) = table.remove(lang) {
-                resources.insert(lang.to_owned(), command.try_into()?);
+                generic_servers.insert(lang.to_owned(), command.try_into()?);
             }
         }
         let mut config: Self = table.try_into()?;
-        config.resources = resources;
+        config.generic_servers = generic_servers;
         Ok(config)
     }
 }
