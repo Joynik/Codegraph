@@ -1,4 +1,5 @@
 use codegraph::{Index, language};
+mod analysis;
 mod callback;
 mod dev;
 mod doctor;
@@ -71,6 +72,12 @@ struct Args {
     #[arg(skip)]
     #[serde(default)]
     operation: u64,
+    #[arg(skip)]
+    #[serde(default)]
+    rust_policy: analysis::Policy,
+    #[arg(skip)]
+    #[serde(default)]
+    rust_servers: Vec<lsp::adapter::Adapter>,
     #[arg(skip)]
     #[serde(default)]
     expand_batch: bool,
@@ -270,6 +277,7 @@ impl Project {
         args: &Args,
         client: Option<std::fs::File>,
     ) -> Result<Self> {
+        ensure!(args.live(lang), "server disabled for {lang}");
         let command_id = workspace::command_id(root, cmd);
         let package = if lang == "swift" {
             swift::Package::prepare(args.root.as_deref().unwrap_or(root), root)
@@ -278,7 +286,41 @@ impl Project {
             None
         };
         let prepare_index = package.is_some();
-        let mut server = lsp::Server::start(cmd, root, lang, args.timeout, client, package)?;
+        let deadline = Instant::now() + std::time::Duration::from_secs(args.timeout);
+        let mut server = if lang == "rust" {
+            let ids = if args.rust_servers.is_empty() {
+                &[lsp::adapter::Adapter::RustAnalyzer][..]
+            } else {
+                &args.rust_servers
+            };
+            lsp::adapter::select(ids, |id| {
+                ensure!(Instant::now() < deadline, "server selection timed out");
+                let server = lsp::Server::start(
+                    cmd,
+                    root,
+                    lang,
+                    deadline,
+                    *id,
+                    client.as_ref().map(fs::File::try_clone).transpose()?,
+                    None,
+                )?;
+                if args.mode == Mode::Index {
+                    let caps = &server.caps["definitionProvider"];
+                    ensure!(caps == true || caps.is_object(), "no definition provider");
+                }
+                Ok(server)
+            })?
+        } else {
+            lsp::Server::start(
+                cmd,
+                root,
+                lang,
+                deadline,
+                lsp::adapter::Adapter::Generic,
+                client,
+                package,
+            )?
+        };
         // A generated package needs its first build before the shorter per-query deadline.
         if prepare_index {
             server.sync_swift_index()?;
@@ -420,6 +462,10 @@ impl Args {
 
 fn warm(base: &Path, args: &Args) -> Result<bool> {
     let roots = workspace::for_start(base, args)?;
+    ensure!(
+        !args.no_index || roots.iter().all(|(_, lang)| args.live(lang)),
+        "Rust LSP policy conflicts with start --no-index"
+    );
     let mut request = args.clone();
     request.root = Some(base.to_owned());
     request.parent_workspace = roots.iter().any(|(root, _)| !root.starts_with(base));
@@ -499,6 +545,7 @@ fn query_group(
     deferred: bool,
 ) -> Result<query::Report> {
     let (root, lang) = ws;
+    ensure!(args.live(lang), "live lookup disabled for {lang}");
     let start = Instant::now();
     let cmd = Config::load(base, args.config.as_deref())?.command(lang, root)?;
     let mut request = args.clone();
@@ -606,9 +653,14 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         logging::configure(&base, args.config.as_deref(), args.operation);
         settings::startup_options(&base, args.config.as_deref())?
     };
+    args.rust_policy = options.rust_policy;
+    args.rust_servers = options
+        .rust_servers
+        .clone()
+        .unwrap_or_else(|| vec![lsp::adapter::Adapter::RustAnalyzer]);
     args.idle_timeout.clone_from(&options.idle_timeout);
     args.hook_minutes = options.hook_timeout_minutes.unwrap_or(30);
-    if !args.safe
+    if args.live("rust")
         && !matches!(
             args.mode,
             Mode::Start
@@ -809,7 +861,8 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
     let clock = Instant::now();
     // Positions need no graph for routing. Verify saved answers using their own
     // workspace revision before opening the potentially large source index.
-    let deferred = !query::semantic::available(&base, args)
+    let deferred = !args.rust_snapshot()
+        && !query::semantic::available(&base, args)
         && !args.no_index
         && !swift_only
         && matches!(args.mode, Mode::Callers | Mode::Callees | Mode::Impact)
@@ -819,7 +872,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
         None
     } else if args.safe {
         Some(Index::isolated(&base)?)
-    } else if args.effects {
+    } else if args.effects || args.rust_snapshot() {
         Some(Index::require(&base)?)
     } else if !args.no_index && (!swift_only || Index::generation(&base).is_ok()) {
         if args
@@ -913,7 +966,13 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
         }
         match workspace::choose(&base, target, args, index.as_ref()) {
             Ok(ws) => {
-                if !args.safe
+                if args.no_index && !args.live(&ws.1) {
+                    report.errors.push(format!(
+                        "{target}: --no-index conflicts with Rust LSP policy"
+                    ));
+                    continue;
+                }
+                if args.saved(&ws.1)
                     && let Some(i) = index.as_mut()
                 {
                     layers
@@ -928,7 +987,10 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
                 if let Some(Some(layer)) = layers.get(&ws)
                     && let Some(i) = index.as_ref()
                 {
-                    if ws.1 == "swift" && !layer.covers(i, &base, target) {
+                    if (ws.1 == "swift"
+                        || ws.1 == "rust" && args.rust_policy == analysis::Policy::Auto)
+                        && !layer.covers(i, &base, target)
+                    {
                         groups.entry(ws).or_default().push(target.clone());
                         continue;
                     }
@@ -942,7 +1004,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
                 {
                     report.merge(local, Path::new(""));
                 } else {
-                    if args.safe {
+                    if !args.live(&ws.1) {
                         if let Some(i) = &index {
                             report.recover(i, &base, &ws, target, args);
                             report.suggest(i, args, target);

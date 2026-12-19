@@ -4,6 +4,7 @@
 
 ### Added
 
+- Select Rust analysis with `[analysis.rust]` and `lsp = "off"`, `"index"` or `"auto"`.
 - Group server settings by language and agent mode under `[global]`. JavaScript and TypeScript share
   `[javascript]`. Existing settings migrate automatically.
 - Refresh Swift references faster in watch mode after editing several functions in the same file,

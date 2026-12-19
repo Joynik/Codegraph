@@ -86,6 +86,7 @@ pub fn refresh(
             return false;
         }
     };
+    let ambiguous: Vec<_> = ambiguous.into_iter().filter(|l| args.live(l)).collect();
     for lang in &ambiguous {
         let e = anyhow::anyhow!("multiple workspaces for {lang}: specify a narrower --root");
         logging::error("semantic_index", &e);
@@ -93,7 +94,8 @@ pub fn refresh(
     }
     let mut complete = ambiguous.is_empty();
     for result in parallel(&roots, |(root, lang)| {
-        if !matches!(lang.as_str(), "rust" | "typescript" | "python" | "swift")
+        if !args.live(lang)
+            || !matches!(lang.as_str(), "rust" | "typescript" | "python" | "swift")
             || !(workspace::marker(root, lang)
                 || args.config.is_some()
                 || base.join(".codegraph").exists())
@@ -116,7 +118,7 @@ pub fn warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) {
     }
 }
 pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) -> Result<()> {
-    if !args.no_index
+    if args.saved(&project.lang)
         && matches!(
             project.lang.as_str(),
             "rust" | "typescript" | "python" | "swift"
@@ -508,7 +510,7 @@ pub fn available(base: &Path, args: &Args) -> bool {
             .iter()
             .filter_map(|t| position(t))
             .filter_map(|(p, _, _)| language(p))
-            .any(|lang| path(base, lang).is_ok_and(|p| p.exists()))
+            .any(|lang| args.saved(lang) && path(base, lang).is_ok_and(|p| p.exists()))
 }
 pub fn load(
     index: &mut Index,
@@ -516,6 +518,9 @@ pub fn load(
     (root, lang): &workspace::Workspace,
     args: &Args,
 ) -> Option<Layer> {
+    if !args.saved(lang) {
+        return None;
+    }
     let layer = read(&path(base, lang).ok()?).ok()?;
     if layer.key != index.semantic_key(lang)
         || layer.settings != settings(base, root, lang, args, index).ok()?
@@ -805,7 +810,9 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
             }
             let file = path(base, lang)?;
             let mut row = json!({"files":files,"state":"missing"});
-            if ambiguous.iter().any(|l| l == lang) {
+            if !args.saved(lang) {
+                row["state"] = json!("disabled");
+            } else if ambiguous.iter().any(|l| l == lang) {
                 row["state"] = json!("ambiguous");
             } else if file.try_exists()? {
                 match read(&file) {
@@ -887,6 +894,9 @@ pub fn status(base: &Path, args: &Args) -> Result<bool> {
 pub(crate) fn poll_key(base: &Path, args: &Args, index: &Index) -> Option<u64> {
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
     for (root, lang) in workspace::grouped(base, args).ok()?.0 {
+        if !args.live(&lang) {
+            continue;
+        }
         (
             root.as_path(),
             &lang,

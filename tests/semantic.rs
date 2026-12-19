@@ -1458,3 +1458,139 @@ finally:
         String::from_utf8_lossy(&result.stderr)
     );
 }
+
+fn set_policy(root: &Path, mode: &str) {
+    fs::write(root.join("server.toml"),format!("rust=['python3','peer.py']\n[analysis.rust]\nlsp='{mode}'\nservers=['rust-analyzer']\nsyntax='tree-sitter'")).unwrap();
+}
+#[test]
+fn rust_queries_never_contact_a_server_in_off_or_index_mode() {
+    for mode in ["off", "index"] {
+        let d = fixture();
+        let p = d.path();
+        set_policy(p, mode);
+        for phase in ["cold", "indexed"] {
+            if phase == "indexed" {
+                run(p, &["index"]);
+            }
+            let events = || fs::read(p.join("events")).unwrap_or_default();
+            let before = events();
+            assert_eq!(!before.is_empty(), mode == "index" && phase == "indexed");
+            for op in [
+                "def",
+                "refs",
+                "callers",
+                "callees",
+                "impact",
+                "relations",
+                "ipc",
+            ] {
+                let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+                    .current_dir(p)
+                    .env("HOME", p)
+                    .env("TMPDIR", p)
+                    .args(["--config", "server.toml", op, "emit", "--lang", "rust"])
+                    .output()
+                    .unwrap();
+                assert!(
+                    !String::from_utf8_lossy(&output.stderr).contains("configuration"),
+                    "{output:?}"
+                );
+                assert_eq!(events(), before, "{mode} {phase} {op}");
+            }
+        }
+    }
+}
+#[test]
+fn off_watch_updates_syntax_without_a_rust_process() {
+    let d = fixture();
+    let p = d.path();
+    set_policy(p, "off");
+    run(p, &["init", "--index-only", "--no-skill"]);
+    run(p, &["start", "--lang", "rust", "--idle", "5"]);
+    fs::write(p.join("lib.rs"), "fn fresh(){} fn entry(){fresh()}").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while codegraph::Index::current(&p.canonicalize().unwrap()).is_err() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    run(p, &["stop", "--all"]);
+    assert!(!p.join("events").exists());
+}
+
+#[test]
+fn inherited_rust_policy_keeps_typescript_enabled() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = fixture();
+    let p = d.path();
+    let global = p.join(".config/codegraph");
+    let local = p.join(".codegraph");
+    fs::create_dir_all(&global).unwrap();
+    fs::create_dir(&local).unwrap();
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        global.join("config.toml"),
+        "rust=['python3','peer.py']\ntypescript=['python3','ts.py']\n[analysis.rust]\nlsp='off'",
+    )
+    .unwrap();
+    let file = local.join("config.toml");
+    fs::write(&file, "[analysis.rust]\nservers=['rust-analyzer']").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(
+        p.join("ts.py"),
+        fs::read_to_string(p.join("peer.py"))
+            .unwrap()
+            .replace("'events'", "'ts-events'"),
+    )
+    .unwrap();
+    fs::write(p.join("ui.ts"), "function render() {}").unwrap();
+    let index = || {
+        Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(p)
+            .env("HOME", p)
+            .env("TMPDIR", p)
+            .arg("index")
+            .output()
+            .unwrap()
+    };
+    let result = index();
+    assert!(result.status.success(), "{result:?}");
+    assert!(p.join("ts-events").exists());
+    assert!(!p.join("events").exists());
+    fs::write(&file, "[analysis.rust]\nlsp='index'").unwrap();
+    let result = index();
+    assert!(result.status.success(), "{result:?}");
+    assert!(p.join("events").exists(), "{result:?}");
+    fs::write(&file, "[analysis.rust]\nlsp='unknown'").unwrap();
+    let result = index();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("unknown"));
+}
+
+#[test]
+fn index_queries_do_not_probe_the_active_watcher() {
+    let d = fixture();
+    let p = d.path();
+    set_policy(p, "index");
+    run(p, &["start", "--lang", "rust", "--idle", "8"]);
+    let events = || fs::read(p.join("events")).unwrap();
+    let before = events();
+    assert!(!before.is_empty());
+    assert!(run(p, &["callers", "emit"]).contains("send"));
+    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args([
+            "--config",
+            "server.toml",
+            "def",
+            "unknown",
+            "--lang",
+            "rust",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(before, events());
+    run(p, &["stop", "--all"]);
+}

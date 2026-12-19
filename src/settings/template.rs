@@ -243,6 +243,17 @@ fn merge(text: &str, local: bool, before: &toml::Table) -> Result<String> {
             out.push('\n');
         }
     }
+    // Experimental sections can precede their first generated template.
+    for section in ["analysis", "analysis.rust"] {
+        if let Some(header) = saved.headers.get(section) {
+            out.push_str(&format!("\n{header}\n"));
+            for ((group, _), raw) in &saved.fields {
+                if group == section {
+                    out.push_str(raw);
+                }
+            }
+        }
+    }
     out.push_str(&saved.notes);
     if text.contains("\r\n") {
         out = out.replace('\n', "\r\n");

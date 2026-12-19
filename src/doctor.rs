@@ -15,6 +15,10 @@ pub fn run(base: &Path, args: &Args) -> Result<bool> {
     match workspace::for_start(base, args) {
         Ok(roots) => {
             for (root, lang) in roots {
+                if !args.saved(&lang) {
+                    servers.insert(lang, json!("disabled"));
+                    continue;
+                }
                 let found = config.identity(&lang, &root).is_some();
                 servers.insert(lang.clone(), json!(if found { "found" } else { "missing" }));
                 if !found {

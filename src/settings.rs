@@ -206,6 +206,9 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
     for (key, value) in entries {
         let strings = || value.as_array().filter(|a| a.iter().all(|v| v.is_str()));
         match key.as_str() {
+            "analysis" => {
+                crate::analysis::Analysis::parse(value.clone())?;
+            }
             "agent" | "prefer_project_tsc" => {
                 ensure!(value.is_bool(), "{key} expects true or false")
             }
@@ -320,6 +323,8 @@ struct Journal {
 }
 #[derive(Default)]
 pub struct Options {
+    pub rust_policy: crate::analysis::Policy,
+    pub rust_servers: Option<Vec<crate::lsp::adapter::Adapter>>,
     pub agent: bool,
     pub idle_timeout: std::collections::BTreeMap<String, u64>,
     pub hook_timeout_minutes: Option<u64>,
@@ -339,6 +344,15 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
             !local || !entries.contains_key("trusted_projects"),
             "trusted_projects requires global settings or explicit --config"
         );
+        if let Some(v) = entries.remove("analysis") {
+            let cfg = crate::analysis::Analysis::parse(v)?.rust;
+            if let Some(mode) = cfg.lsp {
+                options.rust_policy = mode;
+            }
+            if cfg.servers.is_some() {
+                options.rust_servers = cfg.servers;
+            }
+        }
         if let Some(v) = entries.remove("swift") {
             match v {
                 toml::Value::Table(fields) => swift.extend(fields),

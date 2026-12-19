@@ -92,12 +92,13 @@ impl Server {
         cmd: &[String],
         root: &Path,
         language: &str,
-        seconds: u64,
+        deadline: Instant,
+        adapter: adapter::Adapter,
         client: Option<std::fs::File>,
         swift_package: Option<crate::swift::Package>,
     ) -> Result<Self> {
         let root = swift_package.as_ref().map_or(root, |p| p.dir.as_path());
-        let adapter = adapter::Adapter::for_language(language);
+
         let language = match language {
             "rust" => "rust",
             "typescript" => "typescript",
@@ -133,7 +134,7 @@ impl Server {
             input,
             output,
             request_limit: None,
-            deadline: Instant::now() + Duration::from_secs(seconds),
+            deadline,
             cancel,
             id: 0,
             caps: Value::Null,
