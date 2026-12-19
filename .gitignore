@@ -29,6 +29,9 @@ graphify-out/
 .beads-credential-key
 *.gate.lock*
 
+#Codegraph
+.codegraph/
+
 # Agents settings
 .agents/
 .codex/
@@ -43,7 +46,6 @@ SKILLS.md
 TEST.md
 ARCHITECTURE.md
 .deps-check
-.codegraph
 
 # Rust
 target/
