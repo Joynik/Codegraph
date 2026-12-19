@@ -126,7 +126,7 @@ struct Args {
     #[arg(long)]
     root: Option<PathBuf>,
     /// Restrict workspace detection to one language.
-    #[arg(long,value_parser=["rust","python","typescript","swift"])]
+    #[arg(long,value_parser=analysis::LANGUAGES)]
     lang: Option<String>,
     /// Maximum call depth.
     #[arg(long,default_value_t=4,value_parser=clap::value_parser!(u64).range(1..=16))]
@@ -198,6 +198,8 @@ struct Args {
 struct Config {
     rust: Vec<String>,
     python: Vec<String>,
+    #[serde(skip)]
+    resources: std::collections::BTreeMap<String, Vec<String>>,
     typescript: Option<Vec<String>>,
     swift: swift::Settings,
     prefer_project_tsc: bool,
@@ -223,6 +225,9 @@ impl Config {
         if lang == "python" {
             return workspace::command_id(root, &self.python);
         }
+        if codegraph::graph::resources::supports(lang) {
+            return workspace::command_id(root, self.resources.get(lang)?);
+        }
         if let Some(cmd) = &self.typescript {
             return workspace::command_id(root, cmd);
         }
@@ -242,6 +247,11 @@ impl Config {
         match lang {
             "rust" => Ok(self.rust),
             "python" => Ok(self.python),
+            l if codegraph::graph::resources::supports(l) => self
+                .resources
+                .get(l)
+                .cloned()
+                .context("resource server is not configured"),
             "swift" => self.swift.server_args(root, true),
             _ => typescript::command(root, self.trusted_tsc(root), self.typescript),
         }

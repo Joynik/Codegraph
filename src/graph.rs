@@ -9,6 +9,7 @@ mod rust;
 
 mod forwarding;
 mod relations;
+pub mod resources;
 mod signature;
 mod swift;
 pub mod targets;
@@ -339,6 +340,7 @@ impl Graph {
             .enumerate()
             .map(|(i, m)| (m.path.clone(), i))
             .collect();
+        resources::link(&mut self.files, &paths);
         self.modules = modules::link(self, &paths);
         self.targets = targets::link(self);
         let mut resolutions = Vec::new();

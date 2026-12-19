@@ -104,6 +104,8 @@ impl Server {
             "typescript" => "typescript",
             "python" => "python",
             "swift" => "swift",
+            "html" => "html",
+            "css" => "css",
             _ => "unknown",
         };
         // Signal handlers belong to the process, including across workspace restarts.
@@ -200,7 +202,7 @@ impl Server {
                 "processId": std::process::id(),
                 "rootUri": s.root.as_str(),
                 "workspaceFolders": [{"uri":s.root.as_str(),"name":"project"}],
-                "initializationOptions": adapter.options(),
+                "initializationOptions": if codegraph::graph::resources::supports(language){json!({"handledSchemas":["file"],"provideFormatter":false})}else{adapter.options()},
                 "capabilities": {
                     "experimental":{"serverStatusNotification":true},
                     "window":{"workDoneProgress":true},

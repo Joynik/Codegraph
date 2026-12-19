@@ -175,7 +175,15 @@ fn normalize(entries: &mut toml::Table) -> Result<()> {
         Some(_) => anyhow::bail!("Use idle_timeout in a language section"),
         None => toml::Table::new(),
     };
-    for section in ["rust", "swift", "python", "typescript", "javascript"] {
+    for section in [
+        "rust",
+        "swift",
+        "python",
+        "typescript",
+        "javascript",
+        "html",
+        "css",
+    ] {
         let lang = if section == "javascript" {
             "typescript"
         } else {
@@ -288,7 +296,7 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
                 ensure!(value.is_bool(), "{key} expects true or false")
             }
             "swift" if value.is_table() => crate::swift::validate(value)?,
-            "rust" | "python" | "swift" | "typescript" => ensure!(
+            "rust" | "python" | "swift" | "html" | "css" | "typescript" => ensure!(
                 strings()
                     .and_then(|a| a.first())
                     .and_then(|v| v.as_str())
@@ -325,7 +333,10 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
                         | ("index", "respect_gitignore") => {
                             ensure!(v.is_bool(), "{key}.{field} expects true or false")
                         }
-                        ("idle_timeout", "rust" | "typescript" | "python" | "swift") => ensure!(
+                        (
+                            "idle_timeout",
+                            "rust" | "typescript" | "python" | "swift" | "html" | "css",
+                        ) => ensure!(
                             v.as_integer().is_some_and(|n| n > 0),
                             "idle_timeout.{field} expects positive whole seconds"
                         ),
@@ -543,7 +554,14 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
         } else {
             executable.is_some_and(|exe| crate::workspace::executable(base, exe).is_some())
         };
-        if !found {
+        let missing_script = codegraph::graph::resources::supports(lang)
+            && executable
+                .and_then(|exe| Path::new(exe).file_name())
+                .is_some_and(|n| n == "node")
+            && command
+                .and_then(|v| v.as_array()?.get(1)?.as_str())
+                .is_some_and(|arg| arg.ends_with(".js") && !base.join(arg).is_file());
+        if !found || missing_script {
             options.unavailable.push(lang.clone());
             *mode = crate::analysis::Policy::Syntax;
         }
@@ -595,6 +613,14 @@ impl Config {
         if is_standard_tsc(table.get("typescript")) {
             table.remove("typescript");
         }
-        Ok(table.try_into()?)
+        let mut resources = std::collections::BTreeMap::new();
+        for lang in codegraph::graph::resources::LANGUAGES {
+            if let Some(command) = table.remove(lang) {
+                resources.insert(lang.to_owned(), command.try_into()?);
+            }
+        }
+        let mut config: Self = table.try_into()?;
+        config.resources = resources;
+        Ok(config)
     }
 }

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Index HTML and CSS with Tree-sitter. Follow local stylesheets, scripts and CSS imports. Optionally
+  verify document links and custom properties with the servers bundled with VS Code.
 - Resolve Swift fields on nested types, enumerated closure parameters and SwiftUI style labels.
 - Follow Swift calls across build targets, overloads, extensions, collections and SwiftUI chains.
   Report recovered and incomplete Swift parses.

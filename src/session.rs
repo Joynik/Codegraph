@@ -450,7 +450,7 @@ impl Monitor {
         if args.no_index
             || !matches!(
                 setup.lang.as_str(),
-                "rust" | "typescript" | "python" | "swift"
+                "rust" | "typescript" | "python" | "swift" | "html" | "css"
             )
         {
             return None;

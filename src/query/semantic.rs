@@ -1,6 +1,7 @@
 //! A bounded, disposable semantic layer per workspace language. Only exact local
 //! coordinates cross the process boundary. Never persist opaque server objects.
 mod body;
+pub(super) mod resources;
 pub(crate) use body::Buffers;
 mod delta;
 pub(crate) mod dynamic;
@@ -40,7 +41,10 @@ pub(crate) struct Layer {
 }
 pub(crate) fn path(base: &Path, lang: &str) -> Result<PathBuf> {
     ensure!(
-        matches!(lang, "rust" | "typescript" | "python" | "swift"),
+        matches!(
+            lang,
+            "rust" | "typescript" | "python" | "swift" | "html" | "css"
+        ),
         "unsupported semantic language"
     );
     Ok(Index::cache_dir(base)?.join(format!("semantic-1-{lang}")))
@@ -137,7 +141,10 @@ pub fn refresh(
     let mut complete = ambiguous.is_empty();
     for result in parallel(&roots, |(root, lang)| {
         if !args.live(lang)
-            || !matches!(lang.as_str(), "rust" | "typescript" | "python" | "swift")
+            || !matches!(
+                lang.as_str(),
+                "rust" | "typescript" | "python" | "swift" | "html" | "css"
+            )
             || !(workspace::marker(root, lang)
                 || args.config.is_some()
                 || base.join(".codegraph").exists())
@@ -163,7 +170,7 @@ pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) ->
     if args.saved(&project.lang)
         && matches!(
             project.lang.as_str(),
-            "rust" | "typescript" | "python" | "swift"
+            "rust" | "typescript" | "python" | "swift" | "html" | "css"
         )
         && let Some(base) = args.root.as_deref()
     {
@@ -219,7 +226,7 @@ fn build(
         .filter(|(id, _)| local(*id))
         .map(|(_, f)| f.name.as_str())
         .collect();
-    if names.is_empty() {
+    if names.is_empty() && !codegraph::graph::resources::supports(lang) {
         return Ok(());
     }
     let _exclusive;
@@ -270,7 +277,13 @@ fn build(
         p.server.sync_swift_index()?;
     }
     let caps = &p.server.caps["definitionProvider"];
-    ensure!(caps == true || caps.is_object(), "no definition provider");
+    let links = &p.server.caps["documentLinkProvider"];
+    ensure!(
+        caps == true
+            || caps.is_object()
+            || codegraph::graph::resources::supports(lang) && (links == true || links.is_object()),
+        "no definition provider"
+    );
     p.server.request_limit = Some(std::time::Duration::from_secs(args.rpc_timeout));
     let mut layer = Layer {
         key,
@@ -282,6 +295,9 @@ fn build(
         settings: config,
         ..Default::default()
     };
+    if codegraph::graph::resources::supports(lang) {
+        resources::collect(p, base, g, &mut layer)?;
+    }
     let mut budget = LIMIT as usize;
     let mut charge = |a: &Point, b: &Point| -> Result<()> {
         budget = budget
@@ -292,7 +308,7 @@ fn build(
     let mut defs = HashMap::new();
     let references = &p.server.caps["referencesProvider"];
     if references == true || references.is_object() {
-        layer.references = Some(Vec::new());
+        layer.references.get_or_insert_default();
     }
     let mut swift_sites = if lang == "swift" && layer.references.is_some() {
         previous
@@ -806,6 +822,12 @@ impl Layer {
             .next()
             .filter(|_| traits.next().is_none() && ws.1 == "rust");
         let body = self.resolve(g, base, target);
+        if codegraph::graph::resources::supports(&ws.1)
+            && (body.is_none() || args.mode == Mode::Refs)
+            && let Some(report) = resources::lookup(g, base, target, args)
+        {
+            return Ok(report);
+        }
         let Some(def) = body.clone().or(contract.clone()) else {
             out.suggest(i, args, target);
             out.errors.push(format!(
@@ -970,6 +992,9 @@ pub fn static_lookup(
         return Ok(None);
     }
     let graph = index.graph()?;
+    if codegraph::graph::resources::supports(&ws.1) {
+        return Ok(resources::lookup(graph, base, target, args));
+    }
     let mut found = None;
     let pos = position(target);
     for (id, f) in graph.definitions() {
@@ -1056,7 +1081,7 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
         let mut roots = args.clone();
         roots.root = Some(base.to_owned());
         let (workspaces, ambiguous) = workspace::grouped(base, &roots)?;
-        for lang in ["rust", "typescript", "python", "swift"] {
+        for lang in crate::analysis::LANGUAGES {
             if args.lang.as_deref().is_some_and(|v| v != lang) {
                 continue;
             }

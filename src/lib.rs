@@ -13,6 +13,8 @@ pub fn language(file: &Path) -> Option<&'static str> {
         "py" | "pyi" => Some("python"),
         "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => Some("typescript"),
         "swift" => Some("swift"),
+        "html" | "htm" => Some("html"),
+        "css" => Some("css"),
         _ => None,
     }
 }

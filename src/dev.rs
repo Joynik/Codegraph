@@ -238,7 +238,7 @@ impl Inventory {
         }
         result.entries.entry("syntax_pairs").or_default();
         let mut confirmed = HashMap::<PathBuf, BTreeSet<(usize, usize)>>::new();
-        for lang in ["rust", "python", "typescript", "swift"] {
+        for lang in crate::analysis::LANGUAGES {
             if !args.saved(lang)
                 || (!crate::query::semantic::path(base, lang)?.try_exists()?
                     && !crate::query::semantic::dynamic::path(base, lang)?.try_exists()?)

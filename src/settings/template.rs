@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(super) const VERSION: i64 = 7;
+pub(super) const VERSION: i64 = 8;
 
 pub(super) fn fresh(local: bool) -> String {
     if !local {
@@ -88,7 +88,10 @@ fn destination<'a>(group: &str, key: &'a str) -> (String, &'a str) {
         "typescript-lsp" => "javascript-lsp",
         other => other,
     };
-    if matches!(group, "rust" | "swift" | "python" | "javascript") {
+    if matches!(
+        group,
+        "rust" | "swift" | "html" | "css" | "python" | "javascript"
+    ) {
         match key {
             "lsp" => return (group.into(), "mode"),
             "mode" | "dynamic_fallback" | "syntax" => {}
@@ -184,7 +187,7 @@ impl Overrides {
             let (group, field) = match (group, field) {
                 ("", "agent") => ("global", "agent"),
                 ("", "prefer_project_tsc" | "trusted_projects") => ("javascript", field),
-                ("", "rust" | "python" | "swift" | "typescript")
+                ("", "rust" | "python" | "swift" | "html" | "css" | "typescript")
                     if !raw.split_once('=').unwrap().1.trim_start().starts_with('{') =>
                 {
                     (field, "command")
@@ -193,8 +196,8 @@ impl Overrides {
                 ("idle_timeout", lang) => (lang, "idle_timeout"),
                 (
                     "",
-                    "idle_timeout" | "swift" | "rust" | "python" | "javascript" | "typescript"
-                    | "global",
+                    "idle_timeout" | "swift" | "rust" | "html" | "css" | "python" | "javascript"
+                    | "typescript" | "global",
                 ) => {
                     let parsed = raw.parse::<toml::Table>()?;
                     let fields = parsed[field]
@@ -221,9 +224,11 @@ impl Overrides {
                     continue;
                 }
                 ("", _) => (current, key),
-                ("global" | "swift" | "rust" | "python" | "javascript" | "typescript", _) => {
-                    (group, field)
-                }
+                (
+                    "global" | "swift" | "rust" | "html" | "css" | "python" | "javascript"
+                    | "typescript",
+                    _,
+                ) => (group, field),
                 _ => (current, key),
             };
             let (group, field) = destination(group, field);

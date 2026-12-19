@@ -88,7 +88,15 @@ impl Local {
 pub(crate) fn generated(name: &str) -> bool {
     matches!(
         name,
-        "node_modules" | "target" | "__pycache__" | "venv" | ".venv" | ".env" | ".tox" | ".nox"
+        "graphify-out"
+            | "node_modules"
+            | "target"
+            | "__pycache__"
+            | "venv"
+            | ".venv"
+            | ".env"
+            | ".tox"
+            | ".nox"
     ) || (name.starts_with('.') && name.ends_with("_cache"))
 }
 fn virtualenv(dir: &Path) -> bool {

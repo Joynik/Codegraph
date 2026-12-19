@@ -7,6 +7,7 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
         Index::require(base)?
     };
     let graph = index.graph()?;
+    let enriched = semantic::resources::rows(&index, base, args);
     let mut batch = Report::default();
     let mut names = args.targets.clone();
     if names.is_empty() {
@@ -21,6 +22,19 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
                 let filter = matches!(
                     name.as_str(),
                     "config"
+                        | "stylesheet"
+                        | "script"
+                        | "hyperlink"
+                        | "css-import"
+                        | "selector"
+                        | "selector-candidate"
+                        | "dom-id"
+                        | "dom-class"
+                        | "custom-property"
+                        | "property-use"
+                        | "property-candidate"
+                        | "lsp-link"
+                        | "lsp-property"
                         | "paths"
                         | "import"
                         | "export"
@@ -90,6 +104,9 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
                     r.column,
                 );
             }
+        }
+        for (path, r) in &enriched {
+            emit(&r.kind, &r.symbol, &r.detail, path, r.line, r.column);
         }
         if !found {
             report.add(args, &name, "none", "", String::new(), String::new());

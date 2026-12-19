@@ -6,6 +6,8 @@ point to files and lines in your local project.
 
 Codegraph supports Rust, Python, TypeScript and JavaScript on Apple Silicon Macs. In Tauri apps, it
 can trace a Rust command back to the React components that use it. Swift support is experimental.
+Use `relations` for HTML and CSS, including local stylesheets, scripts and selector candidates. See
+[HTML and CSS servers](docs/servers.md#html-and-css).
 
 ## Install
 

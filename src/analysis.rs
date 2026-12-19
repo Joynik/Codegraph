@@ -16,7 +16,7 @@ pub(crate) enum Policy {
     Dynamic,
 }
 pub(crate) type Policies = std::collections::BTreeMap<String, Policy>;
-pub(crate) const LANGUAGES: [&str; 4] = ["rust", "python", "typescript", "swift"];
+pub(crate) const LANGUAGES: [&str; 6] = ["rust", "python", "typescript", "swift", "html", "css"];
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]

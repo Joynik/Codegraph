@@ -86,12 +86,12 @@ impl Evidence {
             .map(|m| &m.path)
             .collect();
         let touched: HashSet<_> = self.links.iter().map(|(s, _)| &s.0).collect();
-        let defs: HashSet<_> = g
+        let mut defs: HashSet<_> = g
             .definitions()
             .filter(|(id, _)| files.contains(&g.files[id.0].path))
             .map(|(id, f)| (&g.files[id.0].path, f.line, f.col))
             .collect();
-        let sites: HashSet<_> = g
+        let mut sites: HashSet<_> = g
             .definitions()
             .filter(|(id, _)| touched.contains(&g.files[id.0].path))
             .flat_map(|(id, f)| {
@@ -100,6 +100,22 @@ impl Evidence {
                     .map(move |c| (&g.files[id.0].path, c.line, c.col))
             })
             .collect();
+        if codegraph::graph::resources::supports(lang) {
+            for m in g.files.iter().filter(|m| files.contains(&m.path)) {
+                for r in &m.relations {
+                    let key = (&m.path, r.line, r.column);
+                    match r.kind.as_str() {
+                        "custom-property" | "selector" | "dom-id" => {
+                            defs.insert(key);
+                        }
+                        "property-use" | "dom-class" => {
+                            sites.insert(key);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
         let known = |d: &Point| defs.contains(&(&d.0, d.1, d.2));
         let mut covered: HashSet<_> = self.covered.into_iter().filter(known).collect();
         for (s, d, _) in &self.refs {
@@ -201,6 +217,12 @@ impl Project {
         let Some(target) = point(def, &self.root, base) else {
             return;
         };
+        if codegraph::graph::resources::supports(&self.lang) {
+            if let Some(evidence) = &mut self.evidence {
+                evidence.references(&self.root, base, def, sites);
+            }
+            return;
+        }
         if !g.definitions().any(|(id, f)| {
             g.files[id.0].path == target.0 && (f.line, f.col) == (target.1, target.2)
         }) {

@@ -317,3 +317,21 @@ milliseconds, effective request limit and remaining overall time. A failed readi
 `workspaceReady`. A timeout with time left points to the individual request limit. Zero remaining
 time indicates that the overall deadline expired. Request IDs are local to one server process. A
 related `lsp_query` event describes the failed high-level operation.
+
+## HTML and CSS
+
+Tree-sitter reads HTML, HTM and CSS files, including CSS in HTML style blocks. Use
+`codegraph relations stylesheet`, `relations script`, `relations css-import` or
+`relations selector-candidate`. A blank destination means that Codegraph could not resolve a local
+file. Class and ID matches use inline styles and reachable imports. They indicate possible matches.
+Codegraph does not evaluate the cascade or run JavaScript. Use `def FILE:LINE:COLUMN` at a link or
+`refs FILE:1:1` for incoming resource links.
+
+For optional LSP support on macOS, install Node.js and Visual Studio Code. In the
+[settings template](../config.toml), select `indexed` or `dynamic` under `[html]` and `[css]`.
+Uncomment both `enabled` and `command` in each corresponding server section. Adjust the paths if VS
+Code is installed elsewhere. Codegraph starts its own server processes. The editor can stay closed.
+
+Run `codegraph index`, then inspect `codegraph relations lsp-link` and
+`codegraph relations lsp-property`. A server may report the same link as Tree-sitter. Count unique
+source and target pairs when measuring coverage.

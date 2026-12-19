@@ -693,6 +693,9 @@ pub(crate) fn extract(
         incomplete: tree.has_error(),
         indirect: vec![],
     };
+    if resources::collect(&mut module, text, tree) {
+        return module;
+    }
     if language(path) == Some("swift") {
         swift::collect(&mut module, text, tree);
         return module;

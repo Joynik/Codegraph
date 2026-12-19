@@ -15,7 +15,7 @@ use std::{
 use xxhash_rust::xxh3::Xxh3;
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 52;
+const VERSION: u32 = 53;
 
 // Stream serialization into the atomic temporary file. Hash only bytes
 // successfully written, outside the serializer's small writes.
@@ -249,8 +249,18 @@ impl Index {
     pub fn semantic_key(&self, lang: &str) -> u64 {
         let mut hash = Xxh3::new();
         for (path, stamp) in &self.snapshot.files {
-            if language(path) == Some(lang) {
-                (path, stamp).hash(&mut hash);
+            if language(path) == Some(lang)
+                || graph::resources::supports(lang) && language(path).is_some()
+            {
+                (
+                    path,
+                    if language(path) == Some(lang) {
+                        Some(stamp)
+                    } else {
+                        None
+                    },
+                )
+                    .hash(&mut hash);
             }
         }
         digest((
