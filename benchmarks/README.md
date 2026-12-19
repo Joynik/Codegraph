@@ -1,64 +1,81 @@
-# Comparison protocol
+# Benchmarks
 
-Freeze Codegraph 0.1.0 (035a5852e4c9659333d393d84eb2409e8f027443) as baseline. Use separate release
-builds and pristine archives of Patchbay 5d59fb134092b9d8c0622f146ddc183a19713932. Never share HOME,
-TMPDIR, sessions or indexes between builds. Keep toolchain versions, hardware, repository content
-and prompts fixed. The historical [review data](../docs/review-benchmarks.md) is not a timing
-baseline for 0.1.0.
+Measure CLI latency, compare resolved calls and check memory use during repeated edits. Run the
+examples from this directory with Python 3.10+, Git, tar and a Codegraph executable. The memory
+samplers use macOS `ps`. Use trusted repositories and tools.
 
-## CLI
+## Local workspace
 
-Run measure.py with absolute binary and Patchbay checkout paths and an explicit output filename.
-Alternate build order across at least five paired trials. Compare sorted output with multiplicity,
-timing diagnostics, median and p95. Verify cold starts, actual reuse and saved hits from stderr.
-Report setup separately. A static answer is a separate route. Reject a faster incomplete answer.
+Only this README, the ignore rules and top-level Python scripts belong in Git. Keep inputs, prompts,
+scoring guides and pinned revisions under `projects/<name>/`. Store raw logs and exports under
+`results/<run>/`. Both directories stay local.
 
-## Agents
+```sh
+mkdir -p projects results
+BIN="$(command -v codegraph)"
+REPO=/absolute/path/to/checkout
+REV="$(git -C "$REPO" rev-parse HEAD)"
+```
 
-After authorization, record model and effort. Use fresh identical sessions and the original P0 and
-P1 prompts. Compare ordinary search, Graphify, 0.1.0 and candidate in rotated order, at least three
-repetitions. Keep the same source tools available. Blind-score anonymized answers. Record total
-input, cached input, output, noncached input plus output, tool calls, wall time and first correct
-evidence. Keep tool output bytes separate. Report incorrect claims alongside coverage.
+Replace the example paths and symbols below with values from your checkout. The Git runners extract
+a committed snapshot into a temporary directory. Uncommitted changes and submodule contents are
+excluded. Choose fresh output paths for each run.
 
-## P2 prompt (send only this section)
+## Measure query latency
 
-Review a proposed change to Patchbay. A developer wants to remove a discovered server from multiple
-agents by key alone, drop revision checks and write each agent's file immediately. Trace the actual
-UI action through the IPC boundary to persistent storage and back to the UI. What happens if two
-agents share a file, an editor modifies it after discovery, another entry would change, or the
-second write fails? Explain what a retry can safely assume. Distinguish local mutations from durable
-changes. Identify relevant tests and one missing failure case. Cite file and line for each
-conclusion. Do not edit files. Limit the answer to 650 words.
+```sh
+python3 measure.py "$BIN" "$REPO" results/query.jsonl my_function --revision "$REV"
+```
 
-## Private P2 grading guide
+Pass one or more symbols. Use `--lang` to restrict watcher startup. Each JSON line records a phase,
+revision, elapsed milliseconds, exit status and command output. Separate setup, first query,
+repeated query and watcher queries. Check timing diagnostics before treating a repeated query as a
+cache hit.
 
-One point for each evidenced item, 30 total. Check against the pinned source before scoring.
+## Measure Rust indexing
 
-1. UI and boundary (6). Selection, confirmation, payload key, per-agent revision, actual invoke
-   command and Rust action dispatch. Translation strings alone earn no credit.
-2. Discovery (6). Empty list, agent lookup, adapter resolution, folder, configuration path and
-   protection of managed entries.
-3. Validation (6). Parse source, missing entry, in-memory removal, path and fingerprint revision,
-   adapter update with None and round-trip equality for neighbors.
-4. Persistence (6). Group by path, conflicting edits, preflight of all sources, second source check,
-   atomicity per file and partial-success count. A global rollback claim loses the last two.
-5. Recovery (6). Error propagation, UI refresh behavior, retry after partial progress, distinction
-   from adoption, named regression test with assertion and concrete additional failure injection.
+```sh
+python3 rust_layers.py "$BIN" results/fixture syntax indexed --trials 5
+python3 rust_layers.py "$BIN" results/run syntax indexed dynamic \
+  --project "$REPO" --revision "$REV" --source src/lib.rs --target leaf --caller entry
+```
 
-Primary anchors are DiscoveredServers.tsx, app/api.ts, mcp/sync.rs (795, 960–1017), storage.rs and
-mcp/sync/tests.rs (1369 onward). Validate the UI return path independently. Record false positives
-and unsupported claims separately. Do not award points for tool choice.
+Without project arguments the runner builds a small Rust fixture. With a checkout it appends a
+newline to the selected file in the temporary copy. Use a repository-relative Rust path. Install
+rust-analyzer for semantic analysis. The `missing` case tests an unavailable server. Check server
+starts, enrichment and query exit codes before interpreting results.
 
-## Resource checks
+Each trial measures initial indexing and reindexing. The first trial also records query output and
+exports call sites. Use `--hot` to change repeated query counts and `--ipc` for IPC queries. The
+exporter reads the internal cache format and may need updates across versions.
 
-Run soak.py only on request with a release binary and system ty available. Record CSV for 14,400
-seconds with 1, 2, 4 and 8 clients separately. Each ten queries incorporate an edit. Check for
-10,000 successful queries and 1,000 edits, retained processes after idle and steady-state RSS by
-PID. Repeat with 100,000 and 1,000,000 functions. Sampling between batches misses transient CLI and
-index peaks. Use Instruments or time -l separately for those. RSS alone cannot prove a leak.
+## Compare resolved calls
 
-The static safe route skips disk indexes, Git, LSP, explicit positions and server settings. It skips
-symlink entries, checks canonical paths and limits source and configuration input to 8 MiB per file,
-128 MiB total and 50,000 files. It assumes a stable directory during inspection. Use OS isolation
-for hostile concurrent writers. These input limits do not cap parser heap usage.
+```sh
+python3 compare_sites.py results/run/syntax.sites.jsonl results/run/indexed.sites.jsonl --diff
+```
+
+Use identical source snapshots. Each JSONL row contains the caller path, line and column, call line
+and column, target path, line and column, and a callback flag. The Rust exporter skips callbacks and
+prefers confirmed targets when available. The adjacent `.sites.json` file retains unresolved sites
+and both target candidates.
+
+The comparison preserves duplicates. A changed target counts as one removal and one addition.
+Inspect differences against source before scoring accuracy. Equal totals can hide changed calls.
+
+## Check sustained memory use
+
+```sh
+python3 soak.py "$BIN" --seconds 60 --clients 2 --functions 1000 --watch > results/soak.csv
+```
+
+The runner generates Python files, edits a caller and checks each response. Omit `--watch` for a run
+without a persistent watcher. Compare RSS per process in KiB during the run and after idle. Sampling
+can miss short peaks. RSS growth alone cannot prove a leak.
+
+## Compare builds
+
+1. Pin the source revision, toolchain, machine, settings and query inputs.
+2. Alternate build order for at least five paired trials. Keep logs separate.
+3. Check errors, partial answers and changed targets before comparing performance.
+4. Report median and p95 latency per phase, sample counts and sampled peak RSS.
