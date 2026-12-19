@@ -7,8 +7,10 @@ mod modules;
 mod python;
 mod rust;
 
+mod forwarding;
 mod relations;
 mod swift;
+mod typescript;
 use crate::language;
 pub(crate) use extract::extract;
 pub use relations::Relation;
@@ -175,6 +177,10 @@ pub struct Call {
     pub to: Option<Id>,
 }
 impl Call {
+    pub fn forwarded_call(&self) -> bool {
+        self.receiver == Receiver::Forwarded
+    }
+
     pub fn typed_receiver(&self) -> bool {
         matches!(self.receiver, Receiver::Typed(_) | Receiver::Inferred(_))
     }
@@ -190,6 +196,7 @@ enum Receiver {
     Named(String),
     Typed(String),
     Inferred(inference::Key),
+    Forwarded,
     Unknown,
 }
 
@@ -357,6 +364,7 @@ impl Graph {
                 }
             }
         }
+        forwarding::link(self);
         self.modules = modules::Modules::default();
         for ((i, j), n, to) in inferred {
             self.files[i].functions[j].calls[n].to = Some(to);
@@ -413,6 +421,40 @@ impl Graph {
         .map(|f| f.invokes_first)
     }
 
+    fn script_file(
+        &self,
+        path: &Path,
+        source: &str,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<usize> {
+        Some({
+            let path = if !source.starts_with('.') {
+                self.mapped(path, source)?
+            } else {
+                import_path(path, source)?
+            };
+            if let Some(&i) = paths.get(&path) {
+                i
+            } else {
+                let stem = if path.extension().is_some_and(|v| v == "js") {
+                    path.with_extension("")
+                } else {
+                    path
+                };
+                single(
+                    ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"]
+                        .into_iter()
+                        .flat_map(|ext| {
+                            [
+                                stem.with_added_extension(ext),
+                                stem.join("index").with_extension(ext),
+                            ]
+                        })
+                        .filter_map(|p| paths.get(&p).copied()),
+                )?
+            }
+        })
+    }
     // Only follow explicit renames. A cycle or a competing binding needs LSP.
     fn imported<'a>(
         &'a self,
@@ -430,31 +472,7 @@ impl Graph {
             } else if lang == "python" {
                 self.python_file(path, source, paths)?
             } else {
-                let path = if !source.starts_with('.') {
-                    self.mapped(path, source)?
-                } else {
-                    import_path(path, source)?
-                };
-                if let Some(&i) = paths.get(&path) {
-                    i
-                } else {
-                    let stem = if path.extension().is_some_and(|v| v == "js") {
-                        path.with_extension("")
-                    } else {
-                        path
-                    };
-                    single(
-                        ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"]
-                            .into_iter()
-                            .flat_map(|ext| {
-                                [
-                                    stem.with_added_extension(ext),
-                                    stem.join("index").with_extension(ext),
-                                ]
-                            })
-                            .filter_map(|p| paths.get(&p).copied()),
-                    )?
-                }
+                self.script_file(path, source, paths)?
             };
             let m = &self.files[file];
             if m.incomplete || language(&m.path) != Some(lang) || !seen.insert((file, name)) {
@@ -529,7 +547,7 @@ impl Graph {
                 .iter()
                 .position(|f| (f.line, f.col) == (*line, *col))
                 .map(|i| (from.0, i)),
-            Receiver::Unknown | Receiver::Inferred(_) => None,
+            Receiver::Unknown | Receiver::Forwarded | Receiver::Inferred(_) => None,
             Receiver::Imported(src, name) => self.imported(from.0, src, name, paths),
             Receiver::Namespace(alias) => {
                 let (src, key) = module.imports.get(alias)?;

@@ -4,6 +4,9 @@
 
 ### Added
 
+- Trace TypeScript calls through lazy React components, hooks, typed collections and promises. Show
+  forwarded JSX callbacks as candidates and name test bodies in Playwright, Vitest and Jest.
+- Recognize namespace imports of Tauri invoke and show inline JSX handlers in relations.
 - Follow Python calls across imported base classes, constructor fields, annotated returns, loops and
   comprehensions. Resolve inherited methods and zero-argument super calls in the syntax graph.
 - Resolve Rust calls across Cargo library, binary and integration test targets. Follow re-exports,

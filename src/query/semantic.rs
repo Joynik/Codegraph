@@ -360,6 +360,11 @@ fn build(
         let target = Point::of(g, id);
         charge(&target, &target)?;
         layer.definitions.push(target.clone());
+        // A test title anchors its body in the graph but declares no TS symbol.
+        // Calls inside the body still participate in the second pass.
+        if lang == "typescript" && f.test && f.name.starts_with("test: ") {
+            continue;
+        }
         if let Some(refs) = &mut layer.references {
             if let Some(sites) = saved.as_ref().and_then(|m| m.get(&target)) {
                 for (site, test) in sites {
@@ -426,7 +431,8 @@ fn build(
             p.open(&base.join(path))?
         };
         for c in f.calls.iter().filter(|c| {
-            names.contains(c.name.as_str()) || matches!(lang, "python" | "rust") && c.to.is_some()
+            names.contains(c.name.as_str())
+                || matches!(lang, "python" | "rust" | "typescript") && c.to.is_some()
         }) {
             let site = Point(path.clone(), c.line, c.col);
             // Swift references describe the identifier of the resolved overload. Join only
@@ -436,6 +442,17 @@ fn build(
                     charge(&site, to)?;
                     layer.calls.push((site, (*to).clone()));
                 }
+                continue;
+            }
+            // Require both the current server reference and the syntax target.
+            // Ambiguous references and conflicting targets need definition lookup.
+            if lang == "typescript"
+                && let Some(id) = c.to
+                && let Some(Some(to)) = current.get(&site)
+                && **to == Point::of(g, id)
+            {
+                charge(&site, to)?;
+                layer.calls.push((site, (*to).clone()));
                 continue;
             }
             if let Some(to) = reusable.get(&site) {

@@ -24,6 +24,7 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
                         | "paths"
                         | "import"
                         | "export"
+                        | "handler"
                         | "decorator"
                         | "await"
                         | "implements"

@@ -267,3 +267,19 @@ fn outgoing_ipc_enters_the_registered_rust_body() {
         );
     }
 }
+
+#[test]
+fn namespace_calls_respect_shadowing_and_registration() {
+    let app = App::new();
+    app.write(
+        "src/api.ts",
+        r#"import * as core from '@tauri-apps/api/core';
+export const load = () => core.invoke<string>("read_data");
+function fake(core: any) { core.invoke("read_data"); }
+function missing() { core.invoke("unregistered"); }"#,
+    );
+    let reply = app.ipc(&[]);
+    let rows = reply["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["symbol"], "load");
+}

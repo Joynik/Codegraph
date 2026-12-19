@@ -135,6 +135,17 @@ With [current semantic coverage](#semantic-coverage), local function queries can
 Otherwise, named call trees try the syntax graph. Unresolved calls may need a live server. Use
 `--no-index` for a direct server check.
 
+TypeScript and JavaScript resolve literal awaited imports, React lazy components, named exports
+selected by a lazy loader, memoized callbacks and simple methods returned by custom hooks. The type
+pass uses annotations, class fields, collection elements and awaited promise results. Named
+Playwright, Vitest and Jest tests own their callback bodies. A parameterized test has one definition
+per declaration. Inline JSX handlers keep their enclosing caller. Use `relations handler` to locate
+them and `relations import` for literal dynamic imports.
+
+Forwarded functions passed in JSX props appear with `--include-possible`. A unique candidate can
+pass through destructured props and explicit object spreads. Conflicting known targets and cycles
+stop propagation. Computed imports and runtime props can still require manual review.
+
 Python follows imported classes, typed parameters, constructor fields, simple factory returns, tuple
 unpacking and common collection elements. It computes the C3 method resolution order across files
 for inherited methods and zero-argument super calls. Conditional imports apply only inside their

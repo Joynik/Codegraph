@@ -76,6 +76,10 @@ pub(super) struct Variants {
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(super) struct Facts {
+    #[serde(default, skip_serializing_if = "forwarding::Flow::empty")]
+    pub flow: forwarding::Flow,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub members: BTreeMap<usize, BTreeMap<String, String>>,
     pub expressions: Vec<Expr>,
     pub generic_owners: BTreeMap<usize, String>,
     pub variants: BTreeMap<String, Variants>,
@@ -142,6 +146,11 @@ pub(super) fn engine<'a>(
     names: &'a HashMap<String, Vec<Id>>,
 ) -> Option<Engine<'a>> {
     let rules: Box<dyn Rules + 'a> = match language(path)? {
+        "typescript" => Box::new(typescript::ScriptRules {
+            graph,
+            paths,
+            names,
+        }),
         "python" => Box::new(python::PythonRules {
             graph,
             paths,
@@ -163,6 +172,33 @@ pub(super) struct Engine<'a> {
 }
 impl Engine<'_> {
     pub fn resolve(&self, from: Id, key: Key, name: &str) -> Option<Id> {
+        if let Some(Expr::Invoke { site, .. }) = self.graph.files[from.0]
+            .facts
+            .as_ref()?
+            .expressions
+            .get(key as usize)
+            && let Some(id) = self
+                .graph
+                .function(from)
+                .calls
+                .iter()
+                .find(|c| !c.callback && (c.line, c.col) == *site)
+                .and_then(|c| c.to)
+            && let Some(member) = self.graph.files[id.0]
+                .facts
+                .as_ref()
+                .and_then(|f| f.members.get(&id.1))
+                .and_then(|m| m.get(name))
+        {
+            return single(
+                self.graph.files[id.0]
+                    .functions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.parent == Some(id.1) && f.name == *member)
+                    .map(|(j, _)| (id.0, j)),
+            );
+        }
         let ty = self.eval(from, key, &mut 64, 0)?;
         self.rules.method(&ty, name)
     }

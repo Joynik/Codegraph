@@ -30,6 +30,29 @@ pub(super) fn record(m: &mut Module, text: &str, n: Node) {
     if let Some((name, (src, original))) = import(text, n) {
         add("import", &name, &format!("{original} from {src}"), n);
     }
+    if n.kind() == "call_expression"
+        && field(text, n, "function") == Some("import")
+        && let Some(path) = n
+            .child_by_field_name("arguments")
+            .and_then(|a| a.named_child(0))
+            .filter(|p| p.kind() == "string")
+    {
+        add(
+            "import",
+            raw(text, path).trim_matches(['\'', '"']),
+            "dynamic",
+            path,
+        );
+    }
+    if n.kind() == "jsx_attribute"
+        && let Some(key) = n.named_child(0)
+        && raw(text, key).starts_with("on")
+        && let Some(handler) = n.named_child(1).and_then(|a| a.named_child(0))
+        && matches!(handler.kind(), "arrow_function" | "function_expression")
+        && let Some(tag) = n.parent().and_then(|t| field(text, t, "name"))
+    {
+        add("handler", raw(text, key), tag, key);
+    }
     let kind = match n.kind() {
         "struct_item" => "struct",
         "enum_item" | "enum_declaration" => "enum",

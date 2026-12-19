@@ -62,10 +62,13 @@ fn definition<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<Node<'a>> {
         "variable_declarator" => {
             let value = n.child_by_field_name("value")?;
             let fun = field(text, value, "function")?;
-            let (source, original) = m.imports.get(fun)?;
+            let original = typescript::react(m, fun)?;
             let callback = value.child_by_field_name("arguments")?.named_child(0)?;
-            if source == "react"
-                && original == "useCallback"
+            if (original == "useCallback"
+                || original == "useMemo"
+                    && callback
+                        .child_by_field_name("body")
+                        .is_some_and(|b| b.kind() == "arrow_function"))
                 && matches!(callback.kind(), "arrow_function" | "function_expression")
             {
                 n.child_by_field_name("name")
@@ -693,6 +696,8 @@ pub(crate) fn extract(
         swift::collect(&mut module, text, tree);
         return module;
     }
+    let script = language(path) == Some("typescript");
+    let mut js = typescript::Builder::default();
     let mut py_flow = python::Builder::default();
     let python = (language(path) == Some("python")).then(|| python::Bindings::collect(text, tree));
     let mut rust_imports = LocalImports::default();
@@ -795,24 +800,34 @@ pub(crate) fn extract(
         let qualified_macro = in_macro
             && n.prev_sibling()
                 .is_some_and(|p| matches!(p.kind(), "." | "::"));
+        let test_title = if script {
+            typescript::test_title(&module, text, n, file_test)
+        } else {
+            None
+        };
+        let def = test_title.or_else(|| definition(&module, text, n));
         let parent = if in_macro
             || matches!(
                 n.kind(),
                 "call_expression" | "call" | "jsx_opening_element" | "jsx_self_closing_element"
             )
-            || definition(&module, text, n).is_some()
+            || def.is_some()
             || callback
         {
             ancestors(n).find_map(|a| scopes.get(&a.id()).copied())
         } else {
             None
         };
-        if let Some(id) = definition(&module, text, n) {
+        if script {
+            js.observe(&mut module, text, n, &scopes, def.is_some());
+        }
+        if let Some(id) = def {
             let (line, col) = coordinates(text, id);
             let owner = parent
                 .map(|i: usize| module.functions[i].label())
                 .unwrap_or_else(|| class(text, n).unwrap_or("").into());
-            let test = file_test
+            let test = test_title.is_some()
+                || file_test
                 || (language(path) == Some("rust")
                     && std::iter::once(n)
                         .chain(ancestors(n))
@@ -825,7 +840,11 @@ pub(crate) fn extract(
             scopes.insert(scope.id(), module.functions.len());
             handled.insert(id.id());
             module.functions.push(Function {
-                name: raw(text, id).into(),
+                name: if test_title.is_some() {
+                    format!("test: {}", raw(text, id).trim_matches(['\'', '"', '`']))
+                } else {
+                    raw(text, id).into()
+                },
                 owner,
                 line,
                 col,
@@ -915,6 +934,20 @@ pub(crate) fn extract(
             {
                 receiver = Receiver::Inferred(key);
             }
+            let callback = if script {
+                js.call(
+                    &module,
+                    text,
+                    n,
+                    from,
+                    &scopes,
+                    &mut receiver,
+                    callback,
+                    render,
+                )
+            } else {
+                callback
+            };
             let (line, col) = coordinates(text, id);
             if !callback {
                 handled.insert(id.id());
@@ -1009,6 +1042,8 @@ pub(crate) fn extract(
     });
     if rust {
         module.facts = Some(Box::new(inference.facts));
+    } else if script {
+        module.facts = Some(Box::new(js.facts));
     } else if python.is_some() {
         module.facts = Some(Box::new(py_flow.facts));
     }

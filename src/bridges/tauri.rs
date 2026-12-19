@@ -18,7 +18,19 @@ fn literal(s: &str) -> Option<&str> {
 }
 fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
     let mut imports = HashSet::new();
+    let mut namespaces = HashSet::new();
     walk(root, |n| {
+        if n.kind() == "namespace_import"
+            && let Some(stmt) = ancestors(n).find(|s| s.kind() == "import_statement")
+            && !raw(text, stmt).starts_with("import type ")
+            && matches!(
+                field(text, stmt, "source").map(|s| s.trim_matches(['"', '\''])),
+                Some("@tauri-apps/api/core" | "@tauri-apps/api/tauri")
+            )
+            && let Some(id) = n.named_child(0)
+        {
+            namespaces.insert(raw(text, id));
+        }
         if n.kind() != "import_specifier"
             || field(text, n, "name") != Some("invoke")
             || raw(text, n).starts_with("type ")
@@ -35,7 +47,7 @@ fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
             imports.insert(field(text, n, "alias").unwrap_or("invoke"));
         }
     });
-    if imports.is_empty() {
+    if imports.is_empty() && namespaces.is_empty() {
         return;
     }
     walk(root, |n| {
@@ -53,9 +65,16 @@ fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
             function = id;
         }
         let callee = raw(text, function);
-        if !imports.contains(callee) {
+        let callee = if imports.contains(callee) {
+            callee
+        } else if let Some(ns) = callee
+            .strip_suffix(".invoke")
+            .filter(|ns| namespaces.contains(ns))
+        {
+            ns
+        } else {
             return;
-        }
+        };
         let Some(args) = n.child_by_field_name("arguments") else {
             return;
         };

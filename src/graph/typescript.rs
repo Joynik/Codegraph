@@ -1,0 +1,567 @@
+//! TypeScript and JavaScript lowering. Framework-specific syntax is converted
+//! into ordinary imports, named scopes, expression facts and argument slots.
+use super::{inference::*, *};
+use crate::syntax::{ancestors, field, js_binds, raw};
+use tree_sitter::Node;
+type Scopes = HashMap<usize, usize>;
+
+fn children(n: Node) -> impl Iterator<Item = Node> {
+    (0..n.named_child_count())
+        .filter_map(move |i| n.named_child(i as _))
+        .filter(|n| !n.is_extra())
+}
+fn body(n: Node) -> Option<Node> {
+    let mut b = n.child_by_field_name("body")?;
+    while b.kind() == "parenthesized_expression" {
+        b = b.named_child(0)?;
+    }
+    Some(b)
+}
+fn arg(n: Node) -> Option<Node> {
+    n.child_by_field_name("arguments")?.named_child(0)
+}
+pub(super) fn react<'a>(m: &'a Module, fun: &'a str) -> Option<&'a str> {
+    let (key, member) = fun.split_once('.').unwrap_or((fun, ""));
+    let (source, original) = m.imports.get(key)?;
+    if source != "react" {
+        return None;
+    }
+    if member.is_empty() {
+        Some(original)
+    } else if matches!(original.as_str(), "default" | "*") {
+        Some(member)
+    } else {
+        None
+    }
+}
+pub(super) fn test_title<'a>(
+    m: &Module,
+    text: &str,
+    n: Node<'a>,
+    file_test: bool,
+) -> Option<Node<'a>> {
+    if !matches!(n.kind(), "arrow_function" | "function_expression") {
+        return None;
+    }
+    let args = n.parent().filter(|v| v.kind() == "arguments")?;
+    if args.named_child(1) != Some(n) {
+        return None;
+    }
+    let fun = field(text, args.parent()?, "function")?;
+    let base = fun
+        .strip_suffix(".only")
+        .or_else(|| fun.strip_suffix(".skip"))
+        .unwrap_or(fun);
+    let original = match m.imports.get(base) {
+        Some((src, name))
+            if matches!(
+                src.as_str(),
+                "vitest" | "@jest/globals" | "@playwright/test"
+            ) || file_test && src.starts_with('.') =>
+        {
+            name
+        }
+        None if file_test => base,
+        _ => return None,
+    };
+    if !matches!(original, "test" | "it") {
+        return None;
+    }
+    let title = args.named_child(0)?;
+    (matches!(title.kind(), "string" | "template_string")
+        && title.end_byte() - title.start_byte() <= 512)
+        .then_some(title)
+}
+fn dynamic(text: &str, n: Node) -> Option<String> {
+    if field(text, n, "function")? != "import" {
+        return None;
+    }
+    let path = arg(n)?;
+    (path.kind() == "string").then(|| raw(text, path).trim_matches(['\'', '"']).into())
+}
+fn lazy(m: &Module, text: &str, n: Node) -> Option<(String, String)> {
+    if react(m, field(text, n, "function")?)? != "lazy" {
+        return None;
+    }
+    let load = body(arg(n)?)?;
+    if let Some(source) = dynamic(text, load) {
+        return Some((source, "default".into()));
+    }
+    let then = load.child_by_field_name("function")?;
+    if field(text, then, "property")? != "then" {
+        return None;
+    }
+    let source = dynamic(text, then.child_by_field_name("object")?)?;
+    let cb = arg(load)?;
+    let param = cb
+        .child_by_field_name("parameter")
+        .or_else(|| cb.child_by_field_name("parameters")?.named_child(0))?;
+    let obj = body(cb)?;
+    if obj.kind() != "object" || obj.named_child_count() != 1 {
+        return None;
+    }
+    let pair = obj.named_child(0)?;
+    let v = pair.child_by_field_name("value")?;
+    if field(text, pair, "key")? != "default" || field(text, v, "object")? != raw(text, param) {
+        return None;
+    }
+    Some((source, field(text, v, "property")?.into()))
+}
+
+fn prop(text: &str, n: Node, scopes: &Scopes, value: &str) -> Option<(usize, String)> {
+    let (name, member) = value.split_once('.').unwrap_or((value, ""));
+    for a in ancestors(n) {
+        let Some(params) = a
+            .child_by_field_name("parameters")
+            .or_else(|| a.child_by_field_name("parameter"))
+        else {
+            continue;
+        };
+        if !js_binds(text, params, name) {
+            continue;
+        }
+        let scope = *scopes
+            .get(&a.id())
+            .or_else(|| scopes.get(&a.parent()?.id()))?;
+        let first = if params.kind() == "formal_parameters" {
+            params.named_child(0)?
+        } else {
+            params
+        };
+        let pat = first.child_by_field_name("pattern").unwrap_or(first);
+        if pat.kind() == "object_pattern" && member.is_empty() {
+            for item in children(pat) {
+                if raw(text, item) == name {
+                    return Some((scope, name.into()));
+                }
+                if field(text, item, "value") == Some(name) {
+                    return Some((scope, field(text, item, "key")?.into()));
+                }
+            }
+        }
+        if raw(text, pat) == name && !member.is_empty() {
+            return Some((scope, member.into()));
+        }
+        return None;
+    }
+    None
+}
+
+#[derive(Default)]
+pub(super) struct Builder<'a> {
+    pub facts: Facts,
+    cache: HashMap<usize, Option<Key>>,
+    vars: HashMap<(usize, String), Node<'a>>,
+    renders: HashMap<usize, usize>,
+}
+impl<'a> Builder<'a> {
+    pub fn observe(&mut self, m: &mut Module, text: &str, n: Node<'a>, scopes: &Scopes, def: bool) {
+        if def {
+            let fun = n.child_by_field_name("value").unwrap_or(n);
+            if let Some(output) = field(text, fun, "return_type").and_then(|s| ty(s, 0)) {
+                self.facts.returns.insert(
+                    m.functions.len(),
+                    Signature {
+                        output,
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        match n.kind() {
+            "variable_declarator" => {
+                let Some(name) = field(text, n, "name") else {
+                    return;
+                };
+                if let Some(value) = n.child_by_field_name("value")
+                    && !ancestors(n).any(|a| a.kind() == "statement_block")
+                    && let Some(import) = lazy(m, text, value)
+                {
+                    m.imports.insert(name.into(), import);
+                }
+                if let Some(block) =
+                    ancestors(n).find(|a| matches!(a.kind(), "program" | "statement_block"))
+                {
+                    self.vars.insert((block.id(), name.into()), n);
+                }
+            }
+            "class_declaration" | "interface_declaration" => {
+                if let Some(name) = field(text, n, "name") {
+                    self.facts.fields.entry(name.into()).or_default();
+                }
+            }
+            "public_field_definition" | "property_signature" => {
+                if let Some(owner) = ancestors(n).find_map(|a| {
+                    matches!(a.kind(), "class_declaration" | "interface_declaration")
+                        .then(|| field(text, a, "name"))
+                        .flatten()
+                }) && let Some(name) = field(text, n, "name")
+                    && let Some(value) = field(text, n, "type").and_then(|s| ty(s, 0))
+                {
+                    self.facts
+                        .fields
+                        .entry(owner.into())
+                        .or_default()
+                        .1
+                        .insert(name.into(), value);
+                }
+            }
+            "return_statement" => {
+                if let Some(obj) = n.named_child(0).filter(|o| o.kind() == "object")
+                    && let Some(fun) = ancestors(n).find(|a| {
+                        matches!(
+                            a.kind(),
+                            "function_declaration" | "arrow_function" | "function_expression"
+                        )
+                    })
+                    && let Some(&index) = scopes
+                        .get(&fun.id())
+                        .or_else(|| scopes.get(&fun.parent()?.id()))
+                    && m.functions[index].name.starts_with("use")
+                    && n.parent() == fun.child_by_field_name("body")
+                {
+                    let members = self.facts.members.entry(index).or_default();
+                    for item in children(obj) {
+                        if item.kind() == "shorthand_property_identifier" {
+                            members.insert(raw(text, item).into(), raw(text, item).into());
+                        } else if let (Some(k), Some(v)) =
+                            (field(text, item, "key"), field(text, item, "value"))
+                            && v.chars().all(|c| c.is_alphanumeric() || "_$".contains(c))
+                        {
+                            members.insert(k.into(), v.into());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    // import() returns a promise. Only the awaited value is a namespace.
+    fn namespace(&self, text: &str, n: Node) -> Option<String> {
+        let mut value = ungroup(n);
+        if value.kind() == "identifier" {
+            let name = raw(text, value);
+            for a in ancestors(n) {
+                if let Some(params) = a
+                    .child_by_field_name("parameters")
+                    .or_else(|| a.child_by_field_name("parameter"))
+                    && js_binds(text, params, name)
+                {
+                    return None;
+                }
+                if matches!(a.kind(), "statement_block" | "program")
+                    && let Some(&v) = self.vars.get(&(a.id(), name.into()))
+                {
+                    if v.end_byte() > n.start_byte()
+                        || field(text, v.parent()?, "kind") != Some("const")
+                    {
+                        return None;
+                    }
+                    value = ungroup(v.child_by_field_name("value")?);
+                    break;
+                }
+            }
+        }
+        if value.kind() != "await_expression" {
+            return None;
+        }
+        dynamic(text, ungroup(value.named_child(0)?))
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn call(
+        &mut self,
+        m: &Module,
+        text: &str,
+        n: Node<'a>,
+        from: usize,
+        scopes: &Scopes,
+        r: &mut Receiver,
+        callback: bool,
+        render: bool,
+    ) -> bool {
+        let pos = m.functions[from].calls.len();
+        if render {
+            self.renders.insert(n.id(), pos);
+            for attr in children(n) {
+                if attr.kind() == "jsx_expression"
+                    && let Some(spread) =
+                        attr.named_child(0).filter(|a| a.kind() == "spread_element")
+                    && let Some(obj) = spread.named_child(0).filter(|a| a.kind() == "object")
+                {
+                    for item in
+                        children(obj).filter(|i| i.kind() == "shorthand_property_identifier")
+                    {
+                        let name = raw(text, item);
+                        if let Some(origin) = prop(text, item, scopes, name) {
+                            self.facts.flow.passes.push(forwarding::Pass {
+                                caller: from,
+                                call: pos,
+                                slot: name.into(),
+                                argument: Some(pos),
+                                forwarded: Some(origin),
+                            });
+                        }
+                    }
+                } else if attr.kind() == "jsx_attribute"
+                    && let Some(slot) = attr.named_child(0)
+                    && attr
+                        .named_child(1)
+                        .and_then(|v| v.named_child(0))
+                        .is_some_and(|v| {
+                            matches!(v.kind(), "arrow_function" | "function_expression")
+                        })
+                {
+                    self.facts.flow.passes.push(forwarding::Pass {
+                        caller: from,
+                        call: pos,
+                        slot: raw(text, slot).into(),
+                        argument: None,
+                        forwarded: None,
+                    });
+                }
+            }
+            return false;
+        }
+        if callback {
+            if let Some(attr) = n
+                .parent()
+                .and_then(|v| v.parent())
+                .filter(|a| a.kind() == "jsx_attribute")
+                && let Some(slot) = attr.named_child(0)
+                && let Some(&call) = attr.parent().and_then(|a| self.renders.get(&a.id()))
+            {
+                self.facts.flow.passes.push(forwarding::Pass {
+                    caller: from,
+                    call,
+                    slot: raw(text, slot).into(),
+                    argument: Some(pos),
+                    forwarded: prop(text, n, scopes, raw(text, n)),
+                });
+            }
+            return true;
+        }
+        if *r != Receiver::Unknown {
+            return false;
+        }
+        let Some(fun) = n.child_by_field_name("function") else {
+            return false;
+        };
+        if matches!(fun.kind(), "identifier" | "member_expression")
+            && let Some((scope, slot)) = prop(text, n, scopes, raw(text, fun))
+            && m.functions[scope].name.starts_with(char::is_uppercase)
+        {
+            *r = Receiver::Forwarded;
+            self.facts.flow.uses.push((from, pos, scope, slot));
+            return true;
+        }
+        if let Some(obj) = fun.child_by_field_name("object") {
+            if let Some(src) = self.namespace(text, obj)
+                && let Some(key) = field(text, fun, "property")
+            {
+                *r = Receiver::Imported(src, key.into());
+            } else if let Some(k) = self.expr(m, text, obj, 0) {
+                *r = Receiver::Inferred(k)
+            }
+        }
+        false
+    }
+    fn expr(&mut self, m: &Module, text: &str, n: Node<'a>, depth: u8) -> Option<Key> {
+        if depth >= 24 {
+            return None;
+        }
+        if let Some(key) = self.cache.get(&n.id()) {
+            return *key;
+        }
+        let key = self.lower(m, text, n, depth + 1);
+        self.cache.insert(n.id(), key);
+        key
+    }
+    fn lower(&mut self, m: &Module, text: &str, n: Node<'a>, d: u8) -> Option<Key> {
+        let expr = match n.kind() {
+            "identifier" => {
+                let name = raw(text, n);
+                for a in ancestors(n) {
+                    if matches!(a.kind(), "statement_block" | "program")
+                        && let Some(&v) = self.vars.get(&(a.id(), name.into()))
+                    {
+                        if v.end_byte() > n.start_byte() {
+                            return None;
+                        }
+                        if let Some(hint) = field(text, v, "type") {
+                            return self.facts.push(Expr::Known(ty(hint, 0)?));
+                        }
+                        return self.expr(m, text, v.child_by_field_name("value")?, d);
+                    }
+                    if let Some(params) = a
+                        .child_by_field_name("parameters")
+                        .or_else(|| a.child_by_field_name("parameter"))
+                    {
+                        let mut items = children(params);
+                        let param = if params.kind() == "identifier" {
+                            Some(params)
+                        } else {
+                            items.find(|p| field(text, *p, "pattern") == Some(name))
+                        };
+                        if let Some(p) =
+                            param.filter(|p| p.kind() != "identifier" || raw(text, *p) == name)
+                        {
+                            if let Some(hint) = field(text, p, "type") {
+                                return self.facts.push(Expr::Known(ty(hint, 0)?));
+                            }
+                            if params.kind() == "formal_parameters"
+                                && params.named_child(0) != Some(p)
+                            {
+                                return None;
+                            }
+                            let call = a.parent()?.parent()?;
+                            let fun = call.child_by_field_name("function")?;
+                            if !matches!(
+                                field(text, fun, "property")?,
+                                "map"
+                                    | "forEach"
+                                    | "filter"
+                                    | "find"
+                                    | "some"
+                                    | "every"
+                                    | "flatMap"
+                            ) {
+                                return None;
+                            }
+                            let k = self.expr(m, text, fun.child_by_field_name("object")?, d)?;
+                            return self.facts.push(Expr::Project(k, "item".into()));
+                        }
+                    }
+                    if a.kind() == "for_in_statement" && field(text, a, "left") == Some(name) {
+                        let k = self.expr(m, text, a.child_by_field_name("right")?, d)?;
+                        return self.facts.push(Expr::Project(k, "item".into()));
+                    }
+                }
+                return None;
+            }
+            "this" => Expr::Known(Ty::named(ancestors(n).find_map(|a| {
+                if a.kind() == "class_declaration" {
+                    field(text, a, "name")
+                } else {
+                    None
+                }
+            })?)),
+            "new_expression" => Expr::Known(Ty::named(field(text, n, "constructor")?)),
+            "await_expression" => Expr::Propagate(self.expr(m, text, n.named_child(0)?, d)?),
+            "as_expression" => Expr::Known(ty(raw(text, n.named_child(1)?), 0)?),
+            "parenthesized_expression" | "non_null_expression" => {
+                return self.expr(m, text, n.named_child(0)?, d);
+            }
+            "member_expression" => Expr::Field(
+                self.expr(m, text, n.child_by_field_name("object")?, d)?,
+                field(text, n, "property")?.into(),
+            ),
+            "subscript_expression" => Expr::Project(
+                self.expr(m, text, n.child_by_field_name("object")?, d)?,
+                "item".into(),
+            ),
+            "array" if n.named_child_count() <= 16 => Expr::Sequence(
+                "Array".into(),
+                children(n)
+                    .map(|v| self.expr(m, text, v, d))
+                    .collect::<Option<_>>()?,
+            ),
+            "call_expression" => {
+                let fun = n.child_by_field_name("function")?;
+                if react(m, raw(text, fun)) == Some("useMemo") {
+                    return self.expr(m, text, body(arg(n)?)?, d);
+                }
+                let id = fun.child_by_field_name("property").unwrap_or(fun);
+                let object = if let Some(obj) = fun.child_by_field_name("object") {
+                    let value = self.expr(m, text, obj, d);
+                    if value.is_none() && !m.imports.contains_key(raw(text, obj)) {
+                        return None;
+                    }
+                    value
+                } else {
+                    None
+                };
+                Expr::Invoke {
+                    site: extract::coordinates(text, id),
+                    object,
+                    args: vec![],
+                    types: vec![],
+                }
+            }
+            _ => return None,
+        };
+        self.facts.push(expr)
+    }
+}
+fn ungroup(mut n: Node) -> Node {
+    while n.kind() == "parenthesized_expression" {
+        let Some(v) = n.named_child(0) else { break };
+        n = v;
+    }
+    n
+}
+fn ty(s: &str, d: u8) -> Option<Ty> {
+    if d > 12 {
+        return None;
+    }
+    let s = s.trim_start_matches(':').trim();
+    if let Some(inner) = s.strip_suffix("[]") {
+        return Some(Ty("Array".into(), vec![ty(inner, d + 1)?], 0));
+    }
+    if let Some((name, inner)) = s.strip_suffix('>').and_then(|a| a.split_once('<')) {
+        return Some(Ty(name.into(), vec![ty(inner, d + 1)?], 0));
+    }
+    (!s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "_$".contains(c)))
+        .then(|| Ty::named(s))
+}
+pub(super) struct ScriptRules<'a> {
+    pub graph: &'a Graph,
+    pub paths: &'a HashMap<PathBuf, usize>,
+    pub names: &'a HashMap<String, Vec<Id>>,
+}
+impl Rules for ScriptRules<'_> {
+    fn declaration(&self, ty: &Ty) -> Option<(usize, String)> {
+        let m = &self.graph.files[ty.2];
+        let (file, name) = if let Some((source, name)) = m.imports.get(&ty.0) {
+            (self.graph.script_file(&m.path, source, self.paths)?, name)
+        } else {
+            (ty.2, &ty.0)
+        };
+        let dest = &self.graph.files[file];
+        (!dest.incomplete && dest.facts.as_ref()?.fields.contains_key(name))
+            .then(|| (file, name.clone()))
+    }
+    fn method(&self, ty: &Ty, name: &str) -> Option<Id> {
+        let (file, class) = self.declaration(ty)?;
+        single(
+            self.names
+                .get(name)?
+                .iter()
+                .copied()
+                .filter(|&id| id.0 == file && self.graph.function(id).owner == class),
+        )
+    }
+    fn deref<'a>(&self, t: &'a Ty) -> &'a Ty {
+        t
+    }
+    fn project(&self, t: &Ty, _: &str) -> Option<Ty> {
+        matches!(t.head(), "Array" | "ReadonlyArray" | "Set")
+            .then(|| t.1.first().cloned())
+            .flatten()
+    }
+    fn propagate(&self, t: &Ty) -> Option<Ty> {
+        if t.head() == "Promise" {
+            t.1.first().cloned()
+        } else {
+            Some(t.clone())
+        }
+    }
+    fn compatible(&self, a: &Ty, b: &Ty) -> bool {
+        a == b
+    }
+    fn uses_argument(&self, _: &str) -> bool {
+        false
+    }
+    fn intrinsic(&self, _: usize, _: &Call, _: Option<&Ty>, _: Option<Ty>, _: &[Ty]) -> Option<Ty> {
+        None
+    }
+}

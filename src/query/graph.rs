@@ -180,6 +180,8 @@ pub(super) fn route(
                 site,
                 if let Some(name) = via {
                     format!("via {name} → lambda → {}", f.label())
+                } else if call.forwarded_call() {
+                    format!("may call {} via {}", f.label(), call.name)
                 } else if call.lambda_body {
                     format!("lambda calls {}", f.label())
                 } else {
