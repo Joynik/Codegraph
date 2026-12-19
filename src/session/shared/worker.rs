@@ -12,18 +12,11 @@ struct Slot {
 }
 
 impl Slot {
-    fn open(base: &Path, args: &Args, lang: &str) -> Result<Self> {
+    fn open(base: &Path, args: &Args, (root, lang): &workspace::Workspace) -> Result<Self> {
         let mut selected = args.clone();
         selected.lang = Some(lang.into());
-        if args.parent_workspace {
-            selected.root = None;
-        }
-        let (root, _) = workspace::for_start(base, &selected)?
-            .pop()
-            .context("missing workspace")?;
-        selected.root.clone_from(&args.root);
-        let cmd = Config::load(base, args.config.as_deref())?.command(lang, &root)?;
-        let setup = service(&root, lang, &cmd);
+        let cmd = Config::load(base, args.config.as_deref())?.command(lang, root)?;
+        let setup = service(root, lang, &cmd);
         let dir = endpoint(&setup)?;
         let lock = File::open(&dir)?;
         if lang == "rust" && locked(&lock)? {
@@ -41,9 +34,9 @@ impl Slot {
         }
         lock.try_lock()?;
         let monitor = Monitor::new(&selected, &setup).context("unsupported server")?;
-        let mut stamp = workspace::stamp(&root, &[], lang)?;
-        let mut p = Project::start(&root, lang, &cmd, args, None)?;
-        stamp.record_initial_lock(&root, lang)?;
+        let mut stamp = workspace::stamp(root, &[], lang)?;
+        let mut p = Project::start(root, lang, &cmd, args, None)?;
+        stamp.record_initial_lock(root, lang)?;
         let partial = query::semantic::try_warm(&mut p, &stamp, &selected)
             .inspect_err(|e| logging::error("semantic_index", e))
             .is_err();
@@ -109,7 +102,7 @@ pub fn serve() -> Result<()> {
     let mut changes = indexer::Changes::new(&base);
     println!("ready");
     std::io::stdout().flush()?;
-    let mut slots = BTreeMap::<String, Slot>::new();
+    let mut slots = BTreeMap::<workspace::Workspace, Slot>::new();
     let mut state = State {
         pid: std::process::id(),
         ..State::default()
@@ -184,6 +177,8 @@ pub fn serve() -> Result<()> {
                         slots.clear();
                         state.servers.clear();
                         state.errors.clear();
+                        state.workspace_errors.clear();
+                        state.workspace_count = 0;
                         state.degraded.clear();
                         state.failed = true;
                         state.partial = true;
@@ -198,14 +193,14 @@ pub fn serve() -> Result<()> {
             };
             let policy_changed = args.policies != options.policies;
             if policy_changed {
-                slots.retain(|lang, _| args.policies.get(lang) == options.policies.get(lang));
+                slots.retain(|(_, lang), _| args.policies.get(lang) == options.policies.get(lang));
                 failures = 0;
             }
             args.policies = options.policies;
             wanted.retain(|lang| args.live(lang));
             wanted.sort();
             wanted.dedup();
-            slots.retain(|lang, slot| {
+            slots.retain(|(_, lang), slot| {
                 wanted.contains(lang) && (slot.cache.is_some() || !warm.contains(lang))
             });
             let was_failed = state.failed;
@@ -223,23 +218,43 @@ pub fn serve() -> Result<()> {
                     None
                 }
             };
-            let new: Vec<_> = wanted.iter().filter(|l| !slots.contains_key(*l)).collect();
-            state.errors.retain(|lang, _| wanted.contains(lang));
-            let results = parallel(&new, |lang| Slot::open(&base, &args, lang));
-            for (lang, result) in new.into_iter().zip(results) {
+            let mut discovery = args.clone();
+            if wanted.len() == 1 {
+                discovery.lang = Some(wanted[0].clone());
+            }
+            if args.parent_workspace {
+                discovery.root = None;
+            }
+            let roots = if wanted.is_empty() {
+                Vec::new()
+            } else {
+                workspace::grouped(&base, &discovery)?
+            };
+            slots.retain(|ws, _| roots.contains(ws));
+            let new: Vec<_> = roots
+                .iter()
+                .filter(|ws| wanted.contains(&ws.1) && !slots.contains_key(*ws))
+                .collect();
+            let results = parallel(&new, |ws| Slot::open(&base, &args, ws));
+            state.errors.clear();
+            state.workspace_errors.clear();
+            for (ws, result) in new.into_iter().zip(results) {
                 match result {
                     Ok(slot) => {
-                        slots.insert(lang.clone(), slot);
-                        state.errors.remove(lang);
+                        slots.insert(ws.clone(), slot);
                     }
                     Err(e) => {
                         logging::error("warmup", &e);
-                        state.errors.insert(lang.clone(), format!("{e:#}"));
+                        state
+                            .workspace_errors
+                            .entry(ws.1.clone())
+                            .or_default()
+                            .insert(ws.0.clone(), format!("{e:#}"));
                     }
                 }
             }
             let mut refreshed = false;
-            for (lang, slot) in &mut slots {
+            for ((root, lang), slot) in &mut slots {
                 // A failed first publication still has the current syntax generation.
                 if retry_due && slot.partial {
                     slot.monitor.generation = None;
@@ -249,13 +264,16 @@ pub fn serve() -> Result<()> {
                     Ok(true) => {
                         slot.used = Instant::now();
                         slot.partial = false;
-                        state.errors.remove(lang);
                         refreshed = true;
                     }
                     Err(e) => {
                         logging::error("semantic_refresh", &e);
                         if slot.cache.is_none() {
-                            state.errors.insert(lang.clone(), format!("{e:#}"));
+                            state
+                                .workspace_errors
+                                .entry(lang.clone())
+                                .or_default()
+                                .insert(root.clone(), format!("{e:#}"));
                         }
                         slot.partial = true;
                     }
@@ -276,21 +294,34 @@ pub fn serve() -> Result<()> {
                     }
                 }
             }
-            let degraded: Vec<_> = slots
+            let mut degraded: Vec<_> = slots
                 .iter()
                 .filter(|(_, slot)| slot.partial)
-                .map(|(lang, _)| lang.clone())
+                .map(|((_, lang), _)| lang.clone())
                 .collect();
+            for (lang, errors) in &state.workspace_errors {
+                if slots
+                    .keys()
+                    .any(|(root, l)| l == lang && !errors.contains_key(root))
+                {
+                    degraded.push(lang.clone());
+                } else if let Some(error) = errors.values().next() {
+                    state.errors.insert(lang.clone(), error.clone());
+                }
+            }
+            degraded.sort();
+            degraded.dedup();
             let partial = !degraded.is_empty() || !state.errors.is_empty();
             let published = first
                 || policy_changed
-                || !state.servers.keys().eq(slots.keys())
+                || state.workspace_count != slots.len()
                 || changed.is_some()
                 || refreshed
                 || degraded != state.degraded
                 || partial != state.partial
                 || state.failed != was_failed;
             dirty |= published;
+            state.workspace_count = slots.len();
             state.degraded = degraded;
             state.partial = partial;
             // Unrelated watch events must not spend or postpone pending retries.
@@ -311,7 +342,7 @@ pub fn serve() -> Result<()> {
             }
             first = false;
         }
-        for (lang, slot) in &mut slots {
+        for ((_, lang), slot) in &mut slots {
             let seconds = state
                 .idle_timeout
                 .get(lang)
@@ -320,19 +351,16 @@ pub fn serve() -> Result<()> {
             dirty |= slot.step(Duration::from_secs(seconds))?;
         }
         if dirty {
-            state.servers = slots
-                .iter()
-                .map(|(lang, s)| {
-                    (
-                        lang.clone(),
-                        if s.cache.is_some() {
-                            "ready".into()
-                        } else {
-                            "idle".into()
-                        },
-                    )
-                })
-                .collect();
+            state.servers.clear();
+            for ((_, lang), slot) in &slots {
+                let status = state
+                    .servers
+                    .entry(lang.clone())
+                    .or_insert_with(|| "idle".into());
+                if slot.cache.is_some() {
+                    *status = "ready".into();
+                }
+            }
             save(&dir, &dir.join("session-state"), &state)?;
         }
         thread::sleep(Duration::from_millis(25));

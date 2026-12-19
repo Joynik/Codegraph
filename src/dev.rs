@@ -264,27 +264,22 @@ impl Inventory {
         }
         result.entries.entry("syntax_pairs").or_default();
         let mut confirmed = HashMap::<PathBuf, BTreeSet<(usize, usize)>>::new();
-        for lang in crate::analysis::LANGUAGES {
+        for ws in crate::workspace::grouped(base, args)? {
+            let (root, lang) = &ws;
             if !args.saved(lang)
-                || (!crate::query::semantic::path(base, lang)?.try_exists()?
-                    && !crate::query::semantic::dynamic::path(base, lang)?.try_exists()?)
+                || (!crate::query::semantic::path(base, root, lang)?.try_exists()?
+                    && !crate::query::semantic::dynamic::path(base, root, lang)?.try_exists()?)
             {
                 continue;
             }
-            args.lang = Some(lang.to_owned());
-            // An unrelated language may have several workspace roots.
-            let loaded = crate::workspace::for_start(base, args)
-                .ok()
-                .and_then(|roots| {
-                    roots
-                        .iter()
-                        .find_map(|ws| crate::query::semantic::load(index, base, ws, args))
-                });
+            let loaded = crate::query::semantic::load(index, base, &ws, args);
             if let Some(layer) = loaded {
                 for (file, line, col) in layer.into_call_sites() {
                     confirmed.entry(file).or_default().insert((line, col));
                 }
-                layers.push(lang.to_owned());
+                if !layers.contains(lang) {
+                    layers.push(lang.to_owned());
+                }
             } else {
                 warnings.push(format!(
                     "Ignoring stale or unavailable {lang} semantic index"

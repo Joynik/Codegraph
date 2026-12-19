@@ -79,11 +79,12 @@ Start with the built-in Tree-sitter parsers. You can
 
 ### Keep the graph current
 
-Run `codegraph start` in a terminal to keep the graph current until you close that terminal. Idle
-language servers can stop and restart on edits. Use `codegraph index` for a one-time refresh. Editor
-plugins can run [`codegraph start --foreground --events`](docs/commands.md#editor-events). Check the
-session with `codegraph status`. Use `codegraph stop` to disconnect or `codegraph stop --all` to
-stop the project.
+Run `codegraph watch` (alias for `codegraph start`) to keep the graph current until the terminal
+closes. Idle language servers can stop and restart on edits. Use `codegraph index` for a one-time
+refresh. Editor plugins can run
+[`codegraph start --foreground --events`](docs/commands.md#editor-events). Check the session with
+`codegraph status`. Use `codegraph stop` to disconnect or `codegraph stop --all` to stop the
+project.
 
 ## For agents
 

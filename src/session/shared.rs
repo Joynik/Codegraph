@@ -32,6 +32,10 @@ struct State {
     clients: BTreeMap<String, Lease>,
     servers: BTreeMap<String, String>,
     #[serde(default)]
+    workspace_errors: BTreeMap<String, BTreeMap<PathBuf, String>>,
+    #[serde(default)]
+    workspace_count: usize,
+    #[serde(default)]
     degraded: Vec<String>,
     errors: BTreeMap<String, String>,
     revision: u64,
@@ -289,7 +293,12 @@ fn register(
         kind: kind.into(),
         pid,
         seconds,
-        languages: roots.iter().map(|(_, l)| l.clone()).collect(),
+        languages: roots
+            .iter()
+            .map(|(_, l)| l.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect(),
         idle_timeout: roots
             .iter()
             .map(|(_, l)| (l.clone(), args.server_idle(l)))
@@ -418,7 +427,12 @@ fn report(args: &Args, roots: &[workspace::Workspace], state: &State) -> Result<
                     args.hook_minutes
                 );
             }
-        } else if let Some(e) = state.errors.get(lang) {
+        } else if let Some(e) = state
+            .workspace_errors
+            .get(lang)
+            .and_then(|errors| errors.get(root))
+            .or_else(|| state.errors.get(lang))
+        {
             args.progress(
                 "server.failed",
                 &format!("Language server unavailable ({lang})"),
@@ -509,6 +523,7 @@ pub fn control(base: &Path, args: &Args) -> Result<bool> {
         result["server_idle_seconds"] = json!(state.idle_timeout.values().max());
         result["idle_timeout"] = json!(state.idle_timeout);
         result["errors"] = json!(state.errors);
+        result["workspace_errors"] = json!(state.workspace_errors);
         result["partial"] = json!(state.partial || state.failed);
         println!("{result}");
     } else {

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-20
+
+### Added
+
+- Run `codegraph watch` as an alias for `codegraph start`. Both commands return the terminal prompt
+  while the watcher keeps the graph current.
+- Index and watch multiple workspaces of the same language in one project. Each workspace keeps its
+  own language server and semantic cache. Use `codegraph status --json` to inspect individual
+  workspace errors and coverage.
+
 ## 0.3.0 — 2026-12-19
 
 ### Added

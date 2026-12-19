@@ -91,14 +91,18 @@ indexed or dynamic mode the indexer also requests semantic data from available s
 to limit enrichment. Use `--syntax-only` to avoid launching servers. Use `--status` with optional
 `--json` to inspect freshness, skipped files and confirmed counts without a rebuild. Use the same
 `--config` as during indexing. The status describes local function coverage. It cannot prove runtime
-dispatch. If one language has multiple workspaces, `index` reports partial coverage and continues
-with the others. Narrow `--root` for the ambiguous language.
+dispatch. Codegraph indexes each detected workspace separately within one project graph. Nested
+packages use the nearest workspace marker for their language. Use `--root` to limit the scope or a
+file position to distinguish identical symbol names.
 
 A synchronized server reuses unaffected references after trailing blank lines or an isolated
 function addition or removal at the end of a file. Changes to imports, shared names and settings
 trigger a full language pass.
 
 ### start
+
+`codegraph watch` is an alias for `codegraph start`. Both accept the same options and return the
+terminal prompt after startup. Check `codegraph status` for `Watch ON`.
 
 ```sh
 codegraph start

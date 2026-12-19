@@ -250,7 +250,7 @@ fn start_detects_mixed_languages_and_honors_explicit_selection() {
 }
 
 #[test]
-fn start_rejects_ambiguous_roots_for_the_same_language() {
+fn start_and_watch_share_multiple_roots_for_the_same_language() {
     let f = Fixture::new();
     for dir in ["one", "two"] {
         let root = f.root.join(dir);
@@ -258,14 +258,29 @@ fn start_rejects_ambiguous_roots_for_the_same_language() {
         fs::write(root.join("Cargo.toml"), "").unwrap();
         fs::write(root.join("lib.rs"), "fn example() {}").unwrap();
     }
-    let o = f
-        .cmd(env!("CARGO_BIN_EXE_codegraph"))
-        .arg("start")
-        .output()
-        .unwrap();
-    assert!(!o.status.success());
-    assert!(String::from_utf8_lossy(&o.stderr).contains("multiple workspaces"));
-    assert!(f.cache().is_none());
+    for command in ["start", "watch"] {
+        let o = f
+            .cmd(env!("CARGO_BIN_EXE_codegraph"))
+            .args([command, "--json", "--idle", "5"])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+        let rows: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 2);
+        for (i, dir) in ["one", "two"].iter().enumerate() {
+            assert!(rows[i]["root"].as_str().unwrap().ends_with(dir));
+            assert_eq!(rows[i]["lang"], "rust");
+            assert_eq!(rows[i]["ready"], true);
+        }
+    }
+    assert!(
+        f.cmd(env!("CARGO_BIN_EXE_codegraph"))
+            .args(["stop", "--all"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
 }
 #[test]
 fn confirmed_call_tree_survives_process_exit_but_not_input_changes() {

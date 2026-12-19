@@ -2,8 +2,8 @@
 //! indexing pass. Only coordinates that match the current graph are replayed.
 use super::*;
 
-pub(crate) fn path(base: &Path, lang: &str) -> Result<PathBuf> {
-    Ok(super::path(base, lang)?.with_file_name(format!("dynamic-1-{lang}")))
+pub(crate) fn path(base: &Path, root: &Path, lang: &str) -> Result<PathBuf> {
+    super::layer_path(base, root, lang, "dynamic")
 }
 
 #[derive(Default)]
@@ -78,7 +78,9 @@ impl Evidence {
             "unstable query snapshot"
         );
         let g = index.graph()?;
-        let local = |file: &Path| language(file) == Some(lang) && base.join(file).starts_with(root);
+        let local = |file: &Path| {
+            language(file) == Some(lang) && workspace::owns(root, &base.join(file), lang)
+        };
         let files: HashSet<_> = g
             .files
             .iter()
@@ -139,7 +141,7 @@ impl Evidence {
         if links.is_empty() && covered.is_empty() {
             return Ok(());
         }
-        let file = path(base, lang)?;
+        let file = path(base, root, lang)?;
         // Serialize concurrent additions without blocking the syntax writer during LSP work.
         let dir = fs::File::open(Index::cache_dir(base)?)?;
         dir.lock()?;

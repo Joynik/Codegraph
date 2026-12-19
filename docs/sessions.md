@@ -1,7 +1,8 @@
 # Reusable sessions
 
-Run `codegraph start` in a trusted project. One watcher per project cache updates the index. Each
-client can disconnect independently. The last disconnect stops the watcher and its servers.
+Run `codegraph start` or `codegraph watch` in a trusted project. One watcher per project cache
+updates the index. Each client can disconnect independently. The last disconnect stops the watcher
+and its servers.
 
 | Command | When the connection ends |
 | --- | --- |

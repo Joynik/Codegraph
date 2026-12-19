@@ -98,7 +98,7 @@ pub(in crate::query) fn rows(
         if !args.saved(lang) || args.lang.as_deref().is_some_and(|l| l != lang) {
             continue;
         }
-        let Some(layer) = path(base, lang)
+        let Some(layer) = path(base, base, lang)
             .ok()
             .and_then(|p| read(&p).ok())
             .filter(|l| {

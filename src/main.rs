@@ -37,7 +37,8 @@ enum Mode {
     Skill,
     /// Build the graph once and exit.
     Index,
-    /// Reuse or build the graph, watch changes and warm language servers.
+    /// Reuse or build the graph, watch changes and warm language servers (alias: watch).
+    #[value(alias = "watch")]
     Start,
     /// Release this client. Use --all to stop the entire project session.
     Stop,

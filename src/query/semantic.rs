@@ -39,12 +39,20 @@ pub(crate) struct Layer {
     references: Option<Vec<(Point, Point, bool)>>,
     calls: Vec<(Point, Point)>,
 }
-pub(crate) fn path(base: &Path, lang: &str) -> Result<PathBuf> {
+pub(crate) fn path(base: &Path, root: &Path, lang: &str) -> Result<PathBuf> {
+    layer_path(base, root, lang, "semantic")
+}
+fn layer_path(base: &Path, root: &Path, lang: &str, kind: &str) -> Result<PathBuf> {
     ensure!(
-        crate::analysis::LANGUAGES.contains(&lang),
+        analysis::LANGUAGES.contains(&lang),
         "unsupported semantic language"
     );
-    Ok(Index::cache_dir(base)?.join(format!("semantic-1-{lang}")))
+    let mut name = format!("{kind}-1-{lang}");
+    if root != base {
+        let key = xxhash_rust::xxh3::xxh3_64(root.as_os_str().as_encoded_bytes());
+        name.push_str(&format!("-{key:016x}"));
+    }
+    Ok(Index::cache_dir(base)?.join(name))
 }
 fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) -> Result<u64> {
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
@@ -116,12 +124,8 @@ fn read(file: &Path) -> Result<Layer> {
     );
     Ok(serde_json::from_slice(data)?)
 }
-pub fn refresh(
-    base: &Path,
-    args: &Args,
-    groups: Result<(Vec<workspace::Workspace>, Vec<String>)>,
-) -> bool {
-    let (roots, ambiguous) = match groups {
+pub fn refresh(base: &Path, args: &Args, groups: Result<Vec<workspace::Workspace>>) -> bool {
+    let roots = match groups {
         Ok(grouped) => grouped,
         Err(e) => {
             logging::error("semantic_index", &e);
@@ -129,13 +133,7 @@ pub fn refresh(
             return false;
         }
     };
-    let ambiguous: Vec<_> = ambiguous.into_iter().filter(|l| args.live(l)).collect();
-    for lang in &ambiguous {
-        let e = anyhow::anyhow!("multiple workspaces for {lang}: specify a narrower --root");
-        logging::error("semantic_index", &e);
-        eprintln!("semantic index unavailable: {e}");
-    }
-    let mut complete = ambiguous.is_empty();
+    let mut complete = true;
     for result in parallel(&roots, |(root, lang)| {
         if !args.live(lang)
             || !crate::analysis::LANGUAGES.contains(&lang.as_str())
@@ -188,7 +186,7 @@ fn build(
     let index = Index::require(base)?;
     let key = index.semantic_key(lang);
     let config = settings(base, root, lang, args, &index)?;
-    let file = path(base, lang)?;
+    let file = path(base, root, lang)?;
     let previous = read(&file).ok().filter(|l| l.settings == config);
     if previous.as_ref().is_some_and(|l| l.key == key) {
         return Ok(());
@@ -204,9 +202,17 @@ fn build(
     let layout = generated
         .then(|| crate::swift::Layout::read(root))
         .transpose()?;
+    let local_files: HashSet<_> = g
+        .files
+        .iter()
+        .filter(|m| {
+            language(&m.path) == Some(lang) && workspace::owns(root, &base.join(&m.path), lang)
+        })
+        .map(|m| m.path.as_path())
+        .collect();
     let local = |id: Id| {
         let path = &g.files[id.0].path;
-        language(path) == Some(lang)
+        local_files.contains(path.as_path())
             && base
                 .join(path)
                 .strip_prefix(root)
@@ -318,7 +324,7 @@ fn build(
             .take()
             .and_then(|d| d.reusable(base, &index, lang, previous.as_ref()?, p))
     };
-    let files: HashSet<_> = g.files.iter().map(|m| m.path.as_path()).collect();
+
     // References are expensive for protocol witnesses like SwiftUI body. Only
     // index possible call targets. Other symbols use live lookup.
     let called: HashSet<_> = g
@@ -394,7 +400,7 @@ fn build(
                 let Ok(path) = path.strip_prefix(base) else {
                     return Ok(());
                 };
-                if files.contains(path) {
+                if local_files.contains(path) {
                     let source = Point(path.to_owned(), line, col);
                     if source != target {
                         charge(&source, &target)?;
@@ -541,7 +547,7 @@ fn build(
 // document cache must never be labelled as synchronized by this shortcut.
 pub(crate) fn refresh_swift(base: &Path, root: &Path, args: &Args) -> Result<bool> {
     let index = Index::current(base)?;
-    let file = path(base, "swift")?;
+    let file = path(base, root, "swift")?;
     let Ok(old) = read(&file) else {
         return Ok(false);
     };
@@ -610,12 +616,17 @@ fn publish(
 pub fn available(base: &Path, args: &Args) -> bool {
     !args.safe
         && !args.no_index
-        && args
-            .targets
-            .iter()
-            .filter_map(|t| position(t))
-            .filter_map(|(p, _, _)| language(p))
-            .any(|lang| args.saved(lang) && path(base, lang).is_ok_and(|p| p.exists()))
+        && args.targets.iter().any(|target| {
+            position(target).is_some_and(|(p, _, _)| {
+                language(p).is_some_and(|lang| {
+                    args.saved(lang)
+                        && workspace::choose(base, target, args, None).is_ok_and(|(root, _)| {
+                            path(base, &root, lang).is_ok_and(|p| p.exists())
+                                || dynamic::path(base, &root, lang).is_ok_and(|p| p.exists())
+                        })
+                })
+            })
+        })
 }
 pub fn load(
     index: &mut Index,
@@ -629,9 +640,11 @@ pub fn load(
     let valid = |l: &Layer| {
         l.key == index.semantic_key(lang) && l.compatible(base, root, lang, args, index)
     };
-    let full = read(&path(base, lang).ok()?).ok().filter(valid);
+    let full = read(&path(base, root, lang).ok()?).ok().filter(valid);
     let extra = if args.policy(lang) == analysis::Policy::Dynamic {
-        read(&dynamic::path(base, lang).ok()?).ok().filter(valid)
+        read(&dynamic::path(base, root, lang).ok()?)
+            .ok()
+            .filter(valid)
     } else {
         None
     };
@@ -1094,7 +1107,7 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
         let g = i.graph()?;
         let mut roots = args.clone();
         roots.root = Some(base.to_owned());
-        let (workspaces, ambiguous) = workspace::grouped(base, &roots)?;
+        let workspaces = workspace::grouped(base, &roots)?;
         for lang in crate::analysis::LANGUAGES {
             if args.lang.as_deref().is_some_and(|v| v != lang) {
                 continue;
@@ -1103,60 +1116,91 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
             if files == 0 {
                 continue;
             }
-            let file = path(base, lang)?;
-            let mut row = json!({"files":files,"state":"missing"});
-            if !args.saved(lang) {
-                row["state"] = json!("disabled");
-            } else if ambiguous.iter().any(|l| l == lang) {
-                row["state"] = json!("ambiguous");
-            } else if file.try_exists()? {
-                match read(&file) {
-                    Err(_) => row["state"] = json!("invalid"),
-                    Ok(layer) => {
-                        let root = workspaces.iter().find(|(_, l)| l == lang);
-                        if layer.key == i.semantic_key(lang)
-                            && root.is_some_and(|(r, _)| layer.compatible(base, r, lang, args, &i))
-                        {
-                            let targets: HashMap<_, _> =
-                                layer.calls.iter().map(|(s, t)| (s, t)).collect();
-                            let mut direct = 0;
-                            let mut callbacks = 0;
-                            let mut pairs = HashSet::new();
-                            for (id, f) in g.definitions() {
-                                let m = &g.files[id.0];
-                                if language(&m.path) != Some(lang) {
-                                    continue;
-                                }
-                                for c in &f.calls {
-                                    if let Some(to) =
-                                        targets.get(&Point(m.path.clone(), c.line, c.col))
-                                    {
-                                        if c.callback {
-                                            callbacks += 1;
-                                        } else {
-                                            direct += 1;
-                                            pairs.insert((id, *to));
+            let mut rows = Vec::new();
+            for (root, _) in workspaces.iter().filter(|(_, l)| l == lang) {
+                let file = path(base, root, lang)?;
+                let mut row = json!({"files":files,"state":"missing"});
+                if !args.saved(lang) {
+                    row["state"] = json!("disabled");
+                } else if file.try_exists()? {
+                    match read(&file) {
+                        Err(_) => row["state"] = json!("invalid"),
+                        Ok(layer) => {
+                            if layer.key == i.semantic_key(lang)
+                                && layer.compatible(base, root, lang, args, &i)
+                            {
+                                let targets: HashMap<_, _> =
+                                    layer.calls.iter().map(|(s, t)| (s, t)).collect();
+                                let mut direct = 0;
+                                let mut callbacks = 0;
+                                let mut pairs = HashSet::new();
+                                for (id, f) in g.definitions() {
+                                    let m = &g.files[id.0];
+                                    if language(&m.path) != Some(lang) {
+                                        continue;
+                                    }
+                                    for c in &f.calls {
+                                        if let Some(to) =
+                                            targets.get(&Point(m.path.clone(), c.line, c.col))
+                                        {
+                                            if c.callback {
+                                                callbacks += 1;
+                                            } else {
+                                                direct += 1;
+                                                pairs.insert((id, *to));
+                                            }
                                         }
                                     }
                                 }
+                                row = json!({"files":files,"state":"current","definitions":layer.definitions.len(),"references":layer.references.as_ref().map(Vec::len),"confirmed_calls":direct,"confirmed_pairs":pairs.len(),"confirmed_callbacks":callbacks});
+                            } else {
+                                row["state"] = json!("stale");
                             }
-                            row = json!({"files":files,"state":"current","definitions":layer.definitions.len(),"references":layer.references.as_ref().map(Vec::len),"confirmed_calls":direct,"confirmed_pairs":pairs.len(),"confirmed_callbacks":callbacks});
-                        } else {
-                            row["state"] = json!("stale");
                         }
                     }
                 }
+                if args.policy(lang) == analysis::Policy::Dynamic
+                    && args.saved(lang)
+                    && let Ok(extra) = read(&dynamic::path(base, root, lang)?)
+                    && extra.key == i.semantic_key(lang)
+                    && extra.compatible(base, root, lang, args, &i)
+                {
+                    row["dynamic_calls"] = json!(extra.calls.len());
+                    row["dynamic_reference_targets"] =
+                        json!(extra.partial.as_ref().map_or(0, Vec::len));
+                }
+                row["root"] = json!(root);
+                rows.push(row);
             }
-            if args.policy(lang) == analysis::Policy::Dynamic
-                && args.saved(lang)
-                && let Some((root, _)) = workspaces.iter().find(|(_, l)| l == lang)
-                && let Ok(extra) = read(&dynamic::path(base, lang)?)
-                && extra.key == i.semantic_key(lang)
-                && extra.compatible(base, root, lang, args, &i)
-            {
-                row["dynamic_calls"] = json!(extra.calls.len());
-                row["dynamic_reference_targets"] =
-                    json!(extra.partial.as_ref().map_or(0, Vec::len));
+            let mut row =
+                json!({"files":files,"state":if args.saved(lang) {"missing"} else {"disabled"}});
+            if rows.len() == 1 {
+                row = rows.pop().unwrap();
+                row.as_object_mut().unwrap().remove("root");
+            } else if let Some(first) = rows.first() {
+                row["state"] = if rows.iter().all(|r| r["state"] == first["state"]) {
+                    first["state"].clone()
+                } else {
+                    json!("partial")
+                };
+                for field in [
+                    "definitions",
+                    "references",
+                    "confirmed_calls",
+                    "confirmed_pairs",
+                    "confirmed_callbacks",
+                    "dynamic_calls",
+                    "dynamic_reference_targets",
+                ] {
+                    if rows.iter().any(|r| r[field].is_number()) {
+                        row[field] =
+                            json!(rows.iter().filter_map(|r| r[field].as_u64()).sum::<u64>());
+                    }
+                }
+                for r in &mut rows {
+                    r.as_object_mut().unwrap().remove("files");
+                }
+                row["workspaces"] = json!(rows);
             }
             result["languages"][lang] = row;
         }
@@ -1197,7 +1241,7 @@ pub fn status(base: &Path, args: &Args) -> Result<bool> {
 // Check dependencies independently of syntax changes when native events are unavailable.
 pub(crate) fn poll_key(base: &Path, args: &Args, index: &Index) -> Option<u64> {
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
-    for (root, lang) in workspace::grouped(base, args).ok()?.0 {
+    for (root, lang) in workspace::grouped(base, args).ok()? {
         if !args.live(&lang) {
             continue;
         }

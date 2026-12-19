@@ -20,10 +20,15 @@ pub fn run(base: &Path, args: &Args) -> Result<bool> {
                     continue;
                 }
                 let found = config.identity(&lang, &root).is_some();
-                servers.insert(lang.clone(), json!(if found { "found" } else { "missing" }));
+                if !found || !servers.contains_key(&lang) {
+                    servers.insert(lang.clone(), json!(if found { "found" } else { "missing" }));
+                }
                 if !found {
                     healthy = false;
-                    hints.push(format!("Check the {lang} server command and PATH."));
+                    hints.push(format!(
+                        "Check the {lang} server command and PATH for {}.",
+                        root.display()
+                    ));
                 }
                 if index["index"] == "current" && index["languages"][&lang]["state"] != "current" {
                     hints.push(format!(
@@ -37,6 +42,7 @@ pub fn run(base: &Path, args: &Args) -> Result<bool> {
             hints.push(e.to_string());
         }
     }
+    hints.dedup();
     if index["index"] != "current" {
         hints.push("Run codegraph index to build or refresh the graph.".into());
     }

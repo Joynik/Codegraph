@@ -1058,17 +1058,25 @@ fn shared_start_releases_idle_server_with_pending_enrichment() {
 }
 
 #[test]
-fn ambiguous_language_does_not_suppress_other_semantic_layers() {
+fn nested_roots_keep_independent_semantic_layers() {
     let d = fixture();
     let p = d.path();
     for dir in ["one", "two"] {
         fs::create_dir(p.join(dir)).unwrap();
         fs::write(p.join(dir).join("Cargo.toml"), "[workspace]").unwrap();
-        fs::write(p.join(dir).join("lib.rs"), "fn local() {}").unwrap();
+        fs::copy(p.join("lib.rs"), p.join(dir).join("lib.rs")).unwrap();
+        fs::copy(p.join("peer.py"), p.join(dir).join("peer.py")).unwrap();
     }
     fs::write(
+        p.join("python-peer.py"),
+        fs::read_to_string(p.join("peer.py"))
+            .unwrap()
+            .replace("'events'", "'python-events'"),
+    )
+    .unwrap();
+    fs::write(
         p.join("server.toml"),
-        "analysis.rust.mode='indexed'\nrust-lsp.enabled=true\nrust=['python3','peer.py']\nanalysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','peer.py']",
+        "analysis.rust.mode='indexed'\nrust-lsp.enabled=true\nrust=['python3','peer.py']\nanalysis.python.mode='dynamic'\npython-lsp.enabled=true\npython=['python3','python-peer.py']",
     )
     .unwrap();
     fs::write(
@@ -1077,14 +1085,56 @@ fn ambiguous_language_does_not_suppress_other_semantic_layers() {
     )
     .unwrap();
     let events = run(p, &["index", "--events"]);
-    assert!(events.contains("index.partial"), "{events}");
+    assert!(!events.contains("index.partial"), "{events}");
     let status: serde_json::Value =
         serde_json::from_str(&run(p, &["index", "--status", "--json"])).unwrap();
     assert_eq!(
         status["languages"]["python"]["state"], "current",
         "{status}"
     );
-    assert_ne!(status["languages"]["rust"]["state"], "current");
+    let rust = &status["languages"]["rust"];
+    assert_eq!(rust["state"], "current", "{status}");
+    assert_eq!(rust["workspaces"].as_array().unwrap().len(), 3);
+    assert_eq!(rust["definitions"], 6);
+    for dir in ["", "one", "two"] {
+        let log = fs::read_to_string(p.join(dir).join("events")).unwrap();
+        assert_eq!(log.matches("textDocument/references").count(), 2, "{dir}");
+    }
+    let rows: serde_json::Value = serde_json::from_str(&run(
+        p,
+        &["watch", "--lang", "rust", "--json", "--idle", "10"],
+    ))
+    .unwrap();
+    let state: serde_json::Value = serde_json::from_str(&run(p, &["status", "--json"])).unwrap();
+    run(p, &["stop", "--all"]);
+    assert_eq!(rows.as_array().unwrap().len(), 3);
+    assert_eq!(state["partial"], false, "{state}");
+    assert_eq!(state["servers"]["rust"], "ready");
+}
+
+#[test]
+fn missing_nested_server_does_not_disable_healthy_workspace() {
+    let d = fixture();
+    let p = d.path();
+    let child = p.join("child");
+    fs::create_dir(&child).unwrap();
+    fs::write(child.join("Cargo.toml"), "[workspace]").unwrap();
+    fs::copy(p.join("lib.rs"), child.join("lib.rs")).unwrap();
+    // The configured relative server script exists only in the parent.
+    let rows: serde_json::Value = serde_json::from_str(&run(
+        p,
+        &["start", "--lang", "rust", "--idle", "10", "--json"],
+    ))
+    .unwrap();
+    let state: serde_json::Value = serde_json::from_str(&run(p, &["status", "--json"])).unwrap();
+    run(p, &["stop", "--all"]);
+    assert_eq!(rows[0]["ready"], true, "{rows}");
+    assert!(rows[0].get("error").is_none(), "{rows}");
+    assert_eq!(rows[1]["effective"], "syntax", "{rows}");
+    assert_eq!(state["watch"], true);
+    assert_eq!(state["partial"], true);
+    assert_eq!(state["languages"]["rust"]["state"], "partial", "{state}");
+    assert_eq!(state["languages"]["rust"]["definitions"], 2);
 }
 
 #[test]
