@@ -62,6 +62,18 @@ impl Graph {
     ) -> Option<usize> {
         let module = &self.files[file];
         let head = source.split("::").next()?;
+        if !matches!(head, "crate" | "super" | "self") {
+            if let Some((src, key)) = module.imports.get(head) {
+                return rust_module(
+                    &module.path,
+                    &format!("{src}::{key}{}", &source[head.len()..]),
+                    paths,
+                );
+            }
+            if module.globs == ["super::*"] && !module.children.iter().any(|s| s == head) {
+                return self.rust_source(rust_module(&module.path, "super", paths)?, source, paths);
+            }
+        }
         if module.children.iter().any(|child| child == head) && !module.imports.contains_key(head) {
             rust_module(&module.path, &format!("self::{source}"), paths)
         } else {
@@ -242,6 +254,22 @@ impl Rules for RustRules<'_> {
         }
         ty
     }
+    fn project(&self, ty: &Ty, operation: &str) -> Option<Ty> {
+        if operation == "then" {
+            return Some(Ty("std::option::Option".into(), vec![ty.clone()], ty.2));
+        }
+        let base = self.deref(ty);
+        if !self.standard(base) {
+            return None;
+        }
+        match (base.head(), operation) {
+            ("Vec" | "[]" | "<iter>", "for")
+            | ("Option" | "Result" | "<iter>", "map" | "filter")
+            | ("Option", "is_some_and")
+            | ("<iter>", "find" | "filter_map") => base.1.first().cloned(),
+            _ => None,
+        }
+    }
     fn propagate(&self, ty: &Ty) -> Option<Ty> {
         (matches!(ty.head(), "Result" | "Option") && self.standard(ty))
             .then(|| ty.1.first().cloned())
@@ -277,6 +305,20 @@ impl Rules for RustRules<'_> {
             return None;
         }
         match (base.head(), name) {
+            ("Vec" | "[]", "iter" | "iter_mut" | "into_iter") => {
+                Some(Ty("<iter>".into(), vec![base.1.first()?.clone()], file))
+            }
+            ("<iter>", "rev" | "filter" | "into_iter") => Some(base.clone()),
+            ("<iter>", "find" | "next") | ("Result", "ok") | ("Option", "filter") => Some(Ty(
+                "std::option::Option".into(),
+                vec![base.1.first()?.clone()],
+                file,
+            )),
+            ("Option", "ok_or" | "ok_or_else") => Some(Ty(
+                "std::result::Result".into(),
+                vec![base.1.first()?.clone()],
+                file,
+            )),
             ("Result" | "Option", "unwrap" | "expect") => self.propagate(base),
             ("Result", "map_err") => {
                 Some(Ty(base.0.clone(), vec![base.1.first()?.clone()], base.2))

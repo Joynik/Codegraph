@@ -136,8 +136,8 @@ Otherwise, named call trees try the syntax graph. Unresolved calls may need a li
 `--no-index` for a direct server check.
 
 Rust follows declared file modules and unambiguous parent imports through `use super::*`. Competing
-wildcard imports require server resolution. Default trait methods carry the trait name. Simple
-unqualified calls in common assertion, formatting and vector macros are static candidates. The
+wildcard imports require server resolution. Default trait methods carry the trait name. Simple calls
+and method chains in common assertion, formatting and vector macros are static candidates. The
 indexer does not expand macros. Local bindings and dynamic dispatch can require server checks.
 
 The Rust syntax pass follows declared return types, constructors returning Self, tuple bindings,
@@ -145,6 +145,12 @@ struct fields and method chains. It tracks simple generic substitutions and comm
 smart pointer and lock operations. A single trait bound or a trait object can lead to a default
 method body. This does not identify the implementation selected at runtime. Each receiver search
 stops at 24 levels or 64 expression visits. Unsupported patterns may need server resolution.
+
+Rust tracks items in simple arrays and vectors through loops, iterator searches and reversals. It
+can infer closure parameters from common iterator and option methods and follow local closure
+results. Named enum fields retain their types in match arms. A block import applies only inside that
+block. The indexer limits array and vector inference to 16 elements or observed pushes. It leaves
+conflicting item types unresolved.
 
 Rust supports grouped crate imports, parent modules, imported module aliases and explicit public
 renames. TypeScript supports relative named re-exports, named default functions, namespace calls,

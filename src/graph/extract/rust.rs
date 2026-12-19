@@ -274,7 +274,7 @@ pub(super) fn macro_path(text: &str, id: Node) -> Option<Receiver> {
     if current == id
         || current
             .prev_sibling()
-            .is_some_and(|s| !matches!(s.kind(), "(" | "[" | "{" | "," | "!" | "&" | "="))
+            .is_some_and(|s| !matches!(s.kind(), "(" | "[" | "{" | "," | "!" | "&" | "=" | ":"))
     {
         return None;
     }

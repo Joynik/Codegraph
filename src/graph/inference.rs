@@ -48,6 +48,9 @@ pub(super) struct Signature {
 pub(super) enum Expr {
     Known(Ty),
     Unit(String),
+    Project(Key, String),
+    Sequence(String, Vec<Key>),
+    Variant(Key, String, String, String),
     Field(Key, String),
     Element(Key, usize, usize),
     Tuple(Vec<Key>),
@@ -60,9 +63,15 @@ pub(super) enum Expr {
     Propagate(Key),
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
+pub(super) struct Variants {
+    pub parameters: Vec<String>,
+    pub cases: BTreeMap<String, BTreeMap<String, Ty>>,
+}
+#[derive(Default, Clone, Serialize, Deserialize)]
 pub(super) struct Facts {
     pub expressions: Vec<Expr>,
     pub generic_owners: BTreeMap<usize, String>,
+    pub variants: BTreeMap<String, Variants>,
     pub units: Vec<String>,
     pub returns: BTreeMap<usize, Signature>,
     pub fields: BTreeMap<String, (Vec<String>, BTreeMap<String, Ty>)>,
@@ -81,6 +90,7 @@ pub(super) trait Rules {
     fn declaration(&self, ty: &Ty) -> Option<(usize, String)>;
     fn method(&self, ty: &Ty, name: &str) -> Option<Id>;
     fn deref<'a>(&self, ty: &'a Ty) -> &'a Ty;
+    fn project(&self, ty: &Ty, operation: &str) -> Option<Ty>;
     fn propagate(&self, ty: &Ty) -> Option<Ty>;
     fn intrinsic(
         &self,
@@ -141,6 +151,43 @@ impl Engine<'_> {
         let expr = module.facts.as_ref()?.expressions.get(key as usize)?;
         let mut eval = |k| self.eval(from, k, budget, depth + 1);
         match expr {
+            Expr::Project(k, op) => self.rules.project(&eval(*k)?, op),
+            Expr::Sequence(container, keys) => {
+                let (first, rest) = keys.split_first()?;
+                let item = eval(*first)?;
+                for k in rest {
+                    if eval(*k)? != item {
+                        return None;
+                    }
+                }
+                Some(Ty(container.clone(), vec![item], from.0))
+            }
+            Expr::Variant(k, base, case, field) => {
+                let ty = eval(*k)?;
+                let (file, owner) = self.rules.declaration(&ty)?;
+
+                if self
+                    .rules
+                    .declaration(&Ty::named(base).with_origin(from.0))?
+                    != (file, owner.clone())
+                {
+                    return None;
+                }
+                let variants = self.graph.files[file]
+                    .facts
+                    .as_ref()?
+                    .variants
+                    .get(&owner)?;
+                if variants.parameters.len() != ty.1.len() {
+                    return None;
+                }
+                let env = variants.parameters.iter().cloned().zip(ty.1).collect();
+                variants
+                    .cases
+                    .get(case)?
+                    .get(field)?
+                    .instantiate(file, &env, &mut 64)
+            }
             Expr::Unit(name) => {
                 let ty = Ty::named(name).with_origin(from.0);
                 let (file, key) = self.rules.declaration(&ty)?;

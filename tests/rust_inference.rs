@@ -139,3 +139,98 @@ fn entry(a:Option<Two>,b:Result<One,()>){
     );
     assert_eq!(links(d.path(), "entry", "run"), ["Two", "One", "One", ""]);
 }
+
+#[test]
+fn collection_items_survive_iterator_and_option_conversions() {
+    let d = fixture(
+        r#"
+fn entry(mut a:Vec<One>, b:Vec<Two>)->Result<(),()> {
+    for item in &a {item.run();}
+    for item in b.into_iter().rev() {item.run();}
+    a.iter_mut().find(|x| {x.run(); true}).ok_or(())?.run();
+    a.iter().next().ok_or_else(||())?.run();
+    let mut stack=Vec::new();
+    for value in a {stack.push(value);}
+    for item in stack.into_iter().rev(){item.run();}
+    Ok(())
+}"#,
+    );
+    assert_eq!(
+        links(d.path(), "entry", "run"),
+        ["One", "Two", "One", "One", "One", "One"]
+    );
+}
+
+#[test]
+fn closure_input_and_output_follow_their_own_bindings() {
+    let d = fixture(
+        r#"
+fn entry(x:One,b:Result<Two,()>){
+    let make=|| Two;
+    make().run();
+    b.ok().filter(|x|{x.run();true}).is_some_and(|x|{x.run();true});
+    Some(One).map(|a|a.run());
+    for item in [make(),make()] {item.run();}
+    x.run();
+}"#,
+    );
+    assert_eq!(
+        links(d.path(), "entry", "run"),
+        ["Two", "Two", "Two", "One", "Two", "One"]
+    );
+}
+
+#[test]
+fn variant_fields_are_scoped_to_their_arm() {
+    let d = fixture(
+        r#"
+enum Change<T> { Add{item:One}, Edit{item:T} }
+fn entry(action:Change<Two>){
+    match action {
+        Change::Add{item}=>item.run(),
+        Change::Edit{item:other}=>other.run()
+    }
+}"#,
+    );
+    assert_eq!(links(d.path(), "entry", "run"), ["One", "Two"]);
+}
+
+#[test]
+fn scoped_import_and_macro_call_chain() {
+    let d = fixture(
+        r#"
+mod source;
+fn entry(){
+    use crate::source::{make as build};
+    build().unwrap().run();
+    assert!(source::make().unwrap().run());
+}
+fn unrelated(){build().unwrap().run();}
+"#,
+    );
+    fs::write(
+        d.path().join("src/source.rs"),
+        "use super::Two; pub fn make()->Option<Two>{Some(Two)}",
+    )
+    .unwrap();
+    assert_eq!(links(d.path(), "entry", "run"), ["Two", "Two"]);
+    assert_eq!(links(d.path(), "unrelated", "run"), [""]);
+}
+
+#[test]
+fn no_guess_for_custom_collections_shadowed_closures_or_mixed_items() {
+    let d = fixture(
+        r#"
+struct Vec<T>{value:T}
+fn entry(a:Vec<One>){
+    for x in a {x.run();}
+    let make=|| One;
+    let shadow=|make|make().run();
+    for x in [One,Two] {x.run();}
+    let mut items=Vec::new();
+    items.push(One);
+    for x in items {x.run();}
+}"#,
+    );
+    assert_eq!(links(d.path(), "entry", "run"), ["", "", "", ""]);
+}

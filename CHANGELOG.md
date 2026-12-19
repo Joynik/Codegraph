@@ -4,6 +4,8 @@
 
 ### Added
 
+- Resolve Rust calls through iterators, closures, enum fields in match arms, block imports and
+  nested calls in supported macros without starting a language server.
 - Follow Rust method calls through return types, tuples, generic arguments, fields and common
   wrappers in the local graph. Recheck dependent calls when a declaration changes.
 - Enable `dynamic_fallback` per language to let indexed queries use live analysis when the project

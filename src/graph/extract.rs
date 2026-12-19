@@ -704,12 +704,13 @@ pub(crate) fn extract(
     let mut indirect = BTreeSet::new();
     walk(tree, |n| {
         if rust
-            && n.kind() == "declaration_list"
-            && n.parent().is_some_and(|p| p.kind() == "mod_item")
+            && (n.kind() == "block"
+                || n.kind() == "declaration_list"
+                    && n.parent().is_some_and(|p| p.kind() == "mod_item"))
         {
             local_imports.rust_scope(text, n);
         }
-        if rust && matches!(n.kind(), "function_item" | "struct_item") {
+        if rust && matches!(n.kind(), "function_item" | "struct_item" | "enum_item") {
             inference.declaration(text, n, module.functions.len());
         }
         bindings(&mut module, text, n);
@@ -868,6 +869,9 @@ pub(crate) fn extract(
                 } else if let Some(local) = local_imports.lookup(n, name) {
                     receiver = local;
                 }
+            }
+            if rust && name == "push" && n.kind() == "call_expression" {
+                inference.observe_push(text, n, &mut block_bindings);
             }
             if rust
                 && !callback
