@@ -70,11 +70,20 @@ fn read(path: &Path, local: bool, update: bool) -> Result<toml::Table> {
             path.display()
         );
     }
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open(path)?;
-    let m = file.metadata()?;
+    let open = || -> std::io::Result<_> {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(path)?;
+        let metadata = file.metadata()?;
+        Ok((file, metadata))
+    };
+    let (mut file, mut m) = open()?;
+    // Another client can atomically replace the template between open and fstat.
+    // Reopen the published file and apply all ownership and link checks to it.
+    if local && m.nlink() == 0 {
+        (file, m) = open()?;
+    }
     ensure!(
         m.is_file() && (!local || (private(&m) && m.nlink() == 1)),
         "settings must be private: {}",
