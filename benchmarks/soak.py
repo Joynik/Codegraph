@@ -2,6 +2,7 @@
 import argparse
 import concurrent.futures
 import csv
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -28,6 +29,7 @@ def main():
     parser.add_argument("--seconds", type=int, required=True)
     parser.add_argument("--clients", type=int, choices=[1, 2, 4, 8], default=1)
     parser.add_argument("--functions", type=int, default=1000)
+    parser.add_argument("--watch", action="store_true", help="Keep a syntax watcher alive during edits")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory() as temp:
@@ -51,15 +53,30 @@ def main():
 
         writer = csv.writer(sys.stdout)
         writer.writerow(["queries", "pid", "parent", "rss_kib", "role"])
-        start = time.monotonic()
-        count = 0
-        with concurrent.futures.ThreadPoolExecutor(args.clients) as pool:
-            while time.monotonic() - start < args.seconds:
-                expected = f"caller_{count}_end"
-                (root / "main.py").write_text(f"def leaf(): pass\ndef {expected}(): leaf()\n")
-                list(pool.map(query, range(10)))
-                count += 10
-                sample(temp, writer, count)
+        def control(*args):
+            return subprocess.check_output([exe, *args], cwd=root, env=env, timeout=90)
+
+        if args.watch:
+            control("init", "--index-only", "--no-skill")
+            control("start", "--lang", "python", "--idle", str(args.seconds + 90))
+            pid = json.loads(control("status", "--json"))["pid"]
+        try:
+            start = time.monotonic()
+            count = 0
+            with concurrent.futures.ThreadPoolExecutor(args.clients) as pool:
+                while time.monotonic() - start < args.seconds:
+                    expected = f"caller_{count}_end"
+                    (root / "main.py").write_text(f"def leaf(): pass\ndef {expected}(): leaf()\n")
+                    list(pool.map(query, range(10)))
+                    count += 10
+                    sample(temp, writer, count)
+                    if args.watch:
+                        status = json.loads(control("status", "--json"))
+                        if not pid or status["pid"] != pid or not status["watch"] or status["partial"]:
+                            raise RuntimeError(status)
+        finally:
+            if args.watch:
+                control("stop", "--all")
         time.sleep(6)
         sample(temp, writer, "after_idle")
 

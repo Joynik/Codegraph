@@ -290,13 +290,16 @@ pub fn serve() -> Result<()> {
             dirty |= published;
             state.degraded = degraded;
             state.partial = partial;
-            retry = if (state.failed || partial) && failures < 2 {
+            // Unrelated watch events must not spend or postpone pending retries.
+            retry = if !state.failed && !partial {
+                failures = 0;
+                None
+            } else if retry.is_some() && !retry_due {
+                retry
+            } else if failures < 2 {
                 failures += 1;
                 Some(Instant::now() + Duration::from_millis(300 * failures))
             } else {
-                if !partial && !state.failed {
-                    failures = 0;
-                }
                 None
             };
             if published {
