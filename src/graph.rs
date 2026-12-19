@@ -207,6 +207,7 @@ enum Frontend {
     Python,
     TypeScript,
     Swift,
+    Dart,
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 enum Receiver {

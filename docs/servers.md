@@ -195,10 +195,15 @@ command = ["dart", "language-server", "--protocol=lsp"]
 ```
 
 Syntax tracks functions, methods, constructors, local imports and direct callback references in
-widget arguments. Indexed mode asks the server for definitions at candidate call sites. Saved
-references cover resolved calls and callbacks and report partial coverage. Use dynamic mode for live
-symbol references, including uses outside calls. Generated Dart files participate when project
-exclusions allow them.
+widget arguments. It follows local assignments, typed method chains, awaited results and inherited
+fields. It checks matching part directives for generated Drift tables. It can infer enum values,
+typed callback parameters and Riverpod state or notifier types from explicit provider declarations.
+Ambiguous types can leave calls unresolved.
+
+Indexed mode asks the server for definitions at candidate call sites. Saved references cover
+resolved calls and callbacks and report partial coverage. Use dynamic mode for live symbol
+references, including uses outside calls. Generated Dart files participate when project exclusions
+allow them.
 
 ## Swift
 

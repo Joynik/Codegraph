@@ -1,4 +1,5 @@
 //! Dart syntax facts. Only link receivers supported by local type or import evidence.
+pub(super) mod flow;
 use super::{extract::coordinates, *};
 use crate::syntax::{ancestors, field, raw, walk};
 use tree_sitter::Node;
@@ -33,33 +34,7 @@ fn relation(m: &mut Module, text: &str, n: Node, kind: &str, symbol: &str, detai
         column,
     });
 }
-fn binding<'a>(text: &'a str, n: Node) -> Option<(&'a str, &'a str)> {
-    let name = field(text, n, "name")?;
-    let decl = if n.kind() == "initialized_identifier" {
-        n.parent()?.parent()?
-    } else {
-        n
-    };
-    let ty = children(decl)
-        .find(|c| c.kind() == "type")
-        .and_then(|t| t.named_child(0))
-        .or_else(|| {
-            let val = n.child_by_field_name("value")?;
-            if matches!(val.kind(), "const_object_expression" | "new_expression") {
-                return val.child_by_field_name("type")?.named_child(0);
-            }
-            let id = val.child_by_field_name("function")?;
-            let id = id.child_by_field_name("object").unwrap_or(id);
-            (id.kind() == "identifier" && raw(text, id).starts_with(char::is_uppercase))
-                .then_some(id)
-        })?;
-    Some((name, raw(text, ty)))
-}
-fn target<'a>(
-    text: &str,
-    n: Node<'a>,
-    vars: &HashMap<&str, &str>,
-) -> Option<(Node<'a>, Receiver, bool)> {
+fn target<'a>(text: &str, n: Node<'a>) -> Option<(Node<'a>, Receiver, bool)> {
     let callback = n.kind() == "named_argument";
     let expr = match n.kind() {
         "call_expression" => n.child_by_field_name("function")?,
@@ -88,39 +63,57 @@ fn target<'a>(
         return Some((expr, Receiver::Local, callback));
     }
     let id = expr.child_by_field_name("property")?;
-    let obj = expr
-        .child_by_field_name("object")
-        .map(|o| {
-            o.child_by_field_name("function")
-                .filter(|f| {
-                    f.kind() == "identifier" && raw(text, *f).starts_with(char::is_uppercase)
-                })
-                .unwrap_or(o)
-        })
-        .map(|v| raw(text, v))
-        .unwrap_or_else(|| raw(text, expr).split('.').next().unwrap_or(""));
-    let receiver = match obj {
-        "this" => Receiver::This,
-        "super" => Receiver::Super,
-        _ => Receiver::Named(vars.get(obj).copied().unwrap_or(obj).into()),
+    // Never copy the source of a receiver chain into the persistent index.
+    let receiver = match expr.child_by_field_name("object") {
+        Some(obj) if obj.kind() == "identifier" => Receiver::Named(raw(text, obj).into()),
+        _ if raw(text, expr).starts_with("this.") => Receiver::This,
+        _ if raw(text, expr).starts_with("super.") => Receiver::Super,
+        _ => Receiver::Unknown,
     };
     Some((id, receiver, callback))
 }
 pub(super) fn collect(m: &mut Module, text: &str, tree: Node) {
-    let mut fields: HashMap<_, HashMap<_, _>> = HashMap::new();
     let mut declarations = vec![];
+    let mut facts = inference::Facts::default();
     walk(tree, |n| {
         if is_type(n)
             && let Some(id) = n.child_by_field_name("name")
         {
             let name = raw(text, id);
             relation(m, text, id, "class", name, n.kind());
+            facts.fields.entry(name.into()).or_default();
+            if n.kind() == "enum_declaration" {
+                facts.units.push(name.into());
+            }
+            if n.kind() == "extension_declaration"
+                && let Some(base) = field(text, n, "class")
+            {
+                facts.extensions.insert(name.into(), base.into());
+            }
             if let Some(base) = n
                 .child_by_field_name("superclass")
                 .and_then(|v| v.child_by_field_name("type"))
                 .and_then(|v| v.named_child(0))
             {
                 m.bases.insert(name.into(), raw(text, base).into());
+                if matches!(
+                    raw(text, base),
+                    "Notifier" | "StateNotifier" | "AutoDisposeNotifier"
+                ) && let Some(arg) = base
+                    .next_named_sibling()
+                    .filter(|a| a.kind() == "type_arguments")
+                    .and_then(|a| a.named_child(0))
+                {
+                    facts
+                        .fields
+                        .entry(name.into())
+                        .or_default()
+                        .1
+                        .insert("state".into(), inference::Ty::named(raw(text, arg)));
+                }
+                facts
+                    .field_bases
+                    .insert(name.into(), inference::Ty::named(raw(text, base)));
                 relation(m, text, base, "extends", name, raw(text, base));
             }
             if let Some(list) = n.child_by_field_name("interfaces") {
@@ -143,6 +136,13 @@ pub(super) fn collect(m: &mut Module, text: &str, tree: Node) {
                     })
                 })
             {
+                facts.returns.insert(
+                    declarations.len(),
+                    inference::Signature {
+                        output: inference::Ty::named(name),
+                        ..Default::default()
+                    },
+                );
                 declarations.push((id, id, ""));
             }
         } else if matches!(
@@ -163,14 +163,15 @@ pub(super) fn collect(m: &mut Module, text: &str, tree: Node) {
                     (alias.into(), format!("{} {filters}", n.kind())),
                 );
             }
-        } else if n.kind() == "initialized_identifier"
-            && let Some((key, ty)) = binding(text, n)
-        {
+        } else if matches!(
+            n.kind(),
+            "initialized_identifier" | "static_final_declaration"
+        ) {
             let owner = ancestors(n)
                 .find(|v| is_type(*v))
                 .and_then(|v| field(text, v, "name"))
                 .unwrap_or("");
-            fields.entry(owner).or_default().insert(key, ty);
+            flow::field_type(&mut facts, text, n, owner);
         } else if signature(n)
             && let Some(id) = children(n).filter(|c| c.kind() == "identifier").last()
         {
@@ -189,42 +190,26 @@ pub(super) fn collect(m: &mut Module, text: &str, tree: Node) {
                 .find(|v| is_type(*v))
                 .and_then(|v| field(text, v, "name"))
                 .unwrap_or("");
+            flow::output(&mut facts, text, n, declarations.len(), owner);
             declarations.push((id, decl, if raw(text, id) == owner { "" } else { owner }));
         }
     });
     let test = crate::is_test_file(&m.path);
+    let mut captures = HashMap::new();
     for (id, decl, owner) in declarations {
         let (line, col) = coordinates(text, id);
-        let mut vars = fields.get(owner).cloned().unwrap_or_default();
         let mut calls = vec![];
-        let mut scopes = Vec::new();
+        let mut flow = captures
+            .remove(&decl.start_byte())
+            .unwrap_or_else(|| flow::Scope::new(owner));
         crate::syntax::walk_pruned(decl, |n| {
+            flow.visit(text, n, &mut facts);
             if n != decl && n.kind() == "local_function_declaration" {
+                captures.insert(n.start_byte(), flow.capture());
                 return false;
             }
-            while scopes
-                .last()
-                .is_some_and(|(end, _, _)| *end <= n.start_byte())
-            {
-                let (_, key, previous) = scopes.pop().unwrap();
-                if let Some(ty) = previous {
-                    vars.insert(key, ty);
-                } else {
-                    vars.remove(key);
-                }
-            }
-            if matches!(
-                n.kind(),
-                "formal_parameter" | "initialized_variable_declaration"
-            ) && let Some((key, ty)) = binding(text, n)
-            {
-                let end = ancestors(n)
-                    .find(|a| a.kind() == "block" || a.kind() == "function_expression")
-                    .unwrap_or(decl)
-                    .end_byte();
-                scopes.push((end, key, vars.insert(key, ty)));
-            }
-            if let Some((site, receiver, callback)) = target(text, n, &vars) {
+            if let Some((site, receiver, callback)) = target(text, n) {
+                let receiver = flow.receiver(text, n, &mut facts, receiver);
                 let (line, col) = coordinates(text, site);
                 calls.push(Call {
                     confirmed: false,
@@ -260,6 +245,7 @@ pub(super) fn collect(m: &mut Module, text: &str, tree: Node) {
             calls,
         });
     }
+    m.facts = Some(Box::new(facts));
 }
 
 pub(super) fn link(files: &mut [Module], configs: &BTreeMap<PathBuf, config::ConfigFile>) {
@@ -305,13 +291,8 @@ pub(super) fn link(files: &mut [Module], configs: &BTreeMap<PathBuf, config::Con
         }
     }
 }
-fn visible(spec: &str, f: &Function) -> bool {
-    let symbol = if f.owner.is_empty() {
-        &f.name
-    } else {
-        &f.owner
-    };
-    if f.name.starts_with('_') || symbol.starts_with('_') {
+fn visible(spec: &str, symbol: &str) -> bool {
+    if symbol.starts_with('_') {
         return false;
     }
     let mut show = None;
@@ -392,7 +373,17 @@ pub(super) fn resolve(
                 continue;
             };
             let (alias, kind) = &m.imports[src];
-            if kind.starts_with("import_specification ") && !visible(kind, f) {
+            if kind.starts_with("import_specification ")
+                && (f.name.starts_with('_')
+                    || !visible(
+                        kind,
+                        if f.owner.is_empty() {
+                            &f.name
+                        } else {
+                            &f.owner
+                        },
+                    ))
+            {
                 continue;
             }
             prefix = alias;
@@ -400,7 +391,9 @@ pub(super) fn resolve(
         let score = match &c.receiver {
             Receiver::Named(name)
                 if (!prefix.is_empty() && name == prefix && f.owner.is_empty())
-                    || (prefix.is_empty() && name == &f.owner) =>
+                    || (prefix.is_empty() && name == &f.owner)
+                    || (!prefix.is_empty()
+                        && name.split_once('.') == Some((prefix, f.owner.as_str()))) =>
             {
                 3
             }

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Follow Dart calls through reassignment, method chains, asynchronous returns, generated parts,
+  extension methods, typed widget callbacks and Riverpod providers.
 - Analyze Dart and Flutter code with Tree-sitter. Enable the Dart SDK language server to verify call
   targets and look up references. Existing settings migrate to template version 9.
 - Follow DOM event handlers, resolvable selector expressions, possible generated nodes and style

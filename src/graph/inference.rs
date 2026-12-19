@@ -3,6 +3,95 @@
 use super::*;
 
 pub(super) type Key = u32;
+
+/// Source-order bindings shared by frontends. A declaration shadows an outer
+/// binding only after its initializer. Unknown values still hide outer names.
+struct Binding<'a> {
+    start: usize,
+    end: usize,
+    name: &'a str,
+    key: Option<Key>,
+    after: Option<Option<Key>>,
+}
+
+#[derive(Default)]
+pub(super) struct LexicalScope<'a> {
+    pub vars: HashMap<&'a str, Option<Key>>,
+    stack: Vec<(usize, &'a str, Option<Option<Key>>)>,
+    pending: Vec<Binding<'a>>,
+}
+impl<'a> LexicalScope<'a> {
+    pub fn capture(&self) -> Self {
+        Self {
+            vars: self.vars.clone(),
+            ..Default::default()
+        }
+    }
+    pub fn advance(&mut self, offset: usize) {
+        while self.pending.last().is_some_and(|p| p.start <= offset) {
+            let Binding {
+                end,
+                name,
+                key,
+                after,
+                ..
+            } = self.pending.pop().unwrap();
+            let previous = self.vars.insert(name, key);
+            self.stack.push((end, name, after.or(previous)));
+        }
+        while self.stack.last().is_some_and(|s| s.0 <= offset) {
+            let (_, name, prior) = self.stack.pop().unwrap();
+            if let Some(k) = prior {
+                self.vars.insert(name, k);
+            } else {
+                self.vars.remove(name);
+            }
+        }
+    }
+    pub fn bind(&mut self, start: usize, name: &'a str, key: Option<Key>, end: usize) {
+        self.pending.push(Binding {
+            start,
+            end,
+            name,
+            key,
+            after: None,
+        });
+    }
+    pub fn conditional(
+        &mut self,
+        start: usize,
+        name: &'a str,
+        value: Option<Key>,
+        end: usize,
+        facts: &mut Facts,
+    ) {
+        if self
+            .stack
+            .iter()
+            .rev()
+            .find(|s| s.1 == name)
+            .is_some_and(|b| b.0 <= end)
+        {
+            self.bind(start, name, value, end);
+            return;
+        }
+        let joined = self
+            .vars
+            .get(name)
+            .copied()
+            .flatten()
+            .zip(value)
+            .and_then(|(a, b)| facts.push(Expr::Join(a, b)));
+        self.pending.push(Binding {
+            start,
+            end,
+            name,
+            key: value,
+            after: Some(joined),
+        });
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
 pub(super) struct Ty(pub String, pub Vec<Ty>, #[serde(skip)] pub usize);
 
@@ -89,6 +178,11 @@ pub(super) struct Facts {
     pub flow: forwarding::Flow,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub members: BTreeMap<usize, BTreeMap<String, String>>,
+    // Parameter types are consumed during extraction, before publication.
+    #[serde(skip)]
+    pub named_callbacks: BTreeMap<String, BTreeMap<String, Vec<Ty>>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, String>,
     pub expressions: Vec<Expr>,
     pub generic_owners: BTreeMap<usize, String>,
     pub variants: BTreeMap<String, Variants>,
@@ -161,6 +255,11 @@ pub(super) fn engine<'a>(
     names: &'a HashMap<String, Vec<Id>>,
 ) -> Option<Engine<'a>> {
     let rules: Box<dyn Rules + 'a> = match language(path)? {
+        "dart" => Box::new(dart::flow::DartRules {
+            graph,
+            paths,
+            names,
+        }),
         "swift" => Box::new(swift::flow::SwiftRules { graph, names }),
         "typescript" => Box::new(typescript::ScriptRules {
             graph,
