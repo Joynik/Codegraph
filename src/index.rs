@@ -15,7 +15,7 @@ use std::{
 use xxhash_rust::xxh3::Xxh3;
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 40;
+const VERSION: u32 = 43;
 
 // Stream serialization into the atomic temporary file. Hash only bytes
 // successfully written, outside the serializer's small writes.
@@ -234,6 +234,7 @@ impl Index {
     /// Inputs outside synchronized document contents that can change name resolution.
     pub fn semantic_scope(&self, lang: &str) -> u64 {
         let mut hash = Xxh3::new();
+        VERSION.hash(&mut hash);
         for path in self.sources().filter(|path| language(path) == Some(lang)) {
             path.hash(&mut hash);
         }
@@ -508,9 +509,7 @@ impl Index {
             .keys()
             .zip(self.data[self.offset..].as_chunks::<WIDTH>().0)
         {
-            if language(path) != Some("swift")
-                && !mask.iter().all(|&b| filter[b / 8] & (1 << (b % 8)) != 0)
-            {
+            if !mask.iter().all(|&b| filter[b / 8] & (1 << (b % 8)) != 0) {
                 continue;
             }
             let full = self.snapshot.root.join(path);
@@ -589,49 +588,47 @@ impl Index {
                 continue;
             }
             let mut filter = [0u8; WIDTH];
-            if language(path) != Some("swift") {
-                let file = root.join(path);
-                if isolated {
-                    ensure!(
-                        file.canonicalize()? == file && file.metadata()?.len() <= 8 * 1024 * 1024,
-                        "unsafe or oversized source"
-                    );
-                }
-                let Some(text) = source::optional(source::read(root, &file).and_then(|s| {
-                    remaining = remaining.checked_sub(s.len() as u64).with_context(|| {
-                        deferred.insert(path.clone());
-                        "index input budget exceeded"
-                    })?;
-                    Ok(s)
-                })) else {
-                    skipped.insert(path.clone());
-                    filters.extend_from_slice(&filter);
-                    continue;
-                };
-                let tree = source::optional(syntax::parse(path, &text));
-                if tree.is_none() {
-                    skipped.insert(path.clone());
-                }
-                if let Some(Some(tree)) = tree {
-                    let start = facts.len();
-                    tauri::extract(path, &text, tree.root_node(), &mut facts);
-                    let registrations = facts[start..]
-                        .iter()
-                        .filter(|f| f.registration().is_some())
-                        .map(|f| (f.file_site.line, f.file_site.column))
-                        .collect();
-                    graph.files.push(graph::extract(
-                        path,
-                        &text,
-                        tree.root_node(),
-                        &registrations,
-                    ));
-                }
-                for bit in bits(text.as_bytes()) {
-                    filter[bit / 8] |= 1 << (bit % 8);
-                }
-                updated += 1;
+            let file = root.join(path);
+            if isolated {
+                ensure!(
+                    file.canonicalize()? == file && file.metadata()?.len() <= 8 * 1024 * 1024,
+                    "unsafe or oversized source"
+                );
             }
+            let Some(text) = source::optional(source::read(root, &file).and_then(|s| {
+                remaining = remaining.checked_sub(s.len() as u64).with_context(|| {
+                    deferred.insert(path.clone());
+                    "index input budget exceeded"
+                })?;
+                Ok(s)
+            })) else {
+                skipped.insert(path.clone());
+                filters.extend_from_slice(&filter);
+                continue;
+            };
+            let tree = source::optional(syntax::parse(path, &text));
+            if tree.is_none() {
+                skipped.insert(path.clone());
+            }
+            if let Some(Some(tree)) = tree {
+                let start = facts.len();
+                tauri::extract(path, &text, tree.root_node(), &mut facts);
+                let registrations = facts[start..]
+                    .iter()
+                    .filter(|f| f.registration().is_some())
+                    .map(|f| (f.file_site.line, f.file_site.column))
+                    .collect();
+                graph.files.push(graph::extract(
+                    path,
+                    &text,
+                    tree.root_node(),
+                    &registrations,
+                ));
+            }
+            for bit in bits(text.as_bytes()) {
+                filter[bit / 8] |= 1 << (bit % 8);
+            }
+            updated += 1;
             filters.extend_from_slice(&filter);
         }
 

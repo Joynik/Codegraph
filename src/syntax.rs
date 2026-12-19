@@ -18,6 +18,7 @@ pub(crate) fn timeout_ms() -> u64 {
 pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
     let grammar = match language(path) {
         Some("rust") => tree_sitter_rust::LANGUAGE,
+        Some("swift") => tree_sitter_swift::LANGUAGE,
         Some("python") => tree_sitter_python::LANGUAGE,
         Some("typescript") if path.extension().is_some_and(|x| x == "tsx" || x == "jsx") => {
             tree_sitter_typescript::LANGUAGE_TSX

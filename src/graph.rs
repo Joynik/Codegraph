@@ -4,6 +4,7 @@ pub use config::supported as is_configuration;
 mod extract;
 mod python;
 mod relations;
+mod swift;
 use crate::language;
 pub(crate) use extract::extract;
 pub use relations::Relation;
@@ -42,6 +43,8 @@ pub struct Module {
     bases: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     python_mro: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swift_hashes: Option<(u128, Option<u128>)>,
     pub incomplete: bool,
     pub indirect: Vec<String>,
 }
@@ -603,6 +606,9 @@ impl Graph {
     ) -> Option<Id> {
         let module = &self.files[from.0];
         let lang = language(&module.path)?;
+        if lang == "swift" {
+            return swift::resolve(self, from, call, names.get(&call.name)?);
+        }
         let local = |id: Id| self.function(id);
         match &call.receiver {
             Receiver::Fixture(line, col) => module

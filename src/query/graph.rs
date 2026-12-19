@@ -62,6 +62,9 @@ pub(super) fn route(
     }
     let graph = index.graph().ok()?;
     let (root, lang) = workspace;
+    if strict && lang == "swift" && !args.safe {
+        return None;
+    }
     let mut ids = graph.definitions().filter(|(id, f)| {
         let path = &graph.files[id.0].path;
         let matched = if let Some((file, line, col)) = position(target) {
@@ -231,9 +234,12 @@ impl Traversal<'_> {
                     out.errors
                         .push(format!("{}: incomplete graph traversal", self.target));
                 }
-                continue;
-            }
-            if module.incomplete {
+                // Incoming Swift sites belong to the caller. A parse error elsewhere
+                // in the destination file does not invalidate those caller locations.
+                if outgoing || language(&module.path) != Some("swift") {
+                    continue;
+                }
+            } else if module.incomplete {
                 return None;
             }
             if !outgoing && (strict || language(&module.path) == Some("rust")) {

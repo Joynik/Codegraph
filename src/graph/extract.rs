@@ -864,9 +864,14 @@ pub(crate) fn extract(
         } else {
             BTreeMap::new()
         },
+        swift_hashes: None,
         incomplete: tree.has_error(),
         indirect: vec![],
     };
+    if language(path) == Some("swift") {
+        swift::collect(&mut module, text, tree);
+        return module;
+    }
     let python = (language(path) == Some("python")).then(|| python::Bindings::collect(text, tree));
     let mut local_imports = LocalImports::collect(path, text, tree);
     let file_test = crate::is_test_file(path);

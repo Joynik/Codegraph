@@ -74,6 +74,7 @@ struct Inventory {
     counts: BTreeMap<String, usize>,
     type_kinds: BTreeMap<String, String>,
     collisions: Set,
+    swift_functions: HashMap<String, Option<usize>>,
     tests: Set,
 }
 fn symbol(file: &Path, line: usize, name: &str) -> String {
@@ -197,6 +198,13 @@ impl Inventory {
         }
         for (id, f) in graph.definitions() {
             let path = &graph.files[id.0].path;
+            if language(path) == Some("swift") {
+                result
+                    .swift_functions
+                    .entry(symbol(path, 0, &f.name))
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(f.line));
+            }
             let mut label = symbol(path, f.line, &f.name);
             if result.collisions.contains(&label) {
                 label = format!("{}:{}:{} {}", path.display(), f.line, f.col, f.label());
@@ -225,7 +233,7 @@ impl Inventory {
         }
         result.entries.entry("syntax_pairs").or_default();
         let mut confirmed = HashMap::<PathBuf, BTreeSet<(usize, usize)>>::new();
-        for lang in ["rust", "python", "typescript"] {
+        for lang in ["rust", "python", "typescript", "swift"] {
             if !crate::query::semantic::path(base, lang)?.try_exists()? {
                 continue;
             }
@@ -349,6 +357,17 @@ struct Link {
     relation: String,
 }
 
+impl Node {
+    fn path<'a>(&'a self, base: &Path) -> Option<&'a Path> {
+        let path = Path::new(self.source_file.as_deref().filter(|s| !s.is_empty())?);
+        Some(
+            path.strip_prefix(base)
+                .or_else(|_| path.strip_prefix("."))
+                .unwrap_or(path),
+        )
+    }
+}
+
 impl Export {
     fn compare(
         &self,
@@ -360,16 +379,24 @@ impl Export {
         let mut functions = HashMap::new();
         let mut ids = BTreeSet::new();
         let mut skipped = 0;
+        // Graphify can point at an attribute rather than the Swift func token.
+        // Reject ambiguous names on either side, even across different owners.
+        let mut swift_counts = HashMap::new();
+        for node in &self.nodes {
+            if let Some(path) = node.path(base)
+                && language(path) == Some("swift")
+                && let Some(name) = node.label.strip_suffix("()")
+            {
+                *swift_counts
+                    .entry(symbol(path, 0, name.trim_start_matches('.')))
+                    .or_insert(0usize) += 1;
+            }
+        }
         for node in &self.nodes {
             ensure!(ids.insert(&node.id), "duplicate node ID in Graphify graph");
-            let Some(file) = node.source_file.as_deref().filter(|s| !s.is_empty()) else {
+            let Some(path) = node.path(base) else {
                 continue;
             };
-            let path = Path::new(file);
-            let path = path
-                .strip_prefix(base)
-                .or_else(|_| path.strip_prefix("."))
-                .unwrap_or(path);
             if is_configuration(path) {
                 result.add("configs", path.display().to_string());
                 continue;
@@ -403,11 +430,18 @@ impl Export {
                 skipped += 1;
                 continue;
             };
-            let label = symbol(
-                path,
-                line,
-                callable.unwrap_or(&node.label).trim_start_matches('.'),
-            );
+            let name = callable.unwrap_or(&node.label).trim_start_matches('.');
+            let mut line = line;
+            if callable.is_some() && language(path) == Some("swift") {
+                let key = symbol(path, 0, name);
+                if swift_counts.get(&key) == Some(&1)
+                    && let Some(Some(actual)) = local.swift_functions.get(&key)
+                    && actual.abs_diff(line) <= 2
+                {
+                    line = *actual;
+                }
+            }
+            let label = symbol(path, line, name);
             if typed && callable.is_none() {
                 if let Some(ty) = node.kind.as_deref().filter(|k| {
                     matches!(
