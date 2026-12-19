@@ -355,13 +355,34 @@ impl Project {
             }
             let uri = uri_of(path)?;
             ensure!(
-                self.opened.contains(&uri)
-                    && language(path) == Some(self.lang.as_str())
-                    && !path.ends_with("build.rs"),
+                language(path) == Some(self.lang.as_str())
+                    && !path.ends_with("build.rs")
+                    && (self.opened.contains(&uri) || self.lang == "swift"),
                 "workspace input changed"
             );
-            let before = &self.files[&uri];
             let text = codegraph::source::read(&self.root, path)?;
+            if self.lang == "swift" {
+                // A closed document needs didOpen with the prior version
+                // before the first didChange. Bound outstanding diagnostics.
+                ensure!(
+                    self.opened.contains(&uri) || self.opened.len() < 8,
+                    "Swift document limit"
+                );
+                let old_text = self
+                    .swift_buffers
+                    .prepare(path, &text)
+                    .context("full Swift refresh required")?;
+                if !self.files.contains_key(&uri) {
+                    self.trim_files(old_text.capacity())?;
+                    self.file_bytes += old_text.capacity();
+                    self.file_order.push_back(uri.clone());
+                    self.files.insert(uri.clone(), old_text);
+                } else {
+                    ensure!(self.files[&uri] == old_text, "stale Swift document");
+                }
+                self.open(path)?;
+            }
+            let before = &self.files[&uri];
             if let Some(delta) = &mut self.semantic_delta
                 && delta.record(path, before, &text).is_none()
             {
@@ -380,10 +401,22 @@ impl Project {
                 .checked_add(1)
                 .context("document version exhausted")?;
             self.server.notify("textDocument/didChange",json!({"textDocument":{"uri":uri,"version":self.version},"contentChanges":[change]}))?;
+            if self.lang == "swift" {
+                self.server
+                    .notify("textDocument/didSave", json!({"textDocument":{"uri":uri}}))?;
+                self.server.notify(
+                    "workspace/didChangeWatchedFiles",
+                    json!({"changes":[{"uri":uri,"type":2}]}),
+                )?;
+            }
             self.test_scopes.remove(&uri);
             self.line_blocks.remove(&uri);
             self.file_bytes = bytes;
             self.files.insert(uri, text);
+        }
+        if self.lang == "swift" {
+            self.server
+                .call("workspace/synchronize", json!({"index":true}))?;
         }
         self.edges.clear();
         self.cache_bytes = 0;

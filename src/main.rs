@@ -243,6 +243,7 @@ fn position(s: &str) -> Option<(&Path, usize, usize)> {
     Some((Path::new(f), l.parse().ok()?, c.parse().ok()?))
 }
 struct Project {
+    swift_buffers: query::semantic::Buffers,
     semantic_delta: Option<query::semantic::Delta>,
     // Retained only in a worker with a matching workspace stamp and publication.
     retained: Option<(codegraph::Generation, Index)>,
@@ -283,6 +284,7 @@ impl Project {
             server.sync_swift_index()?;
         }
         Ok(Self {
+            swift_buffers: Default::default(),
             semantic_delta: None,
             retained: None,
             excluded: Default::default(),

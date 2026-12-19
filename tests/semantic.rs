@@ -1390,3 +1390,71 @@ fn swift_trivia_reuses_layer_and_moves_both_call_endpoints() {
     index();
     assert_ne!(events(), baseline);
 }
+
+#[test]
+fn swift_watcher_refreshes_indirect_references_and_reuses_unrelated_targets() {
+    let d = fixture();
+    let root = d.path();
+    fs::remove_file(root.join("lib.rs")).unwrap();
+    fs::write(root.join("Package.swift"), "// fixture").unwrap();
+    fs::write(root.join("server.toml"), "swift=['python3','peer.py']").unwrap();
+    let peer = root.join("peer.py");
+    let mock = fs::read_to_string(&peer)
+        .unwrap()
+        .replace(
+            "'referencesProvider':True",
+            "'referencesProvider':True,'textDocumentSync':2",
+        )
+        .replace(
+            "if m=='textDocument/references' and p['position']['line']==1:r=[loc(2,15)]",
+            r#"if m=='textDocument/references':
+  row=p['position']['line']
+  if row==0:
+   r=[loc(2,14)]
+   if 'let x = target' in open('Demo.swift').read(): r.append(loc(3,21))
+  if row==1:r=[loc(2,24)]"#,
+        );
+    fs::write(peer, mock).unwrap();
+    let result=Command::new("python3").current_dir(root).env("HOME",root).env("TMPDIR",root)
+        .args(["-c", r#"
+import sys, subprocess, select, json, signal
+from pathlib import Path
+source = Path('Demo.swift')
+before = 'func target() {}\nfunc spare() {}\nfunc keep() { target(); spare() }\nfunc use() { }\n'
+source.write_text(before)
+Path(".codegraph").mkdir(mode=0o700)
+p = subprocess.Popen([sys.argv[1], 'start', '--foreground', '--events', '--config', 'server.toml', '--lang', 'swift'], stdout=subprocess.PIPE, bufsize=0)
+def wait(event):
+    while True:
+        assert select.select([p.stdout], [], [], 10)[0]
+        if json.loads(p.stdout.readline())['event'] == event:
+            return
+def refs():
+    data = Path('.codegraph/cache/semantic-1-swift').read_bytes()
+    return json.loads(data[8:])['references']
+try:
+    wait('watch.started')
+    original = refs()
+    assert len(original) == 2
+    for text in [before.replace('use() { }','use() { let x = target; x() }'),before]:
+        source.write_text(text)
+        wait('index.updated')
+        expected = original.copy()
+        if text != before:
+            expected.append([['Demo.swift',4,22],['Demo.swift',1,6],False])
+        assert sorted(refs()) == sorted(expected), refs()
+    events = Path('events').read_text().splitlines()
+    assert sum(e.startswith('initialize ') for e in events) == 1, events
+    assert sum(e.startswith('textDocument/references ') for e in events) == 4, events
+    assert sum(e.startswith('textDocument/didSave ') for e in events) == 2, events
+    assert sum(e.startswith('workspace/didChangeWatchedFiles ') for e in events) == 2, events
+finally:
+    p.send_signal(signal.SIGTERM)
+    p.wait(timeout=10)
+"#,env!("CARGO_BIN_EXE_codegraph")]).output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}

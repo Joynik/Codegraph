@@ -1,5 +1,7 @@
 //! A bounded, disposable semantic layer per workspace language. Only exact local
 //! coordinates cross the process boundary. Never persist opaque server objects.
+mod body;
+pub(crate) use body::Buffers;
 mod delta;
 mod swift;
 use super::*;
@@ -128,6 +130,9 @@ pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) ->
             args,
             Some((project, stamp)),
         )?;
+        if project.lang == "swift" {
+            project.swift_buffers = Buffers::capture(&project.root, stamp);
+        }
     }
     Ok(())
 }
@@ -245,6 +250,14 @@ fn build(
     if references == true || references.is_object() {
         layer.references = Some(Vec::new());
     }
+    let mut swift_sites = if lang == "swift" && layer.references.is_some() {
+        previous
+            .as_ref()
+            .zip(layer.swift.as_ref())
+            .and_then(|(old, layout)| p.swift_buffers.reusable(base, g, old, layout))
+    } else {
+        None
+    };
     let saved = if lang == "swift" {
         None
     } else {
@@ -271,6 +284,18 @@ fn build(
                     .iter()
                     .any(|r| r.kind == "computed-property" && (r.line, r.column) == (f.line, f.col))
             {
+                continue;
+            }
+            let target = Point::of(g, id);
+            if let Some(sites) = swift_sites.as_mut().and_then(|m| m.remove(&target))
+                && let Some(refs) = &mut layer.references
+            {
+                charge(&target, &target)?;
+                layer.definitions.push(target.clone());
+                for (site, test) in sites {
+                    charge(&site, &target)?;
+                    refs.push((site, target.clone(), test));
+                }
                 continue;
             }
             let next = uri_of(&base.join(&g.files[id.0].path))?;
