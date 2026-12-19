@@ -507,6 +507,16 @@ fn compact(
             if kind.ends_with(['←', '→']) {
                 kind.push('l');
             }
+            if let Some(ipc) = &r.tauri {
+                groups.push((
+                    format!(
+                        "{kind} {} {file}:{coords} → {} {} via {}",
+                        r.symbol, ipc.command, ipc.definition, ipc.registration
+                    ),
+                    Vec::new(),
+                ));
+                continue;
+            }
             if flow_row(&r.kind) {
                 if !shared.is_empty()
                     && let Some((_, true, id)) = shared.get_mut(&edge_key(r))

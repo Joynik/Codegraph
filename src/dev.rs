@@ -218,7 +218,12 @@ impl Inventory {
         // Preserve the syntax baseline before applying the same validated layers as queries.
         let mut syntax = BTreeSet::new();
         for (id, f) in graph.definitions() {
-            for to in f.calls.iter().filter(|c| !c.callback).filter_map(|c| c.to) {
+            for to in f
+                .calls
+                .iter()
+                .filter(|c| !c.callback)
+                .filter_map(|c| args.destination(c))
+            {
                 syntax.insert((id.min(to), id.max(to)));
             }
         }
@@ -234,7 +239,7 @@ impl Inventory {
         result.entries.entry("syntax_pairs").or_default();
         let mut confirmed = HashMap::<PathBuf, BTreeSet<(usize, usize)>>::new();
         for lang in ["rust", "python", "typescript", "swift"] {
-            if !crate::query::semantic::path(base, lang)?.try_exists()? {
+            if !args.saved(lang) || !crate::query::semantic::path(base, lang)?.try_exists()? {
                 continue;
             }
             args.lang = Some(lang.to_owned());
@@ -267,7 +272,9 @@ impl Inventory {
         for (id, f) in graph.definitions() {
             let sites = confirmed.get(&graph.files[id.0].path);
             for site in &f.calls {
-                let Some(to) = site.to else { continue };
+                let Some(to) = args.destination(site) else {
+                    continue;
+                };
                 if site.callback {
                     callbacks += 1;
                     let key = pair(
@@ -522,6 +529,7 @@ impl Options {
         let mut args = crate::Args::try_parse_from(["codegraph", "index"])?;
         args.root = Some(base.clone());
         args.config = self.config.clone();
+        args.rust_policy = crate::settings::options(&base, args.config.as_deref())?.rust_policy;
         let local = Inventory::local(&mut index, &base, &mut args, &mut layers, &mut warnings)?;
         let counts = local.totals();
         let mut data = json!({"codegraph":counts,"indexed_commit":index.indexed_commit(),"semantic_layers":layers});

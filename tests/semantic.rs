@@ -1594,3 +1594,26 @@ fn index_queries_do_not_probe_the_active_watcher() {
     assert_eq!(before, events());
     run(p, &["stop", "--all"]);
 }
+
+#[test]
+fn static_def_and_partial_refs_use_call_coordinates() {
+    let d = fixture();
+    let p = d.path();
+    for policy in ["off", "auto", "index"] {
+        set_policy(p, policy);
+        assert!(run(p, &["def", "lib.rs:3:16"]).contains("lib.rs:2:12"));
+        assert!(run(p, &["callers", "emit"]).contains("send"));
+        assert!(!p.join("events").exists());
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args(["--config", "server.toml", "refs", "emit", "--json"])
+        .output()
+        .unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(data["status"], "partial");
+    assert_eq!(data["rows"][0]["site"], "lib.rs:3:16");
+    assert!(!p.join("events").exists());
+}

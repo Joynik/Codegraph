@@ -1188,3 +1188,46 @@ module_cache = "project"
     fs::write(&local, "[javascript]\ntrusted_projects = ['/example']").unwrap();
     assert!(!init().status.success());
 }
+
+#[test]
+fn rust_root_alias_and_typed_calls_preserve_targets_and_shadowing() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"),"mod a; mod b; use a::work as run; use a::Item as Store; fn entry(x:&a::Item){run(); x.save(); Store::new(); let x=unknown(); x.save();}").unwrap();
+    fs::write(
+        root.join("src/a.rs"),
+        "pub fn work(){} pub struct Item; impl Item{pub fn save(&self){work()} pub fn new(){}}",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/b.rs"),
+        "pub fn work(){} pub struct Item; impl Item{pub fn save(&self){}}",
+    )
+    .unwrap();
+    let snapshot = index(root);
+    let graph = snapshot.graph().unwrap();
+    let (_, entry) = graph
+        .definitions()
+        .find(|(_, f)| f.name == "entry")
+        .unwrap();
+    let resolved: Vec<_> = entry
+        .calls
+        .iter()
+        .filter_map(|c| c.to)
+        .map(|id| {
+            (
+                graph.files[id.0].path.to_str().unwrap(),
+                graph.function(id).name.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        resolved,
+        [
+            ("src/a.rs", "work"),
+            ("src/a.rs", "save"),
+            ("src/a.rs", "new")
+        ]
+    );
+}

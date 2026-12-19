@@ -46,6 +46,14 @@ impl Analysis {
     }
 }
 impl Args {
+    // Preserve the pre-policy contract for inferred methods and --safe.
+    pub fn destination(&self, call: &codegraph::graph::Call) -> Option<codegraph::graph::Id> {
+        if self.rust_policy == Policy::Legacy && call.typed_receiver() && !call.confirmed {
+            None
+        } else {
+            call.to
+        }
+    }
     pub fn saved(&self, lang: &str) -> bool {
         !self.safe
             && !self.no_index

@@ -477,6 +477,10 @@ fn call_target<'a>(
                     Receiver::This
                 } else if receiver == Some("super") {
                     Receiver::Super
+                } else if fun.kind() == "field_expression" && language(&m.path) == Some("rust") {
+                    receiver
+                        .and_then(|name| rust::typed_receiver(text, n, name, bindings))
+                        .unwrap_or(Receiver::Unknown)
                 } else if let Some(obj) = receiver.filter(|s| {
                     m.imports.get(*s).is_some_and(|(src, v)| {
                         v == "*" || fun.kind() == "attribute" && !src.is_empty()
@@ -556,6 +560,23 @@ fn macro_call(text: &str, id: Node) -> bool {
 // Keep candidate declarations per block. Whether a binding is visible still
 // depends on the name and position of each individual call.
 type BlockBindings<'tree> = HashMap<usize, Vec<Node<'tree>>>;
+fn block_bindings<'a, 'tree>(
+    a: Node<'tree>,
+    bindings: &'a mut BlockBindings<'tree>,
+) -> &'a [Node<'tree>] {
+    bindings.entry(a.id()).or_insert_with(|| {
+        let mut cursor = a.walk();
+        a.named_children(&mut cursor)
+            .filter(|s| match s.kind() {
+                "expression_statement" => {
+                    s.named_child(0).is_some_and(|v| v.kind() == "assignment")
+                }
+                "let_declaration" | "lexical_declaration" | "variable_declaration" => true,
+                _ => false,
+            })
+            .collect()
+    })
+}
 fn shadowed<'tree>(
     m: &Module,
     text: &str,
@@ -582,18 +603,7 @@ fn shadowed<'tree>(
         if !matches!(a.kind(), "block" | "statement_block") {
             return false;
         }
-        let candidates = bindings.entry(a.id()).or_insert_with(|| {
-            let mut cursor = a.walk();
-            a.named_children(&mut cursor)
-                .filter(|s| match s.kind() {
-                    "expression_statement" => {
-                        s.named_child(0).is_some_and(|v| v.kind() == "assignment")
-                    }
-                    "let_declaration" | "lexical_declaration" | "variable_declaration" => true,
-                    _ => false,
-                })
-                .collect()
-        });
+        let candidates = block_bindings(a, bindings);
         candidates.iter().copied().any(|s| {
             if s.kind() == "expression_statement"
                 && s.named_child(0).is_some_and(|v| {
@@ -892,6 +902,8 @@ pub(crate) fn extract(
                 None
             };
             module.functions[from].calls.push(Call {
+                confirmed: false,
+                displaced: None,
                 via,
                 immediate: false,
                 file_mode: if python.is_some() && !callback {

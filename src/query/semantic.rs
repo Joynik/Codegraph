@@ -383,11 +383,9 @@ fn build(
         } else {
             p.open(&base.join(path))?
         };
-        for c in f
-            .calls
-            .iter()
-            .filter(|c| names.contains(c.name.as_str()) || lang == "python" && c.to.is_some())
-        {
+        for c in f.calls.iter().filter(|c| {
+            names.contains(c.name.as_str()) || matches!(lang, "python" | "rust") && c.to.is_some()
+        }) {
             let site = Point(path.clone(), c.line, c.col);
             // Swift references describe the identifier of the resolved overload. Join only
             // unique references at parser-confirmed call sites, never arbitrary name uses.
@@ -418,9 +416,12 @@ fn build(
                 (u.as_str(), pos["line"].as_u64(), pos["character"].as_u64())
                 && let Some(target) = defs.get(&(u.to_owned(), row as usize, col as usize))
             {
-                // ty can omit calls through re-exported aliases from references.
+                // Servers can omit calls through re-exported aliases from references.
                 // Only supplement missing sites backed by a unique definition.
-                if lang == "python" && layer.references.is_some() && !current.contains_key(&site) {
+                if matches!(lang, "python" | "rust")
+                    && layer.references.is_some()
+                    && !current.contains_key(&site)
+                {
                     charge(&site, target)?;
                     additional_refs.push((site.clone(), target.clone(), f.test));
                 }
@@ -542,6 +543,8 @@ pub fn load(
         for f in &mut m.functions {
             for c in &mut f.calls {
                 if let Some(id) = calls.get(&Point(m.path.clone(), c.line, c.col)) {
+                    c.displaced = c.to.filter(|prior| prior != id).map(Box::new);
+                    c.confirmed = true;
                     c.to = Some(*id)
                 }
             }
@@ -781,6 +784,87 @@ impl Layer {
         }
         Ok(out)
     }
+}
+
+// Build a bounded view for one function. No second workspace layer is stored.
+pub fn static_lookup(
+    index: &Index,
+    base: &Path,
+    ws: &workspace::Workspace,
+    target: &str,
+    args: &Args,
+) -> Result<Option<Report>> {
+    if args.mode != Mode::Def && !(args.mode == Mode::Refs && !args.live("rust")) {
+        return Ok(None);
+    }
+    let graph = index.graph()?;
+    let mut found = None;
+    let pos = position(target);
+    for (id, f) in graph.definitions() {
+        let m = &graph.files[id.0];
+        if m.incomplete
+            || language(&m.path) != Some("rust")
+            || !base.join(&m.path).starts_with(&ws.0)
+        {
+            continue;
+        }
+        let candidate = if let Some((path, line, col)) = pos {
+            if base.join(path) != base.join(&m.path) {
+                continue;
+            }
+            if (line, col) == (f.line, f.col) {
+                Some(id)
+            } else {
+                f.calls
+                    .iter()
+                    .find(|c| (c.line, c.col) == (line, col))
+                    .and_then(|c| c.to)
+            }
+        } else {
+            f.matches_target(&m.path, target).then_some(id)
+        };
+        if let Some(candidate) = candidate {
+            if found.is_some_and(|other| other != candidate) {
+                return Ok(None);
+            }
+            found = Some(candidate);
+        }
+    }
+    let Some(id) = found else { return Ok(None) };
+    let def = Point::of(graph, id);
+    let mut layer = Layer {
+        definitions: vec![def.clone()],
+        ..Default::default()
+    };
+    if let Some((file, line, col)) = pos {
+        let Some(path) = base.join(file).strip_prefix(base).ok().map(Path::to_owned) else {
+            return Ok(None);
+        };
+        layer.calls.push((Point(path, line, col), def.clone()));
+    }
+    if args.mode == Mode::Refs {
+        layer.references = Some(
+            graph
+                .incoming(id)
+                .take(args.max_results as usize + 1)
+                .map(|(from, c)| {
+                    (
+                        Point(graph.files[from.0].path.clone(), c.line, c.col),
+                        def.clone(),
+                        graph.function(from).test,
+                    )
+                })
+                .collect(),
+        );
+    }
+    let mut out = layer.answer(index, base, ws, target, args)?;
+    if args.mode == Mode::Refs {
+        out.rows.retain(|r| r.kind != "none");
+        out.errors.push(format!(
+            "{target}: static references cover resolved calls and IPC only"
+        ));
+    }
+    Ok(Some(out))
 }
 
 pub fn summary(base: &Path, args: &Args) -> Result<Value> {

@@ -998,6 +998,15 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
                     report.merge(local, Path::new(""));
                     continue;
                 }
+                if ws.1 == "rust"
+                    && args.rust_snapshot()
+                    && let Some(i) = &index
+                    && let Some(local) =
+                        query::semantic::static_lookup(i, &base, &ws, target, args)?
+                {
+                    report.merge(local, Path::new(""));
+                    continue;
+                }
                 if let Some(local) = index
                     .as_ref()
                     .and_then(|i| query::indexed(i, &base, &ws, target, args, None))

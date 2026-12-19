@@ -4,7 +4,7 @@ pub use config::supported as is_configuration;
 mod extract;
 mod python;
 mod rust;
-use rust::rust_module;
+
 mod relations;
 mod swift;
 use crate::language;
@@ -138,6 +138,12 @@ impl Function {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Call {
+    // The disk graph stays immutable. Keep the original destination when a
+    // query overlays a different semantic target.
+    #[serde(skip)]
+    pub confirmed: bool,
+    #[serde(skip)]
+    pub displaced: Option<Box<Id>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub context_manager: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -160,6 +166,11 @@ pub struct Call {
     receiver: Receiver,
     pub to: Option<Id>,
 }
+impl Call {
+    pub fn typed_receiver(&self) -> bool {
+        matches!(self.receiver, Receiver::Typed(_))
+    }
+}
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 enum Receiver {
     Fixture(usize, usize),
@@ -169,6 +180,7 @@ enum Receiver {
     Super,
     Namespace(String),
     Named(String),
+    Typed(String),
     Unknown,
 }
 
@@ -379,7 +391,7 @@ impl Graph {
             let path = &self.files[file].path;
             let lang = language(path)?;
             file = if lang == "rust" {
-                rust_module(path, source, paths)?
+                self.rust_source(file, source, paths)?
             } else if lang == "python" {
                 self.python_file(path, source, paths)?
             } else {
@@ -457,8 +469,6 @@ impl Graph {
         }
     }
 
-    // A parent glob exposes names from its own scope, not every same-named
-    // function in the crate. Stop at competing globs or a missing module.
     fn resolve(
         &self,
         from: Id,
@@ -491,6 +501,17 @@ impl Graph {
                     return self.imported(from.0, &submodule, &call.name, paths);
                 }
                 self.imported(from.0, src, &call.name, paths)
+            }
+            Receiver::Typed(owner) => {
+                self.rust_method(from.0, owner, names.get(&call.name)?, paths)
+            }
+            Receiver::Named(source)
+                if lang == "rust"
+                    && source
+                        .rsplit_once("::")
+                        .is_some_and(|(_, ty)| ty.starts_with(char::is_uppercase)) =>
+            {
+                self.rust_method(from.0, source, names.get(&call.name)?, paths)
             }
             Receiver::Named(source)
                 if lang == "rust"

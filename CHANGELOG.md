@@ -4,6 +4,8 @@
 
 ### Added
 
+- Resolve Rust crate-root aliases and simple typed receivers. Show Tauri registration and definition
+  sites in compact traversal results.
 - Select Rust analysis with `[analysis.rust]` and `lsp = "off"`, `"index"` or `"auto"`.
 - Group server settings by language and agent mode under `[global]`. JavaScript and TypeScript share
   `[javascript]`. Existing settings migrate automatically.

@@ -183,3 +183,29 @@ fn renaming_command_requires_all_three_sites() {
     }
     assert_eq!(app.ipc(&["read_fresh"])["rows"][0]["symbol"], "load");
 }
+
+#[test]
+fn agent_callers_preserve_ipc_registration_and_definition() {
+    let app = App::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(app.0.path())
+        .env("HOME", app.0.path())
+        .env("TMPDIR", app.0.path())
+        .args([
+            "callers",
+            "read_data",
+            "--agent",
+            "--safe",
+            "--max-tokens",
+            "120",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("src/api.ts")
+            && text.contains("src-tauri/src/commands/mod.rs:2:14")
+            && text.contains("src-tauri/src/main.rs:1:"),
+        "{text}"
+    );
+}

@@ -202,9 +202,10 @@ impl Traversal<'_> {
         mut project: Option<&mut Project>,
     ) -> Option<()> {
         let g = self.graph;
+        let destination = |call: &Call| self.args.destination(call);
         let mut remaining = 12usize;
         let mut resolve = |from: Id, call: &Call| {
-            if let Some(to) = call.to {
+            if let Some(to) = destination(call) {
                 return Some(to);
             }
             remaining = remaining.checked_sub(1)?;
@@ -274,9 +275,10 @@ impl Traversal<'_> {
                     return None;
                 }
                 for (from, call) in g.candidates(id) {
-                    let candidate =
-                        strict && call.to.is_none() && language(&g.files[from.0].path) == lang;
-                    if call.to == Some(id) || (candidate && resolve(from, call)? == id) {
+                    let candidate = strict
+                        && destination(call).is_none()
+                        && language(&g.files[from.0].path) == lang;
+                    if destination(call) == Some(id) || (candidate && resolve(from, call)? == id) {
                         edges.push((from, call));
                     }
                 }
@@ -322,7 +324,11 @@ impl Traversal<'_> {
                 } else {
                     format!("{relation} {}{mark}", node.label())
                 };
-                let provenance = if call.to.is_some() {
+                let provenance = if destination(call).is_some()
+                    && !(call.confirmed
+                        && self.args.rust_policy != analysis::Policy::Legacy
+                        && language(&src.path) == Some("rust"))
+                {
                     "graph"
                 } else {
                     "lspgraph"

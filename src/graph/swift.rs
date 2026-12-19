@@ -200,6 +200,8 @@ pub(super) fn collect(module: &mut Module, text: &str, tree: Node) {
                 (receiver, _) => (raw(text, id).trim_matches('`').into(), receiver),
             };
             module.functions[from].calls.push(Call {
+                confirmed: false,
+                displaced: None,
                 name,
                 line,
                 col,

@@ -50,7 +50,7 @@ impl Report {
                 flows.push((id, d));
             }
             for call in f.calls.iter().filter(|c| !c.callback) {
-                if let Some(next) = call.to {
+                if let Some(next) = args.destination(call) {
                     if d < args.depth && seen.insert(next) {
                         queue.push_back((next, d + 1));
                     }

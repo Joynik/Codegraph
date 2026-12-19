@@ -194,3 +194,58 @@ impl LocalImports {
         }
     }
 }
+
+// Keep only explicit, simple path types. Stop at the closest binding, even
+// when it has no type. A shadowed parameter cannot establish a receiver.
+pub(super) fn typed_receiver<'a>(
+    text: &str,
+    call: Node<'a>,
+    name: &str,
+    blocks: &mut BlockBindings<'a>,
+) -> Option<Receiver> {
+    fn annotated(text: &str, node: Node, name: &str) -> Option<Receiver> {
+        if field(text, node, "pattern")? != name {
+            return None;
+        }
+        let mut ty = node.child_by_field_name("type")?;
+        while ty.kind() == "reference_type" {
+            ty = ty.child_by_field_name("type")?;
+        }
+        if !matches!(ty.kind(), "type_identifier" | "scoped_type_identifier") {
+            return None;
+        }
+        let path = raw(text, ty);
+        Some(if path == "Self" {
+            Receiver::This
+        } else {
+            Receiver::Typed(path.into())
+        })
+    }
+    for scope in ancestors(call) {
+        match scope.kind() {
+            "block" => {
+                for &stmt in block_bindings(scope, blocks).iter().rev() {
+                    if stmt.kind() == "let_declaration"
+                        && stmt.end_byte() <= call.start_byte()
+                        && stmt
+                            .child_by_field_name("pattern")
+                            .is_some_and(|p| parameter_binds(text, p, name))
+                    {
+                        return annotated(text, stmt, name);
+                    }
+                }
+            }
+            "function_item" => {
+                let params = scope.child_by_field_name("parameters")?;
+                let mut cursor = params.walk();
+                return params
+                    .named_children(&mut cursor)
+                    .find_map(|param| annotated(text, param, name));
+            }
+            "closure_expression" | "match_arm" | "for_expression" | "if_let_expression"
+            | "if_expression" | "while_expression" => return None,
+            _ => {}
+        }
+    }
+    None
+}
