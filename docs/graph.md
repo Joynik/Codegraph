@@ -201,6 +201,9 @@ even without registered commands. Ambiguous definitions are skipped. Dynamic nam
 wrappers, renamed commands, conditional builds and complex module aliases can escape detection.
 These are static candidates, not proof of runtime execution.
 
+Indexed `callees` can follow a frontend function through a registered invocation into its Rust
+command. The bridge consumes one depth level. Further calls come from the local graph.
+
 Indexed Rust `impact` and `callers` append incoming IPC edges at the next depth when LSP reaches a
 command definition. Remaining depth follows frontend callers through the shared graph. Rust `refs`
 includes IPC sites when queried at a command definition. Use a file position or `--lang rust` to

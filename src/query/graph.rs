@@ -15,6 +15,42 @@ pub fn indexed(
 }
 
 impl Report {
+    // A name alone cannot tell a live server which exact declaration the user
+    // intended. Offer locations before paying for a workspace startup.
+    pub(crate) fn ambiguous_rust(
+        &mut self,
+        index: &Index,
+        base: &Path,
+        root: &Path,
+        target: &str,
+        args: &Args,
+    ) -> Result<bool> {
+        if position(target).is_some() {
+            return Ok(false);
+        }
+        let g = index.graph()?;
+        let matches = g
+            .definitions()
+            .filter(|(id, f)| {
+                let m = &g.files[id.0];
+                !m.incomplete
+                    && (args.tests || !f.test)
+                    && language(&m.path) == Some("rust")
+                    && f.matches_target(&m.path, target)
+                    && base.join(&m.path).starts_with(root)
+            })
+            .take(2)
+            .count();
+        if matches < 2 {
+            return Ok(false);
+        }
+        self.suggest(index, args, target);
+        self.errors.push(format!(
+            "{target}: ambiguous Rust function, specify owner or location"
+        ));
+        Ok(true)
+    }
+
     // Merge only new static sites. Preserve the original LSP error and never cache a partial tree.
     pub(crate) fn recover(
         &mut self,
@@ -257,7 +293,23 @@ impl Traversal<'_> {
             }
             let mut edges = Vec::new();
             if outgoing {
+                // A verified invocation replaces the unresolved frontend API
+                // call. Follow the destination separately without probing it
+                // through the caller language server.
+                let mut bridged = Vec::new();
+                for edge in &self.index.edges {
+                    if edge.frontend.file == module.path
+                        && edge.caller == node.name
+                        && g.containing(&module.path, &edge.caller, edge.frontend.line) == Some(id)
+                    {
+                        out.edge(self.args, self.target, &format!("{}→ipc", d + 1), edge);
+                        bridged.push((edge.frontend.line, edge.frontend.column));
+                    }
+                }
                 for call in node.calls.iter().filter(|c| !c.callback) {
+                    if bridged.contains(&(call.line, call.col)) {
+                        continue;
+                    }
                     if let Some(to) = resolve(id, call) {
                         edges.push((to, call));
                     } else if strict {

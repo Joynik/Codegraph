@@ -8,6 +8,33 @@ import tempfile
 import time
 
 
+def audit(cache, dest):
+    """Match Rust call sites to definition coordinates independently of snapshot IDs."""
+    header, data = (cache / "sources").read_bytes()[8:].split(b"\n", 1)
+    files = json.loads(data[len(json.loads(header)["snapshot"]["files"]) * 2048:])["files"]
+    semantic = next(cache.glob("semantic-*-rust"), None)
+    layer = json.loads(semantic.read_bytes()[8:]) if semantic else {}
+    saved = {tuple(site): to for site, to in layer.get("calls", [])}
+    rows = []
+    for module in files:
+        path = module["path"]
+        if not path.endswith(".rs"):
+            continue
+        for func in module["functions"]:
+            for call in func["calls"]:
+                if call["callback"]:
+                    continue
+                site = (path, call["line"], call["col"])
+                syntax = None
+                if call["to"] is not None:
+                    i, j = call["to"]
+                    to = files[i]["functions"][j]
+                    syntax = [files[i]["path"], to["line"], to["col"]]
+                rows.append(dict(site=site, caller=[path, func["line"], func["col"]],
+                                 name=call["name"], syntax=syntax, confirmed=saved.get(site)))
+    dest.write_text(json.dumps(rows, indent=1))
+
+
 def measure(binary, patchbay, output, mode, trial, patch):
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp).resolve()
@@ -87,6 +114,8 @@ def measure(binary, patchbay, output, mode, trial, patch):
 
         index = "index --syntax-only" if mode == "syntax" else "index"
         run("cold", index)
+        if trial == 0:
+            audit(cache, output.with_suffix(f".{patch}.sites.json"))
         with source.open("a") as f:
             f.write("\n")
         run("edit", index)

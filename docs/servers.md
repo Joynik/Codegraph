@@ -31,6 +31,42 @@ skips user settings.
 Codegraph discovers only `config.toml`. Run `codegraph init --index-only` to create missing settings
 files. Existing `servers.toml` files are ignored and left untouched.
 
+## Rust analysis
+
+The optional policy below keeps live Rust analysis in indexing and watch jobs. Omit the section to
+keep the original routing. Other languages keep their own settings.
+
+```toml
+[analysis.rust]
+syntax = "tree-sitter"
+lsp = "index"
+servers = ["rust-analyzer"]
+```
+
+| Value | Index and watch | Queries |
+| --- | --- | --- |
+| `off` | Build the syntax graph only for Rust | Ignore saved Rust evidence and never contact a Rust server |
+| `index` | Enrich Rust when available | Read current evidence and the graph, including after server removal |
+| `auto` | Enrich Rust when available | Try saved evidence and static resolution before live fallback |
+
+Use `[rust].command` for the executable and arguments. The only Rust adapter is `rust-analyzer`.
+Changing the executable name does not change the adapter. Global and local keys merge separately.
+Explicit configuration replaces both.
+
+1. Run `codegraph index --lang rust` to publish syntax first and then collect evidence.
+2. Run `codegraph index --status --lang rust` to inspect coverage.
+3. Run `codegraph callers function_name --lang rust` to query the graph.
+
+A cold policy-based query can build a syntax snapshot synchronously. Static `def` supports unique
+functions and resolved call positions. Static `refs` reports partial coverage of calls and IPC.
+Dynamic dispatch, macro expansion, conditional compilation and complex receiver types can require
+live analysis. A process effect is a candidate. Check the indicated source.
+
+`index --syntax-only` applies to one build. It cannot forbid later live queries. `--safe` retains
+its isolated, named-query restrictions. Rust queries and `start` with `--no-index` require a policy
+allowing live access. A failed Rust startup in an indexed policy can delay another attempt for up to
+three seconds. Replacing the tool changes the key.
+
 ## Settings updates
 
 Keep `config_version = 3` active at the top of both settings files. This number tracks the settings

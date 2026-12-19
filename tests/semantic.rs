@@ -1721,3 +1721,33 @@ fn delayed_enrichment_cannot_replace_the_newer_syntax_snapshot() {
         serde_json::from_str(&run(p, &["index", "--status", "--json"])).unwrap();
     assert_eq!(state["languages"]["rust"]["state"], "missing");
 }
+
+#[test]
+fn auto_does_not_start_a_server_to_repeat_known_ambiguity() {
+    let d = fixture();
+    let p = d.path();
+    set_policy(p, "auto");
+    fs::write(
+        p.join("lib.rs"),
+        "struct A; impl A {fn emit(&self){}}\nfn emit(){}",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args([
+            "--config",
+            "server.toml",
+            "callees",
+            "emit",
+            "--json",
+            "--idle",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(!p.join("events").exists(), "{output:?}");
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["suggestions"]["emit"].as_array().unwrap().len(), 2);
+}

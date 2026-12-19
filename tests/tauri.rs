@@ -209,3 +209,61 @@ fn agent_callers_preserve_ipc_registration_and_definition() {
         "{text}"
     );
 }
+
+#[test]
+fn constrained_impact_keeps_process_site_before_repeating_rust_signature() {
+    let app = App::new();
+    let name = "open_catalog_repository";
+    for (file, text) in [("src-tauri/src/main.rs", REGISTRY), ("src/api.ts", UI)] {
+        app.write(file, &text.replace("read_data", name));
+    }
+    app.write("src-tauri/src/commands/mod.rs","#[tauri::command]\npub fn open_catalog_repository(url:String) -> Result<(),String> {\nstd::process::Command::new(url).spawn();\nOk(())\n}");
+    for flag in ["--no-agent", "--agent"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(app.0.path())
+            .env("HOME", app.0.path())
+            .env("TMPDIR", app.0.path())
+            .args([
+                "impact",
+                name,
+                flag,
+                "--safe",
+                "--effects",
+                "--max-tokens",
+                "120",
+            ])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            text.contains("process?") && text.contains("main.rs:1:") && text.len() <= 360,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn outgoing_ipc_enters_the_registered_rust_body() {
+    let app = App::new();
+    app.write(
+        "src-tauri/src/commands/mod.rs",
+        "#[tauri::command]\npub async fn read_data() { helper(); }\nfn helper() {}",
+    );
+    for flag in ["--no-agent", "--agent"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(app.0.path())
+            .env("HOME", app.0.path())
+            .env("TMPDIR", app.0.path())
+            .args(["callees", "load", flag, "--safe", "--depth", "2"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            text.contains("1→ipc")
+                && text.contains("read_data")
+                && text.contains("helper")
+                && text.contains("main.rs:1:"),
+            "{text}"
+        );
+    }
+}

@@ -4,8 +4,10 @@
 
 ### Added
 
+- Follow registered Tauri calls from a frontend function into Rust with `callees`.
 - Resolve Rust crate-root aliases and simple typed receivers. Show Tauri registration and definition
-  sites in compact traversal results.
+  sites in compact traversal results. Prefer effect locations over repeated command signatures under
+  tight text budgets.
 - Select Rust analysis with `[analysis.rust]` and `lsp = "off"`, `"index"` or `"auto"`.
 - Group server settings by language and agent mode under `[global]`. JavaScript and TypeScript share
   `[javascript]`. Existing settings migrate automatically.

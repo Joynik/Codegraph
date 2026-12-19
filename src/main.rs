@@ -974,6 +974,13 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
                     ));
                     continue;
                 }
+                if ws.1 == "rust"
+                    && args.rust_snapshot()
+                    && let Some(i) = &index
+                    && report.ambiguous_rust(i, &base, &ws.0, target, args)?
+                {
+                    continue;
+                }
                 if args.saved(&ws.1)
                     && let Some(i) = index.as_mut()
                 {

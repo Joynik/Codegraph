@@ -263,6 +263,21 @@ impl Report {
         } else {
             source.values().map(BTreeMap::len).sum()
         };
+        // Preserve effect sites before spending a tight text budget on a
+        // signature already identified by the command and its definition.
+        if args.effects
+            && !args.compact
+            && !args.json
+            && cap != usize::MAX
+            && self.rows.iter().any(|r| r.tauri.is_some())
+            && self.render(args)?.len() > cap
+        {
+            for row in &mut self.rows {
+                if row.kind == "def" && row.symbol == row.target && row.site.contains(".rs:") {
+                    row.detail.clear();
+                }
+            }
+        }
         let mut selected = self.clone();
         if selected.render(args)?.len() > cap {
             let count = largest_prefix(self.rows.len(), |n| {
@@ -508,10 +523,15 @@ fn compact(
                 kind.push('l');
             }
             if let Some(ipc) = &r.tauri {
+                let command = if ipc.command == *target {
+                    String::new()
+                } else {
+                    format!("{} ", ipc.command)
+                };
                 groups.push((
                     format!(
-                        "{kind} {} {file}:{coords} → {} {} via {}",
-                        r.symbol, ipc.command, ipc.definition, ipc.registration
+                        "{kind} {} {file}:{coords} → {command}{} via {}",
+                        r.symbol, ipc.definition, ipc.registration
                     ),
                     Vec::new(),
                 ));

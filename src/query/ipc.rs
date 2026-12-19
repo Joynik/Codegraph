@@ -97,7 +97,12 @@ impl Report {
         self.rows
             .iter()
             .filter_map(|row| {
-                let depth = row.kind.strip_suffix("←ipc")?.parse::<u64>().ok()?;
+                let outgoing = row.kind.ends_with("→ipc");
+                let depth = row
+                    .kind
+                    .strip_suffix(if outgoing { "→ipc" } else { "←ipc" })?
+                    .parse::<u64>()
+                    .ok()?;
                 if depth >= limit {
                     return None;
                 }
@@ -105,6 +110,12 @@ impl Report {
                     .edges
                     .iter()
                     .find(|edge| edge.frontend.location() == row.site)?;
+                if outgoing {
+                    let id = g.containing(&edge.backend.file, &edge.command, edge.backend.line)?;
+                    let f = g.function(id);
+                    return ((f.line, f.col) == (edge.backend.line, edge.backend.column))
+                        .then_some((id, depth));
+                }
                 Some((
                     g.containing(&edge.frontend.file, &edge.caller, edge.frontend.line)?,
                     depth,
