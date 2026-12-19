@@ -126,7 +126,7 @@ pub(in crate::graph) fn register(g: &Graph, paths: &HashMap<PathBuf, usize>, tab
             let target = if let Some(path) = m.child_paths.get(child) {
                 m.path
                     .parent()
-                    .and_then(|dir| paths.get(&dir.join(path)).copied())
+                    .and_then(|dir| paths.get(&indexed_path(&dir.join(path))?).copied())
             } else {
                 single(
                     [base.with_extension("rs"), base.join("mod.rs")]

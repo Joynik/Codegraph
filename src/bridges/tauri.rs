@@ -87,6 +87,9 @@ fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
         };
         let mut caller = None;
         for a in ancestors(n) {
+            if crate::syntax::loop_binding(text, a, callee) {
+                return;
+            }
             // A local binding shadows the imported function throughout the block.
             if a.kind() == "statement_block" {
                 let mut cursor = a.walk();

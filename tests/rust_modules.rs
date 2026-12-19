@@ -299,3 +299,16 @@ fn inspect(value: &Wrapper) { value.item.check(); }
     );
     assert_eq!(targets(d.path(), "inspect"), ["src/lib.rs:check"]);
 }
+
+#[test]
+fn review_relative_attribute_paths() {
+    let d = package();
+    let p = d.path();
+    put(p, "src/helper.rs", "pub fn save(){}");
+    put(
+        p,
+        "tests/it.rs",
+        r#"#[path="../src/helper.rs"] mod helper; fn run(){helper::save();}"#,
+    );
+    assert_eq!(targets(p, "run"), ["src/helper.rs:save"]);
+}

@@ -49,6 +49,8 @@ struct Reverse {
 pub struct Module {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dom: Option<Box<resources::dom::Data>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dart_imports: Vec<dart::Import>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     swift: Option<Box<swift::Data>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -229,6 +231,20 @@ enum Receiver {
 fn single<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
     let first = iter.next()?;
     iter.next().is_none().then_some(first)
+}
+// Resolve an indexed path lexically. Never consult the filesystem or
+// accept a parent component that escapes the snapshot.
+fn indexed_path(path: &Path) -> Option<PathBuf> {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::Normal(name) => result.push(name),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir if result.pop() => {}
+            _ => return None,
+        }
+    }
+    Some(result)
 }
 fn import_path(file: &Path, source: &str) -> Option<PathBuf> {
     let mut path = file.parent()?.to_owned();

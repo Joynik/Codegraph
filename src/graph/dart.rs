@@ -4,6 +4,15 @@ use super::{extract::coordinates, *};
 use crate::syntax::{ancestors, field, raw, walk};
 use tree_sitter::Node;
 
+// Keep each directive independently, including aliases of the same URI.
+#[derive(Serialize, Deserialize, Clone)]
+pub(super) struct Import {
+    uri: String,
+    alias: String,
+    spec: String,
+    #[serde(skip)]
+    path: Option<PathBuf>,
+}
 fn children(n: Node) -> impl Iterator<Item = Node> {
     (0..n.named_child_count()).filter_map(move |i| n.named_child(i as _))
 }
@@ -66,8 +75,8 @@ fn target<'a>(text: &str, n: Node<'a>) -> Option<(Node<'a>, Receiver, bool)> {
     // Never copy the source of a receiver chain into the persistent index.
     let receiver = match expr.child_by_field_name("object") {
         Some(obj) if obj.kind() == "identifier" => Receiver::Named(raw(text, obj).into()),
-        _ if raw(text, expr).starts_with("this.") => Receiver::This,
-        _ if raw(text, expr).starts_with("super.") => Receiver::Super,
+        Some(obj) if raw(text, obj) == "this" => Receiver::This,
+        Some(obj) if raw(text, obj) == "super" => Receiver::Super,
         _ => Receiver::Unknown,
     };
     Some((id, receiver, callback))
@@ -158,10 +167,12 @@ pub(super) fn collect(m: &mut Module, text: &str, tree: Node) {
                     .map(|v| raw(text, v))
                     .collect::<Vec<_>>()
                     .join(" ");
-                m.imports.insert(
-                    src.into(),
-                    (alias.into(), format!("{} {filters}", n.kind())),
-                );
+                m.dart_imports.push(Import {
+                    uri: src.into(),
+                    alias: alias.into(),
+                    spec: format!("{} {filters}", n.kind()),
+                    path: None,
+                });
             }
         } else if matches!(
             n.kind(),
@@ -253,8 +264,9 @@ pub(super) fn link(files: &mut [Module], configs: &BTreeMap<PathBuf, config::Con
         .iter_mut()
         .filter(|m| language(&m.path) == Some("dart"))
     {
-        m.child_paths.clear();
-        for src in m.imports.keys() {
+        for import in &mut m.dart_imports {
+            import.path = None;
+            let src = &import.uri;
             let Some(parent) = m.path.parent() else {
                 continue;
             };
@@ -275,19 +287,8 @@ pub(super) fn link(files: &mut [Module], configs: &BTreeMap<PathBuf, config::Con
             } else {
                 parent.join(src)
             };
-            let mut result = PathBuf::new();
-            let valid = path.components().all(|c| match c {
-                std::path::Component::ParentDir => result.pop(),
-                std::path::Component::Normal(name) => {
-                    result.push(name);
-                    true
-                }
-                std::path::Component::CurDir => true,
-                _ => false,
-            });
-            if valid && result.extension().is_some_and(|e| e == "dart") {
-                m.child_paths.insert(src.clone(), result);
-            }
+            import.path =
+                indexed_path(&path).filter(|p| p.extension().is_some_and(|e| e == "dart"));
         }
     }
 }
@@ -328,14 +329,16 @@ fn library<'a>(
     part: &'a Module,
     paths: &HashMap<PathBuf, usize>,
 ) -> Option<&'a PathBuf> {
-    let (_, parent) = part
-        .child_paths
+    let parent = part
+        .dart_imports
         .iter()
-        .find(|(src, _)| part.imports[*src].1.starts_with("part_of_directive "))?;
+        .find(|v| v.spec.starts_with("part_of_directive "))?
+        .path
+        .as_ref()?;
     let lib = &g.files[*paths.get(parent)?];
-    lib.child_paths
+    lib.dart_imports
         .iter()
-        .any(|(src, p)| p == &part.path && lib.imports[src].1.starts_with("part_directive "))
+        .any(|v| v.path.as_ref() == Some(&part.path) && v.spec.starts_with("part_directive "))
         .then_some(parent)
 }
 
@@ -360,33 +363,36 @@ pub(super) fn resolve(
         let local = id.0 == from.0;
         let mut prefix = "";
         if !local {
-            let Some(src) = m
-                .child_paths
-                .iter()
-                .find(|(_, p)| *p == path)
-                .or_else(|| {
-                    let lib = library(g, &g.files[id.0], paths)?;
-                    m.child_paths.iter().find(|(_, p)| *p == lib)
-                })
-                .map(|(s, _)| s)
-            else {
+            let lib = library(g, &g.files[id.0], paths);
+            let Some(import) = m.dart_imports.iter().find(|v| {
+                let Some(dest) = v.path.as_ref() else {
+                    return false;
+                };
+                if dest != path && Some(dest) != lib {
+                    return false;
+                }
+                if v.spec.starts_with("import_specification ")
+                    && (f.name.starts_with('_')
+                        || !visible(
+                            &v.spec,
+                            if f.owner.is_empty() {
+                                &f.name
+                            } else {
+                                &f.owner
+                            },
+                        ))
+                {
+                    return false;
+                }
+                match &c.receiver {
+                    Receiver::Named(name) if f.owner.is_empty() => name == &v.alias,
+                    Receiver::Named(name) => name.split_once('.').map_or("", |s| s.0) == v.alias,
+                    _ => v.alias.is_empty(),
+                }
+            }) else {
                 continue;
             };
-            let (alias, kind) = &m.imports[src];
-            if kind.starts_with("import_specification ")
-                && (f.name.starts_with('_')
-                    || !visible(
-                        kind,
-                        if f.owner.is_empty() {
-                            &f.name
-                        } else {
-                            &f.owner
-                        },
-                    ))
-            {
-                continue;
-            }
-            prefix = alias;
+            prefix = &import.alias;
         }
         let score = match &c.receiver {
             Receiver::Named(name)

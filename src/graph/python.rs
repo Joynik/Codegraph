@@ -195,7 +195,7 @@ pub(super) fn bases(text: &str, tree: Node) -> std::collections::BTreeMap<String
         if let Some(list) = n.child_by_field_name("superclasses") {
             let mut c = list.walk();
             for base in list.named_children(&mut c) {
-                if base.kind() == "comment" {
+                if matches!(base.kind(), "comment" | "keyword_argument") {
                     continue;
                 }
                 let path = raw(text, base).split('[').next().unwrap_or("").trim();

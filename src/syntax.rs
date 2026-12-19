@@ -179,6 +179,11 @@ impl RustTestScopes {
 
 // Only the binding side introduces a name. Object keys, type annotations
 // and default expressions may refer to completely different symbols.
+pub(crate) fn loop_binding(text: &str, n: Node, name: &str) -> bool {
+    n.kind() == "for_in_statement"
+        && n.child_by_field_name("left")
+            .is_some_and(|pattern| js_binds(text, pattern, name))
+}
 pub(crate) fn js_binds(text: &str, n: Node, name: &str) -> bool {
     match n.kind() {
         "identifier" | "shorthand_property_identifier_pattern" => raw(text, n) == name,

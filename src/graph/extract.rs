@@ -674,6 +674,7 @@ pub(crate) fn extract(
     let mut inference = rust::infer::Builder::default();
     let mut module = Module {
         dom: None,
+        dart_imports: vec![],
         facts: None,
         path: path.into(),
         functions: vec![],

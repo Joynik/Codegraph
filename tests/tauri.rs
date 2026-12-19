@@ -283,3 +283,10 @@ function missing() { core.invoke("unregistered"); }"#,
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["symbol"], "load");
 }
+
+#[test]
+fn review_loop_shadows_invoke() {
+    let app = App::new();
+    app.write("src/api.ts",r#"import {invoke} from '@tauri-apps/api/core'; for(const invoke of handlers){invoke('read_data');}"#);
+    assert_eq!(app.ipc(&[])["rows"][0]["kind"], "none");
+}

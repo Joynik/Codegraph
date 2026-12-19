@@ -152,6 +152,7 @@ pub(super) struct Builder<'a> {
     pub facts: Facts,
     cache: HashMap<usize, Option<Key>>,
     vars: HashMap<(usize, String), Node<'a>>,
+    writes: HashMap<usize, Vec<Node<'a>>>,
     renders: HashMap<usize, usize>,
 }
 impl<'a> Builder<'a> {
@@ -169,6 +170,30 @@ impl<'a> Builder<'a> {
             }
         }
         match n.kind() {
+            "assignment_expression" | "augmented_assignment_expression" => {
+                let Some(left) = n
+                    .child_by_field_name("left")
+                    .filter(|v| v.kind() == "identifier")
+                else {
+                    return;
+                };
+                let name = raw(text, left);
+                for a in ancestors(n) {
+                    if a.child_by_field_name("parameters")
+                        .or_else(|| a.child_by_field_name("parameter"))
+                        .is_some_and(|p| js_binds(text, p, name))
+                        || crate::syntax::loop_binding(text, a, name)
+                    {
+                        break;
+                    }
+                    if matches!(a.kind(), "statement_block" | "program")
+                        && let Some(v) = self.vars.get(&(a.id(), name.into()))
+                    {
+                        self.writes.entry(v.id()).or_default().push(n);
+                        break;
+                    }
+                }
+            }
             "variable_declarator" => {
                 let Some(name) = field(text, n, "name") else {
                     return;
@@ -387,6 +412,25 @@ impl<'a> Builder<'a> {
                         if v.end_byte() > n.start_byte() {
                             return None;
                         }
+                        if let Some(write) = self
+                            .writes
+                            .get(&v.id())
+                            .and_then(|writes| {
+                                writes.iter().rev().find(|w| w.end_byte() <= n.start_byte())
+                            })
+                            .copied()
+                        {
+                            // Only a definite assignment in the same lexical block replaces
+                            // the initializer. Conditional writes invalidate stale evidence.
+                            if write.kind() != "assignment_expression"
+                                || !write.parent().is_some_and(|p| {
+                                    p.kind() == "expression_statement" && p.parent() == Some(a)
+                                })
+                            {
+                                return None;
+                            }
+                            return self.expr(m, text, write.child_by_field_name("right")?, d);
+                        }
                         if let Some(hint) = field(text, v, "type") {
                             return self.facts.push(Expr::Known(ty(hint, 0)?));
                         }
@@ -431,7 +475,12 @@ impl<'a> Builder<'a> {
                             return self.facts.push(Expr::Project(k, "item".into()));
                         }
                     }
-                    if a.kind() == "for_in_statement" && field(text, a, "left") == Some(name) {
+                    if crate::syntax::loop_binding(text, a, name) {
+                        if field(text, a, "operator") != Some("of")
+                            || field(text, a, "left") != Some(name)
+                        {
+                            return None;
+                        }
                         let k = self.expr(m, text, a.child_by_field_name("right")?, d)?;
                         return self.facts.push(Expr::Project(k, "item".into()));
                     }

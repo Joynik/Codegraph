@@ -212,3 +212,31 @@ fn forwarding_relinks_when_only_the_parent_changes() {
         assert_eq!(g.function(call.to.unwrap()).name, name);
     }
 }
+
+#[test]
+fn review_reassign_and_keys() {
+    let result = links(&[(
+        "x.ts",
+        r#"
+class A {save(){}}
+class B {save(){}}
+function run(){let x=new A(); x=new B(); x.save();}
+function keys(items:A[]){for(const k in items){ k.save(); }}
+function values(items:A[]){for(const v of items){ v.save(); }}
+"#,
+    )]);
+    assert!(
+        result.iter().any(|(a, b, _)| a == "run" && b == "B.save"),
+        "{result:?}"
+    );
+    assert!(
+        !result.iter().any(|(a, b, _)| a == "keys" && b == "A.save"),
+        "{result:?}"
+    );
+    assert!(
+        result
+            .iter()
+            .any(|(a, b, _)| a == "values" && b == "A.save"),
+        "{result:?}"
+    );
+}

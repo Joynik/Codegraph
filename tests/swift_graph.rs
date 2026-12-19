@@ -282,3 +282,19 @@ fn swift_nested_types_and_style_receivers() {
         0
     );
 }
+
+#[test]
+fn review_swift_integer_literal_conversion() {
+    assert_eq!(
+        swift_pairs("func scale(_ factor: Double) {}\nfunc run(){scale(2)}"),
+        1
+    );
+    assert_eq!(
+        swift_pairs("func scale(_ factor: Double) {}\nfunc run(x:Int){scale(x)}"),
+        0
+    );
+    assert_eq!(
+        swift_pairs("func scale(_ x: Int) {}\nfunc scale(_ x: Double) {}\nfunc run(){scale(2)}"),
+        1
+    );
+}

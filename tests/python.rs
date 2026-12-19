@@ -1107,3 +1107,14 @@ fn relink_python_after_a_factory_signature_changes() {
         assert_eq!(graph.function(id).owner, name);
     }
 }
+
+#[test]
+fn review_metaclass_is_not_a_base() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("app.py"),
+        "class A(metaclass=type):\n    def run(self): self.save()\n    def save(self): pass\n",
+    )
+    .unwrap();
+    assert_eq!(targets(d.path(), "A.run"), [Some("A.save".into())]);
+}

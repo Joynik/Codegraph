@@ -102,7 +102,7 @@ fn arguments(text: &str, n: Node, bindings: &Bindings) -> Arguments {
             };
             let ty = match v.kind() {
                 "line_string_literal" | "multi_line_string_literal" => Some("String".to_owned()),
-                "integer_literal" => Some("Int".into()),
+                "integer_literal" => Some("<integer-literal>".into()),
                 "boolean_literal" => Some("Bool".into()),
                 "real_literal" => Some("Double".into()),
                 "simple_identifier" => lookup(bindings, v, raw(text, v)).cloned().flatten(),

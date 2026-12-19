@@ -291,3 +291,15 @@ fn dart_loop_joins_preserve_imported_types_and_explicit_super_calls() {
     assert_eq!(links(&files, "Derived.run"), ["Base.run"]);
     assert_eq!(links(&files, "main"), ["Base", "Base.next", "Base.run"]);
 }
+
+#[test]
+fn review_dart_this_field_and_aliases() {
+    let files = [
+        ("a.dart", "void helper(){}"),
+        (
+            "main.dart",
+            "import 'a.dart' as a; import 'a.dart' as b; class B {void save(){}} class A { final B b1=B(); void save(){this.b1.save(); a.helper(); b.helper();} }",
+        ),
+    ];
+    assert_eq!(links(&files, "A.save"), ["B.save", "helper", "helper"]);
+}

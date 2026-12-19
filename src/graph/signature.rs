@@ -26,7 +26,14 @@ impl Arguments {
                     }
                     return None;
                 }
-                if !actual.is_empty() && actual == expected {
+                if actual == "<integer-literal>" {
+                    match expected.as_str() {
+                        "Int" => score += 2,
+                        "Double" | "Float" | "CGFloat" => score += 1,
+                        "Bool" | "String" => return None,
+                        _ => {}
+                    }
+                } else if !actual.is_empty() && actual == expected {
                     score += 2
                 } else if matches!(actual.as_str(), "String" | "Int" | "Bool" | "Double")
                     && matches!(expected.as_str(), "String" | "Int" | "Bool" | "Double")

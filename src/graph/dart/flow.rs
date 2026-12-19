@@ -171,6 +171,10 @@ impl<'a> Scope<'a> {
             "member_expression" | "null_aware_member_expression" => {
                 let obj = n.child_by_field_name("object")?;
                 let name = field(text, n, "property")?;
+                if raw(text, obj) == "this" && !self.owner.is_empty() {
+                    let key = facts.push(Expr::Known(Ty::named(&self.owner)))?;
+                    return facts.push(Expr::Field(key, name.into()));
+                }
                 if name.trim_start_matches('_').starts_with(char::is_uppercase)
                     && obj.kind() == "identifier"
                 {
@@ -334,8 +338,9 @@ impl DartRules<'_> {
         if prefix.is_empty() {
             files.push(file);
         }
-        for (src, path) in &m.child_paths {
-            let (alias, spec) = &m.imports[src];
+        for import in &m.dart_imports {
+            let Some(path) = &import.path else { continue };
+            let (alias, spec) = (&import.alias, &import.spec);
             if prefix != alias || spec.starts_with("import_specification ") && !visible(spec, name)
             {
                 continue;
@@ -343,8 +348,9 @@ impl DartRules<'_> {
             if let Some(&i) = self.paths.get(path) {
                 files.push(i);
                 let lib = &self.graph.files[i];
-                for (key, path) in &lib.child_paths {
-                    if lib.imports[key].1.starts_with("part_directive ")
+                for part in &lib.dart_imports {
+                    if let Some(path) = &part.path
+                        && part.spec.starts_with("part_directive ")
                         && let Some(&j) = self.paths.get(path)
                         && library(self.graph, &self.graph.files[j], self.paths) == Some(&lib.path)
                     {
