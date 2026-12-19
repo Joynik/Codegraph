@@ -240,7 +240,7 @@ overrides only its global counterpart. The template update moves the old top-lev
 [swift-lsp]
 module_cache = "shared"
 optimize_modules = true
-# module_cache_dir = "/Volumes/Data/Caches/Codegraph/Swift"
+# module_cache_dir = "~/Library/Caches/codegraph/swift-modules"
 ```
 
 - `shared` stores compiler modules in `~/Library/Caches/codegraph/swift-modules` on macOS or

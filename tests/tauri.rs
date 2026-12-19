@@ -213,11 +213,11 @@ fn agent_callers_preserve_ipc_registration_and_definition() {
 #[test]
 fn constrained_impact_keeps_process_site_before_repeating_rust_signature() {
     let app = App::new();
-    let name = "open_catalog_repository";
+    let name = "open_document_preview";
     for (file, text) in [("src-tauri/src/main.rs", REGISTRY), ("src/api.ts", UI)] {
         app.write(file, &text.replace("read_data", name));
     }
-    app.write("src-tauri/src/commands/mod.rs","#[tauri::command]\npub fn open_catalog_repository(url:String) -> Result<(),String> {\nstd::process::Command::new(url).spawn();\nOk(())\n}");
+    app.write("src-tauri/src/commands/mod.rs","#[tauri::command]\npub fn open_document_preview(url:String) -> Result<(),String> {\nstd::process::Command::new(url).spawn();\nOk(())\n}");
     for flag in ["--no-agent", "--agent"] {
         let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
             .current_dir(app.0.path())

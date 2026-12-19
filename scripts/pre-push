@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Check outgoing snapshots and messages before publishing them."""
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+
+def check(commit, rules):
+    paths = git("ls-tree", "-rz", "--name-only", commit).rstrip(b"\0").split(b"\0")
+    for path in paths:
+        if path.startswith(b"benchmarks/") and not re.fullmatch(
+            rb"benchmarks/(README\.md|\.gitignore|[^/]+\.py)", path
+        ):
+            sys.exit(f"Blocked {commit[:10]}: private benchmark file {path!r}")
+        if path.lower().endswith((b".jsonl", b".csv", b".log")):
+            sys.exit(f"Blocked {commit[:10]}: possible raw results {path!r}")
+
+    message = git("show", "-s", "--format=%B", commit)
+    for pattern, allowed in rules:
+        if re.search(pattern, message, re.IGNORECASE):
+            sys.exit(f"Blocked {commit[:10]}: check the commit message")
+        for path in paths:
+            if path not in allowed and re.search(pattern, path, re.IGNORECASE):
+                sys.exit(f"Blocked {commit[:10]}: check filename {path!r}")
+        result = subprocess.run(
+            ["git", "grep", "-ilzE", "-f", "-", commit, "--"],
+            input=pattern + b"\n",
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode != 1:
+            result.check_returncode()
+        for hit in result.stdout.split(b"\0"):
+            if hit and hit.partition(b":")[2] not in allowed:
+                sys.exit(f"Blocked {commit[:10]}: check private data in {hit!r}")
+
+
+def main():
+    patterns = {(): [rb"/(Users|Volumes|home)/[^/]+/"]}
+    names = Path("benchmarks/projects/private-names.txt")
+    for line in names.read_bytes().splitlines():
+        if line.strip():
+            name, *exceptions = line.strip().split(b"|")
+            patterns.setdefault(tuple(exceptions), []).append(re.escape(name))
+    rules = [(b"|".join(parts), allowed) for allowed, parts in patterns.items()]
+
+    seen = set()
+    for update in sys.stdin:
+        _, tip, _, old = update.split()
+        if not tip.strip("0"):
+            continue
+        exclude = (
+            ["^" + old] if old.strip("0") else ["--not", "--remotes=" + sys.argv[1]]
+        )
+        for commit in git("rev-list", tip, *exclude).decode().splitlines():
+            if commit not in seen:
+                check(commit, rules)
+                seen.add(commit)
+
+
+if __name__ == "__main__":
+    main()

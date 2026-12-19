@@ -17,3 +17,15 @@ The [Homebrew workflow](../.github/workflows/homebrew.yml) reads the published a
 updates `Formula/codegraph.rb` on the tap's main branch. It skips superseded tags and unchanged
 formulas. If this step fails after publication, run **Update Codegraph Homebrew formula** from
 Actions with the existing release version. Do not recreate the tag or release.
+
+## Local publication check
+
+To enable the optional Python 3 check in a clone with the default Git hooks directory, create
+`benchmarks/projects/private-names.txt` locally. Enter one literal name per line. Matching ignores
+case. Append exact repository paths separated by `|` to allow a name in specific files. Git ignores
+this list. The hook stops if the list is missing.
+
+From the repository root, run `ln -s ../../scripts/pre-push .git/hooks/pre-push` if no pre-push hook
+exists. The check scans outgoing commit messages, filenames and snapshots for local paths and listed
+names. It also blocks CSV, JSONL and log files, and unexpected files under `benchmarks/`. Review the
+flagged commit before trying again. This local check does not inspect compressed archives.
