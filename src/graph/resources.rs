@@ -1,7 +1,9 @@
 //! Resource producers share path resolution and scoped symbol matching.
 //! A selector token match is a candidate, not proof of a computed style.
+pub(super) mod dom;
 use super::{Module, Relation, language};
 use crate::syntax::{parse, raw, walk};
+pub use dom::edge as dom_edge;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -22,6 +24,7 @@ fn emit(m: &mut Module, kind: &str, symbol: &str, n: Node, text: &str, origin: (
 
 fn css(m: &mut Module, text: &str, root: Node, origin: (usize, usize)) {
     walk(root, |n| {
+        dom::rule(m, text, n, origin);
         let s = raw(text, n);
         match n.kind() {
             "class_name" => emit(m, "selector", &format!(".{s}"), n, text, origin),
@@ -55,9 +58,17 @@ fn css(m: &mut Module, text: &str, root: Node, origin: (usize, usize)) {
 }
 
 pub(super) fn collect(m: &mut Module, text: &str, root: Node) -> bool {
+    let mut document = dom::Document::default();
     match language(&m.path) {
         Some("css") => css(m, text, root, (0, 0)),
         Some("html") => walk(root, |n| {
+            if !document.active(n) {
+                return;
+            }
+            if n.kind() == "raw_text" && n.parent().is_some_and(|p| p.kind() == "script_element") {
+                dom::inline(m, text, n);
+                return;
+            }
             if n.kind() == "raw_text" && n.parent().is_some_and(|p| p.kind() == "style_element") {
                 let body = raw(text, n);
                 let (row, col) = super::extract::coordinates(text, n);
@@ -71,6 +82,9 @@ pub(super) fn collect(m: &mut Module, text: &str, root: Node) -> bool {
             }
             let Some(tag) = n.named_child(0) else { return };
             let tag = raw(text, tag).to_ascii_lowercase();
+            let begin = m.relations.len();
+            let mut executable = true;
+            let mut src = None;
             let mut href = None;
             let mut sheet = false;
             let mut cursor = n.walk();
@@ -95,7 +109,23 @@ pub(super) fn collect(m: &mut Module, text: &str, root: Node) -> bool {
                             .any(|s| s.eq_ignore_ascii_case("stylesheet"))
                     }
                     "href" => href = Some(v),
-                    "src" if tag == "script" => emit(m, "script", value, v, text, (0, 0)),
+                    "src" if tag == "script" => src = Some(v),
+                    "type" if tag == "script" => {
+                        executable = matches!(
+                            value
+                                .split(';')
+                                .next()
+                                .unwrap_or("")
+                                .trim()
+                                .to_ascii_lowercase()
+                                .as_str(),
+                            "" | "module"
+                                | "text/javascript"
+                                | "application/javascript"
+                                | "text/ecmascript"
+                                | "application/ecmascript"
+                        )
+                    }
                     "id" => emit(m, "dom-id", &format!("#{value}"), v, text, (0, 0)),
                     "class" => {
                         let (mut line, mut column) = super::extract::coordinates(text, v);
@@ -123,6 +153,12 @@ pub(super) fn collect(m: &mut Module, text: &str, root: Node) -> bool {
                     _ => {}
                 }
             }
+            if let Some(v) = src
+                && executable
+            {
+                emit(m, "script", raw(text, v), v, text, (0, 0));
+            }
+            document.element(m, text, n, begin, executable && src.is_none());
             if let Some(v) = href {
                 let kind = match tag.as_str() {
                     "link" if sheet => "stylesheet",

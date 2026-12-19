@@ -822,7 +822,7 @@ impl Layer {
             .next()
             .filter(|_| traits.next().is_none() && ws.1 == "rust");
         let body = self.resolve(g, base, target);
-        if codegraph::graph::resources::supports(&ws.1)
+        if (codegraph::graph::resources::supports(&ws.1) || ws.1 == "typescript")
             && (body.is_none() || args.mode == Mode::Refs)
             && let Some(report) = resources::lookup(g, base, target, args)
         {
@@ -992,8 +992,10 @@ pub fn static_lookup(
         return Ok(None);
     }
     let graph = index.graph()?;
-    if codegraph::graph::resources::supports(&ws.1) {
-        return Ok(resources::lookup(graph, base, target, args));
+    if (codegraph::graph::resources::supports(&ws.1) || ws.1 == "typescript")
+        && let Some(report) = resources::lookup(graph, base, target, args)
+    {
+        return Ok(Some(report));
     }
     let mut found = None;
     let pos = position(target);

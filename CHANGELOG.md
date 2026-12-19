@@ -4,6 +4,8 @@
 
 ### Added
 
+- Trace literal JavaScript and TypeScript DOM queries to page elements and matching CSS rules. Show
+  possible class changes separately from static selector matches.
 - Index HTML and CSS with Tree-sitter. Follow local stylesheets, scripts and CSS imports. Optionally
   verify document links and custom properties with the servers bundled with VS Code.
 - Resolve Swift fields on nested types, enumerated closure parameters and SwiftUI style labels.

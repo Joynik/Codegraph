@@ -114,3 +114,130 @@ while True:
     assert!(run(&["def", "index.html:1:13"]).contains("style.css:1:1"));
     assert_eq!(fs::read_to_string(p.join("launches")).unwrap(), "x");
 }
+
+#[test]
+fn document_queries_link_to_scoped_css_and_drop_stale_edges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(p)
+            .env("HOME", p)
+            .env("TMPDIR", p)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    fs::write(
+        p.join("index.html"),
+        r#"<script type="module" src="app.js"></script>
+<link rel="stylesheet" href="main.css">
+<main><button id="save" class="btn">Go</button><button class="btn"></button></main>
+<script>document.querySelectorAll('main > button.btn')</script>
+<script type="application/json">document.querySelector("main")</script>
+<script>document.querySelector('button.btn')</script>"#,
+    )
+    .unwrap();
+    fs::write(
+        p.join("other.html"),
+        r#"<button id="save"></button><style>#save{color:red}</style>"#,
+    )
+    .unwrap();
+    fs::write(p.join("app.js"), "import './ui.js';").unwrap();
+    fs::write(
+        p.join("ui.js"),
+        r#"const button=document.getElementById('save');
+button.classList.toggle('active');
+function ignored(document){document.querySelector('main')}
+document.querySelector(name);
+other.querySelector('button');"#,
+    )
+    .unwrap();
+    fs::write(
+        p.join("main.css"),
+        r#"@import "more.css"; main .btn {color:red} aside .btn {color:blue}"#,
+    )
+    .unwrap();
+    fs::write(
+        p.join("more.css"),
+        "button.active{color:blue} #save{display:block}",
+    )
+    .unwrap();
+    run(&["index"]);
+    let rows = |kind: &str| -> Vec<Value> {
+        let value: Value = serde_json::from_str(&run(&["relations", kind, "--json"])).unwrap();
+        value["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["kind"] == kind)
+            .cloned()
+            .collect()
+    };
+    let targets = rows("dom-target");
+    assert_eq!(targets.len(), 4, "{targets:?}");
+    assert!(
+        targets
+            .iter()
+            .all(|r| r["detail"].as_str().unwrap().starts_with("index.html:3:"))
+    );
+    assert!(run(&["def", "ui.js:1:14"]).contains("index.html:3:8"));
+    assert!(run(&["refs", "index.html:3:8"]).contains("ui.js:1:14"));
+    assert_eq!(rows("class-change").len(), 1);
+    assert_eq!(rows("class-style").len(), 1);
+    let styles = rows("dom-style");
+    assert_eq!(styles.len(), 3, "{styles:?}");
+    assert!(styles.iter().all(|r| r["symbol"] != "aside .btn"));
+    fs::write(p.join("app.js"), "").unwrap();
+    run(&["index"]);
+    assert_eq!(rows("dom-target").len(), 3);
+    assert!(rows("class-style").is_empty());
+    fs::write(p.join("main.css"), "").unwrap();
+    run(&["index"]);
+    assert!(rows("dom-style").is_empty());
+}
+
+#[test]
+fn shared_scripts_resolve_per_page_and_ignore_inert_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (page, class) in [("first", "first"), ("second", "second")] {
+        fs::write(
+            root.join(format!("{page}.html")),
+            format!(
+                r#"<script src="shared.js">document.querySelector("main")</script>
+<template><i class="target"></i></template>
+<main><div><div><i class="target {class}"></i></div></div></main>
+<style>.{class} {{display:block}} aside .target{{color:red}}</style>"#
+            ),
+        )
+        .unwrap();
+    }
+    fs::write(root.join("shared.js"),"document.querySelectorAll('script');\ndocument.querySelector('main > div .target');\ndocument.querySelector('.target:hover');").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("TMPDIR", root)
+        .args(["relations", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let rows = data["rows"].as_array().unwrap();
+    let targets: Vec<_> = rows.iter().filter(|r| r["kind"] == "dom-target").collect();
+    assert_eq!(targets.len(), 4, "{targets:?}");
+    assert!(
+        targets
+            .iter()
+            .all(|r| r["site"].as_str().unwrap().starts_with("shared.js:"))
+    );
+    let styles: Vec<_> = rows.iter().filter(|r| r["kind"] == "dom-style").collect();
+    assert_eq!(styles.len(), 2);
+    for r in styles {
+        let page = r["site"].as_str().unwrap().split('.').next().unwrap();
+        assert_eq!(r["symbol"], format!(".{page}"));
+        assert!(r["detail"].as_str().unwrap().starts_with(page));
+    }
+}

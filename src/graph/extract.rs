@@ -673,6 +673,7 @@ pub(crate) fn extract(
 ) -> Module {
     let mut inference = rust::infer::Builder::default();
     let mut module = Module {
+        dom: None,
         facts: None,
         path: path.into(),
         functions: vec![],
@@ -735,6 +736,9 @@ pub(crate) fn extract(
             py_flow.observe(text, n, module.functions.len());
         }
         bindings(&mut module, text, n);
+        if script {
+            resources::dom::script::observe(&mut module, text, n, (0, 0));
+        }
         relations::record(&mut module, text, n);
         if n.kind() == "match_arm"
             && let Some(pattern) = n.child_by_field_name("pattern")

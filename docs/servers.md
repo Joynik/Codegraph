@@ -335,3 +335,34 @@ Code is installed elsewhere. Codegraph starts its own server processes. The edit
 Run `codegraph index`, then inspect `codegraph relations lsp-link` and
 `codegraph relations lsp-property`. A server may report the same link as Tree-sitter. Count unique
 source and target pairs when measuring coverage.
+
+### Trace a script through the DOM to CSS
+
+The DOM is the document tree a browser exposes to JavaScript. Run these commands after indexing.
+
+```sh
+codegraph relations dom-target
+codegraph relations dom-style
+codegraph relations class-change
+codegraph relations class-style
+```
+
+A `dom-target` row links a script query to the start of the matching HTML tag name. Use that
+destination as the source of a `dom-style` row to find a matching CSS selector. Use
+`def FILE:LINE:COLUMN` at either source and `refs FILE:LINE:COLUMN` at a destination. Positions
+start at one. For example, a script can select the first button in a panel.
+
+```text
+document.querySelector(".panel button") -> <button class="save"> -> .save
+```
+
+Inline scripts, linked scripts and their static module imports share the current page. The analyzer
+recognizes literal calls on document to querySelector, querySelectorAll, getElementById,
+getElementsByClassName and getElementsByTagName. It supports tags, IDs, classes, compound selectors,
+descendants and direct children. A single query returns the first match in source order. Unsupported
+selectors and computed arguments are skipped.
+
+For a direct query or a simple const binding, `class-change` records literal classList operations. A
+`class-style` row shows a possible selector match after adding a class. All modes use static markup.
+Script execution order, generated elements, media conditions, the cascade and final computed styles
+are outside this analysis.

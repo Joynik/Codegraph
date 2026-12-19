@@ -47,6 +47,8 @@ struct Reverse {
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Module {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    dom: Option<Box<resources::dom::Data>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     swift: Option<Box<swift::Data>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     facts: Option<Box<inference::Facts>>,
@@ -341,6 +343,7 @@ impl Graph {
             .map(|(i, m)| (m.path.clone(), i))
             .collect();
         resources::link(&mut self.files, &paths);
+        resources::dom::link(self, &paths);
         self.modules = modules::link(self, &paths);
         self.targets = targets::link(self);
         let mut resolutions = Vec::new();

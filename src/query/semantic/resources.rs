@@ -144,7 +144,8 @@ pub(super) fn lookup(g: &Graph, base: &Path, target: &str, args: &Args) -> Optio
         }
         for r in &m.relations {
             let candidate = matches!(r.kind.as_str(), "selector-candidate" | "property-candidate");
-            let dest = if candidate {
+            let dom = codegraph::graph::resources::dom_edge(&r.kind);
+            let dest = if candidate || dom {
                 position(&r.detail)?
             } else if codegraph::graph::resources::resource(&r.kind) && !r.detail.is_empty() {
                 (Path::new(&r.detail), 1, 1)
@@ -160,7 +161,7 @@ pub(super) fn lookup(g: &Graph, base: &Path, target: &str, args: &Args) -> Optio
             out.add(
                 args,
                 target,
-                if candidate { &r.kind } else { kind },
+                if candidate || dom { &r.kind } else { kind },
                 &r.symbol,
                 format!("{}:{row}:{column}", path.display()),
                 String::new(),
