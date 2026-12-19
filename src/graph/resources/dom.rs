@@ -1,5 +1,7 @@
 //! Document-local joins between language-neutral queries, elements and rules.
 //! Persist source facts so changing one stylesheet can relink unchanged scripts.
+mod generated;
+mod markup;
 pub(in crate::graph) mod script;
 mod selector;
 use super::*;
@@ -14,12 +16,19 @@ pub(in crate::graph) struct Data {
     rules: Vec<(String, Pos)>,
     queries: Vec<Query>,
     imports: Vec<String>,
+    handlers: Vec<(Pos, String, String, Pos)>,
+    functions: Vec<(String, Pos)>,
+    creations: Vec<generated::Creation>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Element {
-    tag: String,
-    tokens: Vec<String>,
+    #[serde(rename = "t")]
+    tag: Box<str>,
+    #[serde(rename = "a", default, skip_serializing_if = "Vec::is_empty")]
+    tokens: Vec<Box<str>>,
+    #[serde(rename = "p")]
     parent: Option<usize>,
+    #[serde(rename = "s")]
     at: Pos,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -28,6 +37,7 @@ struct Query {
     all: bool,
     at: Pos,
     change: Option<(String, String)>,
+    handler: Option<Pos>,
 }
 fn data(m: &mut Module) -> &mut Data {
     m.dom.get_or_insert_default()
@@ -71,7 +81,7 @@ impl Document {
         let Some(tag) = n.named_child(0) else { return };
         let name = raw(text, tag).to_ascii_lowercase();
         let end = n.parent().map_or(n.end_byte(), |p| p.end_byte());
-        if name == "template" || name == "script" && !executable {
+        if name == "template" && !markup::component(&m.path) || name == "script" && !executable {
             self.inert_until = end;
         }
         while self
@@ -81,16 +91,18 @@ impl Document {
         {
             self.stack.pop();
         }
-        let tokens = m.relations[begin..]
+        let mut tokens: Vec<Box<str>> = m.relations[begin..]
             .iter()
             .filter(|r| matches!(r.kind.as_str(), "dom-class" | "dom-id"))
-            .map(|r| r.symbol.clone())
+            .map(|r| r.symbol.as_str().into())
             .collect();
+        let at = pos(text, tag, (0, 0));
+        markup::attributes(m, text, n, at, &mut tokens, false);
         let elements = &mut data(m).elements;
         let parent = self.stack.last().map(|v| v.1);
         self.stack.push((end, elements.len()));
         elements.push(Element {
-            tag: name,
+            tag: name.into(),
             tokens,
             parent,
             at: pos(text, tag, (0, 0)),
@@ -99,7 +111,12 @@ impl Document {
 }
 pub(super) fn inline(m: &mut Module, text: &str, n: Node) {
     let body = raw(text, n);
-    if !body.contains("document") && !body.contains("import") {
+    if !markup::component(&m.path)
+        && !body.contains("document")
+        && !body.contains("import")
+        && !body.contains("function")
+        && !body.contains("=>")
+    {
         return;
     }
     let (row, col) = pos(text, n, (0, 0));
@@ -121,7 +138,7 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
         .files
         .iter()
         .enumerate()
-        .filter(|(_, m)| language(&m.path) == Some("html"))
+        .filter(|(_, m)| language(&m.path) == Some("html") || markup::jsx(&m.path))
     {
         let Some(doc) = page.dom.as_deref() else {
             continue;
@@ -136,10 +153,20 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
             }
             let m = &g.files[j];
             if let Some(facts) = m.dom.as_deref() {
-                if !facts.queries.is_empty() {
+                if !facts.queries.is_empty()
+                    || !facts.creations.is_empty()
+                    || !facts.functions.is_empty()
+                {
                     scripts.insert(j);
                 }
                 for source in &facts.imports {
+                    if let Some(path) = crate::graph::import_path(&m.path, source)
+                        && language(&path) == Some("css")
+                        && let Some(&k) = paths.get(&path)
+                    {
+                        todo.push(k);
+                        continue;
+                    }
                     if let Some(k) = g.script_file(&m.path, source, paths)
                         && language(&g.files[k].path) == Some("typescript")
                     {
@@ -166,6 +193,7 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
             }
         }
         let mut matched = HashSet::new();
+        let mut overlay = None;
         let mut emit = |src: usize, at: Pos, kind: &str, symbol: &str, dst: usize, to: Pos| {
             let rows = additions.entry(src).or_default();
             if rows.len() >= 8192 {
@@ -182,17 +210,22 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
         };
         // Bound the cross product on generated pages with thousands of selectors.
         let mut remaining = 4_000_000usize;
+        markup::join(
+            doc,
+            i,
+            &scripts,
+            &g.files,
+            &rules,
+            &mut emit,
+            &mut remaining,
+        );
         'scripts: for j in scripts {
             let Some(facts) = g.files[j].dom.as_deref() else {
                 continue;
             };
+            generated::join(facts, j, doc, i, &rules, &mut emit, &mut remaining);
             for q in &facts.queries {
-                let Some(choices) = q
-                    .selector
-                    .split(',')
-                    .map(Selector::parse)
-                    .collect::<Option<Vec<_>>>()
-                else {
+                let Some(choices) = Selector::list(&q.selector) else {
                     continue;
                 };
                 for (k, node) in doc.elements.iter().enumerate() {
@@ -206,7 +239,15 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
                     {
                         continue;
                     }
-                    if let Some((op, class)) = &q.change {
+                    if let Some((op, value)) = &q.change
+                        && matches!(op.as_str(), "event" | "style" | "attribute" | "html")
+                    {
+                        let kind = operation(op);
+                        emit(j, q.at, kind, value, i, node.at);
+                        if let Some(handler) = q.handler {
+                            emit(i, node.at, "event-handler", value, j, handler);
+                        }
+                    } else if let Some((op, class)) = &q.change {
                         emit(
                             j,
                             q.at,
@@ -218,10 +259,27 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
                     } else {
                         emit(j, q.at, "dom-target", &q.selector, i, node.at);
                     }
+                    if let Some((op, v)) = &q.change
+                        && op == "attribute"
+                    {
+                        remaining = remaining.saturating_sub(rules.len());
+                        if remaining == 0 {
+                            break 'scripts;
+                        }
+                        let changed = overlay.get_or_insert_with(|| doc.elements.clone());
+                        generated::apply(&mut changed[k], op, v);
+                        for (dst, name, to, sel) in &rules {
+                            if sel.matches(changed, k, None) && !sel.matches(&doc.elements, k, None)
+                            {
+                                emit(i, node.at, "attribute-style", name, *dst, *to);
+                            }
+                        }
+                        changed[k] = node.clone();
+                    }
                     let added = q
                         .change
                         .as_ref()
-                        .filter(|(op, _)| op != "remove")
+                        .filter(|(op, _)| matches!(op.as_str(), "add" | "toggle"))
                         .map(|(_, token)| token.as_str());
                     if matched.insert((k, added)) {
                         remaining = remaining.saturating_sub(rules.len());
@@ -257,7 +315,19 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
             limited.insert(i);
         }
     }
-    for (i, rows) in additions {
+    for (i, mut rows) in additions {
+        // A shared module can describe the same local operation in many pages.
+        rows.sort_unstable_by(|a, b| {
+            (a.line, a.column, &a.kind, &a.symbol, &a.detail)
+                .cmp(&(b.line, b.column, &b.kind, &b.symbol, &b.detail))
+        });
+        rows.dedup_by(|a, b| {
+            a.line == b.line
+                && a.column == b.column
+                && a.kind == b.kind
+                && a.symbol == b.symbol
+                && a.detail == b.detail
+        });
         g.files[i].relations.extend(rows)
     }
     for i in limited {
@@ -267,6 +337,30 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
 pub fn edge(kind: &str) -> bool {
     matches!(
         kind,
-        "dom-target" | "dom-style" | "class-change" | "class-style"
+        "dom-target"
+            | "dom-style"
+            | "class-change"
+            | "class-style"
+            | "dom-event"
+            | "event-handler"
+            | "dom-write"
+            | "dom-attribute"
+            | "dom-html"
+            | "generated-child"
+            | "generated-style"
+            | "generated-target"
+            | "component-style"
+            | "template-event"
+            | "attribute-style"
     )
+}
+type Rule<'a> = (usize, &'a String, Pos, Selector<'a>);
+fn operation(op: &str) -> &'static str {
+    match op {
+        "event" => "dom-event",
+        "style" => "dom-write",
+        "attribute" => "dom-attribute",
+        "html" => "dom-html",
+        _ => "class-change",
+    }
 }

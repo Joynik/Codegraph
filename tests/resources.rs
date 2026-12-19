@@ -241,3 +241,181 @@ fn shared_scripts_resolve_per_page_and_ignore_inert_code() {
         assert!(r["detail"].as_str().unwrap().starts_with(page));
     }
 }
+
+fn web_rows(files: &[(&str, &str)]) -> Vec<Value> {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    for (file, text) in files {
+        fs::write(p.join(file), text).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args(["relations", "--json", "--max-results", "500"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    serde_json::from_slice::<Value>(&out.stdout).unwrap()["rows"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn script_actions_keep_possible_generated_nodes_separate() {
+    let rows = web_rows(&[(
+        "index.html",
+        r##"<style>
+main > button[data-x="a"]:not(.blocked) { color:red }
+main > button.new { color:blue }
+main > .item { color:red }
+main > span.label { color:green }
+</style>
+<main id="panel"><button id="go" data-x="a">OK</button></main>
+<script>
+const id='go';
+const b=document.querySelector(`#${id}`);
+const panel=document.querySelector('#'+'panel');
+function save() {}
+b.addEventListener('click', save);
+b.style.color='green';
+b.setAttribute("data-mode","dark");
+b.className='new';
+const item=document.createElement('em');
+item.className='item';
+panel.appendChild(item);
+document.querySelector('.item');
+panel.innerHTML='<span class="label">Text</span>';
+document.querySelector(`#${unknown}`);
+</script>"##,
+    )]);
+    let count = |k: &str| rows.iter().filter(|r| r["kind"] == k).count();
+    for (kind, n) in [
+        ("dom-target", 2),
+        ("dom-event", 1),
+        ("event-handler", 1),
+        ("dom-write", 1),
+        ("dom-attribute", 3),
+        ("attribute-style", 1),
+        ("dom-html", 1),
+        ("generated-child", 2),
+        ("generated-target", 1),
+        ("generated-style", 2),
+        ("dom-style", 1),
+    ] {
+        assert_eq!(count(kind), n, "{kind} {rows:?}");
+    }
+}
+
+#[test]
+fn framework_templates_use_their_own_styles_and_handlers() {
+    for (path, text) in [
+        (
+            "App.jsx",
+            r#"import './app.css'; function save(){} export function App(){return <main><button className="btn" onClick={save}>OK</button></main>}"#,
+        ),
+        (
+            "App.tsx",
+            r#"import './app.css'; const save=()=>{}; export function App(){return <main><button className={'btn'} onClick={save}/></main>}"#,
+        ),
+        (
+            "App.vue",
+            r#"<template><main><button class="btn" @click="save">OK</button></main></template><script setup>function save(){}</script><style scoped>main > .btn{color:red}</style>"#,
+        ),
+        (
+            "App.svelte",
+            r#"<script>function save(){}</script><main><button class="btn" on:click={save}>OK</button></main><style>main > .btn{color:red}</style>"#,
+        ),
+    ] {
+        let rows = web_rows(&[
+            (path, text),
+            ("app.css", "main > .btn{color:red}"),
+            ("other.css", ".btn{}"),
+        ]);
+        for k in ["component-style", "event-handler", "template-event"] {
+            assert_eq!(
+                rows.iter().filter(|r| r["kind"] == k).count(),
+                1,
+                "{path} {k} {rows:?}"
+            );
+        }
+        assert!(!rows.iter().any(|r| {
+            r["detail"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("other.css:"))
+        }));
+    }
+}
+
+#[test]
+fn structural_selectors_respect_sibling_order_and_unsupported_states() {
+    let rows = web_rows(&[(
+        "doc.html",
+        r#"<div><b></b><i title="A B"></i><u></u></div><script>
+document.querySelector('b + i[title~="B"]:nth-child(2)');
+document.querySelector("b ~ :is(u,s):last-child");
+document.querySelector("u + i");
+document.querySelector("b:hover");
+document.querySelector("i:not([title])");
+</script>"#,
+    )]);
+    assert_eq!(
+        rows.iter().filter(|r| r["kind"] == "dom-target").count(),
+        2,
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn stable_aliases_resolve_events_and_reassignments_are_skipped() {
+    let rows = web_rows(&[(
+        "page.html",
+        r#"<button></button><div></div><script>
+ var save=document.querySelector("button");
+ let replaced=document.querySelector("div");
+ replaced=unknown;
+ function act() {}
+ save.addEventListener("click",act);
+ save.innerHTML=getContent();
+ replaced.addEventListener("input",act);
+ </script>"#,
+    )]);
+    for k in ["dom-event", "event-handler", "dom-html"] {
+        assert_eq!(
+            rows.iter().filter(|r| r["kind"] == k).count(),
+            1,
+            "{k} {rows:?}"
+        );
+    }
+    assert!(rows.iter().all(|r| r["symbol"] != "input"));
+}
+
+#[test]
+fn one_shared_creation_links_each_host_without_repeating_its_own_writes() {
+    let html = r#"<body><script src="app.js"></script><input></body>"#;
+    let rows = web_rows(&[
+        ("a.html", html),
+        ("b.html", html),
+        (
+            "app.js",
+            r#"
+ let label=document.createElement("label");
+ label.innerHTML="Title";
+ document.body.insertBefore(label,document.querySelector("input"));
+ "#,
+        ),
+    ]);
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r["kind"] == "generated-child")
+            .count(),
+        2,
+        "{rows:?}"
+    );
+    assert_eq!(
+        rows.iter().filter(|r| r["kind"] == "dom-html").count(),
+        1,
+        "{rows:?}"
+    );
+}

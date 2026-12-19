@@ -54,6 +54,7 @@ pub struct Module {
     facts: Option<Box<inference::Facts>>,
     pub path: PathBuf,
     pub functions: Vec<Function>,
+    #[serde(with = "relations::storage")]
     pub relations: Vec<Relation>,
     globs: Vec<String>,
     children: Vec<String>,

@@ -4,6 +4,9 @@
 
 ### Added
 
+- Follow DOM event handlers, resolvable selector expressions, possible generated nodes and style
+  changes. Match structural CSS selectors and static JSX, TSX, Vue and Svelte templates. Store index
+  relations in compact rows. Rebuild older indexes on first use.
 - Trace literal JavaScript and TypeScript DOM queries to page elements and matching CSS rules. Show
   possible class changes separately from static selector matches.
 - Index HTML and CSS with Tree-sitter. Follow local stylesheets, scripts and CSS imports. Optionally

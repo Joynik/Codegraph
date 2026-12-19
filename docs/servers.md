@@ -356,13 +356,29 @@ start at one. For example, a script can select the first button in a panel.
 document.querySelector(".panel button") -> <button class="save"> -> .save
 ```
 
-Inline scripts, linked scripts and their static module imports share the current page. The analyzer
-recognizes literal calls on document to querySelector, querySelectorAll, getElementById,
-getElementsByClassName and getElementsByTagName. It supports tags, IDs, classes, compound selectors,
-descendants and direct children. A single query returns the first match in source order. Unsupported
-selectors and computed arguments are skipped.
+Inline scripts, linked scripts and static module imports share the current page. Codegraph follows
+document queries by ID, class, tag and selector. It can evaluate simple string concatenations,
+template substitutions and local bindings with no detected reassignment. Unknown expressions stay
+unresolved.
 
-For a direct query or a simple const binding, `class-change` records literal classList operations. A
-`class-style` row shows a possible selector match after adding a class. All modes use static markup.
-Script execution order, generated elements, media conditions, the cascade and final computed styles
-are outside this analysis.
+Selectors support descendants, children, adjacent and general siblings, attribute tests, `:is()`,
+`:where()`, `:not()` and common structural pseudo-classes. For `:nth-child()` and `:nth-of-type()`,
+use a positive integer, odd or even. A single query returns the first match in source order.
+
+| Relation | What it connects |
+| --- | --- |
+| `dom-event`, `event-handler` | An event registration to an element and that element to a resolved handler |
+| `dom-write`, `dom-attribute`, `dom-html` | Style, attribute or innerHTML writes to their target |
+| `class-change`, `class-style`, `attribute-style` | Class operations and possible new selector matches after class or attribute changes |
+| `generated-child`, `generated-target`, `generated-style` | Possible children, query targets and styles from createElement or static innerHTML fragments |
+| `component-style`, `template-event` | Static template elements, their styles and event bindings |
+
+The same document matcher accepts native tags in JSX and TSX files and HTML-like templates in Vue
+and Svelte files. Use literal class names and local named handlers. Codegraph reads local stylesheet
+imports and inline styles. It does not run framework compilers, expand component trees, or resolve
+arbitrary props and reactive expressions. The optional VS Code servers provide HTML and CSS
+evidence, not framework type checking.
+
+Treat generated nodes and changes as possible outcomes. Codegraph does not execute scripts, evaluate
+arbitrary control flow, or compute the CSS cascade. It skips unsupported predicates such as hover.
+Large documents have bounded matching work.
