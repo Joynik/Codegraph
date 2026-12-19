@@ -324,3 +324,30 @@ fn direct_library_call_rejects_foreign_part() {
     let f = g.definitions().find(|(_, f)| f.name == "f").unwrap().1;
     assert!(f.calls[0].to.is_none());
 }
+
+#[test]
+fn part_shares_imports_and_private_methods() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    fs::write(
+        root.join("lib.dart"),
+        "import 'tools.dart'; part 'p.dart'; class Store {void _save(){}}",
+    )
+    .unwrap();
+    fs::write(root.join("tools.dart"), "void helper(){}").unwrap();
+    fs::write(
+        root.join("p.dart"),
+        "part of 'lib.dart'; void run(Store s){helper(); s._save();}",
+    )
+    .unwrap();
+    let index = Index::isolated(&root).unwrap();
+    let g = index.graph().unwrap();
+    let f = g.definitions().find(|(_, f)| f.name == "run").unwrap().1;
+    assert_eq!(
+        f.calls
+            .iter()
+            .filter_map(|c| c.to.map(|id| g.function(id).label()))
+            .collect::<Vec<_>>(),
+        ["helper", "Store._save"]
+    );
+}

@@ -373,6 +373,13 @@ fn library<'a>(
         .then_some(parent)
 }
 
+fn library_id(g: &Graph, file: usize, paths: &HashMap<PathBuf, usize>) -> usize {
+    library(g, &g.files[file], paths)
+        .and_then(|p| paths.get(p))
+        .copied()
+        .unwrap_or(file)
+}
+
 pub(super) fn resolve(
     g: &Graph,
     from: Id,
@@ -381,6 +388,7 @@ pub(super) fn resolve(
     paths: &HashMap<PathBuf, usize>,
 ) -> Option<Id> {
     let m = &g.files[from.0];
+    let source = library_id(g, from.0, paths);
     let owner = &g.function(from).owner;
     let base = m.bases.get(owner);
     let mut best = 0;
@@ -391,11 +399,11 @@ pub(super) fn resolve(
             continue;
         }
         let path = &g.files[id.0].path;
-        let local = id.0 == from.0;
+        let local = id.0 == from.0 || library_id(g, id.0, paths) == source;
         let mut prefix = "";
         if !local {
             let lib = library(g, &g.files[id.0], paths);
-            let Some(import) = m.dart_imports.iter().find(|v| {
+            let Some(import) = g.files[source].dart_imports.iter().find(|v| {
                 let Some(dest) = v.path.as_ref() else {
                     return false;
                 };

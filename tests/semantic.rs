@@ -2195,3 +2195,29 @@ fn shared_watcher_recovers_after_invalid_settings() {
     assert!(codegraph::Index::current(&base).is_ok());
     run(p, &["stop", "--all"]);
 }
+
+#[test]
+fn watcher_publishes_policy_only_server_changes() {
+    let d = fixture();
+    let p = d.path();
+    set_policy(p, "indexed");
+    run(p, &["start", "--lang", "rust", "--idle", "15"]);
+    let state =
+        || serde_json::from_str::<serde_json::Value>(&run(p, &["status", "--json"])).unwrap();
+    let initial = state();
+    assert_eq!(initial["servers"]["rust"], "ready");
+    for (mode, ready) in [("syntax", false), ("indexed", true)] {
+        set_policy(p, mode);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let s = state();
+            assert_eq!(initial["pid"], s["pid"]);
+            if (s["servers"]["rust"] == "ready") == ready {
+                break;
+            }
+            assert!(std::time::Instant::now() < until, "{s}");
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+    }
+    run(p, &["stop", "--all"]);
+}

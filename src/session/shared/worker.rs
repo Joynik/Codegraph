@@ -196,7 +196,8 @@ pub fn serve() -> Result<()> {
                     continue;
                 }
             };
-            if args.policies != options.policies {
+            let policy_changed = args.policies != options.policies;
+            if policy_changed {
                 slots.retain(|lang, _| args.policies.get(lang) == options.policies.get(lang));
                 failures = 0;
             }
@@ -282,6 +283,8 @@ pub fn serve() -> Result<()> {
                 .collect();
             let partial = !degraded.is_empty() || !state.errors.is_empty();
             let published = first
+                || policy_changed
+                || !state.servers.keys().eq(slots.keys())
                 || changed.is_some()
                 || refreshed
                 || degraded != state.degraded

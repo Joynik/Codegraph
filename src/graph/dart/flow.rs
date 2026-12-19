@@ -333,6 +333,7 @@ pub(in crate::graph) struct DartRules<'a> {
 }
 impl DartRules<'_> {
     fn candidates(&self, file: usize, prefix: &str, name: &str) -> Vec<usize> {
+        let file = library_id(self.graph, file, self.paths);
         let m = &self.graph.files[file];
         let mut files = vec![];
         if prefix.is_empty() {
@@ -432,8 +433,8 @@ impl inference::Rules for DartRules<'_> {
         if let Some(id) = self.method(t, &c.name) {
             if c.name.starts_with('_')
                 && id.0 != from.0
-                && library(self.graph, &self.graph.files[id.0], self.paths)
-                    != Some(&self.graph.files[from.0].path)
+                && library_id(self.graph, id.0, self.paths)
+                    != library_id(self.graph, from.0, self.paths)
             {
                 return None;
             }

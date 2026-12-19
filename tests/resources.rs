@@ -523,3 +523,41 @@ panel.innerHTML='<i></i><b></b>';
         "{rows:?}"
     );
 }
+
+#[test]
+fn inner_html_replaces_static_and_prior_siblings() {
+    let rows = web_rows(&[(
+        "index.html",
+        r##"<style>#host > span:first-child{color:red} b + span{color:blue} span + span{color:green}</style><main id="host"><b></b></main><script>
+const host=document.querySelector('#host');
+host.innerHTML='<span></span>';
+host.innerHTML='<span></span>';
+</script>"##,
+    )]);
+    let styles: Vec<_> = rows
+        .iter()
+        .filter(|r| r["kind"] == "generated-style")
+        .collect();
+    assert_eq!(styles.len(), 2, "{styles:?}");
+    assert!(
+        styles.iter().all(|r| r.to_string().contains("first-child")),
+        "{styles:?}"
+    );
+}
+
+#[test]
+fn local_document_bindings_do_not_query_the_page() {
+    for script in [
+        "for(const document of frames){document.querySelector('#x')}",
+        "try{}catch(document){document.querySelector('#x')}",
+        "import {doc as document} from './lib.js'; document.querySelector('#x')",
+        "for(let document=frame;ok();){document.querySelector('#x')}",
+    ] {
+        let html = format!("<div id='x'></div><script type='module'>{script}</script>");
+        let rows = web_rows(&[("index.html", &html)]);
+        assert!(
+            !rows.iter().any(|r| r["kind"] == "dom-target"),
+            "{script} {rows:?}"
+        );
+    }
+}

@@ -114,6 +114,13 @@ pub(super) fn join(
     };
     let base = nodes.len();
     let mut siblings = Siblings::index(&mut nodes);
+    let replacements: BTreeSet<_> = facts
+        .queries
+        .iter()
+        .filter(|q| q.change.as_ref().is_some_and(|(op, _)| op == "html"))
+        .map(|q| q.at)
+        .collect();
+    let mut replaced = HashMap::<usize, (Pos, Siblings)>::new();
     for v in &facts.creations {
         let mut node = v.node.clone();
         if let Some(parent) = node.parent {
@@ -134,7 +141,19 @@ pub(super) fn join(
         }
         let k = nodes.len();
         nodes.push(node);
-        siblings.add(&mut nodes, k);
+        // An innerHTML assignment starts a fresh sibling list for this host.
+        let mut order = &mut siblings;
+        if let Some(parent) = nodes[k].parent.filter(|&p| p < base) {
+            if replacements.contains(&v.node.at)
+                && replaced.get(&parent).is_none_or(|(at, _)| *at != v.node.at)
+            {
+                replaced.insert(parent, (v.node.at, Siblings::default()));
+            }
+            if let Some((_, list)) = replaced.get_mut(&parent) {
+                order = list;
+            }
+        }
+        order.add(&mut nodes, k);
     }
     // Structural selectors require the complete sibling list.
     for (k, v) in (base..).zip(&facts.creations) {

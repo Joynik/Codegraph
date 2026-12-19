@@ -13,18 +13,25 @@ fn literal<'a>(text: &'a str, n: Node) -> Option<&'a str> {
 
 fn binding<'a>(text: &str, site: Node<'a>, name: &str) -> Option<Node<'a>> {
     for scope in ancestors(site) {
-        if scope
-            .child_by_field_name("parameters")
-            .or_else(|| scope.child_by_field_name("parameter"))
-            .is_some_and(|p| js_binds(text, p, name))
+        if crate::syntax::loop_binding(text, scope, name)
+            || scope
+                .child_by_field_name("parameters")
+                .or_else(|| scope.child_by_field_name("parameter"))
+                .is_some_and(|p| js_binds(text, p, name))
         {
             return Some(scope);
         }
-        if !matches!(scope.kind(), "program" | "statement_block") {
+        if !matches!(
+            scope.kind(),
+            "program" | "statement_block" | "for_statement"
+        ) {
             continue;
         }
         let mut c = scope.walk();
         for stmt in scope.named_children(&mut c) {
+            if stmt.kind() == "import_statement" && js_binds(text, stmt, name) {
+                return Some(stmt);
+            }
             if !matches!(stmt.kind(), "lexical_declaration" | "variable_declaration") {
                 continue;
             }

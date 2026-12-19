@@ -196,7 +196,11 @@ pub(crate) fn js_binds(text: &str, n: Node, name: &str) -> bool {
         "optional_parameter" | "required_parameter" => n
             .child_by_field_name("pattern")
             .is_some_and(|v| js_binds(text, v, name)),
-        "rest_pattern" | "array_pattern" | "object_pattern" | "formal_parameters" => {
+        "import_specifier" => {
+            field(text, n, "alias").or_else(|| field(text, n, "name")) == Some(name)
+        }
+        "import_statement" | "import_clause" | "namespace_import" | "named_imports"
+        | "rest_pattern" | "array_pattern" | "object_pattern" | "formal_parameters" => {
             let mut cursor = n.walk();
             n.named_children(&mut cursor)
                 .any(|v| js_binds(text, v, name))
