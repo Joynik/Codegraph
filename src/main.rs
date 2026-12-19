@@ -293,22 +293,24 @@ impl Project {
             } else {
                 &args.rust_servers
             };
-            lsp::adapter::select(ids, |id| {
-                ensure!(Instant::now() < deadline, "server selection timed out");
-                let server = lsp::Server::start(
-                    cmd,
-                    root,
-                    lang,
-                    deadline,
-                    *id,
-                    client.as_ref().map(fs::File::try_clone).transpose()?,
-                    None,
-                )?;
-                if args.mode == Mode::Index {
-                    let caps = &server.caps["definitionProvider"];
-                    ensure!(caps == true || caps.is_object(), "no definition provider");
-                }
-                Ok(server)
+            lsp::adapter::connect(args, root, command_id, || {
+                lsp::adapter::select(ids, |id| {
+                    ensure!(Instant::now() < deadline, "server selection timed out");
+                    let server = lsp::Server::start(
+                        cmd,
+                        root,
+                        lang,
+                        deadline,
+                        *id,
+                        client.as_ref().map(fs::File::try_clone).transpose()?,
+                        None,
+                    )?;
+                    if args.mode == Mode::Index {
+                        let caps = &server.caps["definitionProvider"];
+                        ensure!(caps == true || caps.is_object(), "no definition provider");
+                    }
+                    Ok(server)
+                })
             })?
         } else {
             lsp::Server::start(

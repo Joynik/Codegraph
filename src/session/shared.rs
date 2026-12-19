@@ -434,7 +434,10 @@ pub fn control(base: &Path, args: &Args) -> Result<bool> {
         State::default()
     };
     if args.json {
-        let mut result = query::semantic::summary(base, args)?;
+        let mut status = args.clone();
+        status.rust_policy = settings::options(base, args.config.as_deref())
+            .map_or(analysis::Policy::Off, |o| o.rust_policy);
+        let mut result = query::semantic::summary(base, &status)?;
         result["running"] = json!(running);
         result["watch"] = json!(running && state.pid != 0);
         result["pid"] = json!((state.pid != 0).then_some(state.pid));

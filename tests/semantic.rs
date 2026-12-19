@@ -1617,3 +1617,107 @@ fn static_def_and_partial_refs_use_call_coordinates() {
     assert_eq!(data["rows"][0]["site"], "lib.rs:3:16");
     assert!(!p.join("events").exists());
 }
+
+#[test]
+fn index_profile_survives_missing_binary_but_not_dependency_changes() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = fixture();
+    let p = d.path();
+    fs::write(
+        p.join("server.toml"),
+        "rust=['./server']\n[analysis.rust]\nlsp='index'",
+    )
+    .unwrap();
+    let server = p.join("server");
+    fs::write(&server, "#!/bin/sh\nexec python3 peer.py\n").unwrap();
+    fs::set_permissions(&server, fs::Permissions::from_mode(0o700)).unwrap();
+    run(p, &["index"]);
+    let before = fs::read(p.join("events")).unwrap();
+    fs::remove_file(server).unwrap();
+    let state = || {
+        serde_json::from_str::<serde_json::Value>(&run(p, &["index", "--status", "--json"]))
+            .unwrap()["languages"]["rust"]["state"]
+            .clone()
+    };
+    assert_eq!(state(), "current");
+    assert!(run(p, &["refs", "emit"]).contains("lib.rs:3:16"));
+    assert_eq!(before, fs::read(p.join("events")).unwrap());
+    fs::write(
+        p.join("Cargo.toml"),
+        "[package]\nname='other'\nversion='1.0.0'",
+    )
+    .unwrap();
+    assert_ne!(state(), "current");
+}
+
+#[test]
+fn failed_rust_enrichment_keeps_static_graph_and_no_complete_layer() {
+    for failure in [
+        "raise SystemExit(1)",
+        "import time;time.sleep(60)",
+        "unsupported",
+    ] {
+        let d = fixture();
+        let p = d.path();
+        set_policy(p, "index");
+        let peer = p.join("peer.py");
+        let script = fs::read_to_string(&peer).unwrap();
+        let broken = if failure == "unsupported" {
+            script.replace("'definitionProvider':True", "'definitionProvider':False")
+        } else {
+            failure.to_owned()
+        };
+        fs::write(&peer, format!("open('starts','a').write('x')\n{broken}")).unwrap();
+        run(p, &["index", "--timeout", "1"]);
+        assert!(run(p, &["callers", "emit"]).contains("send"));
+        assert!(run(p, &["index", "--status", "--json"]).contains("missing"));
+        run(p, &["index", "--timeout", "1"]);
+        assert_eq!(fs::read_to_string(p.join("starts")).unwrap(), "x");
+        fs::write(&peer, script).unwrap();
+        run(p, &["index"]);
+        assert!(run(p, &["index", "--status", "--json"]).contains("current"));
+        assert!(run(p, &["refs", "emit"]).contains("lib.rs:3:16"));
+    }
+}
+
+#[test]
+fn delayed_enrichment_cannot_replace_the_newer_syntax_snapshot() {
+    let d = fixture();
+    let p = d.path();
+    set_policy(p, "index");
+    let peer = p.join("peer.py");
+    fs::write(
+        &peer,
+        fs::read_to_string(&peer).unwrap().replace(
+            " if m=='initialized':",
+            r#" if m=='textDocument/references':
+  import os,time
+  open("paused","w").close()
+  while not os.path.exists("resume"): time.sleep(.01)
+ if m=='initialized':"#,
+        ),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("HOME", p)
+        .env("TMPDIR", p)
+        .args(["--config", "server.toml", "index", "--timeout", "6"])
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while !p.join("paused").exists() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(run(p, &["callers", "emit"]).contains("send"));
+    fs::write(p.join("lib.rs"), "fn replacement(){}").unwrap();
+    run(p, &["index", "--syntax-only"]);
+    assert!(run(p, &["def", "replacement"]).contains("lib.rs:1:4"));
+    assert!(child.try_wait().unwrap().is_none());
+    fs::write(p.join("resume"), "").unwrap();
+    assert!(child.wait().unwrap().success());
+    let state: serde_json::Value =
+        serde_json::from_str(&run(p, &["index", "--status", "--json"])).unwrap();
+    assert_eq!(state["languages"]["rust"]["state"], "missing");
+}

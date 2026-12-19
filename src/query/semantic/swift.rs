@@ -105,6 +105,7 @@ impl Layout {
         Some(Layer {
             key,
             settings: previous.settings,
+            offline: None,
             definitions,
             calls,
             references,

@@ -28,6 +28,8 @@ pub(crate) struct Layer {
     swift: Option<swift::Layout>,
     key: u64,
     settings: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offline: Option<u64>,
     definitions: Vec<Point>,
     references: Option<Vec<(Point, Point, bool)>>,
     calls: Vec<(Point, Point)>,
@@ -53,6 +55,42 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) ->
     }
     workspace::dependency_stamp(root, lang).hash(&mut hash);
     Ok(hash.finish())
+}
+// Offline readers still validate the command, wrapper scripts, environment,
+// dependencies and source generation. Prefer exact tool identity when present.
+fn offline_profile(root: &Path, config: &Config) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let mut hash = xxhash_rust::xxh3::Xxh3::new();
+    (
+        "rust-analyzer",
+        root,
+        &config.rust,
+        workspace::dependency_stamp(root, "rust"),
+    )
+        .hash(&mut hash);
+    workspace::hash_environment(&mut hash);
+    for arg in config.rust.iter().skip(1) {
+        if let Ok(m) = root.join(arg).metadata()
+            && m.is_file()
+        {
+            (arg, m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec()).hash(&mut hash);
+        }
+    }
+    hash.finish()
+}
+impl Layer {
+    fn compatible(&self, base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) -> bool {
+        match settings(base, root, lang, args, index) {
+            Ok(profile) => profile == self.settings,
+            Err(_) if lang == "rust" && args.rust_policy == analysis::Policy::Index => {
+                Config::load(base, args.config.as_deref()).is_ok_and(|config| {
+                    config.identity(lang, root).is_none()
+                        && self.offline == Some(offline_profile(root, &config))
+                })
+            }
+            Err(_) => false,
+        }
+    }
 }
 fn read(file: &Path) -> Result<Layer> {
     let f = fs::OpenOptions::new()
@@ -441,7 +479,28 @@ fn build(
             && p.command_id == Config::load(base, args.config.as_deref())?.identity(lang, root),
         "changed during semantic indexing"
     );
-    publish(base, &file, layer)?;
+    if lang == "rust" {
+        ensure!(
+            crate::settings::options(base, args.config.as_deref())?.rust_policy == args.rust_policy,
+            "Rust analysis policy changed during enrichment"
+        );
+        layer.offline = Some(offline_profile(
+            root,
+            &Config::load(base, args.config.as_deref())?,
+        ));
+    }
+    publish(base, &file, layer, || {
+        if lang == "rust" {
+            ensure!(
+                Index::current(base)?.semantic_key(lang) == key
+                    && settings(base, root, lang, args, &index)? == config
+                    && crate::settings::options(base, args.config.as_deref())?.rust_policy
+                        == args.rust_policy,
+                "obsolete Rust snapshot"
+            );
+        }
+        Ok(())
+    })?;
     if index.skipped().is_empty() {
         p.semantic_delta = Some(Delta::published(key, index.semantic_scope(lang)));
     }
@@ -484,11 +543,16 @@ fn reuse_swift(
             && settings(base, root, "swift", args, index)? == old.settings,
         "changed during Swift coordinate update"
     );
-    publish(base, file, layer)?;
+    publish(base, file, layer, || Ok(()))?;
     Ok(true)
 }
 
-fn publish(base: &Path, file: &Path, mut layer: Layer) -> Result<()> {
+fn publish(
+    base: &Path,
+    file: &Path,
+    mut layer: Layer,
+    validate: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let mut bytes = serde_json::to_vec(&layer)?;
     if bytes.len() + 8 > LIMIT as usize && layer.swift.take().is_some() {
         bytes = serde_json::to_vec(&layer)?;
@@ -500,6 +564,16 @@ fn publish(base: &Path, file: &Path, mut layer: Layer) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(Index::cache_dir(base)?)?;
     tmp.write_all(&xxhash_rust::xxh3::xxh3_64(&bytes).to_le_bytes())?;
     tmp.write_all(&bytes)?;
+    // Serialization can be slow. Revalidate under the same short publication
+    // lock as the syntax writer, without holding it during LSP work.
+    let _guard = if layer.offline.is_some() {
+        let dir = fs::File::open(Index::cache_dir(base)?)?;
+        dir.lock()?;
+        validate()?;
+        Some(dir)
+    } else {
+        None
+    };
     tmp.persist(file)?;
     Ok(())
 }
@@ -523,14 +597,20 @@ pub fn load(
         return None;
     }
     let layer = read(&path(base, lang).ok()?).ok()?;
-    if layer.key != index.semantic_key(lang)
-        || layer.settings != settings(base, root, lang, args, index).ok()?
+    if args.rust_policy == analysis::Policy::Auto
+        && lang == "rust"
+        && args.mode == Mode::Refs
+        && layer.references.is_none()
     {
+        return None;
+    }
+    if layer.key != index.semantic_key(lang) || !layer.compatible(base, root, lang, args, index) {
         return None;
     }
     let graph = index.graph_mut().ok()?;
     let ids: HashMap<_, _> = graph
         .definitions()
+        .filter(|(id, _)| language(&graph.files[id.0].path) == Some(lang))
         .map(|(id, _)| (Point::of(graph, id), id))
         .collect();
     let calls: HashMap<_, _> = layer
@@ -540,9 +620,15 @@ pub fn load(
         .collect();
     graph.invalidate_reverse();
     for m in &mut graph.files {
+        if language(&m.path) != Some(lang) {
+            continue;
+        }
+        let mut site = Point(m.path.clone(), 0, 0);
         for f in &mut m.functions {
             for c in &mut f.calls {
-                if let Some(id) = calls.get(&Point(m.path.clone(), c.line, c.col)) {
+                site.1 = c.line;
+                site.2 = c.col;
+                if let Some(id) = calls.get(&site) {
                     c.displaced = c.to.filter(|prior| prior != id).map(Box::new);
                     c.confirmed = true;
                     c.to = Some(*id)
@@ -904,9 +990,7 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
                     Ok(layer) => {
                         let root = workspaces.iter().find(|(_, l)| l == lang);
                         if layer.key == i.semantic_key(lang)
-                            && root.is_some_and(|(r, _)| {
-                                settings(base, r, lang, args, &i).ok() == Some(layer.settings)
-                            })
+                            && root.is_some_and(|(r, _)| layer.compatible(base, r, lang, args, &i))
                         {
                             let targets: HashMap<_, _> =
                                 layer.calls.iter().map(|(s, t)| (s, t)).collect();
