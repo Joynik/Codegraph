@@ -549,7 +549,7 @@ impl Project {
             "no matching document symbol; try FILE:LINE:COLUMN"
         );
         // Imports can be document symbols too. Collapse only proven aliases.
-        if matches.len() > 1 && self.lang == "typescript" {
+        if matches.len() > 1 && codegraph_languages::query(&self.lang).resolve_imports {
             let mut definitions = Vec::new();
             for m in &matches {
                 let result = self.server.call("textDocument/definition", m.clone())?;
@@ -592,7 +592,9 @@ impl Project {
         // definition first, since the query may point at an import or a use.
         let mut definitions = Vec::new();
         let provider = &self.server.caps["definitionProvider"];
-        if self.lang == "typescript" && (provider == true || provider.is_object()) {
+        if codegraph_languages::query(&self.lang).resolve_imports
+            && (provider == true || provider.is_object())
+        {
             let reply = self.server.call("textDocument/definition", loc.clone())?;
             for d in reply
                 .as_array()
@@ -607,7 +609,7 @@ impl Project {
         loc["context"] = json!({"includeDeclaration":!definitions.is_empty()});
         let refs = self.server.call("textDocument/references", loc)?;
         let mut seen = HashSet::new();
-        let typescript = self.lang == "typescript";
+        let typescript = codegraph_languages::query(&self.lang).resolve_imports;
         refs.as_array()
             .into_iter()
             .flatten()
@@ -642,7 +644,7 @@ impl Project {
     ) -> Result<()> {
         self.server.check()?;
         if let (Some(i), Some(base)) = (index, args.root.as_deref())
-            && matches!(self.lang.as_str(), "rust" | "typescript")
+            && codegraph_languages::query(&self.lang).hybrid
             && let Some(hybrid) = graph::indexed(
                 i,
                 base,
@@ -728,7 +730,7 @@ impl Project {
                 }
             }
             Mode::Impact
-                if args.include_possible && matches!(self.lang.as_str(), "rust" | "typescript") =>
+                if args.include_possible && codegraph_languages::query(&self.lang).hybrid =>
             {
                 self.walk(target, args, out, loc.clone(), index)?;
                 self.implementations(loc, args, target, out)?;
@@ -886,7 +888,7 @@ impl Project {
                     }
                     let (site, _) = self.site(source, &r["start"])?;
                     // ty may return the same source range for every overload.
-                    if self.lang == "python"
+                    if codegraph_languages::query(&self.lang).unique_sites
                         && !python_sites.insert((next["uri"].as_str(), child, site.clone()))
                     {
                         continue;

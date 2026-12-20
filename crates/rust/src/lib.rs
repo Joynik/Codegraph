@@ -70,6 +70,12 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     name: "rust",
     version: env!("CARGO_PKG_VERSION"),
     extensions: &["rs"],
+    query: || codegraph_api::QueryRules {
+        hybrid: true,
+        dispatch: Some("variant"),
+        ambiguity: Some("Rust"),
+        ..Default::default()
+    },
     idle_seconds: 1800,
     native: true,
     adapter: Some("rust-analyzer"),

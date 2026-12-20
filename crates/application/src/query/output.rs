@@ -9,7 +9,10 @@ pub(super) fn zero(n: &usize) -> bool {
 impl Report {
     fn render(&self, args: &Args) -> Result<String> {
         codegraph_output::View {
-            effect_detail: |path| language(Path::new(path)) == Some("python"),
+            effect_detail: |path| {
+                language(Path::new(path))
+                    .is_some_and(|l| codegraph_languages::query(l).effect_detail)
+            },
             rows: &self.rows,
             errors: &self.errors,
             corrections: &self.corrections,

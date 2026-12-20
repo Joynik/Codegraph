@@ -12,6 +12,9 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     name: "swift",
     version: env!("CARGO_PKG_VERSION"),
     extensions: &["swift"],
+    query: || codegraph_api::QueryRules {
+        ..Default::default()
+    },
     idle_seconds: 300,
     native: false,
     adapter: None,

@@ -20,6 +20,11 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     name: "typescript",
     version: env!("CARGO_PKG_VERSION"),
     extensions: &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"],
+    query: || codegraph_api::QueryRules {
+        hybrid: true,
+        resolve_imports: true,
+        ..Default::default()
+    },
     idle_seconds: 300,
     native: false,
     adapter: None,

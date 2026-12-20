@@ -153,7 +153,7 @@ pub(super) fn route(
     }
     .walk(&mut report, vec![(id, 0)], strict, project)?;
     follow(&mut report, index, args, target);
-    if args.include_possible || lang == "python" {
+    if args.include_possible || codegraph_languages::query(lang).immediate_callbacks {
         let outgoing = args.mode == Mode::Callees;
         let mut emit = |caller: Id, call: &Call, to: Id| {
             let func = graph.function(caller);

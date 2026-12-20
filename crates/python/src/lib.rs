@@ -14,6 +14,12 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     name: "python",
     version: env!("CARGO_PKG_VERSION"),
     extensions: &["py", "pyi"],
+    query: || codegraph_api::QueryRules {
+        immediate_callbacks: true,
+        effect_detail: true,
+        unique_sites: true,
+        ..Default::default()
+    },
     idle_seconds: 30,
     native: false,
     adapter: None,

@@ -14,11 +14,23 @@ pub enum Policy {
     #[serde(alias = "auto", alias = "adaptive")]
     Dynamic,
 }
+/// Language-owned decisions used by static and live queries.
+#[derive(Clone, Copy, Default)]
+pub struct QueryRules {
+    pub hybrid: bool,
+    pub immediate_callbacks: bool,
+    pub dispatch: Option<&'static str>,
+    pub ambiguity: Option<&'static str>,
+    pub effect_detail: bool,
+    pub resolve_imports: bool,
+    pub unique_sites: bool,
+}
 /// Static declaration used for discovery, parsing and workspace invalidation.
 pub struct Provider<G> {
     pub name: &'static str,
     pub version: &'static str,
     pub extensions: &'static [&'static str],
+    pub query: fn() -> QueryRules,
     pub idle_seconds: u64,
     pub native: bool,
     pub adapter: Option<&'static str>,

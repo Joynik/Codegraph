@@ -10,6 +10,9 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     name: "css",
     version: env!("CARGO_PKG_VERSION"),
     extensions: &["css"],
+    query: || codegraph_api::QueryRules {
+        ..Default::default()
+    },
     idle_seconds: 30,
     native: false,
     adapter: None,

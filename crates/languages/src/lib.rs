@@ -102,3 +102,7 @@ pub fn retry(
 ) -> Option<(tree_sitter::Tree, codegraph_syntax::Recovery)> {
     source_rules(path).retry?(text, parse)
 }
+
+pub fn query(lang: &str) -> codegraph_api::QueryRules {
+    provider(lang).map(|p| (p.query)()).unwrap_or_default()
+}
