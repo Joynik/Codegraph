@@ -79,3 +79,77 @@ can miss short peaks. RSS growth alone cannot prove a leak.
 2. Alternate build order for at least five paired trials. Keep logs separate.
 3. Check errors, partial answers and changed targets before comparing performance.
 4. Report median and p95 latency per phase, sample counts and sampled peak RSS.
+
+## Disposable Linux benchmarks
+
+Run these commands from the repository root. Install Python 3.12+, mise, Cargo, Ruff, Gitleaks and
+GitHub CLI. Authenticate with Codespaces access and grant user access for billing summaries. Use
+only trusted repositories. Cargo and language servers can execute project code.
+
+Create the ignored file `benchmarks/projects/cloud.json`. Replace the example values with pinned
+versions, a public repository and a full Git commit. Configure servers already available on the
+Linux machine. Setup installs rust-analyzer and Graphify when needed.
+
+```json
+{
+  "toolchain": "1.100.1",
+  "graphify": "0.9.131",
+  "projects": {
+    "sample": {
+      "repo": "owner/repository",
+      "sha": "0000000000000000000000000000000000000000",
+      "languages": ["rust"],
+      "servers": {"rust": ["rust-analyzer"]},
+      "query": ["refs", "src/lib.rs:1:8"],
+      "edit": "src/lib.rs"
+    }
+  }
+}
+```
+
+Check your remaining allowance and block paid overages in GitHub first. `--free-only` confirms you
+did this. It cannot enforce billing settings. The time limit reserves time for downloads. Background
+jobs require manual cleanup. GitHub can charge for storage while stopped.
+
+```text
+plan → create or resume → cache tools and builds → measure → verify reports → stop and delete
+```
+
+```sh
+mise run bench:plan -- --module rust-semantics
+mise run bench:run -- --free-only --project sample --minutes 45 --finish
+```
+
+For a series, reuse the same machine until the final command.
+
+```sh
+mise run bench:start -- --free-only
+mise run bench:compare -- --baseline HEAD --language rust --modes syntax,indexed --trials 2
+mise run bench:run -- --project sample --modes watch,dynamic --background
+mise run bench:status
+mise run bench:logs
+mise run bench:collect
+mise run bench:finish
+mise run bench:report
+```
+
+Use `--changed` with a baseline or select individual module directories with `--module`. The
+candidate includes tracked build inputs from the working tree. Stage new inputs first. Use
+`--candidate` for a Git revision. The controller checks the bundle for secrets before upload. Each
+trial uses a fresh checkout. Modes run serially. The default modes are `syntax,indexed,graphify`.
+Optional `native` builds a separate Rust worker. Watch measures an edit. Dynamic repeats a query.
+
+Use `bench:stop` to pause between runs. A new run resumes the machine. If disconnected, check status
+before retrying. Run `bench:finish` after the worker exits. It downloads outstanding reports,
+verifies checksums and removes only the recorded machine. Find HTML, CSV, JSON, logs and the
+deletion receipt under `benchmarks/results/cloud/`. Billing estimates include preparation and
+shutdown. Check GitHub for final usage.
+
+Indexed allows 120 seconds per server request and 1,050 seconds per workspace. A timeout triggers
+one retry in the same checkout so the server can resume from a checkpoint. Measurements include both
+attempts. Partial layers remain visible and do not contribute to coverage scores. These limits apply
+only to this benchmark.
+
+Foreground commands hold a local lock until collection completes. Use status or logs to inspect
+them. After an interrupted download, finish retries collection before deleting the machine. A
+stopped machine retains its disk until deletion or expiry. The default series budget is 45 minutes.

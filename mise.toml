@@ -12,7 +12,6 @@ shell = "sh -o errexit -c"
 [vars]
 rust_directory = "."
 
-
 # kitflow:begin task.help
 [tasks."help"]
 description = "List project tasks and descriptions"
@@ -218,3 +217,33 @@ cargo build --manifest-path Cargo.toml --workspace --release --quiet --message-f
 )
 '''
 # kitflow:end task.build-release
+
+[tasks."bench:plan"]
+run = "python3 benchmarks/cloud.py plan"
+
+[tasks."bench:start"]
+run = "python3 benchmarks/cloud.py start"
+
+[tasks."bench:run"]
+run = "python3 benchmarks/cloud.py run"
+
+[tasks."bench:compare"]
+run = "python3 benchmarks/cloud.py compare"
+
+[tasks."bench:status"]
+run = "python3 benchmarks/cloud.py status"
+
+[tasks."bench:logs"]
+run = "python3 benchmarks/cloud.py logs"
+
+[tasks."bench:collect"]
+run = "python3 benchmarks/cloud.py collect"
+
+[tasks."bench:stop"]
+run = "python3 benchmarks/cloud.py stop"
+
+[tasks."bench:finish"]
+run = "python3 benchmarks/cloud.py finish"
+
+[tasks."bench:report"]
+run = "python3 benchmarks/cloud.py report"
