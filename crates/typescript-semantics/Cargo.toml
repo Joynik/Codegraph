@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-bridge-ffi = { path = "../bridge-ffi", version = "0.1.0" }
 codegraph-script-bindings = { path = "../script-bindings", version = "0.1.0" }
 codegraph-typescript-project = { path = "../typescript-project", version = "0.1.0" }
 codegraph-frontend = { path = "../frontend", version = "0.1.0" }

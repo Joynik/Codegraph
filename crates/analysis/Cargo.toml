@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-syntax = { path = "../syntax", version = "0.1.0" }
 codegraph-ipc = { path = "../ipc", version = "0.1.0" }
 codegraph-manifests = { default-features=false,path = "../manifests", version = "0.1.0" }
 codegraph-languages = { default-features = false, path = "../languages", version = "0.1.0" }

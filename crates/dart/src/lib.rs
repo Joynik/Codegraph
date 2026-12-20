@@ -20,6 +20,9 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     legacy_receiver: |_| false,
     test_path: |s| s.ends_with("_test.dart"),
     app_dirs: &[],
+    compiler: None,
+    interpreters: &["dart"],
+    build_manifest: None,
     configuration: |name| matches!(name, "pubspec.yaml"),
     markers: &["pubspec.yaml"],
     dependencies: &[

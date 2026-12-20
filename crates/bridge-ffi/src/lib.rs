@@ -3,15 +3,14 @@
 use codegraph_api::single;
 use codegraph_bridge_build as compilation;
 use codegraph_languages::language;
-use codegraph_syntax as extract;
+
 pub use compilation::Artifact;
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
-mod collect;
-pub use collect::observe;
+pub mod collect;
 mod link;
 pub use link::link;
 
@@ -32,7 +31,7 @@ pub fn kind(k: &str) -> bool {
 }
 
 pub use codegraph_model::ffi::Endpoint;
-use codegraph_model::ffi::{Role, Target};
+pub use codegraph_model::ffi::{Role, Target};
 pub trait Inputs {
     fn count(&self) -> usize;
     fn path(&self, file: usize) -> &Path;

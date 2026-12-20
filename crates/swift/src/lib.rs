@@ -21,6 +21,9 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     legacy_receiver: |_| false,
     test_path: |s| s.ends_with("Tests.swift"),
     app_dirs: &[],
+    compiler: Some("swiftc"),
+    interpreters: &["swift"],
+    build_manifest: None,
     configuration: |name| matches!(name, "project.yml" | "project.pbxproj"),
     markers: &["Package.swift", "project.yml"],
     dependencies: &[

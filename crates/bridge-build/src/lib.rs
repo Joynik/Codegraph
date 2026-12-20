@@ -28,12 +28,10 @@ pub fn command(words: &[&str]) -> Option<Action> {
         .unwrap_or(words)
         .split_first()?;
     let compiler = Path::new(tool).file_name()?.to_str()?;
-    let lang = match compiler {
-        "swiftc" => "swift",
-        "rustc" => "rust",
-        "tsc" => "typescript",
-        _ => return None,
-    };
+    let lang = codegraph_languages::PROVIDERS
+        .iter()
+        .find(|p| p.compiler == Some(compiler))?
+        .name;
     let inputs: Vec<_> = args
         .iter()
         .filter(|s| safe(s) && language(Path::new(s)) == Some(lang))
@@ -106,7 +104,11 @@ pub fn resolve<'a>(
         let root = if file.is_some() {
             path.ancestors()
                 .skip(1)
-                .find(|p| has_config(&p.join("Cargo.toml")))
+                .find(|p| {
+                    codegraph_languages::detect(path)
+                        .and_then(|d| d.build_manifest)
+                        .is_some_and(|name| has_config(&p.join(name)))
+                })
                 .unwrap_or(Path::new(""))
         } else {
             path.parent().unwrap_or(Path::new(""))

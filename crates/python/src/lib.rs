@@ -26,6 +26,9 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     legacy_receiver: |r| matches!(r,codegraph_api::Receiver::Inferred(_,id) if id.name()=="Python"),
     test_path: |s| s.starts_with("test_"),
     app_dirs: &[],
+    compiler: None,
+    interpreters: &["python", "python3"],
+    build_manifest: None,
     configuration: |name| {
         matches!(
             name,

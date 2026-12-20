@@ -3,7 +3,27 @@ pub use codegraph_bridge_ffi::{Artifact, Endpoint, LIMIT, kind};
 use codegraph_bridge_ffi::{Edge, Inputs};
 use codegraph_core::graph::Graph;
 pub(super) fn observe(m: &mut Module, text: &str, n: tree_sitter::Node, lang: &str) {
-    codegraph_bridge_ffi::observe(&mut m.endpoints, text, n, lang)
+    if m.endpoints.len() > LIMIT {
+        return;
+    }
+    let role = match lang {
+        #[cfg(feature = "rust")]
+        "rust" => codegraph_rust_semantics::endpoints::observe(text, n),
+        #[cfg(feature = "swift")]
+        "swift" => codegraph_swift_semantics::endpoints::observe(text, n),
+        #[cfg(feature = "python")]
+        "python" => codegraph_python_semantics::endpoints::observe(text, n),
+        #[cfg(feature = "typescript")]
+        "typescript" => codegraph_typescript_semantics::endpoints::observe(text, n),
+        _ if matches!(n.kind(), "call_expression" | "call") => {
+            codegraph_bridge_ffi::collect::call(text, n)
+        }
+        _ => None,
+    };
+    if let Some(role) = role {
+        let (line, column) = codegraph_syntax::coordinates(text, n);
+        m.endpoints.push(Endpoint { line, column, role });
+    }
 }
 struct View<'a>(&'a Graph);
 impl Inputs for View<'_> {

@@ -427,3 +427,5 @@ fn method(g: &Graph, from: Id, call: &Call, candidates: &[Id], expected: &str) -
 
 mod provider;
 pub use provider::Provider;
+
+pub mod endpoints;
