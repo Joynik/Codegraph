@@ -34,6 +34,7 @@ use std::{
 use url::Url;
 
 use codegraph_cli::{Args, Mode};
+use query::semantic::LayerQuery;
 trait Destination {
     fn destination(&self, call: &codegraph::graph::Call) -> Option<codegraph::graph::Id>;
 }

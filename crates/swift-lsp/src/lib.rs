@@ -1,3 +1,4 @@
+pub mod buffers;
 pub mod changes;
 use anyhow::{Context, Result, ensure};
 use codegraph_state as settings;

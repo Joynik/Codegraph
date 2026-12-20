@@ -119,3 +119,51 @@ pub fn overlay(
         }
     }
 }
+
+use std::collections::BTreeMap;
+#[derive(Default, Serialize, Deserialize)]
+pub struct Layer {
+    // A partial layer lists only declarations with a complete references response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial: Option<Vec<Point>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "swift")]
+    pub layout: Option<Layout>,
+    pub key: u64,
+    pub settings: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrences: Option<Coverage>,
+    pub definitions: Vec<Point>,
+    pub references: Option<Vec<(Point, Point, bool)>>,
+    pub calls: Vec<(Point, Point)>,
+}
+#[derive(Default, Serialize, Deserialize)]
+pub struct Coverage {
+    pub declarations: usize,
+    pub lookups: usize,
+    pub unique: usize,
+    pub matched_declarations: usize,
+}
+type Position = (usize, usize);
+#[derive(Serialize, Deserialize)]
+pub struct File {
+    pub raw: u128,
+    pub syntax: Option<u128>,
+    pub positions: Vec<Position>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Layout {
+    pub scope: u64,
+    pub files: BTreeMap<PathBuf, File>,
+}
+
+impl Layer {
+    pub fn into_call_sites(self) -> impl Iterator<Item = (PathBuf, usize, usize)> {
+        self.calls
+            .into_iter()
+            .map(|(Point(file, line, col), _)| (file, line, col))
+    }
+}

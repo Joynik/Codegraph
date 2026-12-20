@@ -1,115 +1,7 @@
-//! Reuse only exact file revisions synchronized by the current Swift server.
-use super::*;
-use codegraph_swift_lsp::changes::{Edit, edit};
-type Sites = HashMap<Point, Vec<(Point, bool)>>;
-#[derive(Default)]
-pub(crate) struct Buffers {
-    sources: HashMap<PathBuf, String>,
-    edits: HashMap<PathBuf, Edit>,
-}
-
-impl Buffers {
-    pub(super) fn capture(root: &Path, stamp: &workspace::Stamp) -> Self {
-        let mut result = Self::default();
-        let mut remaining = 8 * 1024 * 1024usize;
-        for path in stamp.files.keys().filter(|p| language(p) == Some("swift")) {
-            if let Ok(text) = codegraph::source::read(root, path) {
-                let Some(left) = remaining.checked_sub(text.capacity()) else {
-                    break;
-                };
-                remaining = left;
-                result.sources.insert(path.clone(), text);
-            }
-        }
-        result
-    }
-
-    pub(crate) fn prepare(&mut self, path: &Path, new: &str) -> Option<String> {
-        if self.edits.len() >= 8 {
-            return None;
-        }
-        let old = self.sources.remove(path)?;
-        self.edits.insert(path.to_owned(), edit(path, &old, new)?);
-        Some(old)
-    }
-
-    pub(super) fn reusable(
-        &self,
-        base: &Path,
-        g: &Graph,
-        old: &Layer,
-        current: &swift::Layout,
-    ) -> Option<Sites> {
-        let prior = old.swift.as_ref()?;
-        if self.edits.is_empty()
-            || prior.scope != current.scope
-            || prior.files.len() != current.files.len()
-        {
-            return None;
-        }
-        let mut changed = HashMap::new();
-        let mut names = HashSet::new();
-        for (path, file) in &current.files {
-            let previous = prior.files.get(path)?;
-            if previous.raw == file.raw {
-                continue;
-            }
-            let e = self.edits.get(&base.join(path))?;
-            if (e.before, e.after) != (previous.raw, file.raw) {
-                return None;
-            }
-            names.extend(e.names.iter().map(String::as_str));
-            changed.insert(path, e);
-        }
-        if changed.len() != self.edits.len() {
-            return None;
-        }
-        // A constructor call can use a type name or an alias instead of init.
-        names.insert("init");
-        let translate = |point: &Point| -> Option<Point> {
-            let mut result = point.clone();
-            if let Some(edit) = changed.get(&point.0) {
-                result.1 = edit.shift(point.1)?;
-            }
-            Some(result)
-        };
-        // Translate both endpoints independently. An old row may now
-        // belong to a different declaration after an insertion or deletion.
-        let old_defs = old
-            .definitions
-            .iter()
-            .map(translate)
-            .collect::<Option<HashSet<_>>>()?;
-        let mut keep = HashMap::new();
-        for (id, f) in g.definitions() {
-            if f.name
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
-                && !names.contains(f.name.as_str())
-                && let Some(p) = old_defs.get(&Point::of(g, id))
-            {
-                keep.insert(p.clone(), Vec::new());
-            }
-        }
-        for (site, target, test) in old.references.as_ref()? {
-            let target = translate(target)?;
-            // Test membership in the original body before translating.
-            if changed
-                .get(&site.0)
-                .is_some_and(|e| e.rows.contains(&site.1))
-            {
-                keep.remove(&target);
-            } else if let Some(sites) = keep.get_mut(&target) {
-                sites.push((translate(site)?, *test));
-            }
-        }
-        Some(keep)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::super::*;
+    use codegraph_swift_lsp::changes::edit;
 
     #[test]
     fn swift_body_tracks_function_values_and_whole_method() {
@@ -199,13 +91,13 @@ mod tests {
         let target = Point("A.swift".into(), 2, 6);
         let site = Point("B.swift".into(), 4, 15);
         let layer = Layer {
-            swift: swift::Layout::capture(&old),
+            layout: swift::capture(&old),
             definitions: vec![target.clone()],
             references: Some(vec![(site, target, false)]),
             ..Default::default()
         };
-        let mut buffers = Buffers::default();
-        for (path, before, after) in [
+        let mut buffers = Buffers::capture(&root, [&a, &b]);
+        for (path, _before, after) in [
             (
                 a,
                 compact,
@@ -217,13 +109,12 @@ mod tests {
                 "func second() { print(4) }\nfunc call() { target() }\n",
             ),
         ] {
-            buffers.sources.insert(path.clone(), before.into());
             assert!(buffers.prepare(&path, after).is_some());
             fs::write(path, after).unwrap();
         }
         Index::refresh(&root).unwrap();
         let new = Index::current(&root).unwrap();
-        let layout = swift::Layout::capture(&new).unwrap();
+        let layout = swift::capture(&new).unwrap();
         let keep = buffers
             .reusable(&root, new.graph().unwrap(), &layer, &layout)
             .unwrap();

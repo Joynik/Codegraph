@@ -3,13 +3,6 @@
 use super::*;
 use std::collections::BTreeSet;
 
-#[derive(Default, Serialize, Deserialize)]
-pub(super) struct Coverage {
-    pub declarations: usize,
-    pub lookups: usize,
-    pub unique: usize,
-    pub matched_declarations: usize,
-}
 type Positions = BTreeSet<(usize, usize)>;
 
 fn identifiers(

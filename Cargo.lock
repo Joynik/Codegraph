@@ -724,8 +724,11 @@ name = "codegraph-swift-lsp"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "codegraph-core",
  "codegraph-lsp",
  "codegraph-parser",
+ "codegraph-project",
+ "codegraph-semantic-layer",
  "codegraph-server-policy",
  "codegraph-state",
  "codegraph-swift-project",

@@ -57,7 +57,7 @@ pub(super) fn collect(
     let mut swift_sites = if crate::profiles::policy(lang).rebase && layer.references.is_some() {
         previous
             .as_ref()
-            .zip(layer.swift.as_ref())
+            .zip(layer.layout.as_ref())
             .and_then(|(old, layout)| p.swift_buffers.reusable(base, g, old, layout))
     } else {
         None

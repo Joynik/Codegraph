@@ -496,7 +496,10 @@ impl Monitor {
             identity.is_some() && identity == workspace::command_id(&setup.root, &setup.cmd),
             "server configuration changed, restart the session"
         );
-        if setup.lang == "swift" && query::semantic::refresh_swift(base, &setup.root, &self.args)? {
+        #[cfg(feature = "swift")]
+        if crate::profiles::policy(&setup.lang).rebase
+            && query::semantic::refresh_swift(base, &setup.root, &self.args)?
+        {
             // Keep the old document stamp. A live job must synchronize
             // against that stamp or restart before using the server.
             self.generation = Some(current);

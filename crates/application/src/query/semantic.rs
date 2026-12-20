@@ -1,42 +1,27 @@
 //! A bounded, disposable semantic layer per workspace language. Only exact local
 //! coordinates cross the process boundary. Never persist opaque server objects.
-#[cfg(feature = "swift")]
+#[cfg(all(feature = "swift", test))]
 mod body;
 mod checkpoint;
 pub(crate) mod native;
 mod references;
 pub(super) mod resources;
 mod sites;
-#[cfg(feature = "swift")]
-pub(crate) use body::Buffers;
 use codegraph::graph::MatchesTarget;
+#[cfg(feature = "swift")]
+pub(crate) use codegraph_swift_lsp::buffers::Buffers;
 mod delta;
 pub(crate) mod dynamic;
+#[cfg(feature = "swift")]
 mod swift;
 use super::*;
 use codegraph::graph::{Graph, Id};
 pub(crate) use delta::Delta;
 use std::hash::{Hash, Hasher};
 
+pub(crate) use codegraph_semantic_layer::Layer;
 use codegraph_semantic_layer::Point;
 use codegraph_semantic_layer::{LIMIT, decode};
-#[derive(Default, Serialize, Deserialize)]
-pub(crate) struct Layer {
-    // A partial layer lists only declarations with a complete references response.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    partial: Option<Vec<Point>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    swift: Option<swift::Layout>,
-    key: u64,
-    settings: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    offline: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    occurrences: Option<sites::Coverage>,
-    definitions: Vec<Point>,
-    references: Option<Vec<(Point, Point, bool)>>,
-    calls: Vec<(Point, Point)>,
-}
 pub(crate) fn path(base: &Path, root: &Path, lang: &str) -> Result<PathBuf> {
     layer_path(base, root, lang, "semantic")
 }
@@ -95,7 +80,10 @@ fn offline_profile(lang: &str, root: &Path, config: &Config) -> u64 {
     }
     hash.finish()
 }
-impl Layer {
+pub(crate) trait Compatible {
+    fn compatible(&self, base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) -> bool;
+}
+impl Compatible for Layer {
     fn compatible(&self, base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) -> bool {
         match settings(base, root, lang, args, index) {
             Ok(profile) => profile == self.settings,
@@ -185,7 +173,7 @@ pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) ->
         )?;
         #[cfg(feature = "swift")]
         if crate::profiles::policy(&project.lang).rebase {
-            project.swift_buffers = Buffers::capture(&project.root, stamp);
+            project.swift_buffers = Buffers::capture(&project.root, stamp.files.keys());
         }
     }
     Ok(())
@@ -206,6 +194,7 @@ fn build(
     if previous.as_ref().is_some_and(|l| l.key == key) {
         return Ok(());
     }
+    #[cfg(feature = "swift")]
     if crate::profiles::policy(lang).rebase
         && let Some(old) = &previous
         && reuse_swift(base, root, args, index, old, key, &file)?
@@ -327,8 +316,9 @@ fn build(
     p.server.request_limit = Some(std::time::Duration::from_secs(args.rpc_timeout));
     let mut layer = Layer {
         key,
-        swift: if crate::profiles::policy(lang).rebase {
-            swift::Layout::capture(index)
+        #[cfg(feature = "swift")]
+        layout: if crate::profiles::policy(lang).rebase {
+            swift::capture(index)
         } else {
             None
         },
@@ -397,6 +387,7 @@ fn build(
 
 // The monitor checks before starting a replacement server. A stale
 // document cache must never be labelled as synchronized by this shortcut.
+#[cfg(feature = "swift")]
 pub(crate) fn refresh_swift(base: &Path, root: &Path, args: &Args) -> Result<bool> {
     let index = Index::current(base)?;
     let file = path(base, root, "swift")?;
@@ -413,6 +404,7 @@ pub(crate) fn refresh_swift(base: &Path, root: &Path, args: &Args) -> Result<boo
     reuse_swift(base, root, args, &index, &old, key, &file)
 }
 
+#[cfg(feature = "swift")]
 fn reuse_swift(
     base: &Path,
     root: &Path,
@@ -422,7 +414,8 @@ fn reuse_swift(
     key: u64,
     file: &Path,
 ) -> Result<bool> {
-    let Some(layer) = swift::Layout::capture(index).and_then(|layout| layout.rebase(old, key))
+    let Some(layer) = swift::capture(index)
+        .and_then(|layout| codegraph_swift_lsp::buffers::rebase(layout, old, key))
     else {
         return Ok(false);
     };
@@ -442,7 +435,7 @@ fn publish(
     validate: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let mut bytes = serde_json::to_vec(&layer)?;
-    if bytes.len() + 8 > LIMIT as usize && layer.swift.take().is_some() {
+    if bytes.len() + 8 > LIMIT as usize && layer.layout.take().is_some() {
         bytes = serde_json::to_vec(&layer)?;
     }
     codegraph_semantic_layer::publish(
@@ -535,13 +528,20 @@ fn overlay(index: &mut Index, lang: &str, layer: &Layer, direct_only: bool) -> O
     });
     Some(())
 }
-impl Layer {
-    pub(crate) fn into_call_sites(self) -> impl Iterator<Item = (PathBuf, usize, usize)> {
-        self.calls
-            .into_iter()
-            .map(|(Point(file, line, col), _)| (file, line, col))
-    }
-
+pub(crate) trait LayerQuery {
+    fn resolve(&self, g: &Graph, base: &Path, target: &str) -> Option<Point>;
+    fn applicable(&self, index: &Index, base: &Path, target: &str, args: &Args) -> bool;
+    fn covers(&self, index: &Index, base: &Path, target: &str) -> bool;
+    fn answer(
+        &self,
+        i: &Index,
+        base: &Path,
+        ws: &workspace::Workspace,
+        target: &str,
+        args: &Args,
+    ) -> Result<Report>;
+}
+impl LayerQuery for Layer {
     fn resolve(&self, g: &Graph, base: &Path, target: &str) -> Option<Point> {
         let mut matches = HashSet::new();
         if let Some((p, row, ch)) = position(target) {
@@ -578,7 +578,7 @@ impl Layer {
             None
         }
     }
-    pub fn applicable(&self, index: &Index, base: &Path, target: &str, args: &Args) -> bool {
+    fn applicable(&self, index: &Index, base: &Path, target: &str, args: &Args) -> bool {
         let Some(covered) = &self.partial else {
             return true;
         };
@@ -607,13 +607,13 @@ impl Layer {
             _ => false,
         }
     }
-    pub fn covers(&self, index: &Index, base: &Path, target: &str) -> bool {
+    fn covers(&self, index: &Index, base: &Path, target: &str) -> bool {
         index
             .graph()
             .ok()
             .is_some_and(|g| self.resolve(g, base, target).is_some())
     }
-    pub fn answer(
+    fn answer(
         &self,
         i: &Index,
         base: &Path,
