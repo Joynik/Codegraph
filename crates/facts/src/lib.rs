@@ -8,13 +8,21 @@ pub mod dom;
 pub mod ffi;
 pub mod swift;
 
-#[derive(Default, Serialize, Deserialize, Clone)]
-pub struct LanguageData {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dom: Option<Box<crate::dom::Data>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub dart_imports: Vec<crate::dart::Import>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub swift: Option<Box<crate::swift::Data>>,
+/// Typed, compile-time slots. Disabled providers allocate no space per module.
+/// Slot identifiers are also stable persisted field names.
+macro_rules! slots {
+ ($( $feature:literal => $name:ident : $ty:ty, $empty:literal );+ $(;)?)=>{
+ #[derive(Default,Serialize,Deserialize,Clone)]
+ pub struct LanguageData {
+ $(#[cfg(feature=$feature)]
+ #[serde(default,skip_serializing_if=$empty)]
+ pub $name:$ty,)+
+ }
+ }
+}
+slots! {
+ "dom" => dom:Option<Box<crate::dom::Data>>, "Option::is_none";
+ "dart" => dart_imports:Vec<crate::dart::Import>, "Vec::is_empty";
+ "swift" => swift:Option<Box<crate::swift::Data>>, "Option::is_none";
 }
 pub mod config;

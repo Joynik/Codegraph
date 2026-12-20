@@ -6,3 +6,8 @@ publish = false
 
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
+
+[features]
+dom = []
+dart = []
+swift = []
