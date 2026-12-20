@@ -2,10 +2,12 @@
 
 ## Unreleased
 
+## 0.6.1 — 2026-12-20
+
 ### Fixed
 
-- Check pending edits before closing an idle watcher. Short idle sessions now poll sooner when
-  filesystem notifications are unavailable.
+- Check pending edits before closing an idle watcher or its language server. Short idle sessions now
+  poll sooner when filesystem notifications are unavailable.
 
 ## 0.6.0 — 2026-12-20
 
