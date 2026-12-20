@@ -50,17 +50,13 @@ pub fn observe(m: &mut Module, text: &str, n: Node) {
             })
             .or_insert(source);
     }
-    match n.kind() {
-        "class_definition" => {
-            if let Some(owner) = field(text, n, "name")
-                && let Some(bases) = n.child_by_field_name("superclasses")
-                && bases.named_child_count() == 1
-                && let Some(base) = bases.named_child(0).filter(|b| b.kind() == "identifier")
-            {
-                m.bases.insert(owner.into(), raw(text, base).into());
-            }
-        }
-        _ => {}
+    if n.kind() == "class_definition"
+        && let Some(owner) = field(text, n, "name")
+        && let Some(bases) = n.child_by_field_name("superclasses")
+        && bases.named_child_count() == 1
+        && let Some(base) = bases.named_child(0).filter(|b| b.kind() == "identifier")
+    {
+        m.bases.insert(owner.into(), raw(text, base).into());
     }
 }
 pub fn relations(m: &mut Module, text: &str, n: Node) {
