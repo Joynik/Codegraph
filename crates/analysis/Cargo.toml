@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-dart-semantics = { path = "../dart-semantics", version = "0.1.0" }
 codegraph-swift-semantics = { path = "../swift-semantics", version = "0.1.0" }
 codegraph-typescript-semantics = { path = "../typescript-semantics", version = "0.1.0" }
 codegraph-python-semantics = { path = "../python-semantics", version = "0.1.0" }
@@ -18,7 +19,6 @@ codegraph-bridge-build = { path = "../bridge-build", version = "0.1.0" }
 codegraph-bridge-tauri = { path = "../bridge-tauri", version = "0.1.0" }
 codegraph-css-syntax = { path = "../css-syntax", version = "0.1.0" }
 codegraph-html-syntax = { path = "../html-syntax", version = "0.1.0" }
-codegraph-dart-syntax = { path = "../dart-syntax", version = "0.1.0" }
 codegraph-python-syntax = { path = "../python-syntax", version = "0.1.0" }
 codegraph-rust-syntax = { path = "../rust-syntax", version = "0.1.0" }
 codegraph-syntax = { path = "../syntax", version = "0.1.0" }

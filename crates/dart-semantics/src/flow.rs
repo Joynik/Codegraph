@@ -326,7 +326,7 @@ impl<'a> Scope<'a> {
     }
 }
 
-pub(in crate::graph) struct DartRules<'a> {
+pub struct DartRules<'a> {
     pub graph: &'a Graph,
     pub paths: &'a HashMap<PathBuf, usize>,
     pub names: &'a HashMap<String, Vec<Id>>,

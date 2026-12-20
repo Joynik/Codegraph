@@ -558,7 +558,7 @@ pub fn extract(
         return module;
     }
     if language(path) == Some("dart") {
-        dart::collect(&mut module, text, tree);
+        dart::collect(&mut module, text, tree, interop::observe);
         return module;
     }
     if language(path) == Some("swift") {

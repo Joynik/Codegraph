@@ -1,7 +1,14 @@
 //! Dart syntax facts. Only link receivers supported by local type or import evidence.
-pub(super) mod flow;
-use super::{extract::coordinates, *};
-use crate::syntax::{ancestors, field, raw, walk};
+pub mod flow;
+use codegraph_api::{Frontend, Receiver, single};
+use codegraph_core::graph::*;
+use codegraph_project::language;
+use codegraph_syntax::coordinates;
+use codegraph_syntax::{ancestors, field, raw, walk};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+};
 use tree_sitter::Node;
 
 // Keep each directive independently, including aliases of the same URI.
@@ -17,11 +24,16 @@ fn relation(m: &mut Module, text: &str, n: Node, kind: &str, symbol: &str, detai
         column,
     });
 }
-pub(super) fn collect(m: &mut Module, text: &str, tree: Node) {
+pub fn collect(
+    m: &mut Module,
+    text: &str,
+    tree: Node,
+    mut observe: impl FnMut(&mut Module, &str, Node, &str),
+) {
     let mut declarations = vec![];
     let mut facts = inference::Facts::default();
     walk(tree, |n| {
-        interop::observe(m, text, n, "dart");
+        observe(m, text, n, "dart");
         if is_type(n)
             && let Some(id) = n.child_by_field_name("name")
         {
@@ -142,7 +154,7 @@ pub(super) fn collect(m: &mut Module, text: &str, tree: Node) {
             declarations.push((id, decl, if raw(text, id) == owner { "" } else { owner }));
         }
     });
-    let test = crate::is_test_file(&m.path);
+    let test = codegraph_project::is_test_file(&m.path);
     let mut captures = HashMap::new();
     for (id, decl, owner) in declarations {
         let (line, col) = coordinates(text, id);
@@ -150,7 +162,7 @@ pub(super) fn collect(m: &mut Module, text: &str, tree: Node) {
         let mut flow = captures
             .remove(&decl.start_byte())
             .unwrap_or_else(|| flow::Scope::new(owner));
-        crate::syntax::walk_pruned(decl, |n| {
+        codegraph_syntax::walk_pruned(decl, |n| {
             flow.visit(text, n, &mut facts);
             if n != decl && n.kind() == "local_function_declaration" {
                 captures.insert(n.start_byte(), flow.capture());
@@ -196,7 +208,7 @@ pub(super) fn collect(m: &mut Module, text: &str, tree: Node) {
     m.facts = Some(Box::new(facts));
 }
 
-pub(super) fn link(files: &mut [Module], configs: &BTreeMap<PathBuf, config::ConfigFile>) {
+pub fn link(files: &mut [Module], configs: &BTreeMap<PathBuf, config::ConfigFile>) {
     for m in files
         .iter_mut()
         .filter(|m| language(&m.path) == Some("dart"))
@@ -260,7 +272,7 @@ pub(super) fn link(files: &mut [Module], configs: &BTreeMap<PathBuf, config::Con
         }
     }
 }
-use crate::syntax::dart::visible;
+use codegraph_syntax::dart::visible;
 // A generated part is visible through its library only if both directives agree.
 fn library<'a>(
     g: &'a Graph,
@@ -287,7 +299,7 @@ fn library_id(g: &Graph, file: usize, paths: &HashMap<PathBuf, usize>) -> usize 
         .unwrap_or(file)
 }
 
-pub(super) fn resolve(
+pub fn resolve(
     g: &Graph,
     from: Id,
     c: &Call,

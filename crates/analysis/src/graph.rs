@@ -11,7 +11,7 @@ use codegraph_python_semantics as python;
 use codegraph_rust_semantics as rust;
 use python::PythonLookup;
 
-mod dart;
+use codegraph_dart_semantics as dart;
 
 mod relations;
 pub mod resources;
@@ -23,7 +23,7 @@ pub use relations::Relation;
 pub use swift::targets;
 use typescript::ScriptLookup;
 
-use codegraph_api::{Frontend, Receiver, single};
+use codegraph_api::{Frontend, Receiver};
 pub use codegraph_core::graph::{
     AnalysisIssue, Call, Effect, Function, Graph, Id, Landmark, Module, Names, Paths, Pipeline,
     dispatch, forwarding, import_path, indexed_path, inference, modules,

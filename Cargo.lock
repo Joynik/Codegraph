@@ -165,7 +165,7 @@ dependencies = [
  "codegraph-bridge-tauri",
  "codegraph-core",
  "codegraph-css-syntax",
- "codegraph-dart-syntax",
+ "codegraph-dart-semantics",
  "codegraph-html-syntax",
  "codegraph-model",
  "codegraph-project",
@@ -276,6 +276,19 @@ dependencies = [
  "codegraph-api",
  "tree-sitter",
  "tree-sitter-dart",
+]
+
+[[package]]
+name = "codegraph-dart-semantics"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-core",
+ "codegraph-dart-syntax",
+ "codegraph-model",
+ "codegraph-project",
+ "codegraph-syntax",
+ "tree-sitter",
 ]
 
 [[package]]
