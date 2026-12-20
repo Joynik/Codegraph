@@ -1,6 +1,8 @@
 use std::path::Path;
 use tree_sitter::Node;
 
+const CALLBACK_FILE: &str = "callback.py";
+
 fn column(text: &str, node: Node) -> usize {
     let end = node.start_byte();
     text[end - node.start_position().column..end]
@@ -9,7 +11,7 @@ fn column(text: &str, node: Node) -> usize {
 }
 
 pub fn argument(line: &str, name: &str) -> Option<(usize, usize)> {
-    let tree = codegraph_parser::parse(Path::new("callback.py"), line).ok()??;
+    let tree = codegraph_parser::parse(Path::new(CALLBACK_FILE), line).ok()??;
     let mut matches = line.match_indices(name).filter_map(|(at, _)| {
         let arg = tree
             .root_node()
@@ -46,7 +48,7 @@ pub fn argument(line: &str, name: &str) -> Option<(usize, usize)> {
 }
 
 pub fn parameter_at(signature: &str, index: usize) -> Option<(String, usize, usize)> {
-    let tree = codegraph_parser::parse(Path::new("callback.py"), signature).ok()??;
+    let tree = codegraph_parser::parse(Path::new(CALLBACK_FILE), signature).ok()??;
     let def = tree.root_node().named_child(0)?;
     if def.kind() != "function_definition" {
         return None;
@@ -87,6 +89,15 @@ fn parameter(text: &str, index: usize) -> Option<(String, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn callback_file_selects_python_grammar() {
+        let path = Path::new(CALLBACK_FILE);
+        let provider = codegraph_languages::detect(path).expect("registered callback language");
+        assert_eq!(provider.name, "python");
+        assert_eq!((provider.grammar)(path).name(), Some("python"));
+    }
+
     #[test]
     fn trailing_comment_and_nested_defaults_preserve_slots() {
         assert_eq!(argument("put(x, work)  # queue", "work"), Some((0, 1)));
