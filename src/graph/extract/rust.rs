@@ -1,5 +1,7 @@
+pub(super) mod commands;
 pub(super) mod conditions;
 pub(super) mod infer;
+pub(super) mod macros;
 use super::*;
 pub(super) fn module_declaration(m: &mut Module, text: &str, node: Node, name: &str) {
     for attr in std::iter::successors(node.prev_named_sibling(), |v| v.prev_named_sibling())
@@ -26,6 +28,41 @@ pub(super) fn module_declaration(m: &mut Module, text: &str, node: Node, name: &
     }
     m.children.push(name.into());
 }
+type Imports = BTreeMap<String, (String, String)>;
+pub(super) fn namespace_imports(text: &str, body: Node) -> (Imports, Vec<String>) {
+    let mut imports = Imports::new();
+    let mut globs = Vec::new();
+    let mut cursor = body.walk();
+    for decl in body
+        .named_children(&mut cursor)
+        .filter(|n| n.kind() == "use_declaration")
+    {
+        if let Some(item) = decl.child_by_field_name("argument") {
+            rust_paths(text, item, |part, full| {
+                if part.kind() == "use_wildcard" {
+                    globs.push(full);
+                    return;
+                }
+                if let Some((module, name)) = full
+                    .rsplit_once("::")
+                    .or_else(|| field(text, part, "alias").map(|_| ("", full.as_str())))
+                {
+                    let alias = field(text, part, "alias").unwrap_or(name);
+                    let binding = (module.into(), name.into());
+                    imports
+                        .entry(alias.into())
+                        .and_modify(|old| {
+                            if *old != binding {
+                                *old = Default::default()
+                            }
+                        })
+                        .or_insert(binding);
+                }
+            });
+        }
+    }
+    (imports, globs)
+}
 pub(super) fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
     rust_paths(text, node, |part, full| {
         if part.kind() == "use_wildcard" {
@@ -34,7 +71,7 @@ pub(super) fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
         }
         if let Some((module, name)) = full
             .rsplit_once("::")
-            .or_else(|| field(text, part, "alias").map(|_| ("self", full.as_str())))
+            .or_else(|| field(text, part, "alias").map(|_| ("", full.as_str())))
         {
             let key = field(text, part, "alias").unwrap_or(name).to_owned();
             let binding = (module.into(), name.into());
@@ -180,7 +217,55 @@ pub(super) fn rust_operation(text: &str, n: Node, name: &str) -> Option<Box<str>
 }
 
 impl LocalImports {
+    pub(super) fn type_path(&self, n: Node, path: &str) -> Option<String> {
+        let head = path.split("::").next()?;
+        if let Some(binding) = self.lookup(n, head) {
+            return match binding {
+                Receiver::Imported(src, key) if src.is_empty() => {
+                    Some(format!("{key}{}", &path[head.len()..]))
+                }
+                Receiver::Imported(src, key) => {
+                    Some(format!("{src}::{key}{}", &path[head.len()..]))
+                }
+                _ => None,
+            };
+        }
+        for block in ancestors(n).filter(|a| a.kind() == "mod_item") {
+            if let Some(prefix) = self
+                .declarations
+                .get(&block.id())
+                .and_then(|items| items.get(head))
+            {
+                return Some(format!("{prefix}::{path}"));
+            }
+            if !self.parent_globs.contains(&block.id()) {
+                break;
+            }
+        }
+        None
+    }
     pub(super) fn rust_scope(&mut self, text: &str, scope: Node) {
+        if let Some(block) = scope.parent().filter(|p| p.kind() == "mod_item") {
+            let mut parts = ancestors(scope)
+                .filter(|a| a.kind() == "mod_item")
+                .filter_map(|a| field(text, a, "name"))
+                .collect::<Vec<_>>();
+            parts.reverse();
+            let prefix = format!("self::{}", parts.join("::"));
+            let mut cursor = scope.walk();
+            for item in scope.named_children(&mut cursor) {
+                if matches!(
+                    item.kind(),
+                    "struct_item" | "enum_item" | "trait_item" | "mod_item"
+                ) && let Some(name) = field(text, item, "name")
+                {
+                    self.declarations
+                        .entry(block.id())
+                        .or_default()
+                        .insert(name.into(), prefix.clone());
+                }
+            }
+        }
         let mut cursor = scope.walk();
         for decl in scope
             .named_children(&mut cursor)
@@ -190,10 +275,18 @@ impl LocalImports {
                 continue;
             };
             rust_paths(text, item, |part, full| {
-                let Some((src, name)) = full.rsplit_once("::") else {
+                let Some((src, name)) = full
+                    .rsplit_once("::")
+                    .or_else(|| field(text, part, "alias").map(|_| ("", full.as_str())))
+                else {
                     return;
                 };
                 if name == "*" {
+                    if src == "super"
+                        && let Some(block) = scope.parent().filter(|n| n.kind() == "mod_item")
+                    {
+                        self.parent_globs.insert(block.id());
+                    }
                     return;
                 }
                 let key = field(text, part, "alias").unwrap_or(name);
@@ -202,7 +295,7 @@ impl LocalImports {
                     Receiver::Named(path) => Receiver::Imported(path, name.into()),
                     _ => Receiver::Unknown,
                 };
-                self.0
+                self.bindings
                     .entry(scope.id())
                     .or_default()
                     .entry(key.into())
@@ -231,6 +324,11 @@ pub(super) fn typed_receiver<'a>(
             return None;
         }
         let mut ty = node.child_by_field_name("type")?;
+        if ty.kind() == "reference_type"
+            && ty.child_by_field_name("type")?.kind() == "reference_type"
+        {
+            return None;
+        }
         while ty.kind() == "reference_type" {
             ty = ty.child_by_field_name("type")?;
         }

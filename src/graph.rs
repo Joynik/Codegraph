@@ -1,14 +1,17 @@
 //! Language-neutral call graph. IDs are valid only within one published snapshot.
+mod compilation;
 mod conditions;
 pub(crate) mod config;
 pub use config::supported as is_configuration;
 mod extract;
 mod inference;
+pub mod interop;
 mod modules;
 mod python;
 mod rust;
 
 mod dart;
+mod dispatch;
 mod forwarding;
 mod relations;
 pub mod resources;
@@ -32,6 +35,8 @@ pub struct Graph {
     pub configs: BTreeMap<PathBuf, config::ConfigFile>,
     #[serde(skip)]
     modules: modules::Modules,
+    #[serde(skip)]
+    dispatch: dispatch::Dispatch,
     #[serde(skip)]
     targets: targets::Map,
     #[serde(skip)]
@@ -63,6 +68,10 @@ struct Reverse {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Module {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    endpoints: Vec<interop::Endpoint>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    builds: Vec<compilation::Fact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dom: Option<Box<resources::dom::Data>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -76,6 +85,8 @@ pub struct Module {
     #[serde(with = "relations::storage")]
     pub relations: Vec<Relation>,
     globs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inline: Vec<modules::Namespace>,
     children: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     child_paths: BTreeMap<String, PathBuf>,
@@ -386,12 +397,15 @@ impl Graph {
             .collect();
         dart::link(&mut self.files, &self.configs);
         for m in &mut self.files {
-            m.links_incomplete = false;
+            m.links_incomplete = m.endpoints.len() > interop::LIMIT;
         }
         resources::link(&mut self.files, &paths);
         resources::dom::link(self, &paths);
         self.modules = modules::link(self, &paths);
+        self.dispatch = rust::dispatch(self, &paths);
         self.targets = targets::link(self);
+        let (units, artifacts) = compilation::link(self, &paths);
+        self.targets.units = units;
         let mut resolutions = Vec::new();
         for (id, f) in self.definitions() {
             for call in &f.calls {
@@ -415,31 +429,78 @@ impl Graph {
         }
         // Interpret local expression facts after all ordinary calls have been
         // linked. Recompute against current declarations even in unchanged files.
-        let mut inferred = Vec::new();
-        for (i, module) in self.files.iter().enumerate() {
-            if module.incomplete || module.facts.is_none() {
-                continue;
-            }
-            let Some(engine) = inference::engine(self, &module.path, &paths, &names) else {
-                continue;
-            };
-            for (j, f) in module.functions.iter().enumerate() {
-                for (n, call) in f.calls.iter().enumerate() {
-                    if let Receiver::Inferred(key, _) = call.receiver
-                        && names.contains_key(&call.name)
-                        && let Some(to) = engine.resolve((i, j), key, call)
-                    {
-                        inferred.push(((i, j), n, to));
+        // Publish a round atomically. Only revisit functions with new evidence.
+        let mut active = std::collections::HashSet::new();
+        // Retain reverse dependencies until the missing call receives a target.
+        let mut waiting = HashMap::<(Id, (usize, usize)), Vec<usize>>::new();
+        let mut retry = std::collections::HashSet::new();
+        for round in 0..32 {
+            let mut inferred = Vec::new();
+            for (i, module) in self.files.iter().enumerate() {
+                if module.incomplete || module.facts.is_none() {
+                    continue;
+                }
+                let Some(engine) = inference::engine(self, &module.path, &paths, &names) else {
+                    continue;
+                };
+                for (j, f) in module.functions.iter().enumerate() {
+                    if round > 0 && !active.contains(&(i, j)) {
+                        continue;
+                    }
+                    for (n, call) in f.calls.iter().enumerate() {
+                        if round == 0 && call.to.is_some()
+                            || round > 0 && !retry.contains(&((i, j), n))
+                        {
+                            continue;
+                        }
+                        engine.begin_call();
+                        let target = match call.receiver {
+                            Receiver::Inferred(key, _)
+                                if names.contains_key(&call.name) || engine.redirects(call) =>
+                            {
+                                engine.resolve((i, j), key, call)
+                            }
+                            _ => None,
+                        }
+                        .or_else(|| engine.conversion((i, j), call));
+                        if let Some(to) = target
+                            && call.to != Some(to)
+                        {
+                            inferred.push(((i, j), n, to));
+                        }
+                        // A provisional target can change once the input call's
+                        // signature (including reference information) becomes available.
+                        engine.dependencies(|site| {
+                            let list = waiting.entry(((i, j), site)).or_default();
+                            if list.last() != Some(&n) {
+                                list.push(n);
+                            }
+                        });
                     }
                 }
+            }
+            if inferred.is_empty() {
+                break;
+            }
+            active.clear();
+            retry.clear();
+            for (id @ (i, j), n, to) in inferred {
+                let call = &mut self.files[i].functions[j].calls[n];
+                call.to = Some(to);
+                if let Some(indices) = waiting.remove(&(id, (call.line, call.col))) {
+                    active.insert(id);
+                    retry.extend(indices.into_iter().map(|index| (id, index)));
+                }
+            }
+            if retry.is_empty() {
+                break;
             }
         }
         forwarding::link(self);
         self.targets = targets::Map::default();
         self.modules = modules::Modules::default();
-        for ((i, j), n, to) in inferred {
-            self.files[i].functions[j].calls[n].to = Some(to);
-        }
+        self.dispatch = dispatch::Dispatch::default();
+        interop::link(self, &paths, &artifacts);
     }
 
     fn python_file(
@@ -545,15 +606,15 @@ impl Graph {
             } else {
                 self.script_file(path, source, paths)?
             };
-            let m = &self.files[file];
-            if m.incomplete || language(&m.path) != Some(lang) || !seen.insert((file, name)) {
-                return None;
-            }
             if lang == "rust" && self.modules.scope(file).is_some() {
                 return match self.modules.value(file, name)? {
                     modules::Symbol::Function(id) => Some(id),
                     _ => None,
                 };
+            }
+            let m = self.files.get(file)?;
+            if m.incomplete || language(&m.path) != Some(lang) || !seen.insert((file, name)) {
+                return None;
             }
             if lang == "python"
                 && let Some((src, original)) = m.imports.get(name)
@@ -636,7 +697,7 @@ impl Graph {
                 self.imported(from.0, src, &call.name, paths)
             }
             Receiver::TraitMethod(owner, base) => {
-                let id = self.rust_method(from.0, owner, names.get(&call.name)?, paths)?;
+                let id = self.rust_method(from.0, owner, &call.name, paths)?;
                 let target = self.function(id);
                 let expected = format!("{base}.{}", call.name);
                 self.files[id.0]
@@ -649,14 +710,18 @@ impl Graph {
                     })
                     .then_some(id)
             }
-            Receiver::Typed(owner) => {
-                self.rust_method(from.0, owner, names.get(&call.name)?, paths)
+            Receiver::This
+                if lang == "rust"
+                    && let Some(id) =
+                        self.rust_method(from.0, self.method_owner(from), &call.name, paths) =>
+            {
+                Some(id)
             }
+            Receiver::Typed(owner) => self.rust_method(from.0, owner, &call.name, paths),
             Receiver::Named(source)
                 if lang == "rust"
                     && source.starts_with(char::is_uppercase)
-                    && let Some(target) =
-                        self.rust_method(from.0, source, names.get(&call.name)?, paths) =>
+                    && let Some(target) = self.rust_method(from.0, source, &call.name, paths) =>
             {
                 Some(target)
             }
@@ -666,7 +731,7 @@ impl Graph {
                         .rsplit_once("::")
                         .is_some_and(|(_, ty)| ty.starts_with(char::is_uppercase)) =>
             {
-                self.rust_method(from.0, source, names.get(&call.name)?, paths)
+                self.rust_method(from.0, source, &call.name, paths)
             }
             Receiver::Named(source)
                 if lang == "rust"
@@ -706,7 +771,10 @@ impl Graph {
                         if candidate.is_empty() {
                             return false;
                         }
-                        if id.0 == from.0 && candidate == owner {
+                        if id.0 == from.0
+                            && candidate == owner
+                            && (lang != "rust" || self.method_owner(id) == owner)
+                        {
                             return true;
                         }
                         origin.is_some()
@@ -721,6 +789,41 @@ impl Graph {
                 None
             }
             Receiver::Local => {
+                if lang == "rust"
+                    && !module.inline.is_empty()
+                    && let Some(options) = names.get(&call.name)
+                {
+                    for namespace in module
+                        .inline
+                        .iter()
+                        .rev()
+                        .filter(|s| s.contains((call.line, call.col)))
+                    {
+                        let mut candidates = options
+                            .iter()
+                            .copied()
+                            .filter(|&id| {
+                                let f = local(id);
+                                id.0 == from.0
+                                    && f.parent.is_none()
+                                    && f.owner.is_empty()
+                                    && module
+                                        .inline
+                                        .iter()
+                                        .rev()
+                                        .find(|s| s.contains((f.line, f.col)))
+                                        .is_some_and(|s| s.start == namespace.start)
+                            })
+                            .peekable();
+                        if candidates.peek().is_some()
+                            && !options
+                                .iter()
+                                .any(|&id| id.0 == from.0 && local(id).parent == Some(from.1))
+                        {
+                            return single(candidates);
+                        }
+                    }
+                }
                 if let Some((source, original)) = module.imports.get(&call.name) {
                     if module.functions.iter().any(|f| f.name == call.name) {
                         return None;
@@ -733,6 +836,11 @@ impl Graph {
                     let mut hits = options.iter().copied().filter(|&id| {
                         id.0 == from.0
                             && local(id).parent == scope
+                            && (lang != "rust"
+                                || module.inline.iter().all(|s| {
+                                    !s.contains((local(id).line, local(id).col))
+                                        || s.contains((call.line, call.col))
+                                }))
                             && (scope.is_some() || local(id).owner.is_empty())
                     });
                     if let Some(hit) = hits.next() {

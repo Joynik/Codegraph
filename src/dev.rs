@@ -74,7 +74,7 @@ struct Inventory {
     counts: BTreeMap<String, usize>,
     type_kinds: BTreeMap<String, String>,
     collisions: Set,
-    swift_functions: HashMap<String, Option<usize>>,
+    locations: HashMap<(bool, String), Option<usize>>,
     tests: Set,
 }
 fn symbol(file: &Path, line: usize, name: &str) -> String {
@@ -215,6 +215,11 @@ impl Inventory {
                 };
                 let key = symbol(&module.path, r.line, &r.symbol);
                 if kind == "types" {
+                    result
+                        .locations
+                        .entry((false, symbol(&module.path, 0, &r.symbol)))
+                        .and_modify(|line| *line = None)
+                        .or_insert(Some(r.line));
                     result.type_kinds.insert(key.clone(), r.kind.clone());
                 }
                 result.add(kind, key);
@@ -232,10 +237,10 @@ impl Inventory {
         }
         for (id, f) in graph.definitions() {
             let path = &graph.files[id.0].path;
-            if language(path) == Some("swift") {
+            {
                 result
-                    .swift_functions
-                    .entry(symbol(path, 0, &f.name))
+                    .locations
+                    .entry((true, symbol(path, 0, &f.name)))
                     .and_modify(|v| *v = None)
                     .or_insert(Some(f.line));
             }
@@ -411,6 +416,39 @@ impl Node {
     }
 }
 
+// Read only indexed files. Do not silently move stale calls to another line.
+struct SourceLines {
+    text: String,
+    offsets: Vec<usize>,
+}
+impl SourceLines {
+    fn new(text: String) -> Self {
+        let offsets = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+            .collect();
+        Self { text, offsets }
+    }
+    fn line(&self, n: usize) -> Option<&str> {
+        let start = *self.offsets.get(n.checked_sub(1)?)?;
+        let end = self.offsets.get(n).copied().unwrap_or(self.text.len());
+        Some(self.text[start..end].trim())
+    }
+    fn decorated(&self, start: usize, end: usize) -> bool {
+        start < end
+            && end - start <= 16
+            && (start..end).all(|n| {
+                self.line(n)
+                    .is_some_and(|s| s.starts_with('@') || s.starts_with("#[") && s.ends_with(']'))
+            })
+    }
+    fn has_name(&self, line: usize, name: &str) -> bool {
+        self.line(line).is_some_and(|s| {
+            s.split(|c: char| c != '_' && !c.is_alphanumeric())
+                .any(|part| part == name)
+        })
+    }
+}
+
 impl Export {
     fn compare(
         &self,
@@ -422,19 +460,19 @@ impl Export {
         let mut functions = HashMap::new();
         let mut ids = BTreeSet::new();
         let mut skipped = 0;
-        // Graphify can point at an attribute rather than the Swift func token.
-        // Reject ambiguous names on either side, even across different owners.
-        let mut swift_counts = HashMap::new();
+        // Only compare declarations within the same file, kind and unique name.
+        let mut counts = HashMap::new();
         for node in &self.nodes {
-            if let Some(path) = node.path(base)
-                && language(path) == Some("swift")
-                && let Some(name) = node.label.strip_suffix("()")
-            {
-                *swift_counts
-                    .entry(symbol(path, 0, name.trim_start_matches('.')))
-                    .or_insert(0usize) += 1;
+            if let Some(path) = node.path(base) {
+                let name = node.label.strip_suffix("()");
+                let key = (
+                    name.is_some(),
+                    symbol(path, 0, name.unwrap_or(&node.label).trim_start_matches('.')),
+                );
+                *counts.entry(key).or_insert(0usize) += 1;
             }
         }
+        let mut sources = HashMap::new();
         for node in &self.nodes {
             ensure!(ids.insert(&node.id), "duplicate node ID in Graphify graph");
             let Some(path) = node.path(base) else {
@@ -475,13 +513,40 @@ impl Export {
             };
             let name = callable.unwrap_or(&node.label).trim_start_matches('.');
             let mut line = line;
-            if callable.is_some() && language(path) == Some("swift") {
-                let key = symbol(path, 0, name);
-                if swift_counts.get(&key) == Some(&1)
-                    && let Some(Some(actual)) = local.swift_functions.get(&key)
-                    && actual.abs_diff(line) <= 2
-                {
-                    line = *actual;
+            let key = (callable.is_some(), symbol(path, 0, name));
+            let actual = local.locations.get(&key).copied().flatten();
+            if actual != Some(line)
+                && counts.get(&key) == Some(&1)
+                && local.entries["sources"].contains(&path.display().to_string())
+                && path
+                    .components()
+                    .all(|p| matches!(p, std::path::Component::Normal(_)))
+                && !name.is_empty()
+                && name.chars().all(|c| c == '_' || c.is_alphanumeric())
+                && (warnings.len() < 32 || actual.is_some())
+            {
+                // Bound the cache for large or extensively outdated exports.
+                if sources.len() >= 4 && !sources.contains_key(path) {
+                    sources.clear();
+                }
+                let source = sources.entry(path).or_insert_with(|| {
+                    codegraph::source::read(base, &base.join(path))
+                        .ok()
+                        .map(SourceLines::new)
+                });
+                if let Some(source) = source {
+                    if let Some(decl) = actual.filter(|&decl| source.decorated(line, decl)) {
+                        line = decl;
+                    } else if warnings.len() < 32 && !source.has_name(line, name) {
+                        let reason = actual.map_or_else(
+                            || "symbol absent at this location".into(),
+                            |at| format!("current declaration at line {at}"),
+                        );
+                        warnings.push(format!(
+                            "Possibly stale Graphify symbol {} ({reason})",
+                            symbol(path, line, name)
+                        ));
+                    }
                 }
             }
             let label = symbol(path, line, name);

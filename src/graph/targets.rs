@@ -233,6 +233,7 @@ fn pbx(text: &str) -> Vec<Build> {
 
 #[derive(Default)]
 pub(super) struct Map {
+    pub units: compilation::Units,
     files: HashMap<usize, usize>,
     builds: Vec<Build>,
     projects: Vec<usize>,
@@ -240,6 +241,9 @@ pub(super) struct Map {
 }
 impl Map {
     pub fn visible(&self, from: usize, to: usize, imports: &[String]) -> Option<bool> {
+        if let (Some(left), Some(right)) = (self.units.get(&from), self.units.get(&to)) {
+            return Some(left.iter().any(|id| right.binary_search(id).is_ok()));
+        }
         let a = self.files.get(&from);
         let b = self.files.get(&to);
         match (a, b) {

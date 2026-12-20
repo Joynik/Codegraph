@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Added
+
+- Retry calls when their dependencies resolve. Infer Rust generic defaults, selected iterator
+  extensions and conversion targets from later arguments. Recognize explicit bitflags declarations.
+- Track borrowed Rust receivers, nested patterns and iterator adapters. Use visible traits and
+  argument types to narrow method choices.
+- Infer Rust receivers across generic calls, aliases, associated types and iterator callbacks. Use
+  expected types to resolve conversions and distinguish fallible conversions.
+- Follow Rust calls through local Cargo dependencies, nested modules, split implementations, trait
+  defaults and typed conversions in syntax mode. No Cargo process or server is needed.
+- Share a language server across Cargo workspace members and resolve calls across packages.
+- Resume interrupted semantic indexing. Use `--index-timeout` to control the analysis budget
+  independently of server startup and individual requests.
+- Inspect cross-language serialization keys, process arguments, file exchange, native symbols,
+  process entry points, Unix sockets and standard streams with `codegraph relations interop`.
+  Dynamic file paths remain explicitly marked candidates.
+- Follow Rust calls in asynchronous selection and join macros. Keep patterns separate from calls.
+- Link Swift files compiled together across folders. Inspect compiler inputs, embedded binaries and
+  executable launches with `codegraph relations compiles embeds launches`. Existing indexes rebuild
+  on first use.
+
 ## 0.5.0 — 2026-12-20
 
 ### Added

@@ -1,7 +1,7 @@
 //! Lower only expressions needed by a method receiver. Cache each initializer
 //! once per syntax tree, sharing it across uses and destructured bindings.
 use super::*;
-use crate::graph::inference::{Expr, Facts, Key, Signature, Ty};
+use crate::graph::inference::{Expected, Expr, Facts, Key, Signature, Ty};
 
 fn children(n: Node) -> Vec<Node> {
     let mut cursor = n.walk();
@@ -48,6 +48,8 @@ pub(crate) struct Builder {
     pub facts: Facts,
     inserts: HashMap<usize, Option<Vec<Key>>>,
     cache: HashMap<usize, Option<Key>>,
+    scanning_uses: bool,
+    constraints: HashMap<usize, Key>,
 }
 
 impl Builder {
@@ -101,6 +103,241 @@ impl Builder {
         }
         Some(())
     }
+    // A direct use in the same block can constrain an earlier initializer.
+    // Stop at reassignment or shadowing. Do not descend into other scopes.
+    fn later_argument<'t>(
+        &mut self,
+        text: &str,
+        decl: Node<'t>,
+        blocks: &mut BlockBindings<'t>,
+    ) -> Option<Expected> {
+        let binding = decl.child_by_field_name("pattern")?;
+        if binding.kind() != "identifier"
+            || children(decl)
+                .iter()
+                .any(|p| p.kind() == "mutable_specifier")
+        {
+            return None;
+        }
+        let name = raw(text, binding);
+        let mut result = None;
+        for stmt in
+            std::iter::successors(decl.next_named_sibling(), |p| p.next_named_sibling()).take(64)
+        {
+            if stmt.kind() == "let_declaration"
+                && stmt
+                    .child_by_field_name("pattern")
+                    .is_some_and(|p| parameter_binds(text, p, name))
+            {
+                break;
+            }
+            let Some(call) = (match stmt.kind() {
+                "expression_statement" => stmt.named_child(0),
+                "let_declaration" => stmt.child_by_field_name("value"),
+                _ => Some(stmt),
+            }) else {
+                continue;
+            };
+            if matches!(
+                call.kind(),
+                "assignment_expression" | "compound_assignment_expr"
+            ) && field(text, call, "left") == Some(name)
+            {
+                break;
+            }
+            if call.kind() != "call_expression" {
+                continue;
+            }
+            for (pos, arg) in children(call.child_by_field_name("arguments")?)
+                .into_iter()
+                .enumerate()
+            {
+                if raw(text, arg) == name {
+                    if result.is_some() {
+                        return None;
+                    }
+                    result = Some(Expected::Argument(
+                        self.expression(text, call, blocks, 0)?,
+                        pos,
+                    ));
+                }
+            }
+        }
+        result
+    }
+    pub fn conversion<'t>(
+        &mut self,
+        text: &str,
+        n: Node<'t>,
+        site: (usize, usize),
+        receiver: &Receiver,
+        blocks: &mut BlockBindings<'t>,
+    ) -> Option<()> {
+        let fun = n.child_by_field_name("function")?;
+        let (input, dest) = match receiver {
+            _ if fun.kind() == "generic_function"
+                && field(text, fun.child_by_field_name("function")?, "field") == Some("parse") =>
+            {
+                let dest = fun.child_by_field_name("type_arguments")?.named_child(0)?;
+                (
+                    fun.child_by_field_name("function")?
+                        .child_by_field_name("value")?,
+                    Expected::Explicit(ty(text, dest, 0)),
+                )
+            }
+            Receiver::This if matches!(field(text, fun, "name"), Some("from" | "try_from")) => (
+                n.child_by_field_name("arguments")?.named_child(0)?,
+                Expected::Explicit(Ty::named("Self")),
+            ),
+            Receiver::Named(owner)
+                if matches!(field(text, fun, "name"), Some("from" | "try_from")) =>
+            {
+                (
+                    n.child_by_field_name("arguments")?.named_child(0)?,
+                    Expected::Explicit(Ty::named(owner)),
+                )
+            }
+            _ if matches!(field(text, fun, "field"), Some("into" | "try_into")) => {
+                let mut value = n;
+                let mut wrappers = Vec::new();
+                if field(text, fun, "field") == Some("try_into") {
+                    if value.parent()?.kind() == "try_expression" {
+                        value = value.parent()?;
+                    } else if let Some(field_node) =
+                        value.parent().filter(|p| p.kind() == "field_expression")
+                        && matches!(field(text, field_node, "field"), Some("unwrap" | "expect"))
+                        && let Some(outer) = field_node
+                            .parent()
+                            .filter(|p| p.kind() == "call_expression")
+                    {
+                        value = outer;
+                    } else {
+                        wrappers.push("Result");
+                    }
+                }
+                if let Some(closure) = value.parent().filter(|p| p.kind() == "closure_expression")
+                    && let Some(outer) = closure.parent().and_then(|p| p.parent())
+                    && field(text, outer.child_by_field_name("function")?, "field") == Some("map")
+                {
+                    wrappers.push("map");
+                    value = outer;
+                }
+                while wrappers.len() < 8 {
+                    let args = value.parent()?;
+                    if args.kind() != "arguments" || args.named_child_count() != 1 {
+                        break;
+                    }
+                    let wrapper = args.parent()?;
+                    let name = match field(text, wrapper, "function")? {
+                        "Ok" => "Result",
+                        "Err" => "error",
+                        "Some" => "Option",
+                        "Box::new" => "Box",
+                        "Arc::new" => "Arc",
+                        "Rc::new" => "Rc",
+                        _ => break,
+                    };
+                    wrappers.push(name);
+                    value = wrapper;
+                }
+                for _ in 0..8 {
+                    let parent = value.parent()?;
+                    value = match parent.kind() {
+                        "match_arm" if parent.child_by_field_name("value") == Some(value) => {
+                            parent.parent()?.parent()?
+                        }
+                        "expression_statement" if !raw(text, parent).trim_end().ends_with(';') => {
+                            parent
+                        }
+                        "parenthesized_expression" | "else_clause" | "reference_expression" => {
+                            parent
+                        }
+                        "block"
+                            if value.next_sibling().is_none_or(|s| s.kind() == "}")
+                                && parent.parent()?.kind() == "if_expression" =>
+                        {
+                            parent.parent()?
+                        }
+                        "block"
+                            if value.next_sibling().is_none_or(|s| s.kind() == "}")
+                                && matches!(
+                                    parent.parent()?.kind(),
+                                    "match_arm" | "else_clause"
+                                ) =>
+                        {
+                            parent
+                        }
+                        "if_expression"
+                            if parent.child_by_field_name("alternative") == Some(value) =>
+                        {
+                            parent
+                        }
+                        _ => break,
+                    };
+                }
+                let parent = value.parent()?;
+                let mut dest = match parent.kind() {
+                    "field_initializer" => {
+                        let owner = parent.parent()?.parent()?.child_by_field_name("name")?;
+                        Expected::Field(ty(text, owner, 0), field(text, parent, "field")?.into())
+                    }
+                    "return_expression" => {
+                        let function = ancestors(parent)
+                            .find(|a| matches!(a.kind(), "closure_expression" | "function_item"))?;
+                        Expected::Explicit(ty(
+                            text,
+                            function.child_by_field_name("return_type")?,
+                            0,
+                        ))
+                    }
+                    "arguments" => {
+                        let pos = children(parent).iter().position(|a| *a == value)?;
+                        let key = self.expression(text, parent.parent()?, blocks, 0)?;
+                        Expected::Argument(key, pos)
+                    }
+                    "let_declaration" => {
+                        if let Some(t) = parent.child_by_field_name("type") {
+                            Expected::Explicit(ty(text, t, 0))
+                        } else {
+                            self.later_argument(text, parent, blocks)?
+                        }
+                    }
+                    "block"
+                        if value.next_named_sibling().is_none()
+                            && parent.parent()?.kind() == "function_item" =>
+                    {
+                        Expected::Explicit(ty(
+                            text,
+                            parent.parent()?.child_by_field_name("return_type")?,
+                            0,
+                        ))
+                    }
+                    _ => return None,
+                };
+                if !wrappers.is_empty() {
+                    let path = wrappers
+                        .into_iter()
+                        .rev()
+                        .map(|op| match op {
+                            "error" => ("Result".to_owned(), 1),
+                            "map" => ("Option|Result".to_owned(), 0),
+                            _ => (op.to_owned(), 0),
+                        })
+                        .collect();
+                    dest = Expected::Nested(Box::new(dest), path);
+                }
+                (fun.child_by_field_name("value")?, dest)
+            }
+            _ => return None,
+        };
+        let key = self.expression(text, input, blocks, 0)?;
+        self.facts
+            .conversions
+            .entry(site.0)
+            .or_default()
+            .push((site.1, key, dest));
+        Some(())
+    }
     pub fn receiver<'t>(
         &mut self,
         text: &str,
@@ -129,6 +366,14 @@ impl Builder {
             {
                 return None;
             }
+            if base == obj
+                && let Some(key) = self.macro_binding(text, base, blocks)
+            {
+                return key;
+            }
+            if super::macros::rebound(text, base) {
+                return None;
+            }
             let mut key = self.expression(text, base, blocks, 0)?;
             for field in fields.into_iter().rev() {
                 key = self.facts.push(Expr::Field(key, field))?;
@@ -144,7 +389,101 @@ impl Builder {
             }
             fun.child_by_field_name("value")?
         };
-        self.expression(text, value, blocks, 0)
+        let key = self.expression(text, value, blocks, 0)?;
+        if let Some(arg) = n
+            .child_by_field_name("arguments")
+            .filter(|a| a.named_child_count() == 1)
+            .and_then(|a| a.named_child(0))
+            && arg.kind() == "identifier"
+            && let Some(fun) = n
+                .child_by_field_name("function")
+                .and_then(|f| f.child_by_field_name("field"))
+            && let Some(index) = self.expression(text, arg, blocks, 0)
+        {
+            let (line, col) = coordinates(text, fun);
+            self.facts
+                .first_arguments
+                .entry(line)
+                .or_default()
+                .push((col, index));
+        }
+        Some(key)
+    }
+    // Return Some(None) for a binding that hides an outer value but has
+    // no proven result type. Only lower complete, single-expression bindings.
+    fn macro_binding<'t>(
+        &mut self,
+        text: &str,
+        base: Node<'t>,
+        blocks: &mut BlockBindings<'t>,
+    ) -> Option<Option<Key>> {
+        let name = raw(text, base);
+        for scope in ancestors(base).take_while(|n| n.kind() == "token_tree") {
+            let first = scope.child(0)?;
+            if first.kind() == "("
+                && let Some(bar) = first.next_sibling().filter(|v| v.kind() == "|")
+                && let Some(param) = bar.next_sibling().filter(|v| raw(text, *v) == name)
+                && param.next_sibling().is_some_and(|v| v.kind() == "|")
+            {
+                return Some((|| {
+                    let op = scope.prev_sibling()?;
+                    let projection = raw(text, op);
+                    if !matches!(
+                        projection,
+                        "is_some_and" | "is_none_or" | "is_ok_and" | "map" | "and_then"
+                    ) {
+                        return None;
+                    }
+                    let receiver = op
+                        .prev_sibling()
+                        .filter(|v| v.kind() == ".")?
+                        .prev_sibling()?;
+                    let key = match receiver.kind() {
+                        "token_tree" => self.macro_chain(text, receiver, blocks, 0)?,
+                        "identifier" => self.expression(text, receiver, blocks, 0)?,
+                        _ => return None,
+                    };
+                    self.facts.push(Expr::Project(key, projection.into()))
+                })());
+            }
+            if first.kind() != "{" {
+                continue;
+            }
+            let mut cursor = scope.walk();
+            let decl = scope
+                .children(&mut cursor)
+                .take(4096)
+                .take_while(|t| t.end_byte() <= base.start_byte())
+                .filter(|t| {
+                    t.kind() == "identifier"
+                        && raw(text, *t) == name
+                        && t.prev_sibling().is_some_and(|p| raw(text, p) == "let")
+                })
+                .last();
+            if let Some(decl) = decl {
+                return Some((|| {
+                    let mut fun = decl
+                        .next_sibling()
+                        .filter(|s| s.kind() == "=")?
+                        .next_sibling()?;
+                    for _ in 0..12 {
+                        if !fun.next_sibling().is_some_and(|s| s.kind() == "::") {
+                            break;
+                        }
+                        fun = fun.next_sibling()?.next_sibling()?;
+                    }
+                    let args = fun.next_sibling().filter(|n| n.kind() == "token_tree")?;
+                    if !args
+                        .next_sibling()
+                        .is_some_and(|n| n.kind() == ";" && n.end_byte() <= base.start_byte())
+                    {
+                        return None;
+                    }
+                    self.macro_chain(text, args, blocks, 0)
+                })());
+            }
+        }
+        None
     }
     // A token tree preserves delimiters but has no call_expression nodes.
     // Follow complete calls in approved expression macros, never arbitrary tokens.
@@ -258,9 +597,44 @@ impl Builder {
                 Expr::Known(Ty::named("bool"))
             }
             "identifier" => return self.binding(text, n, blocks, depth),
-            "self" => Expr::Known(Ty::named("Self")),
+            "integer_literal" => {
+                let token = raw(text, n);
+                let suffix = [
+                    "usize", "isize", "u128", "i128", "u64", "i64", "u32", "i32", "u16", "i16",
+                    "u8", "i8",
+                ]
+                .into_iter()
+                .find(|s| token.ends_with(s))
+                .unwrap_or("<integer>");
+                Expr::Known(Ty::named(suffix))
+            }
+            "char_literal" => Expr::Known(Ty::named("char")),
+            "string_literal" | "raw_string_literal" => Expr::Known(Ty::named("str")),
+            "self" => {
+                let key = self.facts.push(Expr::Known(Ty::named("Self")))?;
+                let borrowed = ancestors(n)
+                    .find(|a| a.kind() == "function_item")
+                    .and_then(|a| a.child_by_field_name("parameters"))
+                    .and_then(|p| p.named_child(0))
+                    .is_some_and(|p| raw(text, p).starts_with('&'));
+                if !borrowed {
+                    return Some(key);
+                }
+                Expr::Borrow(key, 1)
+            }
+            "scoped_identifier" => {
+                let path = field(text, n, "path")?;
+                let case = field(text, n, "name")?;
+                if !case.starts_with(char::is_uppercase) {
+                    return None;
+                }
+                Expr::Associated(path.to_owned(), case.to_owned())
+            }
             "struct_expression" => Expr::Known(ty(text, n.child_by_field_name("name")?, 0)),
-            "reference_expression" => return expr(n.child_by_field_name("value")?),
+            "reference_expression" => Expr::Borrow(expr(n.child_by_field_name("value")?)?, 1),
+            "unary_expression" if raw(text, n).starts_with('*') => {
+                Expr::Project(expr(n.named_child(0)?)?, "explicit_deref".into())
+            }
             "parenthesized_expression" | "await_expression" => return expr(n.named_child(0)?),
             "unary_expression" if raw(text, n).starts_with('!') => {
                 Expr::Project(expr(n.named_child(0)?)?, "not".into())
@@ -347,11 +721,34 @@ impl Builder {
                     .into_iter()
                     .take(8)
                     .map(|v| {
-                        if v.kind() == "scoped_identifier" && raw(text, id) == "then" {
-                            let (line, col) = coordinates(text, v.child_by_field_name("name")?);
+                        if matches!(v.kind(), "scoped_identifier" | "identifier")
+                            && matches!(
+                                raw(text, id),
+                                "then"
+                                    | "map"
+                                    | "and_then"
+                                    | "filter_map"
+                                    | "find_map"
+                                    | "flat_map"
+                                    | "map_err"
+                            )
+                            && (v.kind() != "identifier"
+                                || local_binding(text, n, raw(text, v), blocks).is_none())
+                        {
+                            let (line, col) =
+                                coordinates(text, v.child_by_field_name("name").unwrap_or(v));
                             self.facts.push(Expr::CallbackOutput(line, col))
                         } else if v.kind() == "closure_expression"
-                            && matches!(raw(text, id), "and_then" | "find_map" | "map" | "then")
+                            && matches!(
+                                raw(text, id),
+                                "and_then"
+                                    | "map_err"
+                                    | "find_map"
+                                    | "filter_map"
+                                    | "map"
+                                    | "flat_map"
+                                    | "then"
+                            )
                         {
                             self.closure_result(text, v, blocks, depth)
                         } else if v.kind() == "closure_expression"
@@ -408,7 +805,33 @@ impl Builder {
             return Some(key);
         }
         match pat.kind() {
+            "struct_pattern" => {
+                let member = children(pat).into_iter().find(|item| {
+                    item.kind() == "field_pattern"
+                        && item.child_by_field_name("pattern").map_or_else(
+                            || field(text, *item, "name") == Some(name),
+                            |p| parameter_binds(text, p, name),
+                        )
+                })?;
+                let field_name = field(text, member, "name")?;
+                let field_key = self.facts.push(Expr::PatternField(
+                    key,
+                    field_name.into(),
+                    field(text, pat, "type")?.into(),
+                ))?;
+                if let Some(sub) = member.child_by_field_name("pattern") {
+                    self.pattern(text, sub, name, field_key, depth + 1)
+                } else {
+                    Some(field_key)
+                }
+            }
             "reference_pattern" | "mut_pattern" => {
+                let key = if pat.kind() == "reference_pattern" {
+                    self.facts
+                        .push(Expr::Project(key, "pattern_deref".into()))?
+                } else {
+                    key
+                };
                 self.pattern(text, *children(pat).last()?, name, key, depth + 1)
             }
             "tuple_struct_pattern"
@@ -440,6 +863,15 @@ impl Builder {
                     self.facts
                         .push(Expr::Variant(key, base.into(), case.into(), i.to_string()))?;
                 self.pattern(text, parts[i], name, k, depth + 1)
+            }
+            "slice_pattern" => {
+                let part = children(pat)
+                    .into_iter()
+                    .find(|p| parameter_binds(text, *p, name))?;
+                let k = self
+                    .facts
+                    .push(Expr::Project(key, "slice_pattern".into()))?;
+                self.pattern(text, part, name, k, depth + 1)
             }
             "tuple_pattern" => {
                 let mut cursor = pat.walk();
@@ -501,9 +933,38 @@ impl Builder {
                             .child_by_field_name("type")
                             .filter(|t| !raw(text, *t).contains("<_>"))
                         {
-                            self.facts.push(Expr::Known(ty(text, t, 0)))?
+                            let key = self.facts.push(Expr::Known(ty(text, t, 0)))?;
+                            let item_refs = types::element_refs(text, t);
+                            if item_refs > 0 {
+                                self.facts.element_refs.insert(key, item_refs);
+                            }
+                            let refs = types::references(t);
+                            if refs > 0 {
+                                self.facts.push(Expr::Borrow(key, refs))?
+                            } else {
+                                key
+                            }
                         } else if let Some(value) = decl.child_by_field_name("value") {
-                            self.expression(text, value, blocks, depth)?
+                            let key = self.expression(text, value, blocks, depth)?;
+                            if self.scanning_uses
+                                || value.kind() != "call_expression"
+                                || pat.kind() != "identifier"
+                            {
+                                key
+                            } else if let Some(&cached) = self.constraints.get(&decl.id()) {
+                                cached
+                            } else {
+                                self.scanning_uses = true;
+                                let later = self.later_argument(text, decl, blocks);
+                                self.scanning_uses = false;
+                                let result = if let Some(Expected::Argument(call, pos)) = later {
+                                    self.facts.push(Expr::Constrained(key, call, pos))?
+                                } else {
+                                    key
+                                };
+                                self.constraints.insert(decl.id(), result);
+                                result
+                            }
                         } else {
                             // A delayed initializer must be an unconditional assignment
                             // preceding the use in the same block.
@@ -528,10 +989,10 @@ impl Builder {
                 }
                 "function_item" => {
                     let params = scope.child_by_field_name("parameters")?;
-                    let Some(param) = children(params)
-                        .into_iter()
-                        .find(|p| field(text, *p, "pattern") == Some(name))
-                    else {
+                    let Some(param) = children(params).into_iter().find(|p| {
+                        p.child_by_field_name("pattern")
+                            .is_some_and(|pat| parameter_binds(text, pat, name))
+                    }) else {
                         if name.starts_with(char::is_uppercase)
                             && !children(params)
                                 .into_iter()
@@ -543,18 +1004,19 @@ impl Builder {
                     };
                     let t = param.child_by_field_name("type")?;
                     let mut value = ty(text, t, 0);
-                    if let Some(params) = scope.child_by_field_name("type_parameters")
-                        && let Some(var) = children(params)
-                            .into_iter()
-                            .find(|v| field(text, *v, "name") == Some(value.0.as_str()))
-                    {
-                        let bounds = children(var.child_by_field_name("bounds")?);
-                        let [bound] = bounds.as_slice() else {
-                            return None;
-                        };
-                        value = ty(text, *bound, 0);
+                    if let Some(bound) = types::constraint(text, scope, &value.0) {
+                        value = types::bound_type(text, bound);
                     }
-                    return self.facts.push(Expr::Known(value));
+                    let mut key = self.facts.push(Expr::Known(value))?;
+                    let item_refs = types::element_refs(text, t);
+                    if item_refs > 0 {
+                        self.facts.element_refs.insert(key, item_refs);
+                    }
+                    let refs = types::references(t);
+                    if refs > 0 {
+                        key = self.facts.push(Expr::Borrow(key, refs))?;
+                    }
+                    return self.pattern(text, param.child_by_field_name("pattern")?, name, key, 0);
                 }
                 "for_expression" | "match_arm"
                     if scope
@@ -572,18 +1034,45 @@ impl Builder {
                         let k = self.facts.push(Expr::Project(k, "for".into()))?;
                         return self.pattern(text, pattern, name, k, 0);
                     }
+                    // A guard binding can shadow both an arm binding and an outer local.
+                    if let Some(condition) = pattern.child_by_field_name("condition") {
+                        let clauses = if condition.kind() == "let_chain" {
+                            children(condition)
+                        } else {
+                            vec![condition]
+                        };
+                        for clause in clauses.into_iter().rev().filter(|c| {
+                            c.kind() == "let_condition" && c.end_byte() <= n.start_byte()
+                        }) {
+                            let pat = clause.child_by_field_name("pattern")?;
+                            if parameter_binds(text, pat, name) {
+                                let k = self.expression(
+                                    text,
+                                    clause.child_by_field_name("value")?,
+                                    blocks,
+                                    depth,
+                                )?;
+                                return self.pattern(text, pat, name, k, 0);
+                            }
+                        }
+                    }
                     // match_pattern also contains its guard, whose uses are not bindings.
                     let pat = pattern.named_child(0)?;
                     if !parameter_binds(text, pat, name) {
                         continue;
                     }
                     if pat.kind() != "struct_pattern" {
-                        let k = self.expression(
-                            text,
-                            scope.parent()?.parent()?.child_by_field_name("value")?,
-                            blocks,
-                            depth,
-                        )?;
+                        let k = self
+                            .expression(
+                                text,
+                                scope.parent()?.parent()?.child_by_field_name("value")?,
+                                blocks,
+                                depth,
+                            )
+                            .or_else(|| {
+                                let (base, _) = field(text, pat, "type")?.rsplit_once("::")?;
+                                self.facts.push(Expr::Known(Ty::named(base)))
+                            })?;
                         return self.pattern(text, pat, name, k, 0);
                     }
                     let member = children(pat).into_iter().find(|p| {
@@ -618,6 +1107,15 @@ impl Builder {
                             0,
                         )));
                     }
+                    if let Some(pat) = children(params)
+                        .into_iter()
+                        .find(|p| p.kind() == "struct_pattern" && parameter_binds(text, *p, name))
+                    {
+                        let key = self
+                            .facts
+                            .push(Expr::Known(Ty::named(field(text, pat, "type")?)))?;
+                        return self.pattern(text, pat, name, key, 0);
+                    }
                     let args = scope.parent()?;
                     if args.kind() != "arguments" {
                         return None;
@@ -628,16 +1126,52 @@ impl Builder {
                         .children(&mut cursor)
                         .filter(|p| !p.is_extra() && (p.is_named() || p.kind() == "_"))
                         .collect();
+                    if inputs.len() == 2
+                        && let Some(
+                            op
+                            @ ("sort_by" | "sort_unstable_by" | "min_by" | "max_by" | "dedup_by"),
+                        ) = field(text, fun, "field")
+                        && args.named_child(0) == Some(scope)
+                    {
+                        let input = inputs
+                            .into_iter()
+                            .find(|v| parameter_binds(text, *v, name))?;
+                        let key = self.expression(
+                            text,
+                            fun.child_by_field_name("value")?,
+                            blocks,
+                            depth,
+                        )?;
+                        let k = self.facts.push(Expr::Project(key, op.into()))?;
+                        return self.pattern(text, input, name, k, 0);
+                    }
                     if inputs.len() == 1
-                        && args.named_child(0)? == scope
                         && let Some(op) = field(text, fun, "field")
+                        && args.named_child(u32::from(matches!(op, "map_or" | "map_or_else")))?
+                            == scope
                         && matches!(
                             op,
                             "map"
+                                | "map_or"
+                                | "map_or_default"
+                                | "map_or_else"
+                                | "partition_point"
+                                | "position"
+                                | "rposition"
+                                | "for_each"
+                                | "flat_map"
+                                | "find_map"
+                                | "max_by_key"
+                                | "min_by_key"
+                                | "sort_by_cached_key"
+                                | "sort_unstable_by_key"
+                                | "peeking_next"
                                 | "sort_by_key"
                                 | "any"
                                 | "all"
-                                | "find_map"
+                                | "inspect"
+                                | "take_while"
+                                | "skip_while"
                                 | "filter"
                                 | "find"
                                 | "filter_map"
@@ -645,6 +1179,8 @@ impl Builder {
                                 | "is_none_or"
                                 | "and_then"
                                 | "is_ok_and"
+                                | "map_err"
+                                | "is_err_and"
                         )
                     {
                         let k = self.expression(

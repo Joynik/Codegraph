@@ -147,6 +147,10 @@ struct Args {
     /// Individual LSP request deadline after startup, in seconds.
     #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u64).range(1..=600))]
     rpc_timeout: u64,
+    /// Time budget per semantic workspace after server startup, in seconds.
+    #[arg(long,default_value_t=index_budget(),value_parser=clap::value_parser!(u64).range(1..=86400))]
+    #[serde(default = "index_budget")]
+    index_timeout: u64,
     /// Idle timeout in seconds. Terminal start keeps watching after server release.
     #[arg(long)]
     idle: Option<u64>,
@@ -258,6 +262,10 @@ impl Config {
         }
     }
 }
+fn index_budget() -> u64 {
+    1800
+}
+
 fn position(s: &str) -> Option<(&Path, usize, usize)> {
     let (a, c) = s.rsplit_once(':')?;
     let (f, l) = a.rsplit_once(':')?;

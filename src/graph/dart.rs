@@ -85,6 +85,7 @@ pub(super) fn collect(m: &mut Module, text: &str, tree: Node) {
     let mut declarations = vec![];
     let mut facts = inference::Facts::default();
     walk(tree, |n| {
+        interop::observe(m, text, n, "dart");
         if is_type(n)
             && let Some(id) = n.child_by_field_name("name")
         {

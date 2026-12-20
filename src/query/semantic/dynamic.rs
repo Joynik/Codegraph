@@ -78,8 +78,9 @@ impl Evidence {
             "unstable query snapshot"
         );
         let g = index.graph()?;
+        let members = workspace::Membership::load(root, lang);
         let local = |file: &Path| {
-            language(file) == Some(lang) && workspace::owns(root, &base.join(file), lang)
+            language(file) == Some(lang) && members.owns(root, &base.join(file), lang)
         };
         let files: HashSet<_> = g
             .files

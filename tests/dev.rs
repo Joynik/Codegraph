@@ -376,3 +376,50 @@ fn old_marker_requires_matching_commit_and_source_manifest() {
     assert!(warned());
     assert!(marker.is_file());
 }
+
+#[test]
+fn compare_decorators_without_reassigning_stale_symbols() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("Item.swift"),
+        "@MainActor\nfinal class Item {}\n",
+    )
+    .unwrap();
+    fs::write(
+        d.path().join("app.py"),
+        "@mark\ndef emit(): pass\n\ndef moved(): pass\n",
+    )
+    .unwrap();
+    let export = json!({"nodes":[
+        {"id":"1","source_file":"Item.swift","source_location":"L1","label":"Item","type":"class"},
+        {"id":"2","source_file":"app.py","source_location":"L1","label":"emit()"},
+        {"id":"3","source_file":"app.py","source_location":"L3","label":"moved()"},
+        {"id":"4","source_file":"app.py","source_location":"L99","label":"deleted()"}
+    ],"links":[]});
+    fs::write(d.path().join("export.json"), export.to_string()).unwrap();
+    let v = read(
+        d.path(),
+        &[
+            "dev",
+            "diff",
+            "difference",
+            "--graph",
+            "export.json",
+            "--json",
+        ],
+    );
+    assert_eq!(v["shared"]["types"], 1);
+    assert_eq!(v["shared"]["functions"], 1);
+    let warnings = v["warnings"].to_string();
+    assert!(
+        warnings.contains("deleted") && warnings.contains("moved"),
+        "{warnings}"
+    );
+    assert_eq!(
+        v["details"]["functions"]["graphify_only"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}

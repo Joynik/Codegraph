@@ -13,10 +13,12 @@ pub(super) enum Symbol {
 
 #[derive(Default)]
 pub(super) struct Scope {
+    inline: Option<(usize, usize)>,
     pub root: Option<usize>,
     // A shared file can have a stable namespace without a unique crate root.
     pub shared: bool,
     pub parent: Option<usize>,
+    pub externals: HashMap<String, usize>,
     names: [HashMap<String, Symbol>; 2],
 }
 
@@ -41,6 +43,21 @@ impl Scope {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+pub(super) struct Namespace {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub imports: BTreeMap<String, (String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub globs: Vec<String>,
+    pub name: String,
+    pub start: (usize, usize),
+    pub end: (usize, usize),
+}
+impl Namespace {
+    pub fn contains(&self, at: (usize, usize)) -> bool {
+        self.start <= at && at < self.end
+    }
+}
 #[derive(Default)]
 pub(super) struct Modules(Vec<Scope>);
 // Build only for languages with a registered project model. The table is
@@ -51,6 +68,26 @@ pub(super) fn link(g: &Graph, paths: &HashMap<PathBuf, usize>) -> Modules {
     modules
 }
 impl Modules {
+    pub fn nested(&mut self, file: usize, items: &[Namespace]) -> Vec<usize> {
+        let mut scopes = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            let parent = items[..i]
+                .iter()
+                .rposition(|s| s.contains(item.start))
+                .map_or(file, |j| scopes[j]);
+            let id = self.0.len();
+            self.0.push(Scope {
+                inline: Some((file, i)),
+                parent: Some(parent),
+                root: self.0[file].root,
+                shared: self.0[file].shared,
+                ..Default::default()
+            });
+            self.0[parent].bind(&item.name, Symbol::Module(id));
+            scopes.push(id);
+        }
+        scopes
+    }
     pub fn reserve_files(&mut self, count: usize) {
         self.0.resize_with(count, Scope::default)
     }
@@ -62,6 +99,28 @@ impl Modules {
     }
     pub fn get(&self, file: usize, name: &str) -> Option<Symbol> {
         self.scope(file)?.names[0].get(name).copied()
+    }
+    // A shared source can name dependencies common to all its compilation roots.
+    pub fn intersect_externals(&mut self, file: usize, root: usize) {
+        let mut visible = self.0[file]
+            .root
+            .map(|id| self.0[id].externals.clone())
+            .unwrap_or_else(|| std::mem::take(&mut self.0[file].externals));
+        visible.retain(|name, id| self.0[root].externals.get(name) == Some(id));
+        self.0[file].externals = visible;
+    }
+    pub fn external(&self, file: usize, name: &str) -> Option<usize> {
+        if self.get(file, name).is_some() {
+            return None;
+        }
+        let scope = self.scope(file)?;
+        let scope = if let Some((source, _)) = scope.inline {
+            self.scope(source)?
+        } else {
+            scope
+        };
+        let root = scope.root.map_or(scope, |id| &self.0[id]);
+        root.externals.get(name).copied()
     }
     pub fn child(&self, file: usize, name: &str) -> Option<usize> {
         match self.get(file, name)? {
@@ -93,14 +152,40 @@ impl Modules {
                 })
             })
             .collect();
-        for _ in 0..=g.files.len().min(64) {
+        let inputs = self
+            .0
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                self.scope(i)?;
+                let (imports, globs) = if let Some((file, j)) = s.inline {
+                    let m = &g.files[file].inline[j];
+                    (&m.imports, &m.globs)
+                } else {
+                    let m = g.files.get(i)?;
+                    if language(&m.path) != Some(lang) {
+                        return None;
+                    }
+                    (&m.imports, &m.globs)
+                };
+                (!imports.is_empty() || !globs.is_empty()).then_some((i, imports, globs))
+            })
+            .collect::<Vec<_>>();
+        for _ in 0..=inputs.len().min(64) {
             let mut changed = false;
-            for (i, m) in g.files.iter().enumerate() {
-                if self.scope(i).is_none() || language(&m.path) != Some(lang) {
-                    continue;
-                }
-                for (alias, (src, key)) in &m.imports {
-                    let Some(j) = resolve(self, i, src) else {
+            for &(i, imports, globs) in &inputs {
+                for (alias, (src, key)) in imports {
+                    // A bare module rename can name a dependency. An explicitly
+                    // relative path must remain local to the declaring namespace.
+                    let j = if src.is_empty() {
+                        if let Some(root) = resolve(self, i, key) {
+                            changed |= self.0[i].bind(alias, Symbol::Module(root));
+                            continue;
+                        }
+                        i
+                    } else if let Some(j) = resolve(self, i, src) {
+                        j
+                    } else {
                         continue;
                     };
                     for space in 0..2 {
@@ -109,11 +194,10 @@ impl Modules {
                         }
                     }
                 }
-                if m.globs.is_empty() {
+                if globs.is_empty() {
                     continue;
                 }
-                let Some(sources) = m
-                    .globs
+                let Some(sources) = globs
                     .iter()
                     .map(|s| resolve(self, i, s))
                     .collect::<Option<Vec<_>>>()
@@ -132,7 +216,7 @@ impl Modules {
                     };
                     for (space, names) in src.names.iter().enumerate() {
                         for (name, &sym) in names {
-                            if !locals[i][space].contains(name) && !m.imports.contains_key(name) {
+                            if !locals[i][space].contains(name) && !imports.contains_key(name) {
                                 changed |= dest.insert(space, name, sym);
                             }
                         }

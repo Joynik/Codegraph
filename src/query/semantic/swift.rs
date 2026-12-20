@@ -104,6 +104,7 @@ impl Layout {
         };
         Some(Layer {
             partial: None,
+            occurrences: None,
             key,
             settings: previous.settings,
             offline: None,

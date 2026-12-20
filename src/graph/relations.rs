@@ -27,6 +27,29 @@ pub(super) fn record(m: &mut Module, text: &str, n: Node) {
             column,
         });
     };
+    if n.kind() == "macro_invocation"
+        && (matches!(
+            field(text, n, "macro"),
+            Some("bitflags::bitflags" | "::bitflags::bitflags")
+        ) || field(text, n, "macro")
+            .and_then(|name| m.imports.get(name))
+            .is_some_and(|(path, name)| path == "bitflags" && name == "bitflags"))
+        && !ancestors(n).any(|a| matches!(a.kind(), "function_item" | "macro_definition"))
+        && let Some(body) = n.named_child(1).filter(|b| b.kind() == "token_tree")
+    {
+        // Read only explicit top-level declarations in the bitflags grammar.
+        let mut cursor = body.walk();
+        for token in body
+            .children(&mut cursor)
+            .filter(|v| raw(text, *v) == "struct")
+        {
+            if let Some(id) = token.next_sibling().filter(|v| v.kind() == "identifier")
+                && id.next_sibling().is_some_and(|v| v.kind() == ":")
+            {
+                add("struct", raw(text, id), "", id);
+            }
+        }
+    }
     if let Some((name, (src, original))) = import(text, n) {
         add("import", &name, &format!("{original} from {src}"), n);
     }
@@ -140,6 +163,22 @@ pub(super) fn record(m: &mut Module, text: &str, n: Node) {
                     add("extends", owner, raw(text, base), base);
                 }
             }
+        }
+        "const_item"
+            if let Some(parent) = n.parent().and_then(|p| p.parent())
+                && parent.kind() == "impl_item"
+                && let (Some(owner), Some(name), Some(ty)) = (
+                    field(text, parent, "type"),
+                    field(text, n, "name"),
+                    field(text, n, "type"),
+                ) =>
+        {
+            add(
+                "associated-constant",
+                &format!("{}.{}", owner.split('<').next().unwrap_or(owner), name),
+                ty,
+                n,
+            );
         }
         "impl_item" => {
             if let Some(owner) = field(text, n, "type") {

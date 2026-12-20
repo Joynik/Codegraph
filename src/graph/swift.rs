@@ -228,6 +228,7 @@ pub(super) fn collect(module: &mut Module, text: &str, tree: Node) {
     let mut bindings = Bindings::new();
     let test = crate::is_test_file(&module.path);
     walk(tree, |n| {
+        interop::observe(module, text, n, "swift");
         if n.kind() == "import_declaration"
             && let Some(id) = children(n).find(|v| v.kind() == "identifier")
         {

@@ -3,39 +3,47 @@ use super::*;
 use crate::syntax::{parse, raw};
 use tree_sitter::Node;
 
+pub(crate) fn build_script(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|s| s.to_str()),
+        Some("Makefile" | "build.sh" | "build.bash" | "build.zsh")
+    )
+}
 pub fn supported(path: &Path) -> bool {
     let name = path.file_name().and_then(|p| p.to_str()).unwrap_or("");
-    matches!(
-        name,
-        "project.yml"
-            | "pubspec.yaml"
-            | "project.pbxproj"
-            | "Cargo.toml"
-            | "pyproject.toml"
-            | "ty.toml"
-            | "uv.lock"
-            | "poetry.lock"
-            | "pdm.lock"
-            | "Pipfile.lock"
-            | "Pipfile"
-            | "requirements-dev.txt"
-            | "constraints.txt"
-            | "package.json"
-            | "tsconfig.json"
-            | "jsconfig.json"
-            | "components.json"
-            | "knip.json"
-            | "tauri.conf.json"
-            | "mise.toml"
-            | "bunfig.toml"
-            | "rustfmt.toml"
-            | "ruff.toml"
-            | "setup.cfg"
-            | "requirements.txt"
-            | "Dockerfile"
-            | "compose.yaml"
-            | "compose.yml"
-    ) || name.ends_with(".config.json")
+    build_script(path)
+        || matches!(
+            name,
+            "project.yml"
+                | "pubspec.yaml"
+                | "project.pbxproj"
+                | "Cargo.toml"
+                | "pyproject.toml"
+                | "ty.toml"
+                | "uv.lock"
+                | "poetry.lock"
+                | "pdm.lock"
+                | "Pipfile.lock"
+                | "Pipfile"
+                | "requirements-dev.txt"
+                | "constraints.txt"
+                | "package.json"
+                | "tsconfig.json"
+                | "jsconfig.json"
+                | "components.json"
+                | "knip.json"
+                | "tauri.conf.json"
+                | "mise.toml"
+                | "bunfig.toml"
+                | "rustfmt.toml"
+                | "ruff.toml"
+                | "setup.cfg"
+                | "requirements.txt"
+                | "Dockerfile"
+                | "compose.yaml"
+                | "compose.yml"
+        )
+        || name.ends_with(".config.json")
         || name.ends_with(".config.toml")
         || name.starts_with("tsconfig.") && name.ends_with(".json")
         || path.starts_with(".github/workflows")
@@ -48,6 +56,10 @@ pub(crate) fn is_ts(file: &Path) -> bool {
 }
 #[derive(Serialize, Deserialize, Default)]
 pub struct ConfigFile {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) commands: Vec<compilation::Fact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub build_links: Vec<Relation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) dart_package: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -84,6 +96,13 @@ fn property<'a>(node: Node<'a>, text: &str, key: &str) -> Option<Node<'a>> {
 impl ConfigFile {
     // Parse JSON with comments and trailing commas using the existing TS grammar.
     pub(crate) fn read(path: &Path) -> Option<Self> {
+        if build_script(path) {
+            let text = crate::source::read(path.parent()?, path).ok()?;
+            return Some(Self {
+                commands: compilation::script(&text),
+                ..Self::default()
+            });
+        }
         if path.ends_with("pubspec.yaml") {
             let text = crate::source::read(path.parent()?, path).ok()?;
             let name = text
@@ -171,6 +190,8 @@ impl ConfigFile {
             aliases.insert(key, targets);
         }
         Some(Self {
+            commands: vec![],
+            build_links: vec![],
             dart_package: None,
             package: None,
             targets: vec![],

@@ -1,7 +1,10 @@
 //! A bounded, disposable semantic layer per workspace language. Only exact local
 //! coordinates cross the process boundary. Never persist opaque server objects.
 mod body;
+mod checkpoint;
+mod references;
 pub(super) mod resources;
+mod sites;
 pub(crate) use body::Buffers;
 mod delta;
 pub(crate) mod dynamic;
@@ -15,7 +18,7 @@ use std::{
     os::unix::fs::OpenOptionsExt,
 };
 
-const LIMIT: u64 = 32 * 1024 * 1024;
+const LIMIT: u64 = 48 * 1024 * 1024;
 #[derive(Serialize, Deserialize, Clone, Debug, Hash, PartialEq, Eq)]
 struct Point(PathBuf, usize, usize);
 impl Point {
@@ -35,6 +38,8 @@ pub(crate) struct Layer {
     settings: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     offline: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    occurrences: Option<sites::Coverage>,
     definitions: Vec<Point>,
     references: Option<Vec<(Point, Point, bool)>>,
     calls: Vec<(Point, Point)>,
@@ -60,6 +65,9 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) ->
     let identity = config
         .identity(lang, root)
         .context("server identity unavailable")?;
+    if lang == "rust" {
+        "membership-v1".hash(&mut hash);
+    }
     (root, config, identity).hash(&mut hash);
     workspace::hash_environment(&mut hash);
     if lang == "python" {
@@ -75,7 +83,7 @@ fn offline_profile(root: &Path, config: &Config) -> u64 {
     use std::os::unix::fs::MetadataExt;
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
     (
-        "rust-analyzer",
+        "rust-analyzer-membership-v1",
         root,
         &config.rust,
         workspace::dependency_stamp(root, "rust"),
@@ -106,6 +114,9 @@ impl Layer {
     }
 }
 fn read(file: &Path) -> Result<Layer> {
+    decode(file)
+}
+fn decode<T: serde::de::DeserializeOwned>(file: &Path) -> Result<T> {
     let f = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -133,6 +144,27 @@ pub fn refresh(base: &Path, args: &Args, groups: Result<Vec<workspace::Workspace
             return false;
         }
     };
+    if !roots.iter().any(|(_, lang)| args.live(lang)) {
+        return true;
+    }
+    let index = match Index::require(base) {
+        Ok(index) => index,
+        Err(e) => {
+            eprintln!("semantic snapshot unavailable: {e:#}");
+            return false;
+        }
+    };
+    // Initialize the shared graph before workers race to deserialize it.
+    if roots
+        .iter()
+        .filter(|(_, lang)| args.live(lang))
+        .nth(1)
+        .is_some()
+        && let Err(e) = index.graph()
+    {
+        eprintln!("semantic graph unavailable: {e:#}");
+        return false;
+    }
     let mut complete = true;
     for result in parallel(&roots, |(root, lang)| {
         if !args.live(lang)
@@ -143,7 +175,7 @@ pub fn refresh(base: &Path, args: &Args, groups: Result<Vec<workspace::Workspace
         {
             return Ok(());
         }
-        build(base, root, lang, args, None)
+        build(base, root, lang, args, None, &index)
     }) {
         if let Err(e) = result {
             logging::error("semantic_index", &e);
@@ -169,6 +201,7 @@ pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) ->
             &project.lang.clone(),
             args,
             Some((project, stamp)),
+            &Index::require(base)?,
         )?;
         if project.lang == "swift" {
             project.swift_buffers = Buffers::capture(&project.root, stamp);
@@ -182,10 +215,11 @@ fn build(
     lang: &str,
     args: &Args,
     existing: Option<(&mut Project, &workspace::Stamp)>,
+    index: &Index,
 ) -> Result<()> {
-    let index = Index::require(base)?;
+    let started = std::time::Instant::now();
     let key = index.semantic_key(lang);
-    let config = settings(base, root, lang, args, &index)?;
+    let config = settings(base, root, lang, args, index)?;
     let file = path(base, root, lang)?;
     let previous = read(&file).ok().filter(|l| l.settings == config);
     if previous.as_ref().is_some_and(|l| l.key == key) {
@@ -193,7 +227,7 @@ fn build(
     }
     if lang == "swift"
         && let Some(old) = &previous
-        && reuse_swift(base, root, args, &index, old, key, &file)?
+        && reuse_swift(base, root, args, index, old, key, &file)?
     {
         return Ok(());
     }
@@ -202,11 +236,12 @@ fn build(
     let layout = generated
         .then(|| crate::swift::Layout::read(root))
         .transpose()?;
+    let members = workspace::Membership::load(root, lang);
     let local_files: HashSet<_> = g
         .files
         .iter()
         .filter(|m| {
-            language(&m.path) == Some(lang) && workspace::owns(root, &base.join(&m.path), lang)
+            language(&m.path) == Some(lang) && members.owns(root, &base.join(&m.path), lang)
         })
         .map(|m| m.path.as_path())
         .collect();
@@ -218,13 +253,23 @@ fn build(
                 .strip_prefix(root)
                 .is_ok_and(|file| layout.as_ref().is_none_or(|l| l.includes(file)))
     };
-    let names: HashSet<_> = g
-        .definitions()
-        .filter(|(id, _)| local(*id))
-        .map(|(_, f)| f.name.as_str())
-        .collect();
-    if names.is_empty() && !codegraph::graph::resources::supports(lang) {
-        return Ok(());
+    if !g.definitions().any(|(id, _)| local(id)) && !codegraph::graph::resources::supports(lang) {
+        return publish(
+            base,
+            &file,
+            Layer {
+                key,
+                settings: config,
+                ..Default::default()
+            },
+            || {
+                ensure!(
+                    Index::current(base)?.semantic_key(lang) == key,
+                    "obsolete empty snapshot"
+                );
+                Ok(())
+            },
+        );
     }
     let _exclusive;
     let mut owned;
@@ -265,7 +310,7 @@ fn build(
                 Config::load(base, args.config.as_deref())?.command(lang, root)? == cmd,
                 "server changed during startup"
             );
-            config = settings(base, root, lang, args, &index)?;
+            config = settings(base, root, lang, args, index)?;
         }
         &mut owned
     };
@@ -281,11 +326,13 @@ fn build(
             || codegraph::graph::resources::supports(lang) && (links == true || links.is_object()),
         "no definition provider"
     );
+    let ready = std::time::Instant::now();
+    p.server.reset_deadline(args.index_timeout.clamp(1, 86400));
     p.server.request_limit = Some(std::time::Duration::from_secs(args.rpc_timeout));
     let mut layer = Layer {
         key,
         swift: if lang == "swift" {
-            swift::Layout::capture(&index)
+            swift::Layout::capture(index)
         } else {
             None
         },
@@ -295,222 +342,17 @@ fn build(
     if codegraph::graph::resources::supports(lang) {
         resources::collect(p, base, g, &mut layer)?;
     }
-    let mut budget = LIMIT as usize;
-    let mut charge = |a: &Point, b: &Point| -> Result<()> {
-        budget = budget
-            .checked_sub(a.0.as_os_str().len() + b.0.as_os_str().len() + 64)
-            .context("semantic layer exceeds memory budget")?;
-        Ok(())
-    };
-    let mut defs = HashMap::new();
-    let references = &p.server.caps["referencesProvider"];
-    if !crate::analysis::CALL_SITE_SERVERS.contains(&lang)
-        && (references == true || references.is_object())
-    {
-        layer.references.get_or_insert_default();
-    }
-    let mut swift_sites = if lang == "swift" && layer.references.is_some() {
-        previous
-            .as_ref()
-            .zip(layer.swift.as_ref())
-            .and_then(|(old, layout)| p.swift_buffers.reusable(base, g, old, layout))
+    if let Some(kinds) = crate::analysis::occurrence_kinds(lang, local_files.len()) {
+        let mut pending = checkpoint::Checkpoint::new_with_kind(base, root, lang, "occurrences")?;
+        drop(previous);
+        sites::collect(p, base, g, &local_files, &mut layer, &mut pending, kinds)?;
     } else {
-        None
-    };
-    let saved = if lang == "swift" {
-        None
-    } else {
-        p.semantic_delta
-            .take()
-            .and_then(|d| d.reusable(base, &index, lang, previous.as_ref()?, p))
-    };
-
-    // References are expensive for protocol witnesses like SwiftUI body. Only
-    // index possible call targets. Other symbols use live lookup.
-    let called: HashSet<_> = g
-        .definitions()
-        .filter(|(id, _)| lang == "swift" && local(*id))
-        .flat_map(|(_, f)| f.calls.iter().map(|c| c.name.as_str()))
-        .collect();
-    // Keep only one extra Swift document open. SourceKit schedules diagnostics
-    // for every open file, including files already processed by this pass.
-    let mut opened_here: Option<String> = None;
-    for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
-        if lang == "swift" {
-            if !called.contains(f.name.as_str())
-                || g.files[id.0]
-                    .relations
-                    .iter()
-                    .any(|r| r.kind == "computed-property" && (r.line, r.column) == (f.line, f.col))
-            {
-                continue;
-            }
-            let target = Point::of(g, id);
-            if let Some(sites) = swift_sites.as_mut().and_then(|m| m.remove(&target))
-                && let Some(refs) = &mut layer.references
-            {
-                charge(&target, &target)?;
-                layer.definitions.push(target.clone());
-                for (site, test) in sites {
-                    charge(&site, &target)?;
-                    refs.push((site, target.clone(), test));
-                }
-                continue;
-            }
-            let next = uri_of(&base.join(&g.files[id.0].path))?;
-            if opened_here.as_ref().is_some_and(|uri| *uri != next)
-                && let Some(uri) = opened_here.take()
-            {
-                p.server
-                    .notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))?;
-                p.opened.remove(&uri);
-            }
-            if !p.opened.contains(&next) {
-                opened_here = Some(next);
-            }
-        }
-        let uri = p.open(&base.join(&g.files[id.0].path))?;
-        let line = p.source_line(&uri, f.line - 1)?;
-        let ch = utf16(line, f.col)?;
-        let target = Point::of(g, id);
-        charge(&target, &target)?;
-        layer.definitions.push(target.clone());
-        // A test title anchors its body in the graph but declares no TS symbol.
-        // Calls inside the body still participate in the second pass.
-        if lang == "typescript" && f.test && f.name.starts_with("test: ") {
-            continue;
-        }
-        if let Some(refs) = &mut layer.references {
-            if let Some(sites) = saved.as_ref().and_then(|m| m.get(&target)) {
-                for (site, test) in sites {
-                    charge(site, &target)?;
-                    refs.push(((*site).clone(), target.clone(), *test));
-                }
-                defs.insert((uri, f.line - 1, ch), target);
-                continue;
-            }
-            let loc = location(&uri, &json!({"line":f.line-1,"character":ch}));
-            p.references(loc, |p, uri, pos| {
-                let (site, _) = p.site(uri, pos)?;
-                let test = site.starts_with("[test] ");
-                let Some((file, line, col)) = position(site.trim_start_matches("[test] ")) else {
-                    return Ok(());
-                };
-                let path = root.join(file);
-                let Ok(path) = path.strip_prefix(base) else {
-                    return Ok(());
-                };
-                if local_files.contains(path) {
-                    let source = Point(path.to_owned(), line, col);
-                    if source != target {
-                        charge(&source, &target)?;
-                        refs.push((source, target.clone(), test));
-                    }
-                }
-                Ok(())
-            })
-            .with_context(|| format!("references for {}", f.label()))?;
-        }
-        defs.insert((uri, f.line - 1, ch), target);
-    }
-    if let Some(uri) = opened_here {
-        p.server
-            .notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))?;
-        p.opened.remove(&uri);
-    }
-    // Reuse a saved target only if the current references still identify
-    // that exact call site uniquely. Overloads and changed bindings need definition.
-    let mut current = HashMap::new();
-    for (site, target, _) in layer.references.iter().flatten() {
-        current
-            .entry(site)
-            .and_modify(|v: &mut Option<&Point>| {
-                if *v != Some(target) {
-                    *v = None;
-                }
-            })
-            .or_insert(Some(target));
-    }
-    let mut additional_refs = Vec::new();
-    let reusable: HashMap<_, _> = previous
-        .iter()
-        .flat_map(|l| l.calls.iter())
-        .filter(|(site, to)| current.get(site) == Some(&Some(to)))
-        .map(|(s, t)| (s, t))
-        .collect();
-    for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
-        let path = &g.files[id.0].path;
-        let uri = if lang == "swift" && layer.references.is_some() {
-            uri_of(&base.join(path))?
-        } else {
-            p.open(&base.join(path))?
-        };
-        for c in f.calls.iter().filter(|c| {
-            names.contains(c.name.as_str())
-                || matches!(lang, "python" | "rust" | "typescript") && c.to.is_some()
-        }) {
-            let site = Point(path.clone(), c.line, c.col);
-            // Swift references describe the identifier of the resolved overload. Join only
-            // unique references at parser-confirmed call sites, never arbitrary name uses.
-            if lang == "swift" && layer.references.is_some() {
-                if let Some(Some(to)) = current.get(&site) {
-                    charge(&site, to)?;
-                    layer.calls.push((site, (*to).clone()));
-                }
-                continue;
-            }
-            // Require both the current server reference and the syntax target.
-            // Ambiguous references and conflicting targets need definition lookup.
-            if lang == "typescript"
-                && let Some(id) = c.to
-                && let Some(Some(to)) = current.get(&site)
-                && **to == Point::of(g, id)
-            {
-                charge(&site, to)?;
-                layer.calls.push((site, (*to).clone()));
-                continue;
-            }
-            if let Some(to) = reusable.get(&site) {
-                charge(&site, to)?;
-                layer.calls.push((site, (*to).clone()));
-                continue;
-            }
-            let line = p.source_line(&uri, c.line - 1)?;
-            let pos = json!({"line":c.line-1,"character":utf16(line,c.col)?});
-            let reply = p
-                .server
-                .call("textDocument/definition", location(&uri, &pos))?;
-            let d = match reply.as_array().map(Vec::as_slice) {
-                Some([one]) => one,
-                Some(_) => continue,
-                None => &reply,
-            };
-            let (u, pos) = definition_site(d);
-            if let (Some(u), Some(row), Some(col)) =
-                (u.as_str(), pos["line"].as_u64(), pos["character"].as_u64())
-                && let Some(target) = defs.get(&(u.to_owned(), row as usize, col as usize))
-            {
-                // Servers can omit calls through re-exported aliases from references.
-                // Only supplement missing sites backed by a unique definition.
-                if matches!(lang, "python" | "rust")
-                    && layer.references.is_some()
-                    && !current.contains_key(&site)
-                {
-                    charge(&site, target)?;
-                    additional_refs.push((site.clone(), target.clone(), f.test));
-                }
-                charge(&site, target)?;
-                layer.calls.push((site, target.clone()));
-            }
-        }
-    }
-    if let Some(refs) = &mut layer.references {
-        refs.extend(additional_refs);
+        references::collect(p, base, index, &mut layer, previous, local, &local_files)?;
     }
     ensure!(
         !p.server.indexing()
             && Index::current(base)?.semantic_key(lang) == key
-            && settings(base, root, lang, args, &index)? == config
+            && settings(base, root, lang, args, index)? == config
             && p.command_id.is_some()
             && p.command_id == Config::load(base, args.config.as_deref())?.identity(lang, root),
         "changed during semantic indexing"
@@ -525,11 +367,21 @@ fn build(
             &Config::load(base, args.config.as_deref())?,
         ));
     }
+    if args.timings {
+        eprintln!(
+            "semantic {lang} files={} definitions={} calls={} startup_ms={} analysis_ms={}",
+            local_files.len(),
+            layer.definitions.len(),
+            layer.calls.len(),
+            ready.duration_since(started).as_millis(),
+            ready.elapsed().as_millis()
+        );
+    }
     publish(base, &file, layer, || {
         if lang == "rust" {
             ensure!(
                 Index::current(base)?.semantic_key(lang) == key
-                    && settings(base, root, lang, args, &index)? == config
+                    && settings(base, root, lang, args, index)? == config
                     && crate::settings::options(base, args.config.as_deref())?.policies
                         == args.policies,
                 "obsolete Rust snapshot"
@@ -537,6 +389,9 @@ fn build(
         }
         Ok(())
     })?;
+    for kind in ["pending", "occurrences"] {
+        let _ = fs::remove_file(layer_path(base, root, lang, kind)?);
+    }
     if index.skipped().is_empty() {
         p.semantic_delta = Some(Delta::published(key, index.semantic_scope(lang)));
     }
@@ -1153,9 +1008,31 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
                                     }
                                 }
                                 row = json!({"files":files,"state":"current","definitions":layer.definitions.len(),"references":layer.references.as_ref().map(Vec::len),"confirmed_calls":direct,"confirmed_pairs":pairs.len(),"confirmed_callbacks":callbacks});
+                                if let Some(stats) = layer.occurrences {
+                                    row["occurrences"] = json!(stats);
+                                }
                             } else {
                                 row["state"] = json!("stale");
                             }
+                        }
+                    }
+                }
+                if args.saved(lang) && row["state"] != "current" {
+                    for kind in ["occurrences", "pending"] {
+                        let file = layer_path(base, root, lang, kind)?;
+                        if let Ok((partial, cursor, _)) =
+                            decode::<(Layer, usize, checkpoint::References)>(&file)
+                            && partial.key == i.semantic_key(lang)
+                            && partial.compatible(base, root, lang, args, &i)
+                        {
+                            row["state"] = json!("partial");
+                            row["completed_definitions"] = json!(
+                                partial
+                                    .occurrences
+                                    .map_or(partial.definitions.len(), |stats| stats.declarations)
+                            );
+                            row["processed_sites"] = json!(cursor);
+                            break;
                         }
                     }
                 }
@@ -1189,6 +1066,8 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
                     "confirmed_calls",
                     "confirmed_pairs",
                     "confirmed_callbacks",
+                    "completed_definitions",
+                    "processed_sites",
                     "dynamic_calls",
                     "dynamic_reference_targets",
                 ] {
@@ -1197,8 +1076,16 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
                             json!(rows.iter().filter_map(|r| r[field].as_u64()).sum::<u64>());
                     }
                 }
+                let mut scopes: HashMap<PathBuf, usize> = HashMap::new();
+                let mut discovery = workspace::Discovery::default();
+                for path in i.sources().filter(|f| language(f) == Some(lang)) {
+                    let path = base.join(path);
+                    let owner = discovery.owner(base, &path, lang, &roots);
+                    *scopes.entry(owner).or_default() += 1;
+                }
                 for r in &mut rows {
-                    r.as_object_mut().unwrap().remove("files");
+                    let path = Path::new(r["root"].as_str().unwrap_or_default());
+                    r["files"] = json!(scopes.get(path).copied().unwrap_or_default());
                 }
                 row["workspaces"] = json!(rows);
             }

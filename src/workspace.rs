@@ -1,4 +1,6 @@
+mod membership;
 use super::*;
+pub(crate) use membership::{Discovery, Membership};
 use std::hash::{Hash, Hasher};
 use xxhash_rust::xxh3::Xxh3;
 
@@ -144,6 +146,10 @@ impl std::fmt::Display for Ambiguous {
 impl std::error::Error for Ambiguous {}
 
 pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> Result<Workspace> {
+    let mut discovery = membership::Discovery::default();
+    let mut resolve = |start: &Path, base: &Path, lang: &str, explicit| {
+        discovery.resolve(base, nearest(start, base, lang, explicit), args)
+    };
     if let Some((file, _, _)) = position(target) {
         let file = base.join(file).canonicalize()?;
         ensure!(
@@ -155,7 +161,7 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
             args.lang.as_deref().is_none_or(|l| l == lang),
             "wrong language"
         );
-        return Ok(nearest(
+        return Ok(resolve(
             file.parent().context("missing parent")?,
             base,
             lang,
@@ -183,7 +189,7 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
                 continue;
             }
             let path = base.join(&module.path);
-            let ws = nearest(
+            let ws = resolve(
                 path.parent().unwrap_or(base),
                 base,
                 lang,
@@ -225,7 +231,7 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
         if !text.contains(name) {
             return Ok(());
         }
-        let ws = nearest(
+        let ws = resolve(
             p.parent().unwrap_or(base),
             base,
             lang,
@@ -290,16 +296,20 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
         .lang
         .as_deref()
         .context("no matching source; specify --lang or FILE:LINE:COLUMN")?;
-    Ok(nearest(base, base, lang, args.root.is_some()))
+    Ok(resolve(base, base, lang, args.root.is_some()))
 }
 
 pub fn grouped(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
+    let mut discovery = membership::Discovery::default();
+    let mut resolve = |start: &Path, base: &Path, lang: &str, explicit| {
+        discovery.resolve(base, nearest(start, base, lang, explicit), args)
+    };
     let mut candidates = HashSet::new();
     visit(base, &mut |p| {
         if let Some(lang) = language(p)
             && args.lang.as_deref().is_none_or(|l| l == lang)
         {
-            let ws = nearest(p.parent().unwrap_or(base), base, lang, args.root.is_some());
+            let ws = resolve(p.parent().unwrap_or(base), base, lang, args.root.is_some());
             if lang != "swift"
                 || args.mode == Mode::Doctor
                 || args.lang.is_some()
@@ -313,16 +323,6 @@ pub fn grouped(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
     let mut roots: Vec<_> = candidates.into_iter().collect();
     roots.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
     Ok(roots)
-}
-
-// A nested workspace owns its files even when the parent server sees them.
-pub fn owns(root: &Path, file: &Path, lang: &str) -> bool {
-    file.starts_with(root)
-        && file
-            .ancestors()
-            .skip(1)
-            .take_while(|p| *p != root)
-            .all(|dir| !marker(dir, lang))
 }
 
 pub fn for_start(base: &Path, args: &Args) -> Result<Vec<Workspace>> {

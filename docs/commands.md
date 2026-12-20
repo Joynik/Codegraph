@@ -91,9 +91,20 @@ indexed or dynamic mode the indexer also requests semantic data from available s
 to limit enrichment. Use `--syntax-only` to avoid launching servers. Use `--status` with optional
 `--json` to inspect freshness, skipped files and confirmed counts without a rebuild. Use the same
 `--config` as during indexing. The status describes local function coverage. It cannot prove runtime
-dispatch. Codegraph indexes each detected workspace separately within one project graph. Nested
-packages use the nearest workspace marker for their language. Use `--root` to limit the scope or a
-file position to distinguish identical symbol names.
+dispatch. Use `--root` to limit the scope or a file position to distinguish identical names.
+
+With Rust semantic analysis enabled, Codegraph groups Cargo members under one server using
+`cargo metadata --offline --locked --no-deps`. Independent packages keep separate servers. If
+metadata is unavailable, the nearest package marker determines ownership.
+
+For workspaces with at least 256 Rust files, Codegraph asks for definitions at declarations, call
+sites and identifiers matching local function names. It inverts unique local answers to collect
+references. Non-call aliases and generated uses can be missing. In JSON status, `occurrences`
+reports lookup counts and how many declarations received one unambiguous answer.
+
+If analysis stops, rerun `codegraph index` with the same configuration. Codegraph can resume from a
+private checkpoint when source and server settings still match. A checkpoint has state `partial` and
+never supplies query results. Use `--timings` to separate startup from analysis.
 
 A synchronized server reuses unaffected references after trailing blank lines or an isolated
 function addition or removal at the end of a file. Changes to imports, shared names and settings
@@ -252,6 +263,9 @@ caller, handler and registration locations. Use `--context` or `--focus` for sou
 ```sh
 codegraph relations config
 codegraph relations paths
+codegraph relations compiles embeds launches
+codegraph relations interop
+codegraph relations process-entry process-arg --json
 codegraph relations import export --max-results 20
 codegraph relations ExampleType --lang rust --json
 ```
@@ -262,6 +276,14 @@ modules. Configuration records describe the whole project.
 
 | Filter | Evidence |
 | --- | --- |
+| `interop` | All cross-language evidence listed below, separate from direct calls |
+| `wire-schema` | Matching Rust Serialize and Swift Decodable names and key sets |
+| `process-entry`, `process-arg` | Resolved child scripts or compiled entry points and argument positions |
+| `file-transfer`, `file-candidate` | Matching literal file paths or possible JSON exchange with dynamic paths |
+| `ffi-symbol` | An explicit imported ABI name with a unique export |
+| `unix-socket`, `stdio` | Matching Unix socket paths or child streams with pipe evidence |
+| `compiles` | Literal compiler inputs from Rust command builders, Makefile recipes and build scripts |
+| `embeds`, `launches` | Source files traced to a unique embedded or launched build output |
 | `config`, `paths` | Recognized files and TypeScript path patterns |
 | `decorator`, `await` | Python decorators and awaited functions |
 | `import`, `export` | Imported names and exported bindings |
@@ -269,6 +291,14 @@ modules. Configuration records describe the whole project.
 | `signature` | Method signatures and function properties without bodies |
 | `trait-method`, `implements-method` | Rust trait methods and their implementations |
 | `impl`, `implements`, `extends`, `uses-type` | Implementation, inheritance and type-use sites |
+
+Cross-language rows identify source and destination locations. The `process-arg` number counts user
+arguments starting at 1 across runtimes. Codegraph inspects literal Rust command builders, Python
+subprocess argument lists and Node child process calls. It does not execute them. A shared key set
+does not verify field types. A file candidate pairs a JSON writer and decoder by schema and source
+context. Check the actual paths before relying on that connection. Native symbol matching does not
+check ABI compatibility. Paths used for file and socket matching are fingerprinted. Dynamic shell
+expressions and ambiguous producers can leave gaps.
 
 ## All options
 
@@ -291,7 +321,8 @@ modules. Configuration records describe the whole project.
 | `--safe` | In-memory static impact, callers, callees, ipc or relations. No Git, servers or disk cache |
 | `--no-index` | Bypass the index, saved trees and automatic refresh |
 | `--rpc-timeout N` | Per LSP request after initialization, 1–600 seconds, default 5. The overall deadline still applies |
-| `--timeout N` | Server wait in seconds, 1–600, default 45 |
+| `--timeout N` | Server startup or live query in seconds, 1–600, default 45 |
+| `--index-timeout N` | Semantic analysis per workspace after startup, 1–86400 seconds, default 1800 |
 | `--idle N` | Override [server idle timeouts](sessions.md#server-idle-timeouts) in seconds. Use 0 for a one-shot query. Start requires a positive value |
 | `--depth N` | Maximum call distance, 1–16, default 4 |
 | `--max-results N` | Explicit batch limit, 1–2,000. Default 60, per target for token-limited compact trees (2,000 overall) |

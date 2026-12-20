@@ -19,10 +19,15 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
         let mut emit =
             |kind: &str, symbol: &str, detail: &str, file: &Path, line: usize, col: usize| {
                 let path = file.to_string_lossy();
-                let filter = codegraph::graph::resources::dom_edge(&name)
+                let filter = codegraph::graph::interop::kind(&name)
+                    || name == "interop"
+                    || codegraph::graph::resources::dom_edge(&name)
                     || matches!(
                         name.as_str(),
                         "config"
+                            | "compiles"
+                            | "embeds"
+                            | "launches"
                             | "stylesheet"
                             | "script"
                             | "hyperlink"
@@ -58,6 +63,7 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
                             | "struct"
                     );
                 if name == "*"
+                    || (name == "interop" && codegraph::graph::interop::kind(kind))
                     || name == kind
                     || !filter && (name == symbol || path.contains(&name) || detail.contains(&name))
                 {
@@ -84,6 +90,9 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
                 1,
                 1,
             );
+            for r in &config.build_links {
+                emit(&r.kind, &r.symbol, &r.detail, file, r.line, r.column);
+            }
             for (key, line, col) in config.mappings() {
                 emit("paths", key, "", file, line, col);
             }

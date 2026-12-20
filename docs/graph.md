@@ -28,7 +28,7 @@ several workspaces define the same method, specify a language, root or position.
 ## Semantic coverage
 
 Explicit indexing and startup store Rust, Python and JS/TS function positions, references and
-resolved calls in separate checksummed files. Each file has a 32 MiB limit. The CLI checks source
+resolved calls in separate checksummed files. Each file has a 48 MiB limit. The CLI checks source
 metadata and server settings before reading the layer. With a current layer, a local function query
 uses the graph, including exact indexed positions. Use `--no-index` for other symbols, external
 targets and live dispatch checks when the [analysis mode](servers.md#analysis-modes) permits LSP.
@@ -163,11 +163,14 @@ for inherited methods and zero-argument super calls. Conditional imports apply o
 block. Dynamic bases, conflicting assignments and runtime changes can require a server check.
 
 Rust reads Cargo package names, library names and target paths without running Cargo. The indexer
-starts separate module trees at library, binary and integration test roots. It follows declared file
-modules, simple path attributes, package imports and chains of re-exports. Methods in separate impl
-blocks must resolve to the same type. Multiple wildcard imports can supply different names. If two
-imports supply different declarations for one name, the indexer leaves that name unresolved. The
-syntax pass does not evaluate build scripts, features or conditional module selection.
+starts separate module trees at library, binary, integration test, example and benchmark roots.
+Tests, examples and benchmarks can use development dependencies. It follows declared file and inline
+modules, simple path attributes, package imports and chains of re-exports. Local path dependencies
+support renamed packages and inherited workspace entries. The resolver checks the destination
+manifest and library path against indexed files. Methods in separate impl blocks must resolve to the
+same type. Multiple wildcard imports can supply different names. If two imports supply different
+declarations for one name, the indexer leaves that name unresolved. The syntax pass does not
+evaluate build scripts, features or conditional module selection.
 
 Default trait methods carry the trait name. Simple calls and method chains in common assertion,
 formatting and vector macros are static candidates. The indexer does not expand macros. Local
@@ -177,7 +180,31 @@ The Rust syntax pass follows declared return types, constructors returning Self,
 struct fields and method chains. It tracks simple generic substitutions and common Option, Result,
 smart pointer and lock operations. A single trait bound or a trait object can lead to a default
 method body. This does not identify the implementation selected at runtime. Each receiver search
-stops at 24 levels or 64 expression visits. Unsupported patterns may need server resolution.
+limits extraction to 24 levels and evaluation to 32 levels or 64 visits. Each function caches up to
+2,048 successful expression results per round. The linker tracks which calls depend on unresolved
+targets and retries affected callers for at most 32 rounds. Unsupported patterns may need server
+resolution.
+
+Rust retains borrow depth for selected bindings and destructured fields. This helps distinguish a
+trait implementation on a reference from a method on its underlying value. Visible traits and
+argument types can narrow overloaded calls. Nested conversions use the destination container and its
+type arguments. A function-local index caches call positions in each linking round. The syntax pass
+does not model every borrow adjustment or prove trait coherence.
+
+A later direct argument in the same block can constrain a binding until shadowing or assignment.
+Rust uses declared generic defaults and simple const arguments. The indexer does not evaluate
+arbitrary constant expressions. It recognizes explicit struct declarations inside qualified or
+imported `bitflags!` invocations without executing the macro. Shared Cargo modules retain external
+dependencies only when all participating roots agree on their identity.
+
+An explicit enum pattern can identify a payload when its input type is unknown. A concrete
+associated return type can resolve inside its implementation. For overloaded `From` and `TryFrom`
+conversions, the linker checks the source and destination. A typed binding, return position or
+enclosing parameter can supply the destination for `into()`. Explicit result types and `?` also
+guide `try_into()`. The linker combines receiver, argument and callback types across modules. It
+follows aliases, associated types, selected blanket implementations and custom iterator signatures.
+The indexer cannot prove all generic bounds, expand procedural macros or inspect external dependency
+sources outside the index.
 
 Rust tracks items in simple arrays and vectors through loops, iterator searches and reversals. It
 can infer closure parameters from common iterator and option methods and follow local closure

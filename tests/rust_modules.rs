@@ -403,3 +403,282 @@ fn entry(){select();other();}"#,
         assert_eq!(graph.function(entry.calls[0].to.unwrap()).line, line);
     }
 }
+
+#[test]
+fn inherited_workspace_dependency_resolves_reexports_and_generic_chains() {
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "Cargo.toml",
+        "[workspace]\nmembers=['api','app']\n[workspace.dependencies]\nrenamed={package='core-api',path='api'}",
+    );
+    put(
+        r,
+        "api/Cargo.toml",
+        "[package]\nname='core-api'\nversion='0.1.0'",
+    );
+    put(
+        r,
+        "api/src/lib.rs",
+        "mod inner; pub use inner::Item as Record; pub fn make()->Record { Record }",
+    );
+    put(
+        r,
+        "api/src/inner.rs",
+        "pub struct Item; impl Item {pub fn touch(&self){}}",
+    );
+    put(
+        r,
+        "app/Cargo.toml",
+        "[package]\nname='app'\nversion='0.1.0'\n[dependencies]\nrenamed.workspace=true",
+    );
+    put(
+        r,
+        "app/src/main.rs",
+        "use renamed::make; fn run(){make().touch()}",
+    );
+    assert_eq!(targets(r, "run").len(), 2);
+    put(
+        r,
+        "app/Cargo.toml",
+        "[package]\nname='app'\nversion='0.1.0'",
+    );
+    assert!(targets(r, "run").is_empty());
+}
+
+#[test]
+fn inline_modules_separate_equal_names_and_follow_nested_imports() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "src/lib.rs",
+        "mod a { pub fn ready(){} } mod b {pub fn ready(){}} mod c;",
+    );
+    put(
+        r,
+        "src/c.rs",
+        "use crate::a::ready; fn check(){ready();crate::b::ready();}",
+    );
+    assert_eq!(targets(r, "check").len(), 2);
+    let root = r.canonicalize().unwrap();
+    let idx = Index::current(&root).unwrap();
+    let f = idx
+        .graph()
+        .unwrap()
+        .definitions()
+        .find(|(_, f)| f.name == "check")
+        .unwrap()
+        .1;
+    assert_ne!(f.calls[0].to, f.calls[1].to);
+}
+
+#[test]
+fn local_type_imports_resolve_in_their_own_module() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "src/lib.rs",
+        "mod data {pub struct Handle;impl Handle {pub fn make()->Self {Self} pub fn read(&self){}}} mod tests {use crate::data::Handle as H; fn inside(){H::make().read();}} fn outside(){H::make();Handle::make();}",
+    );
+    assert_eq!(targets(r, "inside").len(), 2);
+    assert!(targets(r, "outside").is_empty());
+}
+
+#[test]
+fn imported_extension_method_on_primitive_needs_visible_trait() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "src/lib.rs",
+        "mod ext {pub trait Count{fn tally(&self);} impl Count for str{fn tally(&self){}}} mod with;mod without;",
+    );
+    put(
+        r,
+        "src/with.rs",
+        r#"use crate::ext::Count;fn allowed(){"ok".tally();}"#,
+    );
+    put(r, "src/without.rs", r#"fn denied(){"ok".tally();}"#);
+    assert_eq!(targets(r, "allowed").len(), 1);
+    assert!(targets(r, "denied").is_empty());
+}
+
+#[test]
+fn nested_functions_do_not_escape_their_module() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "src/lib.rs",
+        "mod a {fn hidden(){} fn inside(){hidden();}} fn outside(){hidden();}",
+    );
+    assert_eq!(targets(r, "inside").len(), 1);
+    assert!(targets(r, "outside").is_empty());
+}
+
+#[test]
+fn nested_test_inherits_parent_types_and_field_origins() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "src/lib.rs",
+        "mod inner {struct Data;impl Data {fn read(&self){}} struct Boxed{data:Data} impl Boxed {fn make()->Self {todo!()}} mod tests {use super::*; fn test_nested(){Boxed::make().data.read();}}}",
+    );
+    assert_eq!(targets(r, "test_nested").len(), 2);
+}
+
+#[test]
+fn automatic_bench_can_use_development_dependencies() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "Cargo.toml",
+        "[package]\nname='app'\nversion='0.1.0'\n[dev-dependencies]\nhelper={path='helper'}",
+    );
+    put(
+        r,
+        "helper/Cargo.toml",
+        "[package]\nname='helper'\nversion='0.1.0'",
+    );
+    put(r, "helper/src/lib.rs", "pub fn prepare(){}");
+    put(r, "src/lib.rs", "fn ordinary(){helper::prepare();}");
+    put(r, "benches/sample.rs", "fn bench(){helper::prepare();}");
+    assert_eq!(targets(r, "bench").len(), 1);
+    assert!(targets(r, "ordinary").is_empty());
+}
+
+#[test]
+fn nearest_inline_function_shadows_glob_and_parent() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "src/lib.rs",
+        "fn item()->u8{1} mod tests {use super::*;fn item()->u8{2} fn inside(){item();}} fn outside(){item();}",
+    );
+    assert_eq!(targets(r, "inside").len(), 1);
+    let idx = Index::current(&r.canonicalize().unwrap()).unwrap();
+    let g = idx.graph().unwrap();
+    let target = |n: &str| {
+        g.definitions().find(|(_, f)| f.name == n).unwrap().1.calls[0]
+            .to
+            .unwrap()
+    };
+    assert_ne!(target("inside"), target("outside"));
+}
+
+#[test]
+fn dependency_module_aliases_do_not_require_a_local_module() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "Cargo.toml",
+        "[package]\nname='app'\nversion='0.1.0'\n[dependencies]\napi={path='api'}",
+    );
+    put(
+        r,
+        "api/Cargo.toml",
+        "[package]\nname='api'\nversion='0.1.0'",
+    );
+    put(
+        r,
+        "api/src/lib.rs",
+        "pub struct Item;impl Item {pub fn use_it(&self){}} pub fn make()->Item{Item}",
+    );
+    put(
+        r,
+        "src/lib.rs",
+        "use api::{self as ext,Item};fn entry(i:ext::Item){ext::make().use_it();i.use_it()}",
+    );
+    assert_eq!(targets(r, "entry").len(), 3);
+    put(
+        r,
+        "src/lib.rs",
+        "use self::api as ext;fn entry(i:ext::Item){ext::make().use_it();i.use_it()}",
+    );
+    assert!(targets(r, "entry").is_empty());
+}
+
+#[test]
+fn nested_trait_import_and_reexport_bind_to_their_declaration() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "src/lib.rs",
+        "mod model;mod prelude{pub use crate::model::Has as Read;} mod inner {use crate::prelude::Read;struct Data;impl Read for Data{} fn check(a:Data){a.read();}}",
+    );
+    put(r, "src/model.rs", "pub trait Has{fn read(&self){}}");
+    assert_eq!(targets(r, "check").len(), 1);
+}
+
+#[test]
+fn crate_alias_and_generic_qualified_trait_calls() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "src/lib.rs",
+        "mod consumer;pub struct Data; impl Data{pub fn read(&self){}} pub trait Print<T>{fn show(&self,t:T){}}",
+    );
+    put(
+        r,
+        "src/consumer.rs",
+        "use crate as api;use crate::Print; fn check(d:api::Data,p:&impl Print<usize>){d.read();Print::<usize>::show(p,2);}",
+    );
+    assert_eq!(targets(r, "check").len(), 2);
+}
+
+#[test]
+fn primitive_extensions_are_separate_for_char_and_str() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "src/lib.rs",
+        "mod ext {pub trait Count{fn tally(&self);} impl Count for str{fn tally(&self){}}impl Count for char{fn tally(&self){}}}mod with;mod without;",
+    );
+    put(
+        r,
+        "src/with.rs",
+        r#"use crate::ext::Count; fn allowed(){'x'.tally();"s".tally();}"#,
+    );
+    put(r, "src/without.rs", "fn denied(){'x'.tally();}");
+    assert_eq!(targets(r, "allowed").len(), 2);
+    assert!(targets(r, "denied").is_empty());
+}
+
+#[test]
+fn shared_modules_keep_common_external_declarations() {
+    let d = package();
+    let r = d.path();
+    put(
+        r,
+        "Cargo.toml",
+        "[package]\nname='app'\nversion='0.1.0'\n[dependencies]\nmodel={path='model'}",
+    );
+    put(
+        r,
+        "model/Cargo.toml",
+        "[package]\nname='model'\nversion='0.1.0'",
+    );
+    put(
+        r,
+        "model/src/lib.rs",
+        "pub struct Data;impl Data{pub fn check(&self){}}",
+    );
+    put(r, "src/lib.rs", "mod common;");
+    put(r, "src/main.rs", "mod common;fn main(){}");
+    put(
+        r,
+        "src/common.rs",
+        "use model::Data;fn entry(x:Data){x.check();}",
+    );
+    assert_eq!(targets(r, "entry"), ["model/src/lib.rs:check"]);
+}

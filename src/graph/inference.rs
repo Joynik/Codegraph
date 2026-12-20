@@ -96,6 +96,23 @@ impl<'a> LexicalScope<'a> {
 pub(super) struct Ty(pub String, pub Vec<Ty>, #[serde(skip)] pub usize);
 
 impl Ty {
+    fn incomplete(&self) -> bool {
+        self.0.is_empty() || self.1.iter().any(Self::incomplete)
+    }
+
+    fn accepts(&self, expected: &Self, rules: &dyn Rules) -> bool {
+        self.0.is_empty()
+            || (self.head() == expected.head()
+                && self.1.len() == expected.1.len()
+                && rules.declaration(self) == rules.declaration(expected)
+                && (self.0 == expected.0 || rules.declaration(self).is_some())
+                && self
+                    .1
+                    .iter()
+                    .zip(&expected.1)
+                    .all(|(a, b)| a.accepts(b, rules)))
+    }
+
     pub fn named(name: &str) -> Self {
         Self(name.into(), Vec::new(), 0)
     }
@@ -140,13 +157,24 @@ pub(super) struct Signature {
     pub generics: Vec<String>,
     pub owner: Option<Ty>,
     pub owner_generics: Vec<String>,
+    #[serde(default)]
+    pub by_value: bool,
+    #[serde(default)]
+    pub item_refs: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nested_item_refs: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_parameter: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) enum Expr {
     Known(Ty),
+    Constrained(Key, Key, usize),
+    Borrow(Key, u8),
     Imported(String, String),
     Unit(String),
+    Associated(String, String),
     Project(Key, String),
     CallbackOutput(usize, usize),
     Sequence(String, Vec<Key>),
@@ -158,6 +186,7 @@ pub(super) enum Expr {
     },
     Variant(Key, String, String, String),
     Field(Key, String),
+    PatternField(Key, String, String),
     Element(Key, usize, usize),
     Tuple(Vec<Key>),
     Invoke {
@@ -171,7 +200,16 @@ pub(super) enum Expr {
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(super) struct Variants {
     pub parameters: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub borrowed: BTreeMap<String, BTreeMap<String, u8>>,
     pub cases: BTreeMap<String, BTreeMap<String, Ty>>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) enum Expected {
+    Nested(Box<Expected>, Vec<(String, usize)>),
+    Explicit(Ty),
+    Field(Ty, String),
+    Argument(Key, usize),
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(super) struct Facts {
@@ -184,17 +222,41 @@ pub(super) struct Facts {
     pub named_callbacks: BTreeMap<String, BTreeMap<String, Vec<Ty>>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub implications: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub first_arguments: BTreeMap<usize, Vec<(usize, Key)>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conversions: BTreeMap<usize, Vec<(usize, Key, Expected)>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conversion_inputs: BTreeMap<usize, Ty>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub element_refs: BTreeMap<Key, u8>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub field_element_refs: BTreeMap<String, BTreeMap<String, u8>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub owned_items: BTreeMap<usize, (Ty, u8)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub iterator_items: BTreeMap<usize, (Ty, u8)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reference_impls: BTreeMap<usize, String>,
     pub expressions: Vec<Expr>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub specializations: BTreeMap<usize, Ty>,
     pub generic_owners: BTreeMap<usize, String>,
     pub variants: BTreeMap<String, Variants>,
     pub units: Vec<String>,
     pub constructors: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub borrowed_fields: BTreeMap<String, BTreeMap<String, u8>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub field_bases: BTreeMap<String, Ty>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parsers: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub conditions: BTreeMap<usize, super::conditions::Condition>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub defaults: BTreeMap<String, Vec<(String, Option<Ty>)>>,
     pub aliases: BTreeMap<String, Ty>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub alias_parameters: BTreeMap<String, Vec<String>>,
@@ -213,6 +275,18 @@ impl Facts {
 // Each frontend supplies name resolution and library semantics. Tuple
 // projection, expression evaluation and parameter substitution are shared.
 pub(super) trait Rules {
+    fn redirects(&self, _call: &Call) -> bool {
+        false
+    }
+    fn conversion(&self, _call: &Call, _source: &Ty, _target: &Ty) -> Option<Id> {
+        None
+    }
+    fn associated(&self, _file: usize, _owner: &str, _name: &str) -> Option<Ty> {
+        None
+    }
+    fn fill_defaults(&self, _: &mut Ty, _: &mut usize) -> Option<()> {
+        Some(())
+    }
     fn alias_origin(&self, ty: &Ty) -> Option<(usize, String)> {
         Some((ty.2, ty.0.clone()))
     }
@@ -227,10 +301,19 @@ pub(super) trait Rules {
     fn site_method(&self, _: Id, ty: &Ty, call: &Call) -> Option<Id> {
         self.method(ty, &call.name)
     }
+    fn overloads(&self, _: &Ty, _: &str) -> &[Id] {
+        &[]
+    }
     fn deref<'a>(&self, ty: &'a Ty) -> &'a Ty;
     fn project(&self, ty: &Ty, operation: &str) -> Option<Ty>;
+    fn borrowed_projection(&self, ty: &Ty, operation: &str) -> Option<Ty> {
+        self.project(ty, operation)
+    }
     fn propagate(&self, ty: &Ty) -> Option<Ty>;
     fn compatible(&self, left: &Ty, right: &Ty) -> bool;
+    fn expected_argument(&self, _: &Ty, _: &str, _: usize) -> Option<Ty> {
+        None
+    }
     fn uses_argument(&self, method: &str) -> bool;
     fn intrinsic(
         &self,
@@ -242,9 +325,68 @@ pub(super) trait Rules {
     ) -> Option<Ty>;
 }
 
+impl Signature {
+    // Use the same constraints when inferring a return, callback parameter
+    // or conversion destination. Omit the argument currently being solved.
+    fn substitutions(
+        &self,
+        origin: (usize, usize),
+        receiver: Option<&Ty>,
+        types: &[Ty],
+        arguments: &[Option<Key>],
+        skip: Option<usize>,
+        mut evaluate: impl FnMut(Key) -> Option<Ty>,
+    ) -> Option<Bindings> {
+        let (caller, callee) = origin;
+        let mut env = Bindings::new();
+        if let Some(r) = receiver {
+            if let Some(owner) = &self.owner {
+                bind(owner, r, &self.owner_generics, &mut env)?;
+            }
+            if let Some(name) = &self.item_parameter
+                && let Some(item) = r.1.first()
+            {
+                env.insert(name.clone(), item.clone());
+            }
+            env.insert("Self".into(), r.clone());
+        }
+        for (var, ty) in self.generics.iter().zip(types) {
+            env.insert(
+                var.clone(),
+                ty.instantiate(caller, &Bindings::new(), &mut 64)?,
+            );
+        }
+        if !self.generics.is_empty() || !self.owner_generics.is_empty() {
+            for (pos, (pattern, arg)) in self.parameters.iter().zip(arguments).enumerate() {
+                if Some(pos) != skip
+                    && let Some(value) = arg.and_then(&mut evaluate)
+                {
+                    bind(pattern, &value, &self.generics, &mut env)?;
+                    bind(pattern, &value, &self.owner_generics, &mut env)?;
+                }
+            }
+            for var in self.generics.iter().chain(&self.owner_generics) {
+                env.entry(var.clone()).or_default();
+            }
+        }
+        if receiver.is_none()
+            && let Some(owner) = &self.owner
+        {
+            env.insert("Self".into(), owner.instantiate(callee, &env, &mut 64)?);
+        }
+        Some(env)
+    }
+}
+
 fn bind(pattern: &Ty, actual: &Ty, vars: &[String], env: &mut Bindings) -> Option<()> {
     if vars.contains(&pattern.0) && pattern.1.is_empty() {
-        if env.get(&pattern.0).is_some_and(|prior| prior != actual) {
+        if actual.0.is_empty() {
+            return Some(());
+        }
+        if env
+            .get(&pattern.0)
+            .is_some_and(|prior| !prior.0.is_empty() && prior != actual)
+        {
             return None;
         }
         env.insert(pattern.0.clone(), actual.clone());
@@ -279,21 +421,179 @@ pub(super) fn engine<'a>(
             paths,
             names,
         }),
-        "rust" => Box::new(rust::RustRules {
-            graph,
-            paths,
-            names,
-        }),
+        "rust" => Box::new(rust::RustRules { graph, paths }),
         _ => return None,
     };
-    Some(Engine { graph, rules })
+    Some(Engine {
+        graph,
+        rules,
+        cache: Default::default(),
+    })
 }
 
 pub(super) struct Engine<'a> {
     pub graph: &'a Graph,
     rules: Box<dyn Rules + 'a>,
+    cache: std::cell::RefCell<ExpressionCache>,
+}
+// Entries belong to one function and one immutable linking round. None marks
+// an evaluation in progress. A failed or truncated search is never cached.
+#[derive(Default)]
+struct ExpressionCache {
+    function: Option<Id>,
+    values: HashMap<Key, Option<Ty>>,
+    sites: HashMap<(usize, usize), usize>,
+    pending: Vec<(usize, usize)>,
+}
+impl ExpressionCache {
+    fn enter(&mut self, from: Id) {
+        if self.function != Some(from) {
+            self.function = Some(from);
+            self.values.clear();
+            self.sites.clear();
+        }
+    }
 }
 impl Engine<'_> {
+    pub fn begin_call(&self) {
+        self.cache.borrow_mut().pending.clear();
+    }
+    pub fn dependencies(&self, mut visit: impl FnMut((usize, usize))) {
+        for &site in &self.cache.borrow().pending {
+            visit(site);
+        }
+    }
+    fn call_at(&self, from: Id, site: (usize, usize)) -> Option<&Call> {
+        let call = self.lookup(from, site)?;
+        if call.to.is_none() {
+            self.cache.borrow_mut().pending.push(site);
+        }
+        Some(call)
+    }
+    fn lookup(&self, from: Id, site: (usize, usize)) -> Option<&Call> {
+        let calls = &self.graph.function(from).calls;
+        if !(32..=4096).contains(&calls.len()) {
+            return calls
+                .iter()
+                .find(|c| !c.callback && (c.line, c.col) == site);
+        }
+        let mut cache = self.cache.borrow_mut();
+        cache.enter(from);
+        if cache.sites.is_empty() {
+            for (i, c) in calls.iter().enumerate().filter(|(_, c)| !c.callback) {
+                cache.sites.entry((c.line, c.col)).or_insert(i);
+            }
+        }
+        calls.get(*cache.sites.get(&site)?)
+    }
+
+    pub fn redirects(&self, call: &Call) -> bool {
+        self.rules.redirects(call)
+    }
+    fn argument_type(
+        &self,
+        from: Id,
+        key: Key,
+        pos: usize,
+        budget: &mut usize,
+        depth: u8,
+    ) -> Option<Ty> {
+        let Expr::Invoke {
+            site,
+            object,
+            args,
+            types,
+        } = self.graph.files[from.0]
+            .facts
+            .as_ref()?
+            .expressions
+            .get(key as usize)?
+        else {
+            return None;
+        };
+        let call = self.call_at(from, *site)?;
+        let Some((file, index)) = call.to else {
+            if let Some(obj) = object {
+                let receiver = self.eval(from, *obj, budget, depth + 1)?;
+                return self.rules.expected_argument(&receiver, &call.name, pos);
+            }
+            let Receiver::Named(owner) = &call.receiver else {
+                return None;
+            };
+            let ty = expand_alias(
+                self.graph,
+                self.rules.as_ref(),
+                Ty::named(owner).with_origin(from.0),
+            )?;
+            let (file, label) = self.rules.declaration(&ty)?;
+            let facts = self.graph.files[file].facts.as_ref()?;
+            let variant = facts.variants.get(&label)?;
+            let payload = variant.cases.get(&call.name)?.get(&pos.to_string())?;
+            let env = variant.parameters.iter().cloned().zip(ty.1).collect();
+            return payload.instantiate(file, &env, budget);
+        };
+        let sig = self.graph.files[file].facts.as_ref()?.returns.get(&index)?;
+        let param = sig.parameters.get(pos)?;
+        let mut eval = |k| self.eval(from, k, budget, depth + 1);
+        let receiver = object.and_then(&mut eval);
+        let env = sig.substitutions(
+            (from.0, file),
+            receiver.as_ref().map(|r| self.rules.deref(r)),
+            types,
+            args,
+            Some(pos),
+            eval,
+        )?;
+        param.instantiate(file, &env, budget)
+    }
+    pub fn conversion(&self, from: Id, call: &Call) -> Option<Id> {
+        let (_, key, dest) = self.graph.files[from.0]
+            .facts
+            .as_ref()?
+            .conversions
+            .get(&call.line)?
+            .iter()
+            .find(|t| t.0 == call.col)?;
+        let source = self.eval(from, *key, &mut 64, 0)?;
+        let (dest, path) = match dest {
+            Expected::Nested(inner, path) => (inner.as_ref(), path.as_slice()),
+            other => (other, &[][..]),
+        };
+        let dest = match dest {
+            Expected::Nested(..) => return None,
+            Expected::Field(owner, name) => {
+                let (file, label) = self.rules.declaration(&owner.clone().with_origin(from.0))?;
+                let (vars, fields) = self.graph.files[file].facts.as_ref()?.fields.get(&label)?;
+                let env = vars
+                    .iter()
+                    .cloned()
+                    .zip(owner.1.iter().cloned().map(|v| v.with_origin(from.0)))
+                    .collect();
+                fields.get(name)?.instantiate(file, &env, &mut 64)?
+            }
+            Expected::Explicit(ty) => {
+                let mut env = Bindings::new();
+                let owner = self.graph.method_owner(from);
+                if !owner.is_empty() {
+                    env.insert("Self".into(), Ty::named(owner).with_origin(from.0));
+                }
+                ty.instantiate(from.0, &env, &mut 64)?
+            }
+            Expected::Argument(key, n) => self.argument_type(from, *key, *n, &mut 64, 0)?,
+        };
+        let mut dest = expand_alias(self.graph, self.rules.as_ref(), dest)?;
+        for (container, index) in path {
+            if !container.split('|').any(|k| k == dest.head()) {
+                return None;
+            }
+            dest = expand_alias(
+                self.graph,
+                self.rules.as_ref(),
+                dest.1.into_iter().nth(*index)?,
+            )?;
+        }
+        self.rules.conversion(call, &source, &dest)
+    }
     pub fn resolve(&self, from: Id, key: Key, call: &Call) -> Option<Id> {
         let name = &call.name;
         if let Some(Expr::Invoke { site, .. }) = self.graph.files[from.0]
@@ -301,13 +601,7 @@ impl Engine<'_> {
             .as_ref()?
             .expressions
             .get(key as usize)
-            && let Some(id) = self
-                .graph
-                .function(from)
-                .calls
-                .iter()
-                .find(|c| !c.callback && (c.line, c.col) == *site)
-                .and_then(|c| c.to)
+            && let Some(id) = self.call_at(from, *site).and_then(|c| c.to)
             && let Some(member) = self.graph.files[id.0]
                 .facts
                 .as_ref()
@@ -323,38 +617,106 @@ impl Engine<'_> {
                     .map(|(j, _)| (id.0, j)),
             );
         }
-        let ty = self.eval(from, key, &mut 64, 0)?;
-        self.rules.site_method(from, &ty, call)
+        let ty = self.eval(from, key, &mut 128, 0)?;
+        self.rules.site_method(from, &ty, call).or_else(|| {
+            let candidates = self.rules.overloads(&ty, name);
+            if candidates.is_empty() {
+                return None;
+            }
+            let (_, key) = self.graph.files[from.0]
+                .facts
+                .as_ref()?
+                .first_arguments
+                .get(&call.line)?
+                .iter()
+                .find(|(col, _)| *col == call.col)?;
+            let arg = self.eval(from, *key, &mut 64, 0)?;
+            let mut result = None;
+            for &id in candidates {
+                let sig = self.graph.files[id.0].facts.as_ref()?.returns.get(&id.1)?;
+                let [param] = sig.parameters.as_slice() else {
+                    continue;
+                };
+                let pattern = param.clone().with_origin(id.0);
+                if !sig.generics.contains(&param.0)
+                    && !sig.owner_generics.contains(&param.0)
+                    && !self.rules.compatible(&pattern, &arg)
+                {
+                    if self.rules.declaration(&arg).is_none()
+                        || self.rules.declaration(&pattern).is_none()
+                    {
+                        return None;
+                    }
+                    continue;
+                }
+                if result.replace(id).is_some() {
+                    return None;
+                }
+            }
+            result
+        })
     }
 
     fn eval(&self, from: Id, key: Key, budget: &mut usize, depth: u8) -> Option<Ty> {
-        if depth >= 24 {
+        if depth >= 32 {
             return None;
         }
         *budget = budget.checked_sub(1)?;
+        {
+            let mut cache = self.cache.borrow_mut();
+            cache.enter(from);
+            if let Some(found) = cache.values.get(&key) {
+                return found.clone();
+            }
+            cache.values.insert(key, None);
+        }
+        let pending = self.cache.borrow().pending.len();
+        let value = self
+            .evaluate(from, key, budget, depth)
+            .filter(|v| v.size() <= 128);
+        let mut cache = self.cache.borrow_mut();
+        if value.is_some() && pending == cache.pending.len() && cache.values.len() <= 2048 {
+            cache.values.insert(key, value.clone());
+        } else {
+            cache.values.remove(&key);
+        }
+        value
+    }
+    fn evaluate(&self, from: Id, key: Key, budget: &mut usize, depth: u8) -> Option<Ty> {
         let module = &self.graph.files[from.0];
         let expr = module.facts.as_ref()?.expressions.get(key as usize)?;
         let mut eval = |k| self.eval(from, k, budget, depth + 1);
         let value = match expr {
+            Expr::Constrained(input, site, pos) => {
+                let mut ty = eval(*input)?;
+                if ty.incomplete()
+                    && let Some(expected) = self.argument_type(from, *site, *pos, budget, depth)
+                    && let Some(expected) = expand_alias(self.graph, self.rules.as_ref(), expected)
+                    && ty.accepts(&expected, self.rules.as_ref())
+                {
+                    ty = expected;
+                }
+                Some(ty)
+            }
+            Expr::Borrow(key, _) => eval(*key),
             Expr::Callback {
                 call,
                 argument,
                 parameter,
             } => {
-                let Expr::Invoke { site, object, .. } =
-                    module.facts.as_ref()?.expressions.get(*call as usize)?
+                let Expr::Invoke {
+                    site,
+                    object,
+                    args,
+                    types,
+                } = module.facts.as_ref()?.expressions.get(*call as usize)?
                 else {
                     return None;
                 };
-                let c = self
-                    .graph
-                    .function(from)
-                    .calls
-                    .iter()
-                    .find(|c| !c.callback && (c.line, c.col) == *site)?;
+                let c = self.call_at(from, *site)?;
                 let receiver = object.and_then(&mut eval);
                 let id =
-                    c.to.or_else(|| self.rules.method(receiver.as_ref()?, &c.name))?;
+                    c.to.or_else(|| self.rules.site_method(from, receiver.as_ref()?, c))?;
                 let param = self.graph.files[id.0]
                     .facts
                     .as_ref()?
@@ -363,28 +725,40 @@ impl Engine<'_> {
                     .get(argument)?
                     .get(*parameter)?;
                 let mut env = Bindings::new();
-                if let Some(r) = receiver {
+                if let Some(sig) = self.graph.files[id.0].facts.as_ref()?.returns.get(&id.1) {
+                    env = sig.substitutions(
+                        (from.0, id.0),
+                        receiver.as_ref().map(|r| self.rules.deref(r)),
+                        types,
+                        args,
+                        Some(*argument),
+                        eval,
+                    )?;
+                } else if let Some(r) = receiver {
                     env.insert("Self".into(), self.rules.deref(&r).clone());
                 }
                 param.instantiate(id.0, &env, &mut 64)
             }
             Expr::CallbackOutput(line, col) => {
-                let target = self
+                let call = self
                     .graph
                     .function(from)
                     .calls
                     .iter()
-                    .find(|c| c.callback && (c.line, c.col) == (*line, *col))?
-                    .to?;
+                    .find(|c| c.callback && (c.line, c.col) == (*line, *col))?;
+                let Some(target) = call.to else {
+                    self.cache.borrow_mut().pending.push((*line, *col));
+                    return None;
+                };
                 let sig = self.graph.files[target.0]
                     .facts
                     .as_ref()?
                     .returns
                     .get(&target.1)?;
-                if !sig.generics.is_empty() || !sig.owner_generics.is_empty() {
-                    return None;
-                }
                 let mut env = Bindings::new();
+                for name in sig.generics.iter().chain(&sig.owner_generics) {
+                    env.insert(name.clone(), Ty::default());
+                }
                 if let Some(owner) = &sig.owner {
                     env.insert("Self".into(), owner.instantiate(target.0, &env, &mut 64)?);
                 }
@@ -395,7 +769,17 @@ impl Engine<'_> {
                 let right = eval(*b)?;
                 self.rules.compatible(&left, &right).then_some(left)
             }
-            Expr::Project(k, op) => self.rules.project(&eval(*k)?, op),
+            Expr::Project(k, op) => {
+                let value = eval(*k)?;
+                if matches!(
+                    module.facts.as_ref()?.expressions.get(*k as usize),
+                    Some(Expr::Borrow(..))
+                ) {
+                    self.rules.borrowed_projection(&value, op)
+                } else {
+                    self.rules.project(&value, op)
+                }
+            }
             Expr::Sequence(container, keys) => {
                 let (first, rest) = keys.split_first()?;
                 let item = eval(*first)?;
@@ -407,13 +791,21 @@ impl Engine<'_> {
                 Some(Ty(container.clone(), vec![item], from.0))
             }
             Expr::Variant(k, base, case, field) => {
-                let ty = eval(*k)?;
-                let (file, owner) = self.rules.declaration(&ty)?;
-
-                if self
-                    .rules
-                    .declaration(&Ty::named(base).with_origin(from.0))?
-                    != (file, owner.clone())
+                let label = if base == "Self" {
+                    self.graph.method_owner(from)
+                } else {
+                    base.as_str()
+                };
+                let expected = expand_alias(
+                    self.graph,
+                    self.rules.as_ref(),
+                    Ty::named(label).with_origin(from.0),
+                )?;
+                let (file, owner) = self.rules.declaration(&expected)?;
+                let source = eval(*k).unwrap_or(expected);
+                let ty = self.rules.deref(&source);
+                if let Some(actual) = self.rules.declaration(ty)
+                    && actual != (file, owner.clone())
                 {
                     return None;
                 }
@@ -425,13 +817,19 @@ impl Engine<'_> {
                 if variants.parameters.len() != ty.1.len() {
                     return None;
                 }
-                let env = variants.parameters.iter().cloned().zip(ty.1).collect();
+                let env = variants
+                    .parameters
+                    .iter()
+                    .cloned()
+                    .zip(ty.1.iter().cloned())
+                    .collect();
                 variants
                     .cases
                     .get(case)?
                     .get(field)?
                     .instantiate(file, &env, &mut 64)
             }
+            Expr::Associated(owner, name) => self.rules.associated(from.0, owner, name),
             Expr::Unit(name) => {
                 let ty = Ty::named(name).with_origin(from.0);
                 let (file, key) = self.rules.declaration(&ty)?;
@@ -475,11 +873,21 @@ impl Engine<'_> {
                 ty.1.get(*n).cloned()
             }
             Expr::Propagate(k) => self.rules.propagate(&eval(*k)?),
-            Expr::Field(k, name) => {
+            Expr::Field(k, name) | Expr::PatternField(k, name, _) => {
                 if let Expr::Tuple(parts) = module.facts.as_ref()?.expressions.get(*k as usize)? {
                     return eval(*parts.get(name.parse::<usize>().ok()?)?);
                 }
-                let ty = eval(*k)?;
+                let ty = eval(*k).or_else(|| {
+                    let Expr::PatternField(_, _, owner) = expr else {
+                        return None;
+                    };
+                    let name = if owner == "Self" {
+                        self.graph.method_owner(from)
+                    } else {
+                        owner
+                    };
+                    Some(Ty::named(name).with_origin(from.0))
+                })?;
                 let ty = self.rules.deref(&ty);
                 if ty.0 == "()" {
                     return ty.1.get(name.parse::<usize>().ok()?).cloned();
@@ -508,12 +916,7 @@ impl Engine<'_> {
                 args,
                 types,
             } => {
-                let call = self
-                    .graph
-                    .function(from)
-                    .calls
-                    .iter()
-                    .find(|c| !c.callback && (c.line, c.col) == *site)?;
+                let call = self.call_at(from, *site)?;
                 let receiver = object.and_then(&mut eval);
                 let target = call
                     .to
@@ -529,63 +932,43 @@ impl Engine<'_> {
                         .intrinsic(from.0, call, receiver.as_ref(), arg, types);
                 };
                 let sig = self.graph.files[id.0].facts.as_ref()?.returns.get(&id.1)?;
-                let mut env = Bindings::new();
-                if let (Some(owner), Some(r)) = (&sig.owner, receiver.as_ref()) {
-                    let actual = self.rules.deref(r).clone();
-                    bind(owner, &actual, &sig.owner_generics, &mut env)?;
-                    env.insert("Self".into(), actual);
-                }
-                for (var, ty) in sig.generics.iter().zip(types) {
-                    env.insert(
-                        var.clone(),
-                        ty.instantiate(from.0, &Bindings::new(), &mut 64)?,
-                    );
-                }
-                if !sig.generics.is_empty() || !sig.owner_generics.is_empty() {
-                    for (pattern, arg) in sig.parameters.iter().zip(args) {
-                        if let Some(value) = arg.and_then(&mut eval) {
-                            bind(pattern, &value, &sig.generics, &mut env)?;
-                            bind(pattern, &value, &sig.owner_generics, &mut env)?;
-                        }
-                    }
-                }
-                for var in sig.generics.iter().chain(&sig.owner_generics) {
-                    env.entry(var.clone()).or_default();
-                }
-                if let Some(owner) = &sig.owner
-                    && receiver.is_none()
-                {
-                    let actual = owner.instantiate(id.0, &env, &mut 64)?;
-                    env.insert("Self".into(), actual);
-                }
+                let receiver = receiver
+                    .as_ref()
+                    .filter(|_| self.graph.function(id).name == call.name)
+                    .map(|r| self.rules.deref(r));
+                let env = sig.substitutions((from.0, id.0), receiver, types, args, None, eval)?;
                 sig.output.instantiate(id.0, &env, &mut 64)
             }
         }?;
         // Preserve the origin of arguments across module boundaries. Limit both
         // cycles and fan-out when an alias repeats a generic parameter.
-        let mut ty = value;
-        let mut room = 64;
-        for _ in 0..12 {
-            let Some((file, name)) = self.rules.alias_origin(&ty) else {
-                return Some(ty);
-            };
-            let Some(facts) = self.graph.files[file].facts.as_ref() else {
-                return Some(ty);
-            };
-            let Some(alias) = facts.aliases.get(&name) else {
-                return Some(ty);
-            };
-            let mut env = Bindings::new();
-            if let Some(parameters) = facts.alias_parameters.get(&name) {
-                if parameters.len() != ty.1.len() {
-                    return None;
-                }
-                env.extend(parameters.iter().cloned().zip(ty.1));
-            }
-            ty = alias.instantiate(file, &env, &mut room)?;
-        }
-        None
+        expand_alias(self.graph, self.rules.as_ref(), value)
     }
+}
+pub(super) fn expand_alias(graph: &Graph, rules: &dyn Rules, value: Ty) -> Option<Ty> {
+    let mut ty = value;
+    let mut room = 64;
+    for _ in 0..12 {
+        rules.fill_defaults(&mut ty, &mut room)?;
+        let Some((file, name)) = rules.alias_origin(&ty) else {
+            return Some(ty);
+        };
+        let Some(facts) = graph.files[file].facts.as_ref() else {
+            return Some(ty);
+        };
+        let Some(alias) = facts.aliases.get(&name) else {
+            return Some(ty);
+        };
+        let mut env = Bindings::new();
+        if let Some(parameters) = facts.alias_parameters.get(&name) {
+            if parameters.len() != ty.1.len() {
+                return None;
+            }
+            env.extend(parameters.iter().cloned().zip(ty.1));
+        }
+        ty = alias.instantiate(file, &env, &mut room)?;
+    }
+    None
 }
 impl Ty {
     pub fn with_origin(mut self, file: usize) -> Self {

@@ -89,7 +89,17 @@ pub(super) fn retry(
     mut parse: impl FnMut(&[u8]) -> Option<Tree>,
 ) -> Option<(Tree, Recovery)> {
     let (candidate, note) = match language(path)? {
-        "rust" => rust::patterns(text, &mut parse)?,
+        "rust" => rust::patterns(text, &mut parse).or_else(|| {
+            let offset = text.find("str![")?;
+            let view = text.replace("str![", "mac![");
+            let tree = parse(view.as_bytes())?;
+            (!tree.root_node().has_error()).then(|| {
+                (
+                    tree,
+                    Recovery::at(text, offset, "Rust primitive macro name"),
+                )
+            })
+        })?,
         "swift" => {
             let view = text.replace("\"/*", "\"/x").replace("prefix +", "prefiX +");
             let offset = view.bytes().zip(text.bytes()).position(|(a, b)| a != b)?;

@@ -158,7 +158,11 @@ fn python_import(text: &str, n: Node) -> Option<(String, (String, String))> {
 // A conditional import is usable only inside its own block after the
 // import statement. Competing bindings remain unresolved.
 #[derive(Default)]
-pub(super) struct LocalImports(HashMap<usize, HashMap<String, LocalImport>>);
+pub(super) struct LocalImports {
+    bindings: HashMap<usize, HashMap<String, LocalImport>>,
+    declarations: HashMap<usize, HashMap<String, String>>,
+    parent_globs: std::collections::HashSet<usize>,
+}
 struct LocalImport {
     block: Option<usize>,
     end: usize,
@@ -179,7 +183,7 @@ impl LocalImports {
                     .find(|s| matches!(s.kind(), "function_definition" | "class_definition"))
                 && scope.kind() == "function_definition"
             {
-                let names = result.0.entry(scope.id()).or_default();
+                let names = result.bindings.entry(scope.id()).or_default();
                 walk(left, |part| {
                     if part.kind() == "identifier"
                         && (part == left
@@ -214,7 +218,7 @@ impl LocalImports {
                 && let Some(scope) = ancestors(item)
                     .find(|n| matches!(n.kind(), "function_definition" | "class_definition"))
                 && let Some(binding) = result
-                    .0
+                    .bindings
                     .get_mut(&scope.id())
                     .and_then(|names| names.get_mut(name))
             {
@@ -253,7 +257,7 @@ impl LocalImports {
                 })
             };
             result
-                .0
+                .bindings
                 .entry(scope.id())
                 .or_default()
                 .entry(key.into())
@@ -271,13 +275,13 @@ impl LocalImports {
         result
     }
     pub(super) fn lookup(&self, call: Node, name: &str) -> Option<Receiver> {
-        if self.0.is_empty() {
+        if self.bindings.is_empty() {
             return None;
         }
         ancestors(call)
             .take_while(|n| n.kind() != "mod_item")
             .find_map(|n| {
-                let binding = self.0.get(&n.id())?.get(name)?;
+                let binding = self.bindings.get(&n.id())?.get(name)?;
                 Some(
                     if let Some((end, receiver)) = &binding.replaced
                         && *end <= call.start_byte()
@@ -314,6 +318,25 @@ fn bindings(m: &mut Module, text: &str, n: Node) {
         }
     }
     match n.kind() {
+        "mod_item"
+            if let Some(body) = n.child_by_field_name("body")
+                && let Some(name) = field(text, n, "name") =>
+        {
+            let (line, col) = coordinates(text, body);
+            let end = body.end_position();
+            let end_col = text[body.end_byte() - end.column..body.end_byte()]
+                .chars()
+                .count()
+                + 1;
+            let (imports, globs) = rust::namespace_imports(text, body);
+            m.inline.push(modules::Namespace {
+                imports,
+                globs,
+                name: name.into(),
+                start: (line, col),
+                end: (end.row + 1, end_col),
+            });
+        }
         "mod_item"
             if n.parent().is_some_and(|p| p.kind() == "source_file")
                 && n.child_by_field_name("body").is_none() =>
@@ -462,7 +485,13 @@ fn call_target<'a>(
     let (id, receiver) = match fun.kind() {
         "identifier" => (fun, Receiver::Local),
         "scoped_identifier" => {
-            let qualifier = field(text, fun, "path")?;
+            let path = fun.child_by_field_name("path")?;
+            let qualifier = if matches!(path.kind(), "generic_type" | "generic_type_with_turbofish")
+            {
+                field(text, path, "type")?
+            } else {
+                raw(text, path)
+            };
             if qualifier == "Default"
                 && field(text, fun, "name") == Some("default")
                 && !m.imports.contains_key("Default")
@@ -491,7 +520,9 @@ fn call_target<'a>(
             let receiver = field(text, fun, "object").or_else(|| field(text, fun, "value"));
             (
                 id,
-                if matches!(receiver, Some("self" | "this")) {
+                if receiver == Some("self")
+                    || receiver == Some("this") && language(&m.path) != Some("rust")
+                {
                     Receiver::This
                 } else if receiver == Some("super") {
                     Receiver::Super
@@ -531,7 +562,7 @@ fn parameter_binds(text: &str, params: Node, name: &str) -> bool {
 
 // Rust macro arguments are token trees. Collect candidate calls inside
 // standard expression macros only. Opaque token streams remain LSP candidates.
-fn macro_call(text: &str, id: Node) -> bool {
+fn macro_call(m: &Module, text: &str, id: Node) -> bool {
     if id.kind() != "identifier"
         || !id.parent().is_some_and(|p| p.kind() == "token_tree")
         || !id
@@ -543,26 +574,7 @@ fn macro_call(text: &str, id: Node) -> bool {
     }
     for node in ancestors(id) {
         if node.kind() == "macro_invocation" {
-            return matches!(
-                field(text, node, "macro"),
-                Some(
-                    "assert"
-                        | "assert_eq"
-                        | "assert_ne"
-                        | "debug_assert"
-                        | "debug_assert_eq"
-                        | "debug_assert_ne"
-                        | "format"
-                        | "format_args"
-                        | "println"
-                        | "eprintln"
-                        | "vec"
-                        | "matches"
-                        | "write"
-                        | "writeln"
-                        | "panic"
-                )
-            );
+            return rust::macros::expression(m, text, node, id);
         }
         if node.kind() != "token_tree"
             || node.prev_sibling().is_some_and(|p| {
@@ -690,6 +702,8 @@ pub(crate) fn extract(
 ) -> Module {
     let mut inference = rust::infer::Builder::default();
     let mut module = Module {
+        endpoints: vec![],
+        builds: vec![],
         dom: None,
         dart_imports: vec![],
         facts: None,
@@ -698,6 +712,7 @@ pub(crate) fn extract(
         relations: vec![],
         imports: BTreeMap::new(),
         globs: vec![],
+        inline: vec![],
         children: vec![],
         child_paths: BTreeMap::new(),
         exports: BTreeMap::new(),
@@ -774,7 +789,9 @@ pub(crate) fn extract(
     let mut block_bindings = BlockBindings::new();
     let mut handled = BTreeSet::new();
     let mut indirect = BTreeSet::new();
+    let frontend = language(path).unwrap_or_default();
     walk(tree, |n| {
+        interop::observe(&mut module, text, n, frontend);
         if rust
             && (n.kind() == "block"
                 || n.kind() == "declaration_list"
@@ -785,13 +802,36 @@ pub(crate) fn extract(
         if rust
             && matches!(
                 n.kind(),
-                "function_item" | "struct_item" | "enum_item" | "type_item"
+                "function_item" | "struct_item" | "enum_item" | "type_item" | "impl_item"
             )
         {
-            inference.declaration(text, n, module.functions.len());
+            let index = module.functions.len();
+            inference.declaration(text, n, index);
+            if n.kind() == "function_item"
+                && let Some(sig) = inference.facts.returns.get_mut(&index)
+            {
+                sig.output.qualify(&|name| rust_imports.type_path(n, name));
+                if !module.inline.is_empty() {
+                    for parameter in &mut sig.parameters {
+                        parameter.qualify(&|name| rust_imports.type_path(n, name));
+                    }
+                }
+            }
+            if n.kind() == "struct_item"
+                && !module.inline.is_empty()
+                && let Some(key) = field(text, n, "name")
+                && let Some((_, fields)) = inference.facts.fields.get_mut(key)
+            {
+                for ty in fields.values_mut() {
+                    ty.qualify(&|name| rust_imports.type_path(n, name));
+                }
+            }
         }
         if python.is_some() {
             py_flow.observe(text, n, module.functions.len());
+        }
+        if rust && matches!(n.kind(), "call_expression" | "macro_invocation") {
+            rust::commands::observe(&mut module, text, n);
         }
         bindings(&mut module, text, n);
         if script {
@@ -862,7 +902,7 @@ pub(crate) fn extract(
                 && n.parent()
                     .is_some_and(|p| matches!(p.kind(), "arguments" | "jsx_expression"))
                 && matches!(language(path), Some("rust" | "typescript"));
-        let in_macro = macro_call(text, n);
+        let in_macro = macro_call(&module, text, n);
         let qualified_macro = in_macro
             && n.prev_sibling()
                 .is_some_and(|p| matches!(p.kind(), "." | "::"));
@@ -901,6 +941,18 @@ pub(crate) fn extract(
             let owner = parent
                 .map(|i: usize| module.functions[i].label())
                 .unwrap_or_else(|| class(text, n).unwrap_or("").into());
+            if rust && !owner.is_empty() {
+                let index = module.functions.len();
+                let base = inference.facts.generic_owners.get(&index).unwrap_or(&owner);
+                if let Some(full) = rust_imports.type_path(n, base) {
+                    if let Some(sig) = inference.facts.returns.get_mut(&index)
+                        && let Some(ty) = sig.owner.as_mut()
+                    {
+                        ty.0 = full.clone();
+                    }
+                    inference.facts.generic_owners.insert(index, full);
+                }
+            }
             let test = test_title.is_some()
                 || file_test
                 || (language(path) == Some("rust")
@@ -982,6 +1034,12 @@ pub(crate) fn extract(
                     _ => Receiver::Unknown,
                 };
             }
+            if rust
+                && let Receiver::Named(path) | Receiver::Typed(path) = &mut receiver
+                && let Some(full) = rust_imports.type_path(n, path)
+            {
+                *path = full;
+            }
             if receiver == Receiver::Local {
                 if shadowed(&module, text, n, name, &mut block_bindings) {
                     receiver = Receiver::Unknown;
@@ -995,6 +1053,7 @@ pub(crate) fn extract(
             {
                 inference.observe_insert(text, n, &mut block_bindings);
             }
+            let first = inference.facts.expressions.len();
             if rust
                 && !callback
                 && receiver == Receiver::Unknown
@@ -1024,6 +1083,20 @@ pub(crate) fn extract(
                 callback
             };
             let (line, col) = coordinates(text, id);
+            if rust
+                && !callback
+                && matches!(name, "into" | "from" | "try_into" | "try_from" | "parse")
+                && n.kind() == "call_expression"
+            {
+                inference.conversion(text, n, (line, col), &receiver, &mut block_bindings);
+            }
+            if rust && !module.inline.is_empty() {
+                for expr in &mut inference.facts.expressions[first..] {
+                    if let inference::Expr::Known(ty) = expr {
+                        ty.qualify(&|name| rust_imports.type_path(n, name));
+                    }
+                }
+            }
             if !callback {
                 handled.insert(id.id());
             }

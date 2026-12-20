@@ -2271,3 +2271,120 @@ fn watcher_publishes_policy_only_server_changes() {
     }
     run(p, &["stop", "--all"]);
 }
+
+#[test]
+fn cargo_members_share_one_server_and_independent_packages_stay_separate() {
+    let d = fixture();
+    let root = d.path();
+    fs::remove_file(root.join("lib.rs")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers=['packages/*']\nexclude=['other']\nresolver='2'",
+    )
+    .unwrap();
+    for name in ["packages/a", "packages/b", "other"] {
+        let dir = root.join(name);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            format!(
+                "[package]\nname='{}'\nversion='0.1.0'",
+                dir.file_name().unwrap().to_str().unwrap()
+            ),
+        )
+        .unwrap();
+        fs::write(dir.join("src/lib.rs"), "pub fn emit() {}").unwrap();
+    }
+    fs::write(root.join("other/src/lib.rs"), "pub struct Empty;").unwrap();
+    fs::write(root.join("packages/b/src/lib.rs"), "fn use_it(){a::emit()}").unwrap();
+    let peer = root.join("peer.py");
+    let script = fs::read_to_string(&peer).unwrap().replace(
+        "r=[loc(1,11)]",
+        r#"r=[loc(0,7)];r[0]['uri']=r[0]['uri'].replace('/packages/b/', '/packages/a/')"#,
+    );
+    fs::write(peer, script).unwrap();
+    run(root, &["index"]);
+    let events = fs::read_to_string(root.join("events")).unwrap();
+    assert_eq!(events.matches("initialize ").count(), 1);
+    let status = run(root, &["index", "--status", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(json["languages"]["rust"]["state"], "current", "{status}");
+    assert_eq!(json["languages"]["rust"]["confirmed_calls"], 1, "{status}");
+    assert_eq!(
+        json["languages"]["rust"]["workspaces"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn interrupted_references_resume_only_on_the_same_snapshot() {
+    for changed in [false, true] {
+        let d = fixture();
+        let root = d.path();
+        let peer = root.join("peer.py");
+        let script = fs::read_to_string(&peer).unwrap().replace(
+            " r=[]",
+            r#" r=[]
+ if m=='textDocument/references' and p['position']['line']==2:
+  import os
+  if not os.path.exists('retried'):
+   open('retried','w').close()
+   sys.exit(1)"#,
+        );
+        fs::write(peer, script).unwrap();
+        run(root, &["index"]);
+        let status = run(root, &["index", "--status", "--json"]);
+        assert!(status.contains("partial"), "{status}");
+        if changed {
+            let source = root.join("lib.rs");
+            let text = fs::read_to_string(&source).unwrap();
+            fs::write(source, format!("{text}// revision\n")).unwrap();
+        }
+        run(root, &["index"]);
+        let status = run(root, &["index", "--status", "--json"]);
+        assert!(status.contains("current"), "{status}");
+        let events = fs::read_to_string(root.join("events")).unwrap();
+        assert_eq!(
+            events.matches("textDocument/references").count(),
+            if changed { 4 } else { 3 }
+        );
+    }
+}
+
+#[test]
+fn occurrence_index_resumes_without_replaying_finished_sites() {
+    let d = fixture();
+    let root = d.path();
+    for i in 1..256 {
+        fs::write(root.join(format!("part{i}.rs")), "// empty module\n").unwrap();
+    }
+    let peer = root.join("peer.py");
+    let script = fs::read_to_string(&peer).unwrap().replace(
+        " r=[]",
+        r#" r=[]
+ if m=='textDocument/definition' and p['position']['line']==2:
+  import os
+  if not os.path.exists('retried'):
+   open('retried','w').close()
+   sys.exit(1)"#,
+    );
+    fs::write(peer, script).unwrap();
+    run(root, &["index"]);
+    let status = run(root, &["index", "--status", "--json"]);
+    assert!(status.contains("partial"), "{status}");
+    run(root, &["index"]);
+    let status = run(root, &["index", "--status", "--json"]);
+    let data: serde_json::Value = serde_json::from_str(&status).unwrap();
+    let rust = &data["languages"]["rust"];
+    assert_eq!(rust["state"], "current", "{status}");
+    assert_eq!(rust["confirmed_calls"], 1, "{status}");
+    assert_eq!(rust["occurrences"]["declarations"], 2);
+    let events = fs::read_to_string(root.join("events")).unwrap();
+    assert_eq!(
+        events.matches("textDocument/definition").count() as u64,
+        rust["occurrences"]["lookups"].as_u64().unwrap() + 1
+    );
+}
