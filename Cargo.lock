@@ -208,7 +208,6 @@ dependencies = [
  "codegraph-query",
  "codegraph-rust-lsp",
  "codegraph-rust-native-adapter",
- "codegraph-rust-project",
  "codegraph-semantic-layer",
  "codegraph-server-policy",
  "codegraph-state",
@@ -614,6 +613,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "codegraph-api",
+ "codegraph-rust-project",
  "codegraph-server-policy",
  "libc",
  "serde_json",

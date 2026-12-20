@@ -19,7 +19,7 @@ impl Discovery {
     }
     pub(super) fn resolve(&mut self, base: &Path, package: Workspace, args: &Args) -> Workspace {
         let (dir, lang) = &package;
-        if !args.saved(lang) || !crate::profiles::policy(lang).workspace_members {
+        if !args.saved(lang) || crate::profiles::policy(lang).workspace_members.is_none() {
             return package;
         }
         for ancestor in dir.ancestors().skip(1).take_while(|p| p.starts_with(base)) {
@@ -38,12 +38,12 @@ impl Discovery {
 
 impl Membership {
     pub(crate) fn load(root: &Path, lang: &str) -> Self {
-        let _ = root;
-        match lang {
-            #[cfg(feature = "rust")]
-            "rust" => Self(codegraph_rust_project::membership::members(root).unwrap_or_default()),
-            _ => Self::default(),
-        }
+        Self(
+            crate::profiles::policy(lang)
+                .workspace_members
+                .and_then(|members| members(root))
+                .unwrap_or_default(),
+        )
     }
     pub(crate) fn owns(&self, root: &Path, file: &Path, lang: &str) -> bool {
         if !file.starts_with(root) {

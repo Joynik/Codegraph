@@ -6,7 +6,8 @@ pub struct Policy {
     pub session_env: &'static [&'static str],
     pub offline: bool,
     pub shared_owner: bool,
-    pub workspace_members: bool,
+    pub workspace_members:
+        Option<fn(&std::path::Path) -> Option<std::collections::HashSet<std::path::PathBuf>>>,
     pub environment: bool,
     pub call_sites: bool,
     pub synchronize: Option<fn(&mut codegraph_lsp::Server) -> anyhow::Result<()>>,
