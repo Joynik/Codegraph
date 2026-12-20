@@ -1,0 +1,9 @@
+[package]
+name = "codegraph-script-bindings"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+codegraph-syntax = { path = "../syntax", version = "0.1.0" }
+tree-sitter = "=0.27.3"

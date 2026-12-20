@@ -4,12 +4,13 @@ use codegraph_api::{Frontend, Receiver, single};
 use codegraph_core::graph::{inference::*, *};
 use codegraph_manifests::config::Mapping;
 use codegraph_project::language;
+use codegraph_script_bindings::js_binds;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
 
-use codegraph_syntax::{ancestors, field, js_binds, raw};
+use codegraph_syntax::{ancestors, field, raw};
 use tree_sitter::Node;
 type Scopes = HashMap<usize, usize>;
 
@@ -425,7 +426,7 @@ impl<'a> Builder<'a> {
                             return self.facts.push(Expr::Project(k, "item".into()));
                         }
                     }
-                    if codegraph_syntax::loop_binding(text, a, name) {
+                    if codegraph_script_bindings::loop_binding(text, a, name) {
                         if field(text, a, "operator") != Some("of")
                             || field(text, a, "left") != Some(name)
                         {

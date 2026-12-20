@@ -1,6 +1,7 @@
 //! JavaScript and TypeScript feed the same document queries, including inline scripts.
 use super::*;
-use codegraph_parser::{ancestors, field, js_binds};
+use codegraph_parser::{ancestors, field};
+use codegraph_script_bindings::js_binds;
 
 fn literal<'a>(text: &'a str, n: Node) -> Option<&'a str> {
     if !matches!(n.kind(), "string" | "template_string") || n.has_error() {
@@ -13,7 +14,7 @@ fn literal<'a>(text: &'a str, n: Node) -> Option<&'a str> {
 
 fn binding<'a>(text: &str, site: Node<'a>, name: &str) -> Option<Node<'a>> {
     for scope in ancestors(site) {
-        if codegraph_parser::loop_binding(text, scope, name)
+        if codegraph_script_bindings::loop_binding(text, scope, name)
             || scope
                 .child_by_field_name("parameters")
                 .or_else(|| scope.child_by_field_name("parameter"))

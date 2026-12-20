@@ -2,10 +2,8 @@ use crate as typescript;
 use codegraph_api::Receiver;
 use codegraph_core::graph::Module;
 use codegraph_frontend::{Observer, Scan, Sites, call, function};
-use codegraph_syntax::js_binds;
-use codegraph_syntax::{
-    BlockBindings, ancestors, block_bindings, field, parameter_binds, raw, walk,
-};
+use codegraph_script_bindings::{js_binds, parameter_binds};
+use codegraph_syntax::{BlockBindings, ancestors, block_bindings, field, raw, walk};
 use tree_sitter::Node;
 fn definition<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<Node<'a>> {
     match n.kind() {
@@ -84,7 +82,9 @@ fn shadowed<'tree>(
         if !matches!(a.kind(), "block" | "statement_block") {
             return false;
         }
-        let candidates = block_bindings(a, bindings);
+        let candidates = block_bindings(a, bindings, |v| {
+            matches!(v.kind(), "lexical_declaration" | "variable_declaration")
+        });
         candidates.iter().copied().any(|s| {
             if !matches!(s.kind(), "lexical_declaration" | "variable_declaration") {
                 return false;

@@ -6,9 +6,7 @@ use codegraph_core::graph::{Function, inference};
 use codegraph_frontend::{Observer, Scan, Sites, call, function};
 use codegraph_syntax::bindings::LocalImports;
 use codegraph_syntax::coordinates;
-use codegraph_syntax::{
-    BlockBindings, ancestors, block_bindings, field, parameter_binds, raw, walk,
-};
+use codegraph_syntax::{BlockBindings, ancestors, field, parameter_binds, raw, walk};
 use rust::RustImports;
 use rust::{macro_call, variants};
 use rust::{rust_operation, rust_receiver};
@@ -340,3 +338,5 @@ fn structural(m: &mut Module, text: &str, n: Node) {
     );
     crate::observe::relations(m, text, n);
 }
+
+use codegraph_rust_syntax::block_bindings;

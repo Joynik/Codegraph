@@ -5,7 +5,7 @@ pub use codegraph_rust_syntax::{conditions, infer, macros};
 use codegraph_syntax::{
     BlockBindings, ancestors,
     bindings::{LocalImport, LocalImports},
-    block_bindings, coordinates, field, parameter_binds, raw,
+    coordinates, field, parameter_binds, raw,
 };
 use std::collections::BTreeMap;
 use tree_sitter::Node;
@@ -471,3 +471,5 @@ pub fn variants(text: &str, pattern: Node, output: &mut Vec<String>) {
         }
     }
 }
+
+use codegraph_rust_syntax::block_bindings;

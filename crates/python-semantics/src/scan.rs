@@ -72,7 +72,7 @@ fn shadowed<'tree>(
         if !matches!(a.kind(), "block" | "statement_block") {
             return false;
         }
-        let candidates = block_bindings(a, bindings);
+        let candidates = block_bindings(a, bindings, |v| v.kind() == "expression_statement");
         candidates.iter().copied().any(|s| {
             s.kind() == "expression_statement"
                 && s.named_child(0).is_some_and(|v| {

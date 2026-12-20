@@ -259,6 +259,7 @@ dependencies = [
  "codegraph-ipc",
  "codegraph-languages",
  "codegraph-parser",
+ "codegraph-script-bindings",
  "codegraph-syntax",
  "tree-sitter",
 ]
@@ -600,6 +601,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-script-bindings"
+version = "0.1.0"
+dependencies = [
+ "codegraph-syntax",
+ "tree-sitter",
+]
+
+[[package]]
 name = "codegraph-server-policy"
 version = "0.1.0"
 
@@ -727,6 +736,7 @@ dependencies = [
  "codegraph-frontend",
  "codegraph-manifests",
  "codegraph-project",
+ "codegraph-script-bindings",
  "codegraph-syntax",
  "codegraph-typescript-syntax",
  "tree-sitter",
@@ -761,6 +771,7 @@ dependencies = [
  "codegraph-model",
  "codegraph-parser",
  "codegraph-project",
+ "codegraph-script-bindings",
  "codegraph-typescript-semantics",
  "tree-sitter",
  "url",
