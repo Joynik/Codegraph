@@ -220,3 +220,40 @@ fn published_snapshot_identifies_the_active_grammars() {
         assert!(!names.contains(format!("codegraph-{name}-lsp").as_str()));
     }
 }
+
+#[cfg(all(
+    any(feature = "rust-syntax", feature = "rust-native"),
+    not(any(feature = "rust-lsp", feature = "rust"))
+))]
+#[test]
+fn configured_command_cannot_activate_an_omitted_adapter() {
+    let home = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::write(root.join("lib.rs"), "fn leaf(){} fn parent(){leaf();}").unwrap();
+    fs::write(
+        root.join("config.toml"),
+        r#"[rust]
+mode="dynamic"
+[rust-lsp]
+enabled=true
+command=["/bin/sh","-c","touch attempted"]
+"#,
+    )
+    .unwrap();
+    for args in [vec!["index"], vec!["callers", "leaf", "--json"]] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(&root)
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .args(&args)
+            .args(["--config", "config.toml"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(!root.join("attempted").exists());
+        if args[0] == "callers" {
+            assert!(String::from_utf8(out.stdout).unwrap().contains("parent"));
+        }
+    }
+}
