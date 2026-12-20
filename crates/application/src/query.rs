@@ -691,7 +691,7 @@ impl Project {
             }
             Mode::Refs => {
                 if let Some(index) = index
-                    && self.lang == "rust"
+                    && codegraph::bridges::backend(&self.lang)
                 {
                     out.incoming_ipc(
                         index,
@@ -829,7 +829,7 @@ impl Project {
             }
             if let Some(index) = index
                 && !outgoing
-                && self.lang == "rust"
+                && codegraph::bridges::backend(&self.lang)
             {
                 out.incoming_ipc(index, args, target, &item["uri"], pos, Some(depth + 1));
             }
@@ -942,7 +942,8 @@ impl Project {
                 let (site, line) = p.site(uri, pos)?;
                 let row = pos["line"].as_u64().context("missing row")? as usize;
                 if !sites.contains(&site) {
-                    let probe = p.lang == "python" && !site.starts_with("[test] ");
+                    let probe = codegraph_languages::query(&p.lang).immediate_callbacks
+                        && !site.starts_with("[test] ");
                     out.add(args, target, "ref", &name, site, line);
                     if probe && out.omitted == 0 {
                         for (site, line) in p.callback(&name, uri, row)? {

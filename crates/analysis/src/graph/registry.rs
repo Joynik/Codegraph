@@ -42,9 +42,43 @@ pub(super) fn collect(
         },
     )
 }
+/// Build producers run before resolution. Consumers see only the final graph.
+#[derive(Default)]
+pub struct BridgeState {
+    artifacts: Vec<interop::Artifact>,
+}
+struct Pass {
+    id: &'static str,
+    run: fn(&mut Graph, &Paths, &mut BridgeState),
+}
+const PREPARE: &[Pass] = &[Pass {
+    id: "build",
+    run: |graph, paths, state| {
+        let (units, artifacts) = compilation::link(graph, paths);
+        graph.targets.units = units;
+        state.artifacts = artifacts;
+    },
+}];
+const FINISH: &[Pass] = &[Pass {
+    id: "ffi",
+    run: |g, p, s| interop::link(g, p, &s.artifacts),
+}];
+fn execute(passes: &[Pass], g: &mut Graph, p: &Paths, state: &mut BridgeState) {
+    for pass in passes {
+        debug_assert!(!pass.id.is_empty());
+        (pass.run)(g, p, state);
+    }
+}
+#[test]
+fn unique_bridge_passes() {
+    let mut names = std::collections::HashSet::new();
+    for pass in PREPARE.iter().chain(FINISH) {
+        assert!(names.insert(pass.id));
+    }
+}
 pub struct Registry;
 impl Pipeline for Registry {
-    type Artifacts = Vec<interop::Artifact>;
+    type Artifacts = BridgeState;
     fn prepare(graph: &mut Graph, paths: &Paths) -> Self::Artifacts {
         for m in &mut graph.files {
             m.links_incomplete = m.endpoints.len() > interop::LIMIT;
@@ -52,13 +86,12 @@ impl Pipeline for Registry {
         for p in PROVIDERS {
             p.prepare(graph, paths);
         }
-        let (units, artifacts) = compilation::link(graph, paths);
-        graph.targets.units = units;
-
-        artifacts
+        let mut state = BridgeState::default();
+        execute(PREPARE, graph, paths, &mut state);
+        state
     }
-    fn finish(graph: &mut Graph, paths: &Paths, artifacts: Self::Artifacts) {
-        interop::link(graph, paths, &artifacts);
+    fn finish(graph: &mut Graph, paths: &Paths, mut state: Self::Artifacts) {
+        execute(FINISH, graph, paths, &mut state);
     }
     fn resolve(graph: &Graph, from: Id, call: &Call, names: &Names, paths: &Paths) -> Option<Id> {
         provider(&graph.files[from.0].path)?.resolve(graph, from, call, names, paths)
