@@ -12,7 +12,12 @@ struct Slot {
 }
 
 impl Slot {
-    fn open(base: &Path, args: &Args, (root, lang): &workspace::Workspace) -> Result<Self> {
+    fn open(
+        base: &Path,
+        args: &Args,
+        (root, lang): &workspace::Workspace,
+        refresh: &query::semantic::Refresh,
+    ) -> Result<Self> {
         let mut selected = args.clone();
         selected.lang = Some(lang.into());
         let cmd = Config::load(base, args.config.as_deref())?.command(lang, root)?;
@@ -33,13 +38,15 @@ impl Slot {
             fs::remove_file(marker)?;
         }
         lock.try_lock()?;
-        let monitor = Monitor::new(&selected, &setup).context("unsupported server")?;
+        let mut monitor = Monitor::new(&selected, &setup).context("unsupported server")?;
         let mut stamp = workspace::stamp(root, &[], lang)?;
         let mut p = Project::start(root, lang, &cmd, args, None)?;
         stamp.record_initial_lock(root, lang)?;
-        let partial = query::semantic::try_warm(&mut p, &stamp, &selected)
-            .inspect_err(|e| logging::error("semantic_index", e))
-            .is_err();
+        let warm = refresh
+            .warm(&mut p, &stamp, &selected)
+            .inspect_err(|e| logging::error("semantic_index", e));
+        let partial = warm.is_err();
+        monitor.inputs = warm.ok().flatten();
         Ok(Self {
             setup,
             monitor,
@@ -235,7 +242,8 @@ pub fn serve() -> Result<()> {
                 .iter()
                 .filter(|ws| wanted.contains(&ws.1) && !slots.contains_key(*ws))
                 .collect();
-            let results = parallel(&new, |ws| Slot::open(&base, &args, ws));
+            let refresh = query::semantic::Refresh::default();
+            let results = parallel(&new, |ws| Slot::open(&base, &args, ws, &refresh));
             state.errors.clear();
             state.workspace_errors.clear();
             for (ws, result) in new.into_iter().zip(results) {
@@ -253,18 +261,18 @@ pub fn serve() -> Result<()> {
                     }
                 }
             }
-            let mut refreshed = false;
+            let mut refreshed = std::collections::BTreeSet::new();
             for ((root, lang), slot) in &mut slots {
                 // A failed first publication still has the current syntax generation.
                 if retry_due && slot.partial {
                     slot.monitor.generation = None;
                 }
                 slot.monitor.next = Instant::now();
-                match slot.monitor.update(&slot.setup, &mut slot.cache) {
+                match slot.monitor.update(&slot.setup, &mut slot.cache, &refresh) {
                     Ok(true) => {
                         slot.used = Instant::now();
                         slot.partial = false;
-                        refreshed = true;
+                        refreshed.insert(lang.clone());
                     }
                     Err(e) => {
                         logging::error("semantic_refresh", &e);
@@ -285,8 +293,8 @@ pub fn serve() -> Result<()> {
                     slot.used = Instant::now();
                 }
             }
-            if first || changed.is_some() || refreshed {
-                renew_clients(&dir, &state, first);
+            if first || changed.is_some() || !refreshed.is_empty() {
+                renew_clients(&dir, &state, first, &refreshed);
             }
             let mut degraded: Vec<_> = slots
                 .iter()
@@ -310,7 +318,7 @@ pub fn serve() -> Result<()> {
                 || policy_changed
                 || state.workspace_count != slots.len()
                 || changed.is_some()
-                || refreshed
+                || !refreshed.is_empty()
                 || degraded != state.degraded
                 || partial != state.partial
                 || state.failed != was_failed;
@@ -362,9 +370,19 @@ pub fn serve() -> Result<()> {
     Ok(())
 }
 
-fn renew_clients(dir: &Path, state: &State, first: bool) {
+fn renew_clients(
+    dir: &Path,
+    state: &State,
+    first: bool,
+    refreshed: &std::collections::BTreeSet<String>,
+) {
     for (id, lease) in &state.clients {
-        if lease.seconds.is_some() && (first || lease.kind == "idle") {
+        let active = lease.languages.is_empty()
+            || lease
+                .languages
+                .iter()
+                .any(|lang| refreshed.contains(lang.as_str()));
+        if lease.seconds.is_some() && (first || (lease.kind == "idle" && active)) {
             touch_client(dir, id);
         }
     }
@@ -393,7 +411,7 @@ fn indexing_activity_renews_idle_clients_only() {
             .unwrap();
         state.clients.insert(kind.into(), client);
     }
-    renew_clients(d.path(), &state, false);
+    renew_clients(d.path(), &state, false, &Default::default());
     assert!(live(d.path(), "idle", &state.clients["idle"]));
     assert!(!live(d.path(), "hook", &state.clients["hook"]));
 }

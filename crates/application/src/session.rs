@@ -434,6 +434,7 @@ pub(crate) mod shared;
 // Poll only the cheap publication identity. The shared watcher already handles
 // event coalescing, ignored files and atomic publication of the syntax layer.
 struct Monitor {
+    inputs: Option<query::semantic::Inputs>,
     args: Args,
     generation: Option<codegraph::Generation>,
     dependency_key: Option<u64>,
@@ -449,6 +450,7 @@ impl Monitor {
         let base = args.root.as_deref()?;
         Some(Self {
             args: args.clone(),
+            inputs: None,
             generation: Index::generation(base).ok(),
             #[cfg(feature = "python-lsp")]
             modules: Vec::new(),
@@ -460,6 +462,7 @@ impl Monitor {
         &mut self,
         setup: &Setup,
         cached: &mut Option<(workspace::Stamp, Project)>,
+        refresh: &query::semantic::Refresh,
     ) -> Result<bool> {
         if Instant::now() < self.next {
             return Ok(false);
@@ -472,7 +475,7 @@ impl Monitor {
             #[cfg(feature = "python-lsp")]
             Some(key) => {
                 if self.dependency_key.is_none() || self.generation != Some(current) {
-                    self.modules = workspace::python_modules(Index::current(base)?.graph()?);
+                    self.modules = workspace::python_modules(refresh.index(base)?.graph()?);
                 }
                 Some(key(&setup.root, &self.modules))
             }
@@ -492,8 +495,17 @@ impl Monitor {
         if self.generation.is_some()
             && self.dependency_key == dependency_key
             && self.args.saved(&setup.lang)
-            && query::semantic::saved_current(base, &setup.root, &setup.lang, &self.args)
-                .unwrap_or(false)
+            && let Some(previous) = self.inputs
+            && refresh.index(base)?.publication() == current
+            && previous
+                == query::semantic::inputs(
+                    base,
+                    &setup.root,
+                    &setup.lang,
+                    &self.args,
+                    refresh.index(base)?,
+                )?
+            && query::semantic::path(base, &setup.root, &setup.lang)?.is_file()
         {
             self.generation = Some(current);
             return Ok(false);
@@ -510,6 +522,7 @@ impl Monitor {
         if crate::profiles::policy(&setup.lang).rebase
             && query::semantic::refresh_swift(base, &setup.root, &self.args)?
         {
+            self.inputs = None;
             // Keep the old document stamp. A live job must synchronize
             // against that stamp or restart before using the server.
             self.generation = Some(current);
@@ -538,7 +551,13 @@ impl Monitor {
             *old = stamp;
         }
         if let Some((stamp, p)) = cached {
-            query::semantic::try_warm(p, stamp, &self.args)?;
+            self.inputs = refresh.warm(p, stamp, &self.args)?;
+            if self.inputs.is_some() {
+                ensure!(
+                    refresh.index(base)?.publication() == current,
+                    "snapshot changed during refresh"
+                );
+            }
         }
         self.generation = Some(current);
         self.dependency_key = dependency_key;
@@ -712,7 +731,7 @@ fn failed_refresh_does_not_consume_the_publication() {
     for _ in 0..2 {
         m.next = Instant::now();
         assert!(
-            m.update(&setup, &mut None).is_err(),
+            m.update(&setup, &mut None, &Default::default()).is_err(),
             "failed publication must remain retryable"
         );
     }

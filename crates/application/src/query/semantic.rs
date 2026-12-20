@@ -146,7 +146,15 @@ pub fn refresh(base: &Path, args: &Args, groups: Result<Vec<workspace::Workspace
         {
             return Ok(());
         }
-        build(base, root, lang, args, None, &index)
+        build(
+            base,
+            root,
+            lang,
+            args,
+            None,
+            &index,
+            inputs(base, root, lang, args, &index)?,
+        )
     }) {
         if let Err(e) = result {
             logging::error("semantic_index", &e);
@@ -162,30 +170,65 @@ pub fn warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) {
     }
 }
 pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) -> Result<()> {
-    if args.saved(&project.lang)
-        && crate::analysis::LANGUAGES.contains(&project.lang.as_str())
-        && let Some(base) = args.root.as_deref()
-    {
-        build(
-            base,
-            &project.root.clone(),
-            &project.lang.clone(),
-            args,
-            Some((project, stamp)),
-            &Index::require(base)?,
-        )?;
-        #[cfg(feature = "swift-lsp")]
-        if crate::profiles::policy(&project.lang).rebase {
-            project.swift_buffers = Buffers::capture(&project.root, stamp.files.keys());
-        }
-    }
-    Ok(())
+    Refresh::default().warm(project, stamp, args).map(|_| ())
 }
-pub(crate) fn saved_current(base: &Path, root: &Path, lang: &str, args: &Args) -> Result<bool> {
-    let index = Index::current(base)?;
-    let key = index.semantic_key(lang);
-    let profile = settings(base, root, lang, args, &index)?;
-    Ok(read(&path(base, root, lang)?).is_ok_and(|l| l.key == key && l.settings == profile))
+
+pub(crate) type Inputs = (u64, u64);
+
+pub(crate) fn inputs(
+    base: &Path,
+    root: &Path,
+    lang: &str,
+    args: &Args,
+    index: &Index,
+) -> Result<Inputs> {
+    Ok((
+        index.semantic_key(lang),
+        settings(base, root, lang, args, index)?,
+    ))
+}
+
+// Share one immutable snapshot across workspaces for this pass only.
+#[derive(Default)]
+pub(crate) struct Refresh(std::sync::OnceLock<Result<Index>>);
+
+impl Refresh {
+    pub(crate) fn index(&self, base: &Path) -> Result<&Index> {
+        self.0
+            .get_or_init(|| Index::require(base))
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("{e:#}"))
+    }
+
+    pub(crate) fn warm(
+        &self,
+        project: &mut Project,
+        stamp: &workspace::Stamp,
+        args: &Args,
+    ) -> Result<Option<Inputs>> {
+        if args.saved(&project.lang)
+            && crate::analysis::LANGUAGES.contains(&project.lang.as_str())
+            && let Some(base) = args.root.as_deref()
+        {
+            let index = self.index(base)?;
+            let keys = inputs(base, &project.root, &project.lang, args, index)?;
+            build(
+                base,
+                &project.root.clone(),
+                &project.lang.clone(),
+                args,
+                Some((project, stamp)),
+                index,
+                keys,
+            )?;
+            #[cfg(feature = "swift-lsp")]
+            if crate::profiles::policy(&project.lang).rebase {
+                project.swift_buffers = Buffers::capture(&project.root, stamp.files.keys());
+            }
+            return Ok(Some(keys));
+        }
+        Ok(None)
+    }
 }
 
 fn build(
@@ -195,10 +238,9 @@ fn build(
     args: &Args,
     existing: Option<(&mut Project, &workspace::Stamp)>,
     index: &Index,
+    (key, config): Inputs,
 ) -> Result<()> {
     let started = std::time::Instant::now();
-    let key = index.semantic_key(lang);
-    let config = settings(base, root, lang, args, index)?;
     let file = path(base, root, lang)?;
     let previous = read(&file).ok().filter(|l| l.settings == config);
     if previous.as_ref().is_some_and(|l| l.key == key) {
@@ -1061,6 +1103,20 @@ pub(crate) fn poll_key(base: &Path, args: &Args, index: &Index) -> Option<u64> {
 mod saved_answers {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn workspaces_share_a_snapshot_only_within_one_refresh() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        fs::write(root.join("app.py"), "x=1").unwrap();
+        Index::refresh(&root).unwrap();
+        let pass = Refresh::default();
+        let first = pass.index(&root).unwrap().publication();
+        fs::write(root.join("app.py"), "x=22").unwrap();
+        Index::refresh(&root).unwrap();
+        assert!(pass.index(&root).unwrap().publication() == first);
+        assert!(Refresh::default().index(&root).unwrap().publication() != first);
+    }
 
     fn snapshot() -> (tempfile::TempDir, workspace::Workspace, Index, Layer) {
         let dir = tempfile::tempdir().unwrap();
