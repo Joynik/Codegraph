@@ -46,7 +46,7 @@ fn poll(root: &Path, options: &super::Args, previous: &mut Option<u64>) -> bool 
 }
 
 pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
-    let grouped = (!options.syntax_only).then(|| crate::workspace::grouped(root, options));
+    let grouped = (!options.syntax_only).then(|| crate::workspace::for_servers(root, options));
     #[cfg(feature = "swift-lsp")]
     if let Some(Ok(roots)) = &grouped {
         crate::swift::prepare_state(root, roots)?;

@@ -115,3 +115,73 @@ fn partial_workspace_survives_bridge_linking_even_without_functions() {
     assert_eq!(status["languages"]["rust"]["partial_files"], 1);
     assert_eq!(status["languages"]["rust"]["state"], "partial");
 }
+
+#[test]
+fn cached_structures_never_restore_old_call_targets_or_file_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = base.join("project");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='demo'\nversion='1.0.0'\n",
+    )
+    .unwrap();
+    fs::write(base.join("settings.toml"), "[rust]\nmode='native'\n").unwrap();
+    let mut files = vec!["src/lib.rs".to_string(), "src/targets.rs".to_string()];
+    for i in 0..24 {
+        files.push(format!("src/probe_{i}.rs"));
+    }
+    for path in &files {
+        fs::write(root.join(path), "pub struct T;\n").unwrap();
+    }
+    fs::write(root.join("src/lib.rs"), "fn entry(){ alias(); }\n").unwrap();
+    fs::write(root.join("src/targets.rs"), "fn one(){}\nfn two(){}\n").unwrap();
+    let response = |line| {
+        let mut current = files.clone();
+        if root.join("src/aaa.rs").exists() {
+            current.push("src/aaa.rs".to_owned());
+        }
+        json!({"version":2,"language":"rust","workspaces":[{"files":current,"partial":false,"definitions":[
+        {"at":[0,1,4],"name":"entry","owner":"","end":1,"test":false},
+        {"at":[1,1,4],"name":"one","owner":"","end":1,"test":false},
+        {"at":[1,2,4],"name":"two","owner":"","end":2,"test":false}],
+        "sites":[[[0,1,4],[0,1,13],[1,line,4]]]}]})
+    };
+    let worker = base.join("worker");
+    fs::write(&worker, "#!/bin/sh\ncat ../reply\n").unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o700)).unwrap();
+    let index = |line| {
+        fs::write(base.join("reply"), response(line).to_string()).unwrap();
+        run(&root, &["index"]);
+        let result: serde_json::Value =
+            serde_json::from_str(&run(&root, &["callees", "entry", "--json"])).unwrap();
+        result["rows"][0]["symbol"].clone()
+    };
+    assert_eq!(index(1), "one");
+    // A new file shifts sorted graph IDs. The unchanged caller must follow the new response.
+    fs::write(root.join("src/aaa.rs"), "pub struct First;\n").unwrap();
+    fs::write(root.join(&files[2]), "pub struct Changed;\n").unwrap();
+    assert_eq!(index(2), "two");
+    let cache = fs::read_dir(&base)
+        .unwrap()
+        .flatten()
+        .map(|d| d.path())
+        .find(|d| {
+            d.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("codegraph-index-")
+        })
+        .unwrap();
+    let structure = fs::read_dir(cache)
+        .unwrap()
+        .flatten()
+        .map(|d| d.path().join("structure"))
+        .find(|p| p.is_file())
+        .unwrap();
+    fs::write(&structure, "bad cache").unwrap();
+    fs::write(root.join(&files[2]), "pub struct Recovered;\n").unwrap();
+    assert_eq!(index(1), "one");
+    assert!(structure.metadata().unwrap().len() > 16);
+}
