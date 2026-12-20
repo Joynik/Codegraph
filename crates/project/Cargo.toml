@@ -6,8 +6,8 @@ publish = false
 
 [dependencies]
 codegraph-languages = { default-features = false, path = "../languages", version = "0.1.0" }
-anyhow = "1"
+anyhow = "1.0.105"
 serde = { version = "1.0.230", features = ["derive"] }
-ignore = "=0.4.34"
-libc = "0.2.191"
+ignore = "=0.4.35"
+libc = "0.2.192"
 toml = "1.2.3"
