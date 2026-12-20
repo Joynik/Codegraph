@@ -14,7 +14,7 @@ codegraph-analysis = { default-features = false, path = "crates/analysis", versi
 
 [dev-dependencies]
 anyhow = "1.0.105"
-libc = "0.2.191"
+libc = "0.2.192"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
