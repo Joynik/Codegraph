@@ -7,6 +7,9 @@ pub fn policy(lang: &str) -> Policy {
     if lang == "typescript" {
         return codegraph_typescript_lsp::policy();
     }
+    if lang == "python" {
+        return codegraph_python_lsp::policy();
+    }
     match lang {
         "rust" => {
             p.native = true;

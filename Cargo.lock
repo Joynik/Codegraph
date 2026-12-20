@@ -197,6 +197,7 @@ dependencies = [
  "codegraph-languages",
  "codegraph-lsp",
  "codegraph-output",
+ "codegraph-python-lsp",
  "codegraph-query",
  "codegraph-rust-lsp",
  "codegraph-server-policy",
@@ -450,6 +451,13 @@ dependencies = [
  "codegraph-api",
  "tree-sitter",
  "tree-sitter-python",
+]
+
+[[package]]
+name = "codegraph-python-lsp"
+version = "0.1.0"
+dependencies = [
+ "codegraph-server-policy",
 ]
 
 [[package]]
