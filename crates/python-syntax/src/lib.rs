@@ -22,11 +22,20 @@ fn constructor<'a>(text: &'a str, n: Node) -> Option<&'a str> {
 
 impl<'a> Bindings<'a> {
     pub fn collect(text: &'a str, tree: Node) -> Self {
+        Self::collect_with(text, tree, |_| {})
+    }
+    /// Allow another independent prepass to share the same named-node traversal.
+    pub fn collect_with<'t>(
+        text: &'a str,
+        tree: Node<'t>,
+        mut observe: impl FnMut(Node<'t>),
+    ) -> Self {
         let mut result = Self {
             fixtures: pytest::collect(text, tree),
             ..Self::default()
         };
         walk(tree, |n| {
+            observe(n);
             if n.kind() == "class_definition"
                 && n.parent() == Some(tree)
                 && let Some(name) = field(text, n, "name")
