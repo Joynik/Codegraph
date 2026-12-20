@@ -2,12 +2,13 @@
 
 The [release workflow](../.github/workflows/release.yml) runs on a pushed numeric tag such as
 `0.1.0`. It compares the tag with the version of the root `codegraph` package in Cargo metadata.
-Workspace packages have [independent versions](modules.md#development-and-versions). The runner
-builds and tests for Apple Silicon on macOS. The archive contains the ad hoc signed executable, the
-`cg` symlink, README and Apache license. GitHub Releases receives the archive and a SHA-256 file.
+Workspace packages have [independent versions](modules.md#development-and-versions). Native runners
+test and build macOS arm64, Linux x86_64 and Linux arm64. Linux uses Ubuntu 24.04 with glibc. Each
+archive includes the executable, the `cg` symlink, README and Apache license. The publish job checks
+all three SHA-256 files before uploading all six assets together.
 
 ```text
-version tag → checks → macOS arm64 archive → GitHub Release → Homebrew formula
+version tag → three parallel builds → checksum verification → GitHub Release → macOS formula
 ```
 
 Configure the repository Actions secret `HOMEBREW_TAP_SSH_KEY` before the first release. Use a
@@ -22,14 +23,15 @@ Actions with the existing release version. Do not recreate the tag or release.
 ## What the release includes
 
 The workflow checks formatting, runs Clippy across workspace targets and runs workspace tests with
-the locked dependencies. It builds the default `codegraph` binary, checks its architecture and
-signature, verifies both executable names and initializes a sample index from the archive.
+the locked dependencies. It builds the default `codegraph` binary, checks its architecture and ad
+hoc signature on macOS, verifies both executable names and initializes a sample index from the
+archive.
 
 The default build includes all seven language providers and their adapters. Users supply language
 servers separately. The archive includes the Rust Native client. The
 [optional worker](../tools/ra-native/README.md) lives outside the workspace and uses a separate
 lockfile. Build and test it separately before using `--rust-native`. The Homebrew formula installs
-the standard release archive.
+the macOS archive.
 
 ## Local publication check
 

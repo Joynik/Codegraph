@@ -11,15 +11,30 @@ concurrency:
   group: codegraph-release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  VERSION: ${{ github.ref_name }}
+
 jobs:
-  release:
-    runs-on: macos-15
-    timeout-minutes: 35
-    permissions:
-      contents: write
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: macos-arm64
+            arch: arm64
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     env:
-      VERSION: ${{ github.ref_name }}
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +42,7 @@ jobs:
       - name: Verify tag and package version
         run: |
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = "$ARCH"
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup override set stable
           test "$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "codegraph") | .version')" = "$VERSION"
@@ -40,10 +55,12 @@ jobs:
       - name: Package and test the standalone executable
         run: |
           binary=target/release/codegraph
-          test "$(lipo -archs "$binary")" = arm64
-          codesign --force --sign - "$binary"
-          codesign --verify --strict "$binary"
-          archive="codegraph-$VERSION-macos-arm64.tar.gz"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            test "$(lipo -archs "$binary")" = arm64
+            codesign --force --sign - "$binary"
+            codesign --verify --strict "$binary"
+          fi
+          archive="codegraph-$VERSION-$PLATFORM.tar.gz"
           ln -s codegraph target/release/cg
           tar -czf "$archive" -C target/release codegraph cg -C "$GITHUB_WORKSPACE" LICENSE README.md
           staging=$(mktemp -d)
@@ -55,12 +72,37 @@ jobs:
           HOME="$staging" "$staging/codegraph" init --index-only --root "$staging/example"
           test -s "$staging/example/.codegraph/cache/sources"
           shasum -a 256 "$archive" > "$archive.sha256"
-      - name: Publish the verified tag
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.platform }}
+          path: codegraph-*.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          merge-multiple: true
+      - name: Publish all verified archives together
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          archive="codegraph-$VERSION-macos-arm64.tar.gz"
-          gh release create "$VERSION" "$archive" "$archive.sha256" --verify-tag --generate-notes --title "Codegraph $VERSION"
+          assets=()
+          for platform in macos-arm64 linux-x86_64 linux-arm64; do
+            archive="codegraph-$VERSION-$platform.tar.gz"
+            sha256sum "$archive" | cmp - "$archive.sha256"
+            assets+=("$archive" "$archive.sha256")
+          done
+          gh release create "$VERSION" "${assets[@]}" --verify-tag --generate-notes --title "Codegraph $VERSION"
 
   homebrew:
     needs: release

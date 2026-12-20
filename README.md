@@ -1,8 +1,8 @@
 # Codegraph
 
 **See what a change could break before you edit.** Codegraph builds a local graph of your project on
-Apple Silicon Macs. Follow a call back to its callers, find affected tests and jump to the exact
-files and lines from your terminal or AI agent.
+Apple Silicon Macs and Linux. Follow a call back to its callers, find affected tests and jump to the
+exact files and lines from your terminal or AI agent.
 
 **Rust** · **Python** · **TypeScript** · **JavaScript** · **Dart** · **Swift** (experimental) ·
 **HTML** · **CSS**
@@ -35,6 +35,12 @@ Install on an Apple Silicon Mac with Homebrew.
 ```sh
 brew install joynik/tap/codegraph
 ```
+
+Linux users can build from source. Starting with the next release after 0.6.1, choose the
+`linux-x86_64` or `linux-arm64` archive from
+[Releases](https://github.com/Joynik/Codegraph/releases). Download the matching `.sha256` file and
+run `sha256sum -c <archive>.sha256` before extracting it. Keep the `cg` symlink alongside
+`codegraph`.
 
 ### Install from source
 
