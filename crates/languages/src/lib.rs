@@ -57,3 +57,26 @@ fn recognized_extensions_have_a_policy() {
     }
     assert_eq!(language(Path::new("x.txt")), None);
 }
+
+pub fn is_test_file(path: &Path) -> bool {
+    path.iter().any(|part| {
+        let s = part.to_string_lossy();
+        matches!(
+            s.as_ref(),
+            "test" | "tests" | "Tests" | "__tests__" | "tests.rs"
+        ) || s.starts_with("test_")
+            || s.contains(".test.")
+            || s.contains(".spec.")
+            || s.ends_with("Tests.swift")
+            || s.ends_with("_test.dart")
+    })
+}
+
+pub fn latin1(path: &Path, data: &[u8]) -> bool {
+    #[cfg(feature = "python")]
+    if language(path) == Some("python") {
+        return codegraph_python::latin1(data);
+    }
+    let _ = (path, data);
+    false
+}

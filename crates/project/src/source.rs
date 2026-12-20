@@ -53,28 +53,7 @@ pub fn read(root: &Path, path: &Path) -> Result<String> {
         data.len() as u64 <= max && !data.contains(&0),
         "binary or oversized source"
     );
-    if language(path) == Some("python")
-        && data.split(|b| *b == b'\n').take(2).any(|line| {
-            let s = String::from_utf8_lossy(line);
-            let s = s.trim_start();
-            s.starts_with('#')
-                && s.split_once("coding").is_some_and(|(_, v)| {
-                    let Some(v) = v.strip_prefix([':', '=']) else {
-                        return false;
-                    };
-                    matches!(
-                        v.trim_start()
-                            .split(|c: char| !c.is_ascii_alphanumeric()
-                                && !matches!(c, '_' | '-' | '.'))
-                            .next()
-                            .unwrap_or("")
-                            .to_ascii_lowercase()
-                            .as_str(),
-                        "latin-1" | "latin1" | "iso-8859-1" | "iso8859-1"
-                    )
-                })
-        })
-    {
+    if codegraph_languages::latin1(path, &data) {
         return Ok(data.into_iter().map(char::from).collect());
     }
     String::from_utf8(data).with_context(|| format!("unsupported encoding: {}", path.display()))

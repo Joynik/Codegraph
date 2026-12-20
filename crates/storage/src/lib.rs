@@ -5,7 +5,7 @@ use codegraph_parser as syntax;
 use codegraph_project::*;
 mod graph {
     pub use codegraph_core::graph::Module;
-    pub use codegraph_project::config;
+    pub use codegraph_manifests::config;
 }
 /// Storage depends only on the snapshot contract. The caller selects the analyzer.
 pub trait Backend:

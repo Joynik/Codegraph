@@ -1,6 +1,6 @@
 //! Compose registered frontends, workspace policies and bridge passes.
 mod compilation;
-pub use codegraph_project::config;
+pub use codegraph_manifests::config;
 mod registry;
 pub use config::supported as is_configuration;
 mod extract;
@@ -18,7 +18,7 @@ use codegraph_dart_semantics as dart;
 use crate::language;
 pub use codegraph_api::Relation;
 #[cfg(not(feature = "swift"))]
-pub use codegraph_project::targets;
+pub use codegraph_manifests::targets;
 #[cfg(feature = "swift")]
 use codegraph_swift_semantics as swift;
 #[cfg(feature = "typescript")]

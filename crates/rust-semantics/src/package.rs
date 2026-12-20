@@ -1,6 +1,6 @@
 use super::*;
 use codegraph_core::graph::modules::{Modules, Symbol};
-use codegraph_project::cargo::Manifest;
+use codegraph_manifests::cargo::Manifest;
 fn module_path(table: &Modules, mut i: usize, path: &str) -> Option<usize> {
     for (pos, part) in path
         .strip_suffix("::*")
