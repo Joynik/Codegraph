@@ -629,6 +629,7 @@ dependencies = [
  "codegraph-core",
  "codegraph-native-client",
  "codegraph-project",
+ "codegraph-rust-project",
  "codegraph-semantic-layer",
  "xxhash-rust",
 ]
@@ -645,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "codegraph-rust-semantics"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "codegraph-api",
  "codegraph-bridge-build",

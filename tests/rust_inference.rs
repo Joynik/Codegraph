@@ -840,3 +840,32 @@ fn owned_iteration_and_primitive_conversion() {
     assert_eq!(links(d.path(), "entry", "run"), ["Two"]);
     assert_eq!(links(d.path(), "entry", "into"), ["usize"]);
 }
+
+#[test]
+fn probe_uses_qualified_trait_for_shared_method_names() {
+    let d = fixture(
+        r#"
+struct Val;
+trait A { fn read(&self)->One; }
+trait B { fn read(&self)->Two; }
+impl A for Val {fn read(&self)->One{One}}
+impl B for Val {fn read(&self)->Two{Two}}
+fn entry(v:Val){A::read(&v).run(); B::read(&v).run();}
+"#,
+    );
+    assert_eq!(links(d.path(), "entry", "run"), ["One", "Two"]);
+}
+
+#[test]
+fn qualified_trait_rejects_an_unrelated_implementation() {
+    let d = fixture(
+        r#"
+struct Val;
+trait A { fn read(&self)->One; }
+trait B { fn read(&self)->Two; }
+impl A for Val {fn read(&self)->One{One}}
+fn entry<T:B>(v:T){B::read(&v).run();}
+"#,
+    );
+    assert_eq!(links(d.path(), "entry", "run"), [""]);
+}

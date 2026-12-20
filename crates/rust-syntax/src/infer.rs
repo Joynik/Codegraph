@@ -165,6 +165,25 @@ impl Builder {
         }
         result
     }
+    pub fn qualified_argument<'t>(
+        &mut self,
+        text: &str,
+        n: Node<'t>,
+        site: (usize, usize),
+        blocks: &mut BlockBindings<'t>,
+    ) -> Option<()> {
+        let args = n.child_by_field_name("arguments")?;
+        let arg = args
+            .named_children(&mut args.walk())
+            .find(|child| !child.is_extra())?;
+        let key = self.expression(text, arg, blocks, 0)?;
+        self.facts
+            .first_arguments
+            .entry(site.0)
+            .or_default()
+            .push((site.1, key));
+        Some(())
+    }
     pub fn conversion<'t>(
         &mut self,
         text: &str,

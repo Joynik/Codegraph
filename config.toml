@@ -5,16 +5,20 @@
 # If LSP is disabled, unconfigured or unavailable, indexed and dynamic use syntax.
 
 # Codegraph manages this version. Do not change it manually.
-config_version = 9
+config_version = 10
 
 [global]
 # Include source excerpts in compact impact, callers and callees results.
 agent = true
 
 [rust]
-# Choose syntax, indexed or dynamic. For indexed and dynamic, uncomment
-# both enabled and command in [rust-lsp]. If LSP is disabled, the command
-# is missing or the server is unavailable, Codegraph uses syntax.
+# syntax (default) works without Rust or a language server.
+# indexed and dynamic use rust-analyzer. Uncomment enabled and command in [rust-lsp].
+# If the server is unavailable, Codegraph uses syntax.
+# For full semantic analysis, provide cargo, rustc, rust-src and project dependencies.
+# rustup may install missing rust-src automatically.
+# Use --rust-native with a Native worker to analyze Rust without an LSP server.
+# Native is selected on the command line, not through mode.
 mode = "syntax"
 
 # In indexed mode, use dynamic queries when the watcher is unavailable.

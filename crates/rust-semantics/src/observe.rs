@@ -43,6 +43,9 @@ pub fn observe(
             }
         }
     }
+    structure(module, text, n);
+}
+pub fn structure(module: &mut Module, text: &str, n: Node) {
     if matches!(n.kind(), "call_expression" | "macro_invocation") {
         rust::commands::observe(module, text, n);
     }

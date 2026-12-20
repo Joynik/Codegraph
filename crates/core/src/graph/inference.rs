@@ -29,6 +29,10 @@ pub trait Rules {
     fn conversion(&self, _call: &Call, _source: &Ty, _target: &Ty) -> Option<Id> {
         None
     }
+    /// Resolve an explicit qualifier using the first argument as evidence.
+    fn qualified(&self, _from: Id, _label: &str, _call: &Call, _argument: &Ty) -> Option<Id> {
+        None
+    }
     fn associated(&self, _file: usize, _owner: &str, _name: &str) -> Option<Ty> {
         None
     }
@@ -245,6 +249,23 @@ impl Engine<'_> {
         }
         self.rules.conversion(call, &source, &dest)
     }
+    fn first_argument(&self, from: Id, call: &Call) -> Option<Ty> {
+        let (_, key) = self.graph.files[from.0]
+            .facts
+            .as_ref()?
+            .first_arguments
+            .get(&call.line)?
+            .iter()
+            .find(|(col, _)| *col == call.col)?;
+        self.eval(from, *key, &mut 64, 0)
+    }
+    pub fn qualified(&self, from: Id, call: &Call) -> Option<Id> {
+        let Receiver::Named(label) = &call.receiver else {
+            return None;
+        };
+        let arg = self.first_argument(from, call)?;
+        self.rules.qualified(from, label, call, &arg)
+    }
     pub fn resolve(&self, from: Id, key: Key, call: &Call) -> Option<Id> {
         let name = &call.name;
         if let Some(Expr::Invoke { site, .. }) = self.graph.files[from.0]
@@ -274,14 +295,7 @@ impl Engine<'_> {
             if candidates.is_empty() {
                 return None;
             }
-            let (_, key) = self.graph.files[from.0]
-                .facts
-                .as_ref()?
-                .first_arguments
-                .get(&call.line)?
-                .iter()
-                .find(|(col, _)| *col == call.col)?;
-            let arg = self.eval(from, *key, &mut 64, 0)?;
+            let arg = self.first_argument(from, call)?;
             let mut result = None;
             for &id in candidates {
                 let sig = self.graph.files[id.0].facts.as_ref()?.returns.get(&id.1)?;

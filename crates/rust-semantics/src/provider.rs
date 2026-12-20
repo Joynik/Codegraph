@@ -31,6 +31,15 @@ impl Analyzer for Provider {
     fn languages(&self) -> &'static [&'static str] {
         &["rust"]
     }
+    fn supplement(
+        &self,
+        module: &mut Module,
+        text: &str,
+        tree: Node,
+        observe: codegraph_frontend::Observer,
+    ) {
+        crate::scan::supplement(module, text, tree, observe);
+    }
     fn collect(
         &self,
         module: Module,
