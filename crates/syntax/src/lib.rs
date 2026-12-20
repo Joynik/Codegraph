@@ -27,7 +27,7 @@ pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Reco
     let grammar = match language(path) {
         Some("rust") => codegraph_rust::LANGUAGE,
         Some("html") => html::LANGUAGE,
-        Some("css") => tree_sitter_css::LANGUAGE,
+        Some("css") => css::LANGUAGE,
         Some("dart") => dart::LANGUAGE,
         Some("swift") => swift::LANGUAGE,
         Some("python") => python::LANGUAGE,
@@ -442,3 +442,5 @@ pub fn emit(
         column: col + if line == 1 { origin.1 } else { 0 },
     });
 }
+
+pub use codegraph_css as css;
