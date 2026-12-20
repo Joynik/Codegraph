@@ -200,6 +200,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-output"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "codegraph-api",
+ "codegraph-cli",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "codegraph-query"
 version = "0.1.0"
 dependencies = [
@@ -207,6 +219,7 @@ dependencies = [
  "clap",
  "codegraph-api",
  "codegraph-cli",
+ "codegraph-output",
  "codegraph-storage",
  "libc",
  "notify",

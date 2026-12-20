@@ -30,63 +30,7 @@ pub struct Report {
     omitted_context_lines: usize,
     tests: std::collections::BTreeMap<String, usize>,
 }
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
-struct IpcDestination {
-    command: String,
-    definition: String,
-    registration: String,
-}
-#[derive(Serialize, Deserialize, Clone)]
-struct Row {
-    target: String,
-    kind: String,
-    symbol: String,
-    site: String,
-    detail: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    tauri: Option<IpcDestination>,
-}
-impl Row {
-    // Keep rows intact and in source order. Rank only when a limit forces selection.
-    fn effect_priority(&self) -> u8 {
-        match self.kind.as_str() {
-            "guard?effectgraph" => 4,
-            "shared?effectgraph" => 5,
-            "flow?effectgraph" | "peer-flow?effectgraph" => {
-                if self.detail.contains("if→") {
-                    6
-                } else if self.detail.contains("(0o") {
-                    7
-                } else if self.detail.contains("except@") || self.detail.contains("finally@") {
-                    9
-                } else {
-                    10
-                }
-            }
-            "write?effectgraph"
-            | "delete?effectgraph"
-            | "state?effectgraph"
-            | "database?effectgraph"
-            | "event?effectgraph"
-            | "network?effectgraph"
-            | "process?effectgraph" => 8,
-            _ if self.kind.contains('?') => 12,
-            _ => 11,
-        }
-    }
-
-    fn focused(&self, args: &Args) -> bool {
-        args.focus.as_deref().is_none_or(|name| {
-            self.symbol == name || (self.symbol.is_empty() && self.target == name)
-        })
-    }
-    fn is_indexed(&self) -> bool {
-        self.kind.ends_with("ipc") || self.kind.ends_with("graph")
-    }
-}
-fn split_site(site: &str) -> Option<(&str, &str)> {
-    site.rsplit_once(':')?.0.rsplit_once(':')
-}
+use codegraph_output::{IpcDestination, Row, split_site};
 impl Report {
     pub fn order_by_targets(&mut self, targets: &[String]) {
         let order: HashMap<_, _> = targets
