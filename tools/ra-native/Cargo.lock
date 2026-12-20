@@ -320,7 +320,6 @@ dependencies = [
  "codegraph-bridge-ffi",
  "codegraph-core",
  "codegraph-frontend",
- "codegraph-model",
  "codegraph-project",
  "codegraph-rust",
  "codegraph-rust-project",
