@@ -39,8 +39,8 @@ brew install joynik/tap/codegraph
 Linux users can build from source. Starting with the next release after 0.6.1, choose the
 `linux-x86_64` or `linux-arm64` archive from
 [Releases](https://github.com/Joynik/Codegraph/releases). Download the matching `.sha256` file and
-run `sha256sum -c <archive>.sha256` before extracting it. Keep the `cg` symlink alongside
-`codegraph`.
+run `sha256sum -c <archive>.sha256` before extracting it. Keep the `cg` symlink and
+`codegraph-native-rust` alongside `codegraph`.
 
 ### Install from source
 
@@ -159,7 +159,9 @@ flowchart TB
     B -->|index| C["Analysis · parsers and bridges"]
     C --> D["Core · resolve calls"]
     D --> E["Storage · project snapshot"]
-    B -.-> F["Optional LSP or Rust Native"]
+    B -.-> N["Native language worker"]
+    N -.-> E
+    B -.-> F["Optional LSP"]
     F -.-> G["Saved evidence"]
     B -->|request| Q["Query"]
     E --> Q

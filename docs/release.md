@@ -4,8 +4,8 @@ The [release workflow](../.github/workflows/release.yml) runs on a pushed numeri
 `0.1.0`. It compares the tag with the version of the root `codegraph` package in Cargo metadata.
 Workspace packages have [independent versions](modules.md#development-and-versions). Native runners
 test and build macOS arm64, Linux x86_64 and Linux arm64. Linux uses Ubuntu 24.04 with glibc. Each
-archive includes the executable, the `cg` symlink, README and Apache license. The publish job checks
-all three SHA-256 files before uploading all six assets together.
+archive includes `codegraph`, `codegraph-native-rust`, the `cg` symlink, README and Apache license.
+The publish job checks all three SHA-256 files before uploading all six assets together.
 
 ```text
 version tag → three parallel builds → checksum verification → GitHub Release → macOS formula
@@ -28,10 +28,11 @@ hoc signature on macOS, verifies both executable names and initializes a sample 
 archive.
 
 The default build includes all seven language providers and their adapters. Users supply language
-servers separately. The archive includes the Rust Native client. The
+servers separately. The workflow verifies pinned Rust sources, builds the
+[Native worker](../tools/rust-native/README.md) and checks a call through the extracted CLI.
+Homebrew installs the worker under `libexec`. The legacy
 [optional worker](../tools/ra-native/README.md) lives outside the workspace and uses a separate
-lockfile. Build and test it separately before using `--rust-native`. The Homebrew formula installs
-the macOS archive.
+lockfile. Build and test it separately before using `--rust-native`.
 
 ## Local publication check
 
