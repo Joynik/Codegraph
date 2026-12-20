@@ -1,11 +1,13 @@
 //! A bounded, disposable semantic layer per workspace language. Only exact local
 //! coordinates cross the process boundary. Never persist opaque server objects.
+#[cfg(feature = "swift")]
 mod body;
 mod checkpoint;
 pub(crate) mod native;
 mod references;
 pub(super) mod resources;
 mod sites;
+#[cfg(feature = "swift")]
 pub(crate) use body::Buffers;
 mod delta;
 pub(crate) mod dynamic;
@@ -206,6 +208,7 @@ pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) ->
             Some((project, stamp)),
             &Index::require(base)?,
         )?;
+        #[cfg(feature = "swift")]
         if crate::profiles::policy(&project.lang).rebase {
             project.swift_buffers = Buffers::capture(&project.root, stamp);
         }

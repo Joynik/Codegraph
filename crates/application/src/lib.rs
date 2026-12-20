@@ -135,6 +135,7 @@ fn position(s: &str) -> Option<(&Path, usize, usize)> {
 }
 struct Project {
     evidence: Option<query::semantic::dynamic::Evidence>,
+    #[cfg(feature = "swift")]
     swift_buffers: query::semantic::Buffers,
     semantic_delta: Option<query::semantic::Delta>,
     // Retained only in a worker with a matching workspace stamp and publication.
@@ -226,6 +227,7 @@ impl Project {
             server
         };
         Ok(Self {
+            #[cfg(feature = "swift")]
             swift_buffers: Default::default(),
             semantic_delta: None,
             evidence: None,

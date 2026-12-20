@@ -53,6 +53,7 @@ pub(super) fn collect(
             completed.entry(target).or_default().push((site, *test));
         }
     }
+    #[cfg(feature = "swift")]
     let mut swift_sites = if crate::profiles::policy(lang).rebase && layer.references.is_some() {
         previous
             .as_ref()
@@ -93,6 +94,7 @@ pub(super) fn collect(
                 continue;
             }
             let target = Point::of(g, id);
+            #[cfg(feature = "swift")]
             if let Some(sites) = swift_sites.as_mut().and_then(|m| m.remove(&target))
                 && let Some(refs) = &mut layer.references
             {

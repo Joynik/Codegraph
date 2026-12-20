@@ -305,6 +305,7 @@ impl Project {
                 "workspace input changed"
             );
             let text = codegraph::source::read(&self.root, path)?;
+            #[cfg(feature = "swift")]
             if self.lang == "swift" {
                 // A closed document needs didOpen with the prior version
                 // before the first didChange. Bound outstanding diagnostics.

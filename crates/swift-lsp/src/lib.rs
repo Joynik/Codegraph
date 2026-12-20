@@ -1,3 +1,4 @@
+pub mod changes;
 use anyhow::{Context, Result, ensure};
 use codegraph_state as settings;
 use serde_json::Value;
