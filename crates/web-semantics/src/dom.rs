@@ -6,6 +6,7 @@ pub mod script;
 
 use super::*;
 use codegraph_bridge_dom::Selector;
+#[cfg(feature = "typescript")]
 use codegraph_typescript_semantics::ScriptLookup;
 
 use std::collections::BTreeSet;
@@ -175,6 +176,7 @@ pub fn link(g: &mut codegraph_core::graph::Graph, paths: &HashMap<PathBuf, usize
                         todo.push(k);
                         continue;
                     }
+                    #[cfg(feature = "typescript")]
                     if let Some(k) = g.script_file(&m.path, source, paths)
                         && language(&g.files[k].path) == Some("typescript")
                     {

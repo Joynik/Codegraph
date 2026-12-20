@@ -1,21 +1,20 @@
 //! Register each provider once. The parser and workspace use the same descriptor.
 use std::path::Path;
 pub type Language = codegraph_api::Provider<tree_sitter::Language>;
-macro_rules! registry {
- ($($module:ident),+)=> {
- pub const PROVIDERS:&[Language]=&[$($module::PROVIDER),+];
- pub const LANGUAGES:[&str;PROVIDERS.len()]=[$($module::PROVIDER.name),+];
+macro_rules! registry{
+ ($($feature:literal => $module:ident),+)=> {
+ pub const KNOWN:&[&str]=&[$($feature),+];
+ pub const PROVIDERS:&[Language]=&[$(#[cfg(feature=$feature)] $module::PROVIDER),+];
+ pub const LANGUAGES:[&str;PROVIDERS.len()]=[$(#[cfg(feature=$feature)] $module::PROVIDER.name),+];
  };
 }
-registry!(
-    codegraph_rust,
-    codegraph_python,
-    codegraph_typescript,
-    codegraph_swift,
-    codegraph_html,
-    codegraph_css,
-    codegraph_dart
-);
+registry!("rust"=>codegraph_rust,
+"python"=>codegraph_python,
+"typescript"=>codegraph_typescript,
+"swift"=>codegraph_swift,
+"html"=>codegraph_html,
+"css"=>codegraph_css,
+"dart"=>codegraph_dart);
 pub fn provider(name: &str) -> Option<&'static Language> {
     PROVIDERS.iter().find(|p| p.name == name)
 }
@@ -40,6 +39,15 @@ fn every_provider_owns_its_extensions() {
         }
     }
 }
+#[cfg(all(
+    feature = "rust",
+    feature = "python",
+    feature = "typescript",
+    feature = "swift",
+    feature = "html",
+    feature = "css",
+    feature = "dart"
+))]
 #[test]
 fn recognized_extensions_have_a_policy() {
     for ext in [

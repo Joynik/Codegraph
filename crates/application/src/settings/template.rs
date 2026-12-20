@@ -197,7 +197,7 @@ impl Overrides {
                 ("", name)
                     if name.ends_with("-lsp")
                         || matches!(name, "idle_timeout" | "global" | "javascript")
-                        || crate::analysis::LANGUAGES.contains(&name) =>
+                        || codegraph_languages::KNOWN.contains(&name) =>
                 {
                     let parsed = raw.parse::<toml::Table>()?;
                     let fields = parsed[field]
@@ -317,7 +317,7 @@ fn merge(text: &str, local: bool, before: &toml::Table) -> Result<String> {
             .or_insert_with(|| toml::Value::Table(toml::Table::new()))
             .as_table_mut()
             .context("expected analysis table")?;
-        for lang in crate::analysis::LANGUAGES {
+        for &lang in codegraph_languages::KNOWN {
             let settings = modes
                 .entry(lang)
                 .or_insert_with(|| toml::Value::Table(toml::Table::new()))

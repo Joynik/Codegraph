@@ -6,12 +6,12 @@ publish = false
 
 [dependencies]
 codegraph-query = { path = "../query", version = "0.1.0" }
-codegraph-languages = { path = "../languages", version = "0.1.0" }
+codegraph-languages = { default-features = false, path = "../languages", version = "0.1.0" }
 codegraph-watch = { path = "../watch", version = "0.1.0" }
 codegraph-rust-lsp = { path = "../rust-lsp", version = "0.1.0" }
 codegraph-lsp = { path = "../lsp", version = "0.1.0" }
 codegraph-output = { path = "../output", version = "0.1.0" }
-codegraph-analysis = { path = "../analysis", version = "0.1.0" }
+codegraph-analysis = { default-features = false, path = "../analysis", version = "0.1.0" }
 codegraph-cli = { path = "../cli", version = "0.1.0" }
 codegraph-api = { path = "../api", version = "0.1.0" }
 anyhow = "1.0.105"
@@ -25,3 +25,13 @@ toml = "1.2.3"
 tree-sitter = "=0.27.3"
 url = "2.5.9"
 xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }
+
+[features]
+default = ["rust", "python", "typescript", "swift", "html", "css", "dart"]
+rust = ["codegraph-analysis/rust"]
+python = ["codegraph-analysis/python"]
+typescript = ["codegraph-analysis/typescript"]
+swift = ["codegraph-analysis/swift"]
+html = ["codegraph-analysis/html"]
+css = ["codegraph-analysis/css"]
+dart = ["codegraph-analysis/dart"]

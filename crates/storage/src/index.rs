@@ -14,6 +14,19 @@ use std::{
 };
 use xxhash_rust::xxh3::Xxh3;
 
+// Only full builds are compatible with the original cache header.
+fn rules_version() -> Vec<(u16, u16)> {
+    let mut versions = bridges::versions();
+    if codegraph_languages::LANGUAGES.len() != codegraph_languages::KNOWN.len() {
+        for (i, lang) in codegraph_languages::KNOWN.iter().enumerate() {
+            if codegraph_languages::LANGUAGES.contains(lang) {
+                versions.push((u16::MAX, i as u16));
+            }
+        }
+        versions.push((u16::MAX, u16::MAX));
+    }
+    versions
+}
 const WIDTH: usize = 2048;
 const VERSION: u32 = 77;
 
@@ -375,7 +388,7 @@ impl<G: Backend> Index<G> {
             edges,
         } = serde_json::from_slice(&body[..end])?;
         ensure!(
-            rules == bridges::versions()
+            rules == rules_version()
                 && version == VERSION
                 && snapshot.root == root
                 && body.len() - end - 1 > snapshot.files.len() * WIDTH,
@@ -675,7 +688,7 @@ impl<G: Backend> Index<G> {
         let edges = bridges::link(&facts, &snapshot.apps);
         Ok((
             Header {
-                rules: bridges::versions(),
+                rules: rules_version(),
                 version: VERSION,
                 incomplete: !skipped.is_empty(),
                 skipped,

@@ -13,6 +13,11 @@ codegraph-parser = { path = "../parser", version = "0.1.0" }
 codegraph-html-syntax = { path = "../html-syntax", version = "0.1.0" }
 codegraph-css-syntax = { path = "../css-syntax", version = "0.1.0" }
 codegraph-bridge-dom = { path = "../bridge-dom", version = "0.1.0" }
-codegraph-typescript-semantics = { path = "../typescript-semantics", version = "0.1.0" }
+codegraph-typescript-semantics = { optional = true, path = "../typescript-semantics", version = "0.1.0" }
 tree-sitter = "=0.27.3"
 url = "2.5.9"
+
+[features]
+typescript = ["dep:codegraph-typescript-semantics"]
+html = []
+css = []

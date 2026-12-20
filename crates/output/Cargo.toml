@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-codegraph-languages = { path = "../languages", version = "0.1.0" }
+codegraph-languages = { default-features = false, path = "../languages", version = "0.1.0" }
 codegraph-cli = { path = "../cli", version = "0.1.0" }
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }

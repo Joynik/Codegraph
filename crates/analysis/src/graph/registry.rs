@@ -3,11 +3,17 @@ use codegraph_core::graph::Graph;
 use codegraph_frontend::{Analyzer, Observers, Sites};
 use inference::Rules;
 static PROVIDERS: &[&dyn Analyzer] = &[
+    #[cfg(feature = "dart")]
     &dart::Provider,
+    #[cfg(any(feature = "typescript", feature = "html", feature = "css"))]
     &resources::Provider,
+    #[cfg(feature = "rust")]
     &rust::Provider,
+    #[cfg(feature = "swift")]
     &swift::Provider,
+    #[cfg(feature = "python")]
     &python::Provider,
+    #[cfg(feature = "typescript")]
     &typescript::Provider,
 ];
 fn provider(path: &Path) -> Option<&'static dyn Analyzer> {
@@ -33,6 +39,9 @@ pub(super) fn collect(
         sites,
         Observers {
             interop: interop::observe,
+            #[cfg(not(feature = "typescript"))]
+            script: |_, _, _, _| {},
+            #[cfg(feature = "typescript")]
             script: |m, t, n, _| resources::dom::script::observe(m, t, n, (0, 0)),
         },
     )

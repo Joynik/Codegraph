@@ -7,10 +7,20 @@ publish = false
 [dependencies]
 codegraph-api = { path = "../api", version = "0.1.0" }
 tree-sitter = "=0.27.3"
-codegraph-rust = { path = "../rust", version = "0.1.0" }
-codegraph-python = { path = "../python", version = "0.1.0" }
-codegraph-typescript = { path = "../typescript", version = "0.1.0" }
-codegraph-swift = { path = "../swift", version = "0.1.0" }
-codegraph-html = { path = "../html", version = "0.1.0" }
-codegraph-css = { path = "../css", version = "0.1.0" }
-codegraph-dart = { path = "../dart", version = "0.1.0" }
+codegraph-rust = { optional = true, path = "../rust", version = "0.1.0" }
+codegraph-python = { optional = true, path = "../python", version = "0.1.0" }
+codegraph-typescript = { optional = true, path = "../typescript", version = "0.1.0" }
+codegraph-swift = { optional = true, path = "../swift", version = "0.1.0" }
+codegraph-html = { optional = true, path = "../html", version = "0.1.0" }
+codegraph-css = { optional = true, path = "../css", version = "0.1.0" }
+codegraph-dart = { optional = true, path = "../dart", version = "0.1.0" }
+
+[features]
+default = ["rust", "python", "typescript", "swift", "html", "css", "dart"]
+rust = ["dep:codegraph-rust"]
+python = ["dep:codegraph-python"]
+typescript = ["dep:codegraph-typescript"]
+swift = ["dep:codegraph-swift"]
+html = ["dep:codegraph-html"]
+css = ["dep:codegraph-css"]
+dart = ["dep:codegraph-dart"]

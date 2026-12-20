@@ -37,7 +37,7 @@ pub(crate) fn parse(
     let settings: std::collections::BTreeMap<String, Language> = value.try_into()?;
     for (lang, cfg) in &settings {
         anyhow::ensure!(
-            LANGUAGES.contains(&lang.as_str()),
+            codegraph_languages::KNOWN.contains(&lang.as_str()),
             "unsupported analysis language: {lang}"
         );
         anyhow::ensure!(

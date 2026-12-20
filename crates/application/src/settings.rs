@@ -443,6 +443,9 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
         );
         if let Some(v) = entries.remove("analysis") {
             for (lang, cfg) in crate::analysis::parse(v)? {
+                if !crate::analysis::LANGUAGES.contains(&lang.as_str()) {
+                    continue;
+                }
                 if let Some(enabled) = cfg.lsp_enabled {
                     options.lsp_enabled.insert(lang.clone(), enabled);
                 }

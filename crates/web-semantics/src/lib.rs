@@ -28,11 +28,17 @@ pub fn collect(m: &mut Module, text: &str, root: Node) -> bool {
             if !document.active(n) {
                 return;
             }
-            if n.kind() == "raw_text" && n.parent().is_some_and(|p| p.kind() == "script_element") {
+            if cfg!(feature = "typescript")
+                && n.kind() == "raw_text"
+                && n.parent().is_some_and(|p| p.kind() == "script_element")
+            {
                 dom::inline(m, text, n);
                 return;
             }
-            if n.kind() == "raw_text" && n.parent().is_some_and(|p| p.kind() == "style_element") {
+            if cfg!(feature = "css")
+                && n.kind() == "raw_text"
+                && n.parent().is_some_and(|p| p.kind() == "style_element")
+            {
                 let body = raw(text, n);
                 let (row, col) = codegraph_parser::coordinates(text, n);
                 match parse(Path::new("inline.css"), body) {
@@ -53,7 +59,12 @@ pub fn collect(m: &mut Module, text: &str, root: Node) -> bool {
     true
 }
 
-pub const LANGUAGES: [&str; 2] = ["html", "css"];
+pub const LANGUAGES: [&str; cfg!(feature = "html") as usize + cfg!(feature = "css") as usize] = [
+    #[cfg(feature = "html")]
+    "html",
+    #[cfg(feature = "css")]
+    "css",
+];
 pub fn supports(lang: &str) -> bool {
     LANGUAGES.contains(&lang)
 }

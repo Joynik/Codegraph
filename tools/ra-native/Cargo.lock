@@ -146,17 +146,13 @@ dependencies = [
  "codegraph-bridge-ffi",
  "codegraph-bridge-tauri",
  "codegraph-core",
- "codegraph-dart-semantics",
  "codegraph-frontend",
+ "codegraph-languages",
  "codegraph-model",
  "codegraph-parser",
  "codegraph-project",
- "codegraph-python-semantics",
  "codegraph-rust-semantics",
  "codegraph-storage",
- "codegraph-swift-semantics",
- "codegraph-typescript-semantics",
- "codegraph-web-semantics",
  "serde",
  "tree-sitter",
 ]
@@ -174,14 +170,6 @@ version = "0.1.0"
 dependencies = [
  "codegraph-api",
  "codegraph-languages",
- "codegraph-model",
- "serde",
-]
-
-[[package]]
-name = "codegraph-bridge-dom"
-version = "0.1.0"
-dependencies = [
  "codegraph-model",
  "serde",
 ]
@@ -220,56 +208,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "codegraph-css"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "tree-sitter",
- "tree-sitter-css",
-]
-
-[[package]]
-name = "codegraph-css-syntax"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "codegraph-syntax",
- "tree-sitter",
-]
-
-[[package]]
-name = "codegraph-dart"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "tree-sitter",
- "tree-sitter-dart",
-]
-
-[[package]]
-name = "codegraph-dart-semantics"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "codegraph-core",
- "codegraph-dart-syntax",
- "codegraph-frontend",
- "codegraph-model",
- "codegraph-project",
- "codegraph-syntax",
- "tree-sitter",
-]
-
-[[package]]
-name = "codegraph-dart-syntax"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "codegraph-syntax",
- "tree-sitter",
-]
-
-[[package]]
 name = "codegraph-facts"
 version = "0.1.0"
 dependencies = [
@@ -287,35 +225,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "codegraph-html"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "tree-sitter",
- "tree-sitter-html",
-]
-
-[[package]]
-name = "codegraph-html-syntax"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "codegraph-syntax",
- "tree-sitter",
-]
-
-[[package]]
 name = "codegraph-languages"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
- "codegraph-css",
- "codegraph-dart",
- "codegraph-html",
- "codegraph-python",
  "codegraph-rust",
- "codegraph-swift",
- "codegraph-typescript",
  "tree-sitter",
 ]
 
@@ -355,37 +269,6 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
- "tree-sitter",
-]
-
-[[package]]
-name = "codegraph-python"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "tree-sitter",
- "tree-sitter-python",
-]
-
-[[package]]
-name = "codegraph-python-semantics"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "codegraph-core",
- "codegraph-frontend",
- "codegraph-project",
- "codegraph-python-syntax",
- "codegraph-syntax",
- "tree-sitter",
-]
-
-[[package]]
-name = "codegraph-python-syntax"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "codegraph-syntax",
  "tree-sitter",
 ]
 
@@ -446,6 +329,7 @@ dependencies = [
  "anyhow",
  "codegraph-bridge-tauri",
  "codegraph-core",
+ "codegraph-languages",
  "codegraph-parser",
  "codegraph-project",
  "libc",
@@ -457,92 +341,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "codegraph-swift"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "tree-sitter",
- "tree-sitter-swift",
-]
-
-[[package]]
-name = "codegraph-swift-semantics"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "codegraph-core",
- "codegraph-frontend",
- "codegraph-model",
- "codegraph-project",
- "codegraph-swift-syntax",
- "codegraph-syntax",
- "tree-sitter",
- "xxhash-rust",
-]
-
-[[package]]
-name = "codegraph-swift-syntax"
-version = "0.1.0"
-dependencies = [
- "codegraph-syntax",
- "tree-sitter",
- "xxhash-rust",
-]
-
-[[package]]
 name = "codegraph-syntax"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
  "tree-sitter",
-]
-
-[[package]]
-name = "codegraph-typescript"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "tree-sitter",
- "tree-sitter-typescript",
-]
-
-[[package]]
-name = "codegraph-typescript-semantics"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "codegraph-core",
- "codegraph-frontend",
- "codegraph-project",
- "codegraph-syntax",
- "codegraph-typescript-syntax",
- "tree-sitter",
-]
-
-[[package]]
-name = "codegraph-typescript-syntax"
-version = "0.1.0"
-dependencies = [
- "codegraph-api",
- "codegraph-syntax",
- "tree-sitter",
-]
-
-[[package]]
-name = "codegraph-web-semantics"
-version = "0.1.0"
-dependencies = [
- "codegraph-bridge-dom",
- "codegraph-core",
- "codegraph-css-syntax",
- "codegraph-frontend",
- "codegraph-html-syntax",
- "codegraph-model",
- "codegraph-parser",
- "codegraph-project",
- "codegraph-typescript-semantics",
- "tree-sitter",
- "url",
 ]
 
 [[package]]
@@ -2700,76 +2503,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "tree-sitter-css"
-version = "0.25.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5cbc5e18f29a2c6d6435891f42569525cf95435a3e01c2f1947abcde178686f"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-dart"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "973ff905142c61200ef0bf5e226f03a5f20a9a7d3a0ae2c4c86cdb42f98b63eb"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-html"
-version = "0.23.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "261b708e5d92061ede329babaaa427b819329a9d427a1d710abb0f67bbef63ee"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
 name = "tree-sitter-language"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
 
 [[package]]
-name = "tree-sitter-python"
-version = "0.25.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bf85fd39652e740bf60f46f4cda9492c3a9ad75880575bf14960f775cb74a1c"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
 name = "tree-sitter-rust"
 version = "0.24.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "439e577dbe07423ec2582ac62c7531120dbfccfa6e5f92406f93dd271a120e45"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-swift"
-version = "0.7.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2688c06564afa397313e0db17d140a73e2c6a47f3884794614246167c9dd5dfd"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-typescript"
-version = "0.23.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c5f76ed8d947a75cc446d5fccd8b602ebf0cde64ccf2ffa434d873d7a575eff"
 dependencies = [
  "cc",
  "tree-sitter-language",

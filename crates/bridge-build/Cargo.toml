@@ -6,6 +6,6 @@ publish = false
 
 [dependencies]
 codegraph-model = { path = "../model", version = "0.1.0" }
-codegraph-languages = { path = "../languages", version = "0.1.0" }
+codegraph-languages = { default-features = false, path = "../languages", version = "0.1.0" }
 codegraph-api = { path = "../api", version = "0.1.0" }
 serde = { version = "1.0.230", features = ["derive"] }

@@ -9,8 +9,8 @@ default-run = "codegraph"
 ignored = []
 
 [dependencies]
-codegraph-application = { path = "crates/application", version = "0.1.0" }
-codegraph-analysis = { path = "crates/analysis", version = "0.1.0" }
+codegraph-application = { default-features = false, path = "crates/application", version = "0.1.0" }
+codegraph-analysis = { default-features = false, path = "crates/analysis", version = "0.1.0" }
 
 [dev-dependencies]
 anyhow = "1.0.105"
@@ -24,3 +24,13 @@ toml = "1.2.3"
 exclude = ["tools/ra-native"]
 members = ["crates/*"]
 resolver = "3"
+
+[features]
+default = ["rust", "python", "typescript", "swift", "html", "css", "dart"]
+rust = ["codegraph-application/rust"]
+python = ["codegraph-application/python"]
+typescript = ["codegraph-application/typescript"]
+swift = ["codegraph-application/swift"]
+html = ["codegraph-application/html"]
+css = ["codegraph-application/css"]
+dart = ["codegraph-application/dart"]
