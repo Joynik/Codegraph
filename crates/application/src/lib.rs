@@ -15,7 +15,7 @@ mod session;
 mod settings;
 mod skill;
 use codegraph_swift_lsp as swift;
-mod typescript;
+use codegraph_typescript_lsp as typescript;
 mod workspace;
 use anyhow::{Context, Result, bail, ensure};
 #[cfg(test)]

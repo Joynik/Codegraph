@@ -22,7 +22,7 @@ fn supported(version: &str) -> bool {
     })
 }
 
-pub(super) fn project(root: &Path) -> Option<String> {
+pub fn project(root: &Path) -> Option<String> {
     let bin = root.join("node_modules/.bin/tsc");
     let bin = bin.canonicalize().ok()?;
     if !bin.starts_with(root) {
@@ -37,12 +37,12 @@ pub(super) fn project(root: &Path) -> Option<String> {
         .join("node_modules/typescript/package.json")
         .canonicalize()
         .ok()?;
-    let data = codegraph::source::read(root, &manifest).ok()?;
+    let data = codegraph_project::source::read(root, &manifest).ok()?;
     let package: Value = serde_json::from_str(&data).ok()?;
     supported(package["version"].as_str()?).then(|| bin.display().to_string())
 }
 
-pub(super) fn system_path(root: &Path) -> Option<std::path::PathBuf> {
+pub fn system_path(root: &Path) -> Option<std::path::PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join("tsc"))
@@ -98,7 +98,7 @@ fn system(root: &Path) -> Option<String> {
     supported(version).then(|| bin.display().to_string())
 }
 
-pub(super) fn command(
+pub fn command(
     root: &Path,
     prefer_project: bool,
     configured: Option<Vec<String>>,
@@ -116,4 +116,11 @@ pub(super) fn command(
     }
     let bin=system(root).context("Microsoft TypeScript 7+ required for JavaScript and TypeScript. Install it with brew install typescript or npm install -g typescript@7")?;
     Ok(vec![bin, "--lsp".into(), "--stdio".into()])
+}
+
+pub fn policy() -> codegraph_server_policy::Policy {
+    codegraph_server_policy::Policy {
+        synthetic_tests: true,
+        ..Default::default()
+    }
 }

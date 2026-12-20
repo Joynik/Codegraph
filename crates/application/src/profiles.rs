@@ -4,12 +4,14 @@ pub fn policy(lang: &str) -> Policy {
     if lang == "swift" {
         return codegraph_swift_lsp::policy();
     }
+    if lang == "typescript" {
+        return codegraph_typescript_lsp::policy();
+    }
     match lang {
         "rust" => {
             p.native = true;
             p.occurrences = Some((256, &["identifier", "field_identifier"]));
         }
-        "typescript" => p.synthetic_tests = true,
         "html" | "css" => p.resources = true,
         "dart" => p.call_sites = true,
         _ => {}

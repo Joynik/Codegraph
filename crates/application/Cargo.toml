@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-typescript-lsp = { path = "../typescript-lsp", version = "0.1.0" }
 codegraph-swift-lsp = { path = "../swift-lsp", version = "0.1.0" }
 codegraph-state = { path = "../state", version = "0.1.0" }
 codegraph-server-policy = { path = "../server-policy", version = "0.1.0" }

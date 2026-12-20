@@ -202,6 +202,7 @@ dependencies = [
  "codegraph-server-policy",
  "codegraph-state",
  "codegraph-swift-lsp",
+ "codegraph-typescript-lsp",
  "codegraph-watch",
  "libc",
  "serde",
@@ -625,6 +626,17 @@ dependencies = [
  "codegraph-api",
  "tree-sitter",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "codegraph-typescript-lsp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-project",
+ "codegraph-server-policy",
+ "libc",
+ "serde_json",
 ]
 
 [[package]]
