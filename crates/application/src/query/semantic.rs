@@ -307,12 +307,12 @@ fn build(
         p
     } else {
         let cmd = Config::load(base, args.config.as_deref())?.command(lang, root)?;
-        if lang == "rust" {
+        if crate::profiles::policy(lang).shared_owner {
             let mut request = args.clone();
             request.root = Some(base.to_owned());
-            match session::rust_owner(root, &cmd, &request)? {
-                session::RustAccess::Exclusive(owner, dir) => _exclusive = (owner, dir),
-                session::RustAccess::Served(_) => return Ok(()),
+            match session::server_owner(root, lang, &cmd, &request)? {
+                session::ServerAccess::Exclusive(owner, dir) => _exclusive = (owner, dir),
+                session::ServerAccess::Served(_) => return Ok(()),
             }
         }
         owned = Project::start(root, lang, &cmd, args, None)?;

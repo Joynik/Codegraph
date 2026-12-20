@@ -67,7 +67,7 @@ fn address(setup: &Setup) -> Result<PathBuf> {
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
     let exe = std::env::current_exe()?;
     (exe.metadata()?.modified()?, exe).hash(&mut hash);
-    if setup.lang == "rust" {
+    if crate::profiles::policy(&setup.lang).shared_owner {
         // A Rust workspace has one queue regardless of client, terminal or idle policy.
         (&setup.root, &setup.lang, &setup.cmd).hash(&mut hash);
         std::env::var_os("HOME").hash(&mut hash);
@@ -81,7 +81,7 @@ fn address(setup: &Setup) -> Result<PathBuf> {
     let program = setup.cmd.first().context("empty server command")?;
     workspace::hash_search_path(&mut hash, program);
     // Explicit sharing is scoped to a trusted project and the same sandbox environment.
-    if setup.idle != 0 && setup.lang != "rust" {
+    if setup.idle != 0 && !crate::profiles::policy(&setup.lang).shared_owner {
         let named = std::env::var_os("CODEGRAPH_SESSION").filter(|v| !v.is_empty());
         named.is_some().hash(&mut hash);
         named
@@ -131,7 +131,7 @@ fn discard_job(job: &Path) {
 }
 fn start(setup: &Setup, initial: Option<&Args>) -> Result<()> {
     let mut command = Command::new(std::env::current_exe()?);
-    if initial.is_some() || setup.lang == "rust" {
+    if initial.is_some() || crate::profiles::policy(&setup.lang).shared_owner {
         // SAFETY: setsid is async-signal-safe. This child is not a process group leader.
         unsafe {
             command.pre_exec(|| {
@@ -226,7 +226,9 @@ fn setup(root: &Path, lang: &str, cmd: &[String], idle: u64) -> Setup {
         lang: lang.into(),
         cmd: cmd.to_vec(),
         idle,
-        terminal: (lang != "rust").then(terminal_session).flatten(),
+        terminal: (!crate::profiles::policy(lang).shared_owner)
+            .then(terminal_session)
+            .flatten(),
     }
 }
 
@@ -265,34 +267,39 @@ pub fn prewarm(
     batch.finish(args, lang);
     Ok(Some(lease))
 }
-// A standalone index or one-shot query either owns the Rust queue for its
+// A standalone index or one-shot query either owns the server queue for its
 // lifetime or runs inside the existing owner. Never race it with a fallback.
-pub(crate) enum RustAccess {
+pub(crate) enum ServerAccess {
     Exclusive(File, SessionDir),
     Served(query::Report),
 }
-pub(crate) fn rust_owner(root: &Path, cmd: &[String], args: &Args) -> Result<RustAccess> {
+pub(crate) fn server_owner(
+    root: &Path,
+    lang: &str,
+    cmd: &[String],
+    args: &Args,
+) -> Result<ServerAccess> {
     // If a transient owner exits between the probe and submission, let
     // submit elect a replacement to service the still-pending job.
-    let target = setup(root, "rust", cmd, 1);
+    let target = setup(root, lang, cmd, 1);
     let dir = endpoint(&target)?;
     let owner = File::open(&dir)?;
     match owner.try_lock() {
-        Ok(()) => Ok(RustAccess::Exclusive(owner, SessionDir(dir))),
+        Ok(()) => Ok(ServerAccess::Exclusive(owner, SessionDir(dir))),
         Err(TryLockError::WouldBlock) => {
             let (reply, _) = submit(&target, args)?;
-            Ok(RustAccess::Served(
-                reply.map_err(anyhow::Error::msg)?.finish(args, "rust"),
+            Ok(ServerAccess::Served(
+                reply.map_err(anyhow::Error::msg)?.finish(args, lang),
             ))
         }
         Err(TryLockError::Error(e)) => Err(e.into()),
     }
 }
 pub fn once(root: &Path, lang: &str, cmd: &[String], args: &Args) -> Result<query::Report> {
-    let _exclusive = if lang == "rust" {
-        match rust_owner(root, cmd, args)? {
-            RustAccess::Exclusive(owner, dir) => Some((owner, dir)),
-            RustAccess::Served(report) => return Ok(report),
+    let _exclusive = if crate::profiles::policy(lang).shared_owner {
+        match server_owner(root, lang, cmd, args)? {
+            ServerAccess::Exclusive(owner, dir) => Some((owner, dir)),
+            ServerAccess::Served(report) => return Ok(report),
         }
     } else {
         None
@@ -312,7 +319,7 @@ pub fn request(
         available(setup(root, lang, cmd, idle)).unwrap_or_else(|| setup(root, lang, cmd, idle));
     match submit(&setup, args) {
         Ok((response, _)) => Ok(response.map_err(anyhow::Error::msg)?.finish(args, lang)),
-        Err(e) if lang == "rust" => Err(e),
+        Err(e) if crate::profiles::policy(lang).shared_owner => Err(e),
         Err(e) => {
             logging::error("session_fallback", &e);
             eprintln!("session unavailable ({e:#}); using one-shot server");
@@ -577,7 +584,7 @@ pub fn serve() -> Result<()> {
         }
         let Some(job) = next_job(&dir)? else {
             // Yield to a watcher only between requests, after dropping the live server.
-            if setup.lang == "rust"
+            if crate::profiles::policy(&setup.lang).shared_owner
                 && let Ok(request) = File::open(dir.join("watch-request"))
                 && locked(&request)?
             {

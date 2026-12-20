@@ -1,6 +1,7 @@
 //! Server execution policy. No process or workspace ownership.
 #[derive(Clone, Copy, Default)]
 pub struct Policy {
+    pub shared_owner: bool,
     pub workspace_members: bool,
     pub environment: bool,
     pub call_sites: bool,

@@ -19,7 +19,7 @@ impl Slot {
         let setup = service(root, lang, &cmd);
         let dir = endpoint(&setup)?;
         let lock = File::open(&dir)?;
-        if lang == "rust" && locked(&lock)? {
+        if crate::profiles::policy(lang).shared_owner && locked(&lock)? {
             let marker = dir.join("watch-request");
             // The private worker releases its server between jobs. A crashed
             // watcher leaves no live lock that could evict the next worker.
