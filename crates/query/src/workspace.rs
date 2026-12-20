@@ -10,7 +10,7 @@ pub(crate) fn marker(root: &Path, lang: &str) -> bool {
         "rust" => &["Cargo.toml"],
         "python" => &["pyproject.toml", "setup.py"],
         "typescript" => codegraph::syntax::typescript::DEPENDENCIES,
-        "dart" => &["pubspec.yaml"],
+        "dart" => codegraph::syntax::dart::DEPENDENCIES,
         "swift" => codegraph::syntax::swift::DEPENDENCIES,
         _ => &[],
     };

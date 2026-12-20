@@ -28,7 +28,7 @@ pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Reco
         Some("rust") => codegraph_rust::LANGUAGE,
         Some("html") => tree_sitter_html::LANGUAGE,
         Some("css") => tree_sitter_css::LANGUAGE,
-        Some("dart") => tree_sitter_dart::LANGUAGE,
+        Some("dart") => dart::LANGUAGE,
         Some("swift") => swift::LANGUAGE,
         Some("python") => python::LANGUAGE,
         Some("typescript") if path.extension().is_some_and(|x| x == "tsx" || x == "jsx") => {
@@ -420,3 +420,5 @@ pub use codegraph_python as python;
 pub use codegraph_typescript as typescript;
 
 pub use codegraph_swift as swift;
+
+pub use codegraph_dart as dart;
