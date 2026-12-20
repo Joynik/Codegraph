@@ -667,3 +667,5 @@ impl codegraph_core::graph::bindings::Bindings for Script {
         graph.script_file(&graph.files[file].path, source, paths)
     }
 }
+
+pub mod observe;
