@@ -566,6 +566,7 @@ version = "0.1.0"
 dependencies = [
  "codegraph-api",
  "codegraph-core",
+ "codegraph-frontend",
  "codegraph-project",
  "codegraph-syntax",
  "codegraph-typescript-syntax",
