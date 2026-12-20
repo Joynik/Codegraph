@@ -1,6 +1,6 @@
 fn main() {
     println!("cargo:rerun-if-changed=../../Cargo.toml");
-    let manifest: toml::Table = include_str!("../../Cargo.toml")
+    let manifest: toml::Table = include_str!("../../../Cargo.toml")
         .parse()
         .expect("root manifest");
     println!(
