@@ -122,31 +122,7 @@ pub(super) fn import(text: &str, n: Node) -> Option<(String, (String, String))> 
     }
 }
 
-fn python_import(text: &str, n: Node) -> Option<(String, (String, String))> {
-    let statement = n.parent()?;
-    if statement.kind() == "import_statement" {
-        let module = field(text, n, "name").unwrap_or(raw(text, n));
-        return Some((
-            field(text, n, "alias").unwrap_or(module).into(),
-            (module.replace('.', "/"), "*".into()),
-        ));
-    }
-    let module = field(text, statement, "module_name")?;
-    let item = n;
-    let name = field(text, item, "name").unwrap_or(raw(text, item));
-    let dots = module.bytes().take_while(|&x| x == b'.').count();
-    let path = module[dots..].replace('.', "/");
-    let source = if dots == 0 {
-        path
-    } else {
-        format!("./{}{path}", "../".repeat(dots - 1))
-    };
-    Some((
-        field(text, item, "alias").unwrap_or(name).into(),
-        (source, name.into()),
-    ))
-}
-
+use codegraph_python_syntax::python_import;
 // A conditional import is usable only inside its own block after the
 // import statement. Competing bindings remain unresolved.
 #[derive(Default)]

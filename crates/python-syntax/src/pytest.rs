@@ -1,6 +1,6 @@
 //! Follow local pytest injection only when both the producer and binding are unique.
-use crate::graph::extract::coordinates;
-use crate::syntax::{ancestors, field, raw, walk};
+use codegraph_syntax::coordinates;
+use codegraph_syntax::{ancestors, field, raw, walk};
 use std::collections::HashMap;
 use tree_sitter::Node;
 
