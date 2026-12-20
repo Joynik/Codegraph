@@ -18,11 +18,11 @@ pub fn indexed(
 impl Report {
     // A name alone cannot tell a live server which exact declaration the user
     // intended. Offer locations before paying for a workspace startup.
-    pub(crate) fn ambiguous_rust(
+    pub(crate) fn ambiguous(
         &mut self,
         index: &Index,
         base: &Path,
-        root: &Path,
+        ws: &workspace::Workspace,
         target: &str,
         args: &Args,
     ) -> Result<bool> {
@@ -30,24 +30,15 @@ impl Report {
             return Ok(false);
         }
         let g = index.graph()?;
-        let matches = g
-            .definitions()
-            .filter(|(id, f)| {
-                let m = &g.files[id.0];
-                !m.incomplete
-                    && (args.tests || !f.test)
-                    && language(&m.path) == Some("rust")
-                    && f.matches_target(&m.path, target)
-                    && base.join(&m.path).starts_with(root)
-            })
-            .take(2)
-            .count();
-        if matches < 2 {
+        let Some(label) = codegraph_languages::query(&ws.1).ambiguity else {
+            return Ok(false);
+        };
+        if !codegraph::graph::ambiguous(g, base, &ws.0, &ws.1, args.tests, target) {
             return Ok(false);
         }
         self.suggest(index, args, target);
         self.errors.push(format!(
-            "{target}: ambiguous Rust function, specify owner or location"
+            "{target}: ambiguous {label} function, specify owner or location"
         ));
         Ok(true)
     }

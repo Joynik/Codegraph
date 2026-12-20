@@ -924,8 +924,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
                 if args.policy(&ws.1) != analysis::Policy::Legacy
                     && args.needs_snapshot()
                     && let Some(i) = &index
-                    && ws.1 == "rust"
-                    && report.ambiguous_rust(i, &base, &ws.0, target, args)?
+                    && report.ambiguous(i, &base, &ws, target, args)?
                 {
                     continue;
                 }

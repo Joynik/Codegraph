@@ -1904,3 +1904,42 @@ pub mod scan;
 
 mod provider;
 pub use provider::Provider;
+
+/// Only a single trait declaration can stand in for a missing body.
+pub fn contract(g: &Graph, target: &str) -> Option<(PathBuf, usize, usize)> {
+    let mut hits = g.files.iter().flat_map(|m| {
+        m.relations
+            .iter()
+            .filter(|r| r.kind == "trait-method" && r.symbol == target)
+            .map(|r| (m.path.clone(), r.line, r.column))
+    });
+    let first = hits.next()?;
+    hits.next().is_none().then_some(first)
+}
+pub fn dispatch_kind(kind: &str) -> Option<bool> {
+    match kind {
+        "match" => Some(true),
+        "arm-call" => Some(false),
+        _ => None,
+    }
+}
+pub fn ambiguous(
+    g: &Graph,
+    base: &Path,
+    root: &Path,
+    tests: bool,
+    matches: impl Fn(&Path, &Function) -> bool,
+) -> bool {
+    g.definitions()
+        .filter(|(id, f)| {
+            let m = &g.files[id.0];
+            !m.incomplete
+                && (tests || !f.test)
+                && language(&m.path) == Some("rust")
+                && matches(&m.path, f)
+                && base.join(&m.path).starts_with(root)
+        })
+        .take(2)
+        .count()
+        > 1
+}

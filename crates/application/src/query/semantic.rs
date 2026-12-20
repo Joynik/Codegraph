@@ -624,15 +624,7 @@ impl LayerQuery for Layer {
     ) -> Result<Report> {
         let mut out = Report::default();
         let g = i.graph()?;
-        let mut traits = g.files.iter().flat_map(|m| {
-            m.relations
-                .iter()
-                .filter(|r| r.kind == "trait-method" && r.symbol == target)
-                .map(|r| Point(m.path.clone(), r.line, r.column))
-        });
-        let contract = traits
-            .next()
-            .filter(|_| traits.next().is_none() && ws.1 == "rust");
+        let contract = codegraph::graph::contract(g, &ws.1, target).map(|(p, l, c)| Point(p, l, c));
         let body = self.resolve(g, base, target);
         if (codegraph::graph::resources::supports(&ws.1) || ws.1 == "typescript")
             && (body.is_none() || args.mode == Mode::Refs)

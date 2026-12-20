@@ -5,7 +5,10 @@ pub fn variant(index: &Index, args: &Args, target: &str) -> Option<Report> {
     if !matches!(
         args.mode,
         Mode::Impact | Mode::Callers | Mode::Callees | Mode::Def
-    ) || args.lang.as_deref().is_some_and(|l| l != "rust")
+    ) || args
+        .lang
+        .as_deref()
+        .is_some_and(|l| codegraph_languages::query(l).dispatch.is_none())
         || !target.contains('.')
     {
         return None;
@@ -14,7 +17,11 @@ pub fn variant(index: &Index, args: &Args, target: &str) -> Option<Report> {
     let mut defs = g.files.iter().flat_map(|m| {
         m.relations
             .iter()
-            .filter(move |r| r.kind == "variant" && r.symbol == target)
+            .filter(move |r| {
+                r.symbol == target
+                    && language(&m.path)
+                        .is_some_and(|l| codegraph_languages::query(l).dispatch == Some(&r.kind))
+            })
             .map(move |r| (m, r))
     });
     let (module, def) = defs.next()?;
@@ -41,16 +48,15 @@ pub fn variant(index: &Index, args: &Args, target: &str) -> Option<Report> {
     if args.mode == Mode::Def {
         return Some(out);
     }
+    let lang = language(&module.path)?;
     let mut seeds = Vec::new();
     for m in &g.files {
-        if m.incomplete || language(&m.path) != Some("rust") {
+        if m.incomplete || language(&m.path) != Some(lang) {
             continue;
         }
-        for relation in m
-            .relations
-            .iter()
-            .filter(|r| r.symbol == target && matches!(r.kind.as_str(), "match" | "arm-call"))
-        {
+        for relation in m.relations.iter().filter(|r| {
+            r.symbol == target && codegraph::graph::dispatch_kind(lang, &r.kind).is_some()
+        }) {
             let line = relation.line;
             let col = relation.column;
             let owner = m
@@ -62,7 +68,7 @@ pub fn variant(index: &Index, args: &Args, target: &str) -> Option<Report> {
                 continue;
             }
             let site = format!("{}:{line}:{col}", m.path.display());
-            if relation.kind == "match" {
+            if codegraph::graph::dispatch_kind(lang, &relation.kind)? {
                 out.add(
                     args,
                     target,

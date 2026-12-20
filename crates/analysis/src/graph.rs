@@ -81,3 +81,37 @@ impl Graph {
         self.0.link_with::<registry::Registry>()
     }
 }
+
+pub fn contract(g: &Graph, lang: &str, target: &str) -> Option<(PathBuf, usize, usize)> {
+    #[cfg(feature = "rust")]
+    if lang == "rust" {
+        return codegraph_rust_semantics::contract(g, target);
+    }
+    let _ = (g, lang, target);
+    None
+}
+pub fn dispatch_kind(lang: &str, kind: &str) -> Option<bool> {
+    #[cfg(feature = "rust")]
+    if lang == "rust" {
+        return codegraph_rust_semantics::dispatch_kind(kind);
+    }
+    let _ = (lang, kind);
+    None
+}
+pub fn ambiguous(
+    g: &Graph,
+    base: &Path,
+    root: &Path,
+    lang: &str,
+    tests: bool,
+    target: &str,
+) -> bool {
+    #[cfg(feature = "rust")]
+    if lang == "rust" {
+        return codegraph_rust_semantics::ambiguous(g, base, root, tests, |p, f| {
+            f.matches_target(p, target)
+        });
+    }
+    let _ = (g, base, root, lang, tests, target);
+    false
+}
