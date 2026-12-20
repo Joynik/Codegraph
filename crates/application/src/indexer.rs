@@ -10,13 +10,11 @@ fn relevant(root: &Path, path: &Path) -> bool {
         super::workspace::dependency_files(lang)
             .iter()
             .any(|file| relative.ends_with(file))
-    }) || relative.ends_with(".venv/pyvenv.cfg")
-        || relative.ends_with(".python-version")
-        || relative
-            .components()
-            .any(|c| c.as_os_str() == "site-packages")
-            && relative.components().any(|c| c.as_os_str() == ".venv")
-        || relative.ends_with(".gitignore")
+    }) || crate::analysis::LANGUAGES.iter().any(|lang| {
+        crate::profiles::policy(lang)
+            .watch_input
+            .is_some_and(|check| check(relative))
+    }) || relative.ends_with(".gitignore")
         || relative == Path::new(".codegraph/config.toml")
         || relative == Path::new(".codegraph/index.toml")
         || relative.starts_with(".github/workflows")

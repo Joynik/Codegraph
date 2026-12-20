@@ -302,7 +302,7 @@ fn build(
     p.excluded = codegraph::Exclusions::load(base)?;
     #[cfg(feature = "swift-lsp")]
     if crate::profiles::policy(lang).rebase && !generated {
-        crate::profiles::policy(lang).sync(&mut p.server)?;
+        crate::profiles::policy(lang).sync(&mut |method, params| p.server.call(method, params))?;
     }
     let caps = &p.server.caps["definitionProvider"];
     let links = &p.server.caps["documentLinkProvider"];

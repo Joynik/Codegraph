@@ -15,9 +15,10 @@ pub fn build_script(path: &Path) -> bool {
 pub fn supported(path: &Path) -> bool {
     let name = path.file_name().and_then(|p| p.to_str()).unwrap_or("");
     build_script(path)
-        || matches!(name, |"mise.toml"| "Dockerfile"
-            | "compose.yaml"
-            | "compose.yml")
+        || matches!(
+            name,
+            "mise.toml" | "Dockerfile" | "compose.yaml" | "compose.yml"
+        )
         || name.ends_with(".config.json")
         || name.ends_with(".config.toml")
         || codegraph_languages::PROVIDERS

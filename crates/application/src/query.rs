@@ -300,7 +300,9 @@ impl Project {
             let uri = uri_of(path)?;
             ensure!(
                 language(path) == Some(self.lang.as_str())
-                    && !path.ends_with("build.rs")
+                    && !crate::profiles::policy(&self.lang)
+                        .restart_file
+                        .is_some_and(|f| path.ends_with(f))
                     && (self.opened.contains(&uri) || crate::profiles::policy(&self.lang).rebase),
                 "workspace input changed"
             );
@@ -658,7 +660,8 @@ impl Project {
         }
         let loc = self.resolve(target, args, index)?;
         if args.mode != Mode::Def {
-            crate::profiles::policy(&self.lang).sync(&mut self.server)?;
+            crate::profiles::policy(&self.lang)
+                .sync(&mut |method, params| self.server.call(method, params))?;
         }
         let before = out.rows.len();
         match args.mode {

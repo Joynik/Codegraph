@@ -79,7 +79,7 @@ pub fn policy() -> codegraph_server_policy::Policy {
         startup_file: Some("Cargo.lock"),
         offline: true,
         session_env: &["HOME"],
-        native: true,
+        restart_file: Some("build.rs"),
         occurrences: Some((256, &["identifier", "field_identifier"])),
         ..Default::default()
     }

@@ -210,7 +210,8 @@ impl Project {
         #[cfg(feature = "swift-lsp")]
         let server = if prepare_index {
             let mut server = server;
-            crate::profiles::policy(lang).sync(&mut server)?;
+            crate::profiles::policy(lang)
+                .sync(&mut |method, params| server.call(method, params))?;
             server
         } else {
             server
@@ -783,18 +784,21 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
     let mut groups = std::collections::BTreeMap::<workspace::Workspace, Vec<String>>::new();
     let mut report = query::Report::default();
     let mut effects = query::Report::default();
-    let swift_only = args.lang.as_deref() == Some("swift")
-        || args
-            .targets
-            .iter()
-            .all(|t| position(t).is_some_and(|(p, _, _)| language(p) == Some("swift")));
+    let snapshot_only = args
+        .lang
+        .as_deref()
+        .is_some_and(|l| profiles::policy(l).rebase)
+        || args.targets.iter().all(|t| {
+            position(t)
+                .is_some_and(|(p, _, _)| language(p).is_some_and(|l| profiles::policy(l).rebase))
+        });
     let clock = Instant::now();
     // Positions need no graph for routing. Verify saved answers using their own
     // workspace revision before opening the potentially large source index.
     let deferred = !args.needs_snapshot()
         && !query::semantic::available(&base, args)
         && !args.no_index
-        && !swift_only
+        && !snapshot_only
         && matches!(args.mode, Mode::Callers | Mode::Callees | Mode::Impact)
         && args.targets.iter().all(|s| position(s).is_some())
         && Index::generation(&base).is_ok();
@@ -821,7 +825,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
         })
     } else if args.effects || args.needs_snapshot() {
         Some(Index::require(&base)?)
-    } else if !args.no_index && (!swift_only || Index::generation(&base).is_ok()) {
+    } else if !args.no_index && (!snapshot_only || Index::generation(&base).is_ok()) {
         if args
             .targets
             .iter()
@@ -999,7 +1003,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
                         && !tried_hints
                         && index.is_none()
                         && !args.no_index
-                        && !swift_only
+                        && !snapshot_only
                         && !args.safe
                         && !target.contains('.')
                         && position(target).is_none()

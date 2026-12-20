@@ -123,7 +123,7 @@ pub fn stamp(root: &Path, explicit: &[PathBuf], lang: &str) -> Result<Stamp> {
     let mut hash = Xxh3::new();
     apps.hash(&mut hash);
     #[cfg(feature = "python-lsp")]
-    if lang == "python" {
+    if crate::profiles::policy(lang).environment {
         python_inputs(root).hash(&mut hash);
     }
     Ok(Stamp {

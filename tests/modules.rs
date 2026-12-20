@@ -260,3 +260,25 @@ fn reusable_layers_cannot_reach_hosts_or_semantic_engines() {
         }
     }
 }
+
+#[test]
+fn application_delegates_language_extraction() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/application/src");
+    for (file, forbidden) in [
+        ("callback.rs", "callback.py"),
+        ("query.rs", "javascriptreact"),
+        ("lib.rs", "src-tauri"),
+        ("query/effects.rs", "if→raise"),
+        ("query/variants.rs", "arm-call"),
+        ("indexer.rs", "site-packages"),
+        ("query/relations.rs", "css-variant"),
+        ("query/semantic/native.rs", "Cargo.toml"),
+    ] {
+        assert!(
+            !fs::read_to_string(root.join(file))
+                .unwrap()
+                .contains(forbidden),
+            "{file} contains language evidence {forbidden}"
+        );
+    }
+}
