@@ -1,3 +1,11 @@
+// The catalog macro resolves these crates at its invocation site.
+#[cfg(feature = "css-lsp")]
+use ::codegraph_css_lsp;
+#[cfg(feature = "dart-lsp")]
+use ::codegraph_dart_lsp;
+#[cfg(feature = "html-lsp")]
+use ::codegraph_html_lsp;
+
 use codegraph_server_policy::Policy;
 macro_rules! policies {
     ($(($feature:literal, $module:ident, $server_feature:literal, $server:ident $(, $analysis:ident)?)),+) => {
