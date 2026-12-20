@@ -1,0 +1,38 @@
+--- hir/src/source_analyzer.rs
++++ hir/src/source_analyzer.rs
+@@ -113,7 +113,7 @@
+         node: InFile<&SyntaxNode>,
+         offset: Option<TextSize>,
+     ) -> SourceAnalyzer<'db> {
+-        Self::new_for_body_(db, def, node, offset, Some(InferenceResult::of(db, def)))
++        Self::new_for_body_(db, def, node, offset, Some(InferenceResult::for_navigation(db, def)))
+     }
+
+     pub(crate) fn new_for_body_no_infer(
+--- hir_def/src/expr_store/body.rs
++++ hir_def/src/expr_store/body.rs
+@@ -134,7 +134,7 @@
+         (Arc::new(body), source_map)
+     }
+
+-    #[salsa::tracked(returns(deref))]
++    #[salsa::tracked(lru = 512, returns(deref))]
+     pub fn of(db: &dyn SourceDatabase, def: DefWithBodyId) -> Arc<Body> {
+         Self::with_source_map(db, def).0.clone()
+     }
+--- hir_ty/src/infer.rs
++++ hir_ty/src/infer.rs
+@@ -1092,6 +1092,13 @@
+
+ #[salsa::tracked]
+ impl<'db> InferenceResult<'db> {
++    /// Only top-level source navigation uses this evictable entry.
++    /// Nested dependencies keep the original cycle-aware query.
++    #[salsa::tracked(lru = 128, returns(ref))]
++    pub fn for_navigation(db: &dyn HirDatabase, def: DefWithBodyId) -> InferenceResult<'_> {
++        infer_query(db, def)
++    }
++
+     #[salsa::tracked(returns(ref), cycle_result = infer_cycle_result)]
+     fn for_body(db: &dyn HirDatabase, def: DefWithBodyId) -> InferenceResult<'_> {
+         infer_query(db, def)

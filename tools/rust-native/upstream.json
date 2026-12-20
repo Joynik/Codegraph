@@ -1,0 +1,12 @@
+{
+  "version": "0.0.370",
+  "revision": "ab4c80c6aaef780c7f046b53bf5ecb54be4715ea",
+  "mod": "0.0.370-cg.1",
+  "rust": "1.100.1",
+  "salsa": "0.28.7",
+  "sha256": {
+    "hir": "f745bc858d96613dacc300338c86e8606b990317b19a5590b58708f36ddb4d52",
+    "hir_def": "e8b4029053fb96a1ca75904353dc5f74b7a4e5867a4a87c9b2ac9d6f6bd1105f",
+    "hir_ty": "adadca1971d8863c23b66bfd32619bab40420bba0b8bc0536ce6999dc1167f82"
+  }
+}

@@ -1,0 +1,485 @@
+//! Independent Rust call graph using only rust-analyzer.
+#[cfg(feature = "compact")]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+mod output;
+use anyhow::{Context, Result, ensure};
+use output::Output;
+use ra_ap_cfg::{CfgAtom, CfgDiff};
+use ra_ap_hir::{HasSource, ModuleDef, PathResolution, Semantics};
+use ra_ap_ide::{AnalysisHost, FilePosition, TextSize};
+use ra_ap_ide_db::defs::{Definition, IdentClass};
+use ra_ap_intern::sym;
+use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice, load_workspace_at};
+use ra_ap_project_model::{CargoConfig, RustLibSource};
+use ra_ap_syntax::{
+    AstNode, SyntaxKind,
+    ast::{self, HasName},
+};
+use std::io::{self, Write};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+fn analyze(
+    root: &Path,
+    workspace: &Path,
+    roots: &[PathBuf],
+    part: usize,
+    count: usize,
+    out: &mut Output<impl Write>,
+) -> Result<()> {
+    let start = Instant::now();
+    let cargo = CargoConfig {
+        all_targets: true,
+        set_test: true,
+        // Match the default cargo.cfgs used by the rust-analyzer CLI.
+        cfg_overrides: ra_ap_project_model::CfgOverrides {
+            global: CfgDiff::new(
+                vec![
+                    CfgAtom::Flag(sym::debug_assertions),
+                    CfgAtom::Flag(sym::miri),
+                ],
+                vec![],
+            ),
+            ..Default::default()
+        },
+        sysroot: Some(RustLibSource::Discover),
+        ..Default::default()
+    };
+    let config = LoadCargoConfig {
+        load_out_dirs_from_check: false,
+        with_proc_macro_server: ProcMacroServerChoice::None,
+        prefill_caches: false,
+        num_worker_threads: 1,
+        proc_macro_processes: 1,
+    };
+    let (db, vfs, _macros) = load_workspace_at(workspace, &cargo, &config, &|msg| {
+        if msg.contains("failed") {
+            eprintln!("{msg}")
+        }
+    })?;
+    let mut host = AnalysisHost::with_database(db);
+    let analysis = host.analysis();
+
+    let mut files = vec![];
+    for (id, path) in vfs.iter() {
+        let Some(abs) = path.as_path() else { continue };
+        let path: &Path = abs.as_ref();
+        if path.extension().and_then(|s| s.to_str()) != Some("rs")
+            || roots
+                .iter()
+                .find(|r| path.starts_with(r))
+                .map(PathBuf::as_path)
+                != Some(workspace)
+        {
+            continue;
+        }
+        files.push((path.strip_prefix(root)?.to_owned(), id));
+    }
+    drop(vfs);
+    files.sort();
+    ensure!(!files.is_empty(), "no Rust files");
+    let mut defs = HashMap::new();
+    let mut work = Vec::new();
+    eprintln!("files={} load={:?}", files.len(), start.elapsed());
+    let parse_start = Instant::now();
+    for (i, (path, id)) in files.iter().enumerate() {
+        let file_id = *id;
+        let text = analysis.file_text(file_id)?;
+        // Match Analysis::parse without retaining discovery trees across the workspace.
+        let file = ra_ap_syntax::SourceFile::parse(&text, ra_ap_syntax::Edition::CURRENT).tree();
+        let starts: Vec<_> = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(p, _)| p + 1))
+            .collect();
+        let point = |offset: TextSize| {
+            let pos = usize::from(offset);
+            let line = starts.partition_point(|&n| n <= pos);
+            (i, line, text[starts[line - 1]..pos].chars().count() + 1)
+        };
+        for func in file.syntax().descendants().filter_map(ast::Fn::cast) {
+            let Some(name) = func.name() else { continue };
+            let Some(body) = func.body() else { continue };
+            let pos = name.syntax().text_range().start();
+            let caller = point(pos);
+            defs.insert((file_id, pos), caller);
+            let mut sites = vec![];
+            let mut walk = body.syntax().preorder();
+            while let Some(event) = walk.next() {
+                let ra_ap_syntax::WalkEvent::Enter(node) = event else {
+                    continue;
+                };
+                if ast::Fn::can_cast(node.kind()) {
+                    walk.skip_subtree();
+                    continue;
+                }
+                if let Some(method) = ast::MethodCallExpr::cast(node.clone()) {
+                    if let Some(n) = method.name_ref() {
+                        sites.push(n.syntax().text_range().start())
+                    }
+                } else if let Some(call) = ast::CallExpr::cast(node.clone()) {
+                    if let Some(ast::Expr::PathExpr(p)) = call.expr()
+                        && let Some(n) = p
+                            .path()
+                            .and_then(|p| p.segment())
+                            .and_then(|s| s.name_ref())
+                    {
+                        sites.push(n.syntax().text_range().start())
+                    }
+                } else if let Some(call) = ast::MacroCall::cast(node)
+                    && let Some(tokens) = call.token_tree()
+                {
+                    // Inspect literal tokens in arguments without expanding any macros.
+                    let mut prev = None;
+                    for token in tokens
+                        .syntax()
+                        .descendants_with_tokens()
+                        .filter_map(|e| e.into_token())
+                    {
+                        if token.kind().is_trivia() {
+                            continue;
+                        }
+                        if token.kind() == SyntaxKind::L_PAREN
+                            && let Some(offset) = prev
+                        {
+                            sites.push(offset)
+                        }
+                        prev =
+                            (token.kind() == SyntaxKind::IDENT).then(|| token.text_range().start());
+                    }
+                }
+            }
+            sites.sort_unstable();
+            sites.dedup();
+            for offset in sites {
+                work.push((FilePosition { file_id, offset }, caller, point(offset)))
+            }
+        }
+        if part > 0 {
+            continue;
+        }
+        out.file(i, path)?;
+    }
+    for d in defs.values().filter(|_| part == 0) {
+        out.definition(*d)?;
+    }
+    let boundary = |n: usize| {
+        let mut end = work.len() * n / count;
+        while end > 0 && end < work.len() && work[end - 1].1 == work[end].1 {
+            end += 1;
+        }
+        end
+    };
+    let work = &work[boundary(part)..boundary(part + 1)];
+    eprintln!(
+        "defs={} queries={} discovery={:?}",
+        defs.len(),
+        work.len(),
+        parse_start.elapsed()
+    );
+    drop(analysis);
+    let resolve_start = Instant::now();
+    let mut hits = 0;
+    let limit = setting("CODEGRAPH_NATIVE_SITES", 5000)?;
+    let gc = setting("CODEGRAPH_NATIVE_GC", 3)?;
+    let threads = setting("CODEGRAPH_NATIVE_THREADS", 3)?;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .stack_size(12 * 1024 * 1024)
+        .build()?;
+    let mut packages = Vec::with_capacity(files.len());
+    let mut manifests = HashMap::new();
+    for (path, _) in &files {
+        let package = path.ancestors().skip(1).find(|p| {
+            *manifests
+                .entry(p.to_path_buf())
+                .or_insert_with(|| root.join(p).join("Cargo.toml").is_file())
+        });
+        packages.push(package);
+    }
+    let mut batches = 0;
+    let mut since_gc = 0;
+    let mut collections = 0;
+    let mut processed = 0;
+    {
+        let mut rest = work;
+        while !rest.is_empty() {
+            let mut end = limit.min(rest.len());
+            // Prefer a package boundary but coalesce small crates.
+            if end < rest.len() {
+                if let Some(n) = (limit / 2..=end)
+                    .rev()
+                    .find(|&n| n > 0 && packages[rest[n - 1].1.0] != packages[rest[n].1.0])
+                {
+                    end = n;
+                }
+                while end < rest.len() && rest[end - 1].1 == rest[end].1 {
+                    end += 1;
+                }
+            }
+            let (batch, tail) = rest.split_at(end);
+            rest = tail;
+            let groups: Vec<_> = batch.chunk_by(|a, b| a.0.file_id == b.0.file_id).collect();
+            let definitions = &defs;
+            let run = |pool: &rayon::ThreadPool, host: &AnalysisHost| {
+                let snapshot = host.raw_database().clone();
+                let groups = groups.clone();
+                salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
+                    pool.install(move || resolve_groups(snapshot, groups, definitions))
+                }))
+            };
+            let results = match run(&pool, &host) {
+                Ok(r) => r?,
+                Err(e) => {
+                    eprintln!("cancelled at {processed}: {e}, retrying serially");
+                    host.trigger_cancellation();
+                    let serial = rayon::ThreadPoolBuilder::new()
+                        .num_threads(1)
+                        .stack_size(12 * 1024 * 1024)
+                        .build()?;
+                    run(&serial, &host).context("serial retry cancelled")??
+                }
+            };
+            ensure!(batch.len() == results.len(), "incomplete batch");
+            for ((_, caller, site), dest) in batch.iter().zip(results) {
+                hits += usize::from(dest.is_some());
+                out.site(*caller, *site, dest, &files)?;
+            }
+            batches += 1;
+            processed += batch.len();
+            since_gc += batch.len();
+            // Workers and all database handles have been dropped at the barrier.
+            if processed < work.len() {
+                if since_gc >= gc.saturating_mul(limit) {
+                    host.trigger_garbage_collection();
+                    since_gc = 0;
+                    collections += 1;
+                } else {
+                    host.trigger_cancellation();
+                }
+            }
+        }
+    }
+    eprintln!(
+        "hits={hits} batches={batches} gc={collections} resolve={:?} elapsed={:?}",
+        resolve_start.elapsed(),
+        start.elapsed()
+    );
+    Ok(())
+}
+
+fn setting(key: &str, default: usize) -> Result<usize> {
+    let n = match std::env::var(key) {
+        Ok(s) => s.parse()?,
+        Err(std::env::VarError::NotPresent) => default,
+        Err(e) => return Err(e.into()),
+    };
+    ensure!(n > 0, "{key} must be positive");
+    Ok(n)
+}
+type Point = (usize, usize, usize);
+type Work = (FilePosition, Point, Point);
+type Defs = HashMap<(ra_ap_ide::FileId, TextSize), Point>;
+fn resolve_groups(
+    snapshot: ra_ap_ide_db::RootDatabase,
+    groups: Vec<&[Work]>,
+    defs: &Defs,
+) -> Result<Vec<Option<Point>>> {
+    use rayon::prelude::*;
+    let rows: Result<Vec<_>> = groups
+        .into_par_iter()
+        .map_with(snapshot, |db, group| -> Result<_> {
+            let db = &*db;
+            let mut cache = HashMap::new();
+            let mut rows = Vec::with_capacity(group.len());
+            let sema = Semantics::new(db);
+            let file = sema.parse_guess_edition(group[0].0.file_id);
+            for &(pos, _, _) in group {
+                let token = file
+                    .syntax()
+                    .token_at_offset(pos.offset)
+                    .right_biased()
+                    .context("position")?;
+                let parent = token.parent().context("token missing parent")?;
+                let special = matches!(token.text(), "into" | "try_into" | "to_string" | "parse");
+                let macro_site = ast::TokenTree::can_cast(parent.kind());
+                let dual = special;
+                let dest = {
+                    let function = if macro_site {
+                        let mut found = None;
+                        'outer: for t in sema.descend_into_macros_no_opaque(token, false) {
+                            let Some(class) = t
+                                .value
+                                .parent()
+                                .and_then(|p| IdentClass::classify_node(&sema, &p))
+                            else {
+                                continue;
+                            };
+                            for (d, _) in class.definitions() {
+                                if let Definition::Function(f) = d {
+                                    let f = if dual {
+                                        t.value
+                                            .parent()
+                                            .and_then(|p| p.parent())
+                                            .and_then(ast::MethodCallExpr::cast)
+                                            .and_then(|m| conversion(&sema, &m))
+                                            .unwrap_or(f)
+                                    } else {
+                                        f
+                                    };
+                                    if found.is_some_and(|prev| prev != f) {
+                                        found = None;
+                                        break 'outer;
+                                    }
+                                    found = Some(f);
+                                }
+                            }
+                        }
+                        found
+                    } else if let Some(method) = parent.parent().and_then(ast::MethodCallExpr::cast)
+                    {
+                        if dual {
+                            conversion(&sema, &method).or_else(|| sema.resolve_method_call(&method))
+                        } else {
+                            sema.resolve_method_call(&method)
+                        }
+                    } else {
+                        parent
+                            .ancestors()
+                            .find_map(ast::Path::cast)
+                            .and_then(|path| match sema.resolve_path(&path) {
+                                Some(PathResolution::Def(ModuleDef::Function(f))) => Some(f),
+                                _ => None,
+                            })
+                    };
+                    function.and_then(|f| {
+                        *cache.entry(f).or_insert_with(|| {
+                            let source = f.source(db)?;
+                            let id = source.file_id.file_id()?.file_id(db);
+                            let offset = source.value.name()?.syntax().text_range().start();
+                            defs.get(&(id, offset)).copied()
+                        })
+                    })
+                };
+                rows.push(dest);
+            }
+            Ok(rows)
+        })
+        .collect();
+    Ok(rows?.into_iter().flatten().collect())
+}
+fn main() -> Result<()> {
+    let mut args = std::env::args_os().skip(1).peekable();
+    let prepared = args.next_if(|a| a == "--prepared").is_some();
+    let root = PathBuf::from(args.next().context("missing root")?).canonicalize()?;
+    let mut roots = vec![root.clone()];
+    for arg in args {
+        let path = root.join(arg).canonicalize()?;
+        ensure!(path.starts_with(&root), "invalid workspace");
+        roots.push(path);
+    }
+    roots.sort_by_key(|r| std::cmp::Reverse(r.components().count()));
+    roots.dedup();
+    if roots.len() > 1 && !root.join("Cargo.toml").is_file() {
+        roots.retain(|p| p != &root);
+    }
+    let request = if prepared {
+        Some(serde_json::from_reader(io::stdin().lock())?)
+    } else {
+        None
+    };
+    let mut out = Output::new(io::BufWriter::new(io::stdout().lock()), request)?;
+    let slices = setting("CODEGRAPH_NATIVE_SLICES", 1)?;
+    ensure!(
+        !prepared || (slices == 1 && std::env::var_os("CODEGRAPH_NATIVE_CHILD").is_none()),
+        "prepared mode requires a single process"
+    );
+    ensure!(slices <= 256, "too many slices");
+    if let Some(index) = std::env::var_os("CODEGRAPH_NATIVE_CHILD") {
+        let (ws, part): (usize, usize) = serde_json::from_str(&index.to_string_lossy())?;
+        ensure!(part < slices, "invalid part");
+        analyze(
+            &root,
+            roots.get(ws).context("workspace")?,
+            &roots,
+            part,
+            slices,
+            &mut out,
+        )?;
+    } else {
+        for (i, ws) in roots.iter().enumerate().rev() {
+            if slices == 1 || ws != &root {
+                analyze(&root, ws, &roots, 0, 1, &mut out)?;
+                continue;
+            }
+            for part in 0..slices {
+                let status = std::process::Command::new(std::env::current_exe()?)
+                    .args(std::env::args_os().skip(1))
+                    .env("CODEGRAPH_NATIVE_CHILD", serde_json::to_string(&(i, part))?)
+                    .status()?;
+                ensure!(status.success(), "slice {part} failed");
+            }
+        }
+    }
+    out.finish()?;
+    Ok(())
+}
+
+// Follow the four standard conversion cases from rust-analyzer navigation
+// (ra_ap_ide 0.0.370, goto_definition.rs), returning the HIR function directly.
+fn conversion(
+    sema: &Semantics<'_, ra_ap_ide_db::RootDatabase>,
+    call: &ast::MethodCallExpr,
+) -> Option<ra_ap_hir::Function> {
+    use ra_ap_hir::{AsAssocItem, AssocItemContainer, CallableKind, HasCrate, sym};
+    use ra_ap_ide_db::famous_defs::FamousDefs;
+    let db = sema.db;
+    let callable = sema.resolve_method_call_as_callable(call)?;
+    let CallableKind::Function(method) = callable.kind() else {
+        return None;
+    };
+    let result = callable.return_type(db);
+    let famous = FamousDefs(sema, result.krate(db));
+    let name = method.name(db);
+    let receiver = || Some(callable.receiver_param(db)?.1);
+    let (trait_id, method_name, parameters) = match method.as_assoc_item(db)?.container(db) {
+        AssocItemContainer::Impl(i) if name == sym::parse && i.self_ty(db).is_str() => (
+            famous.core_convert_FromStr()?,
+            sym::from_str,
+            vec![result.type_arguments().next()?],
+        ),
+        AssocItemContainer::Trait(t)
+            if name == sym::into && Some(t) == famous.core_convert_Into() =>
+        {
+            (
+                famous.core_convert_From()?,
+                sym::from,
+                vec![result.clone(), receiver()?],
+            )
+        }
+        AssocItemContainer::Trait(t)
+            if name == sym::try_into && Some(t) == famous.core_convert_TryInto() =>
+        {
+            (
+                famous.core_convert_TryFrom()?,
+                sym::try_from,
+                vec![result.type_arguments().next()?, receiver()?],
+            )
+        }
+        AssocItemContainer::Trait(t)
+            if name == sym::to_string && Some(t) == famous.alloc_string_ToString() =>
+        {
+            (
+                famous.core_fmt_Display()?,
+                sym::fmt,
+                vec![receiver()?.strip_reference()],
+            )
+        }
+        _ => return None,
+    };
+    let function = trait_id.function(db, &method_name)?;
+    let target = sema.resolve_trait_impl_method(result, trait_id, function, parameters)?;
+    target.as_assoc_item(db)?.implemented_trait(db)?;
+    Some(target)
+}
