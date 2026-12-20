@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(super) const VERSION: i64 = 9;
+pub(super) const VERSION: i64 = 10;
 
 pub(super) fn fresh(local: bool) -> String {
     if !local {
