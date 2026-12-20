@@ -46,18 +46,66 @@ requirement. A build uses the checked-out sources and the workspace lockfile.
 
 ## Analysis pipeline
 
-```text
-Application -> Query -> Core -> Model -> Facts
-            -> Analysis -> Storage -> Parser -> Languages
-                        -> Providers -> Frontend -> Syntax
-            -> Watch
+The arrows show how work and results move through the system. Dashed paths require an optional
+adapter. Cargo resolves the packages at build time.
+
+```mermaid
+flowchart TB
+    CLI["cli · commands and flags"] --> A["application · workspace and policy"]
+    W["watch · coalesced edits"] --> A
+    A -->|index or refresh| S["storage · snapshot validation"]
+    S -->|changed files| P["project · parser · languages"]
+    P --> F["frontend · language syntax and facts"]
+    F --> R["analysis · provider registry"]
+    R --> C["core · resolve calls in rounds"]
+    L["Language semantics and bridges"] -->|rules and evidence| R
+    C -->|publish through storage| G["Project snapshot"]
+    A -.->|indexed or dynamic| LS["lsp · server policies"]
+    A -.->|explicit Rust index| N["Rust Native worker"]
+    LS -.-> E["semantic-layer · saved evidence"]
+    N -.-> E
+    A -->|query| Q["query · graph traversal"]
+    G --> Q
+    E -->|validated results| Q
+    Q --> O["output · text and JSON"]
+    classDef localFlow fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef extra fill:#d1fae5,stroke:#059669,color:#064e3b
+    class S,P,F,R,C,L,G localFlow
+    class LS,N,E extra
 ```
+
+### Follow an edit
+
+The [shared worker](../crates/application/src/session/shared/worker.rs) coalesces changes through
+`watch`. [Storage](../crates/storage/src/index.rs) checks the previous snapshot and reuses unchanged
+records. Workspaces share one immutable input snapshot per refresh. A later pass reads the next
+generation. An unrelated edit can leave an idle language server asleep.
+
+The [registry](../crates/analysis/src/graph/registry.rs) prepares compilation units before call
+resolution. It passes artifact evidence to the FFI linker after resolution. The
+[IPC registry](../crates/analysis/src/bridges.rs) separately matches Tauri calls to handlers.
+Document analysis links page elements, script selectors and CSS rules.
+
+### Follow a query
+
+For `cg callers exampleFunction`, Application selects a workspace and effective mode. The
+[semantic reader](../crates/application/src/query/semantic.rs) checks saved evidence against the
+current inputs and settings. [Query](../crates/query/src/lib.rs) walks incoming edges. Application
+supplies policy and renders results through [Output](../crates/output/src/lib.rs).
+
+- `syntax` uses local rules. `indexed` can add current saved evidence without live requests.
+- `dynamic` can verify missing sites with a server and save supported answers. An opt-in
+  [watcher fallback](servers.md#analysis-modes) can select this mode for an indexed language.
+- [Rust Native](#optional-native-analysis) uses a separate direct-call overlay. The host checks
+  worker coordinates against declarations before using them.
+
+### Linking and extension points
 
 Core accepts a static `Pipeline`. It sorts files, assigns local IDs, builds lookup tables, collects
 destinations against a borrowed snapshot and publishes each round in order. The default registry
 prepares language and bridge indices, selects a resolver and constructs borrowed type rules. It
 completes interop links after the last round. Syntax mode uses these local semantic rules without
-starting a server. The application keeps `graph.link()`.
+starting a server. The application calls `graph.link()` through the Analysis facade.
 
 Add a language in its provider, syntax and semantics packages. Register it in the
 `languages::catalog!` macro and connect the corresponding Cargo features. Implement the
@@ -104,8 +152,7 @@ snapshot versions.
 
 ## Development and versions
 
-1. Start a module branch from the current integration revision. Synchronize an existing branch
-   before changing its package.
+1. Synchronize the existing module branch with the integration revision before editing its package.
 2. Change the owning package. For a language, register its provider in `languages` and implement the
    Syntax operations that produce its facts. Add the graph adapter and a fixture covering the new
    language. Keep graph traversal and publication outside the parser.

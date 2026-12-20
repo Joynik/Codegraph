@@ -8,14 +8,25 @@ files and lines from your terminal or AI agent.
 **HTML** · **CSS**
 
 [Install](#install) · [Quick start](#get-started) · [Languages](#languages) ·
-[Agent setup](#for-agents) · [Commands](docs/commands.md) ·
+[Architecture](#how-the-modules-work-together) · [Agent setup](#for-agents) ·
+[Commands](docs/commands.md) ·
 [Releases](https://github.com/Joynik/Codegraph/releases)
 
 ![A React handler calls Rust through Tauri. A JavaScript query connects an HTML button to a CSS rule.](docs/codegraph.svg)
 
-Try `cg ipc` in a Tauri app to find the frontend calls behind registered Rust commands. On a web
-page, pair `cg relations dom-target` with `cg relations dom-style` to see which elements a script
-selects and which CSS rules could style them.
+## What you can trace in 0.6.0
+
+| Question | Run |
+| --- | --- |
+| Which callers and tests could a change affect? | `cg impact exampleFunction --effects` |
+| Which frontend call reaches a registered Rust command? | `cg ipc` |
+| Which elements does a script select, and which CSS rules match? | `cg relations dom-target dom-style` |
+| Which Swift files compile together? Where does the program run? | `cg relations compiles embeds launches` |
+| Where do processes exchange data through files, pipes or sockets? | `cg relations interop` |
+
+A call and a shared data format tell you different things. For example, Codegraph can match a Rust
+serialization record to a Swift decoder by name and keys. Inspect the source locations in
+[relations](docs/commands.md#relations) to verify the handoff. Dynamic file paths remain candidates.
 
 ## Install
 
@@ -38,6 +49,18 @@ codegraph --help
 Homebrew and Cargo install both `codegraph` and `cg`. If another tool uses `cg`, install from source
 with `cargo install --path . --locked --bin codegraph`.
 
+### Build only the analyzers you need
+
+The default build includes seven language providers. JavaScript and TypeScript share one. For a
+smaller build with local Rust analysis and optional Python language server support, run
+
+```sh
+cargo build --locked -p codegraph --no-default-features --features rust-syntax,python-lsp
+```
+
+[Cargo features](docs/modules.md#selective-builds) select which adapters ship in the binary. Project
+settings choose which of those adapters run.
+
 ## Get started
 
 Run these commands in a trusted project. Replace `exampleFunction` with a function in your code.
@@ -59,11 +82,11 @@ For a one-time check without creating an index on disk, run `cg impact exampleFu
 
 | Language | What you can trace |
 | --- | --- |
-| [Rust](docs/graph.md#tauri-command-graph) | Calls across modules, methods on typed receivers and registered Tauri commands |
+| [Rust](docs/graph.md#tauri-command-graph) | Calls across Cargo packages, traits, generic receivers, macros and Tauri commands |
 | Python | Imports, re-exports, inherited methods and calls on local instances |
 | [TypeScript and JavaScript](docs/servers.md#javascript-and-typescript) | React components, callbacks, imports and DOM queries |
 | [Dart and Flutter](docs/servers.md#dart-and-flutter) | Widget callbacks, method chains, generated parts and Riverpod providers |
-| [Swift](docs/servers.md#swift) · Experimental | Overloaded functions, closures and calls across targets |
+| [Swift](docs/servers.md#swift) · Experimental | Overloads, closures, compilation units and Rust interop |
 | [HTML and CSS](docs/servers.md#html-and-css) | Stylesheets, selectors, custom properties and markup inserted through `innerHTML` |
 
 ## Choose how to analyze your project
@@ -77,6 +100,26 @@ Start with the built-in Tree-sitter parsers. You can
 | `indexed` | Use saved language server results. Refresh them with `codegraph index` or the watcher. |
 | `dynamic` | Let queries ask a language server for additional evidence and save supported results. |
 
+Language servers are off by default. Set `enabled = true` and `command` in the language’s `-lsp`
+section. If the server is unavailable, the local graph remains usable. Run `cg status` to compare
+configured and effective modes. With `indexed`, set `dynamic_fallback = true` to allow live queries
+when the watcher cannot maintain that language. The default is `false`.
+
+### Rust Native · optional
+
+For direct Rust calls, the [separate worker](tools/ra-native/README.md) uses rust-analyzer
+libraries. **Use only trusted projects and binaries.** Cargo can run build scripts and procedural
+macros. Pass the same absolute worker path when indexing and querying.
+
+```sh
+cg index --rust-native /absolute/path/to/codegraph-ra
+cg callers exampleFunction --rust-native /absolute/path/to/codegraph-ra
+```
+
+The saved results also support `callees` and `impact`. Run the index command again after edits. For
+this command, `--rust-native` selects `indexed` for Rust and bypasses the Rust language server. The
+watcher does not refresh Native results.
+
 ### Keep the graph current
 
 Run `codegraph watch` (alias for `codegraph start`) to keep the graph current until the terminal
@@ -85,6 +128,37 @@ refresh. Editor plugins can run
 [`codegraph start --foreground --events`](docs/commands.md#editor-events). Check the session with
 `codegraph status`. Use `codegraph stop` to disconnect or `codegraph stop --all` to stop the
 project.
+
+Multiple workspaces can share a project graph. Codegraph keeps server results separate by workspace
+and language. After an interrupted semantic pass, rerun `cg index` to resume compatible work. For
+large workspaces, `cg index --index-timeout 3600` allows one hour per workspace after server
+startup. Check coverage with `cg index --status --json`.
+
+## How the modules work together
+
+```mermaid
+flowchart TB
+    A["CLI or agent"] --> B["Application"]
+    W["Watcher"] -->|edits| B
+    B -->|index| C["Analysis · parsers and bridges"]
+    C --> D["Core · resolve calls"]
+    D --> E["Storage · project snapshot"]
+    B -.-> F["Optional LSP or Rust Native"]
+    F -.-> G["Saved evidence"]
+    B -->|request| Q["Query"]
+    E --> Q
+    G --> Q
+    Q --> O["Output · text or JSON"]
+    classDef localFlow fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef extra fill:#d1fae5,stroke:#059669,color:#064e3b
+    class C,D,E localFlow
+    class F,G extra
+```
+
+Solid arrows show local analysis and queries. Dotted arrows show optional server or worker results.
+Follow an edit or a query in the [module map](docs/modules.md#analysis-pipeline). It also covers
+[provider interfaces](docs/modules.md#provider-interfaces) and
+[independent package versions](docs/modules.md#development-and-versions).
 
 ## For agents
 
@@ -100,14 +174,11 @@ By default, `init` installs the [agent skill](skills/codegraph/SKILL.md) in
 Manager links. Keep `codegraph` on PATH.
 
 Run `codegraph` for the menu, `codegraph -h` for help or `codegraph -V` for the version. See the
-[command reference](docs/commands.md) and [user guide](docs/README.md). See the
-[module map](docs/modules.md) for development.
+[command reference](docs/commands.md) and [user guide](docs/README.md).
 
 ## Dependencies
 
-The default `syntax` mode uses built-in parsers. Language servers are optional. For
-[indexed or dynamic analysis](docs/servers.md#analysis-modes), choose one server per language. Set
-both `enabled = true` and `command` in its `-lsp` section.
+For [indexed or dynamic analysis](docs/servers.md#analysis-modes), choose one server per language.
 
 | Language | Recommended setup | Homebrew alternative |
 | --- | --- | --- |
