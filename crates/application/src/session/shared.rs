@@ -59,7 +59,7 @@ impl State {
     fn effective(&self, options: &settings::Options) -> analysis::Policies {
         let mut modes = options.policies.clone();
         for (lang, mode) in &mut modes {
-            if self.errors.contains_key(lang) {
+            if *mode != analysis::Policy::Native && self.errors.contains_key(lang) {
                 *mode = analysis::Policy::Syntax;
             } else if *mode == analysis::Policy::Indexed
                 && options.dynamic_fallback.get(lang) == Some(&true)
@@ -444,6 +444,17 @@ fn report(args: &Args, roots: &[workspace::Workspace], state: &State) -> Result<
                     root.display(),
                     args.hook_minutes
                 );
+            }
+        } else if args.policy(lang) == analysis::Policy::Native {
+            let backend = if state.degraded.contains(lang) {
+                "syntax"
+            } else {
+                "native"
+            };
+            row["backend"] = json!(backend);
+            row["ready"] = json!(!state.failed);
+            if !args.json && !args.events {
+                println!("{backend} {lang} {}", root.display());
             }
         } else if let Some(e) = state
             .workspace_errors

@@ -105,7 +105,7 @@ pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph
             });
         }
     }
-    codegraph::native::select(base, plans)
+    codegraph::native::select(base, plans, |e| crate::logging::error("native_index", e))
 }
 pub fn requested(options: &settings::Options, lang: &str) -> bool {
     options.configured.get(lang) == Some(&Policy::Native)

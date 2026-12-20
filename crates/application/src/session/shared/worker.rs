@@ -357,6 +357,11 @@ pub fn serve() -> Result<()> {
                     state.errors.insert(lang.clone(), error.clone());
                 }
             }
+            for (lang, mode) in &args.policies {
+                if *mode == analysis::Policy::Native && !codegraph::native::active(lang) {
+                    degraded.push(lang.clone());
+                }
+            }
             degraded.sort();
             degraded.dedup();
             let partial = !degraded.is_empty() || !state.errors.is_empty();

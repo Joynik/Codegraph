@@ -81,7 +81,37 @@ fn dynamic_refreshes_once_and_shares_native_without_polluting_syntax() {
     run(&root, &["index"]);
     let fallback = run(&root, &query);
     assert!(fallback.contains("alias") && !fallback.contains("nativegraph"));
+    let log = root.join(".codegraph/logs/errors.jsonl");
+    assert!(!log.exists());
+    fs::write(&cfg, "[rust]\nmode='native'\n[logging]\nenabled=true\n").unwrap();
+    run(&root, &["index"]);
+    let record = fs::read_to_string(log).unwrap();
+    assert!(record.contains("native_index") && !record.contains(base.to_str().unwrap()));
     fs::remove_file(worker).unwrap();
     let fallback = run(&root, &query);
     assert!(fallback.contains("alias") && !fallback.contains("nativegraph"));
+}
+
+#[test]
+fn partial_workspace_survives_bridge_linking_even_without_functions() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = base.join("probe");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='probe'\nversion='1.0.0'\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/lib.rs"), "pub struct T;\n").unwrap();
+    let worker = base.join("worker");
+    let doc = json!({"version":2,"language":"rust","workspaces":[{"files":["src/lib.rs"],"partial":true,"definitions":[],"sites":[]}]});
+    fs::write(&worker, format!("#!/bin/sh\necho '{doc}'\n")).unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(base.join("settings.toml"), "[rust]\nmode='native'\n").unwrap();
+    run(&root, &["index"]);
+    let status: serde_json::Value =
+        serde_json::from_str(&run(&root, &["index", "--status", "--json"])).unwrap();
+    assert_eq!(status["languages"]["rust"]["partial_files"], 1);
+    assert_eq!(status["languages"]["rust"]["state"], "partial");
 }
