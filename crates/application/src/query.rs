@@ -305,7 +305,7 @@ impl Project {
                 "workspace input changed"
             );
             let text = codegraph::source::read(&self.root, path)?;
-            #[cfg(feature = "swift")]
+            #[cfg(feature = "swift-lsp")]
             if crate::profiles::policy(&self.lang).rebase {
                 // A closed document needs didOpen with the prior version
                 // before the first didChange. Bound outstanding diagnostics.

@@ -14,9 +14,9 @@ mod query;
 mod session;
 mod settings;
 mod skill;
-#[cfg(feature = "swift")]
+#[cfg(feature = "swift-lsp")]
 use codegraph_swift_lsp as swift;
-#[cfg(feature = "typescript")]
+#[cfg(feature = "typescript-lsp")]
 use codegraph_typescript_lsp as typescript;
 mod workspace;
 use anyhow::{Context, Result, bail, ensure};
@@ -59,21 +59,21 @@ struct Config {
     #[serde(skip)]
     commands: std::collections::BTreeMap<String, Vec<String>>,
     typescript: Option<Vec<String>>,
-    #[cfg(feature = "swift")]
+    #[cfg(feature = "swift-lsp")]
     swift: swift::Settings,
     prefer_project_tsc: bool,
     #[serde(default)]
     trusted_projects: Vec<PathBuf>,
 }
 impl Config {
-    #[cfg(feature = "typescript")]
+    #[cfg(feature = "typescript-lsp")]
     fn trusted_tsc(&self, root: &Path) -> bool {
         typescript::trusted(root, self.prefer_project_tsc, &self.trusted_projects)
     }
     // Identify the server without executing a version probe on offline queries.
     fn identity(&self, lang: &str, root: &Path) -> Option<u64> {
         codegraph_languages::provider(lang)?;
-        #[cfg(feature = "swift")]
+        #[cfg(feature = "swift-lsp")]
         if crate::profiles::policy(lang).rebase {
             return workspace::command_id(
                 root,
@@ -86,11 +86,11 @@ impl Config {
         if lang != "typescript" {
             return None;
         }
-        #[cfg(not(feature = "typescript"))]
+        #[cfg(not(feature = "typescript-lsp"))]
         {
             None
         }
-        #[cfg(feature = "typescript")]
+        #[cfg(feature = "typescript-lsp")]
         {
             let cmd = typescript::identity_command(
                 root,
@@ -108,9 +108,9 @@ impl Config {
         );
         match lang {
             l if self.commands.contains_key(l) => Ok(self.commands[l].clone()),
-            #[cfg(feature = "swift")]
+            #[cfg(feature = "swift-lsp")]
             "swift" => self.swift.server_args(root, true, logging::error),
-            #[cfg(feature = "typescript")]
+            #[cfg(feature = "typescript-lsp")]
             "typescript" => typescript::command(root, self.trusted_tsc(root), self.typescript),
             _ => bail!("unsupported server: {lang}"),
         }
@@ -123,7 +123,7 @@ fn position(s: &str) -> Option<(&Path, usize, usize)> {
 }
 struct Project {
     evidence: Option<query::semantic::dynamic::Evidence>,
-    #[cfg(feature = "swift")]
+    #[cfg(feature = "swift-lsp")]
     swift_buffers: query::semantic::Buffers,
     semantic_delta: Option<query::semantic::Delta>,
     // Retained only in a worker with a matching workspace stamp and publication.
@@ -156,9 +156,9 @@ impl Project {
             .context("unknown language")?
             .name;
         let command_id = workspace::command_id(root, cmd);
-        #[cfg(not(feature = "swift"))]
+        #[cfg(not(feature = "swift-lsp"))]
         let package = None;
-        #[cfg(feature = "swift")]
+        #[cfg(feature = "swift-lsp")]
         let package = if crate::profiles::policy(lang).rebase {
             swift::Package::prepare(args.root.as_deref().unwrap_or(root), root)
                 .map(|p| p.map(|v| Box::new(v) as Box<dyn codegraph_lsp::Mapping>))
@@ -166,11 +166,11 @@ impl Project {
         } else {
             None
         };
-        #[cfg(feature = "swift")]
+        #[cfg(feature = "swift-lsp")]
         let prepare_index = package.is_some();
         let deadline = Instant::now() + std::time::Duration::from_secs(args.timeout);
         let server = match lang {
-            #[cfg(feature = "rust")]
+            #[cfg(feature = "rust-lsp")]
             "rust" => {
                 let default = [codegraph_rust_lsp::ADAPTER];
                 let ids = args
@@ -207,7 +207,7 @@ impl Project {
             )?,
         };
         // A generated package needs its first build before the shorter per-query deadline.
-        #[cfg(feature = "swift")]
+        #[cfg(feature = "swift-lsp")]
         let server = if prepare_index {
             let mut server = server;
             crate::profiles::policy(lang).sync(&mut server)?;
@@ -216,7 +216,7 @@ impl Project {
             server
         };
         Ok(Self {
-            #[cfg(feature = "swift")]
+            #[cfg(feature = "swift-lsp")]
             swift_buffers: Default::default(),
             semantic_delta: None,
             evidence: None,
@@ -370,7 +370,7 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
         .context("no workspace")?;
     ensure!(idle > 0, "start requires a nonzero idle timeout");
     if !args.no_index {
-        #[cfg(feature = "swift")]
+        #[cfg(feature = "swift-lsp")]
         swift::prepare_state(base, &roots)?;
         return session::shared::start(base, &request, &roots, idle);
     }
@@ -567,9 +567,15 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
             args.policies.insert(lang.clone(), options.configured[lang]);
         }
     }
+    for lang in analysis::LANGUAGES {
+        if !profiles::compiled(lang) {
+            args.policies.insert(lang.into(), analysis::Policy::Syntax);
+        }
+    }
     if let Some(bin) = &args.rust_native {
         ensure!(
-            codegraph_languages::provider("rust").is_some_and(|p| p.native)
+            cfg!(feature = "rust-native")
+                && codegraph_languages::provider("rust").is_some_and(|p| p.native)
                 && bin.is_absolute()
                 && matches!(
                     args.mode,
@@ -835,7 +841,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
     } else {
         None
     };
-    #[cfg(feature = "rust")]
+    #[cfg(feature = "rust-native")]
     if let (Some(bin), Some(index)) = (&args.rust_native, index.as_mut()) {
         query::semantic::native::apply(&base, index, bin);
     }

@@ -49,16 +49,16 @@ fn poll(root: &Path, options: &super::Args, previous: &mut Option<u64>) -> bool 
 
 pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     let grouped = (!options.syntax_only).then(|| crate::workspace::grouped(root, options));
-    #[cfg(feature = "swift")]
+    #[cfg(feature = "swift-lsp")]
     if let Some(Ok(roots)) = &grouped {
         crate::swift::prepare_state(root, roots)?;
     }
     let changed = Index::refresh_count(root, !options.events)?;
     let complete =
         grouped.is_none_or(|groups| super::query::semantic::refresh(root, options, groups));
-    #[cfg(not(feature = "rust"))]
+    #[cfg(not(feature = "rust-native"))]
     let native = options.rust_native.is_none();
-    #[cfg(feature = "rust")]
+    #[cfg(feature = "rust-native")]
     let native = options.rust_native.as_ref().is_none_or(|bin| {
         super::query::semantic::native::index(root, options, bin)
             .inspect_err(|e| {

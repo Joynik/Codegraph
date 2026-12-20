@@ -1,9 +1,10 @@
 use codegraph_server_policy::Policy;
 macro_rules! policies {
-    ($(($feature:literal, $module:ident, $server:ident $(, $analysis:ident)?)),+) => {
+    ($(($feature:literal, $module:ident, $server_feature:literal, $server:ident $(, $analysis:ident)?)),+) => {
+pub fn compiled(lang:&str)->bool{match lang{$($feature=>cfg!(feature=$server_feature),)+_=>false}}
         pub fn versions(lang: &str) -> [&'static str; 5] {
             let adapter = match lang {
-                $(#[cfg(feature = $feature)] $feature => $server::VERSION,)+
+                $(#[cfg(feature = $server_feature)] $feature => $server::VERSION,)+
                 _ => "",
             };
             [
@@ -13,7 +14,7 @@ macro_rules! policies {
         }
         pub fn policy(lang: &str) -> Policy {
             match lang {
-                $(#[cfg(feature = $feature)] $feature => $server::policy(),)+
+                $(#[cfg(feature = $server_feature)] $feature => $server::policy(),)+
                 _ => Policy::default(),
             }
         }

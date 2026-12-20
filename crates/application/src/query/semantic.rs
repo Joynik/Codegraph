@@ -1,19 +1,19 @@
 //! A bounded, disposable semantic layer per workspace language. Only exact local
 //! coordinates cross the process boundary. Never persist opaque server objects.
-#[cfg(all(feature = "swift", test))]
+#[cfg(all(feature = "swift-lsp", test))]
 mod body;
 mod checkpoint;
-#[cfg(feature = "rust")]
+#[cfg(feature = "rust-native")]
 pub(crate) mod native;
 mod references;
 pub(super) mod resources;
 mod sites;
 use codegraph::graph::MatchesTarget;
-#[cfg(feature = "swift")]
+#[cfg(feature = "swift-lsp")]
 pub(crate) use codegraph_swift_lsp::buffers::Buffers;
 mod delta;
 pub(crate) mod dynamic;
-#[cfg(feature = "swift")]
+#[cfg(feature = "swift-lsp")]
 mod swift;
 use super::*;
 use codegraph::graph::{Graph, Id};
@@ -50,7 +50,7 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) ->
     }
     (crate::profiles::versions(lang), root, config, identity).hash(&mut hash);
     workspace::hash_environment(&mut hash);
-    #[cfg(feature = "python")]
+    #[cfg(feature = "python-lsp")]
     if crate::profiles::policy(lang).environment {
         workspace::python_dependencies(root, &workspace::python_modules(index.graph()?))
             .hash(&mut hash);
@@ -172,7 +172,7 @@ pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) ->
             Some((project, stamp)),
             &Index::require(base)?,
         )?;
-        #[cfg(feature = "swift")]
+        #[cfg(feature = "swift-lsp")]
         if crate::profiles::policy(&project.lang).rebase {
             project.swift_buffers = Buffers::capture(&project.root, stamp.files.keys());
         }
@@ -195,7 +195,7 @@ fn build(
     if previous.as_ref().is_some_and(|l| l.key == key) {
         return Ok(());
     }
-    #[cfg(feature = "swift")]
+    #[cfg(feature = "swift-lsp")]
     if crate::profiles::policy(lang).rebase
         && let Some(old) = &previous
         && reuse_swift(base, root, args, index, old, key, &file)?
@@ -203,9 +203,9 @@ fn build(
         return Ok(());
     }
     let g = index.graph()?;
-    #[cfg(feature = "swift")]
+    #[cfg(feature = "swift-lsp")]
     let generated = crate::profiles::policy(lang).rebase && crate::swift::generated(root)?;
-    #[cfg(feature = "swift")]
+    #[cfg(feature = "swift-lsp")]
     let layout = generated
         .then(|| crate::swift::Layout::read(root))
         .transpose()?;
@@ -222,11 +222,11 @@ fn build(
         let path = &g.files[id.0].path;
         local_files.contains(path.as_path())
             && base.join(path).strip_prefix(root).is_ok_and(|file| {
-                #[cfg(feature = "swift")]
+                #[cfg(feature = "swift-lsp")]
                 {
                     layout.as_ref().is_none_or(|l| l.includes(file))
                 }
-                #[cfg(not(feature = "swift"))]
+                #[cfg(not(feature = "swift-lsp"))]
                 {
                     let _ = file;
                     true
@@ -300,7 +300,7 @@ fn build(
         &mut owned
     };
     p.excluded = codegraph::Exclusions::load(base)?;
-    #[cfg(feature = "swift")]
+    #[cfg(feature = "swift-lsp")]
     if crate::profiles::policy(lang).rebase && !generated {
         crate::profiles::policy(lang).sync(&mut p.server)?;
     }
@@ -317,7 +317,7 @@ fn build(
     p.server.request_limit = Some(std::time::Duration::from_secs(args.rpc_timeout));
     let mut layer = Layer {
         key,
-        #[cfg(feature = "swift")]
+        #[cfg(feature = "swift-lsp")]
         layout: if crate::profiles::policy(lang).rebase {
             swift::capture(index)
         } else {
@@ -388,7 +388,7 @@ fn build(
 
 // The monitor checks before starting a replacement server. A stale
 // document cache must never be labelled as synchronized by this shortcut.
-#[cfg(feature = "swift")]
+#[cfg(feature = "swift-lsp")]
 pub(crate) fn refresh_swift(base: &Path, root: &Path, args: &Args) -> Result<bool> {
     let index = Index::current(base)?;
     let file = path(base, root, "swift")?;
@@ -405,7 +405,7 @@ pub(crate) fn refresh_swift(base: &Path, root: &Path, args: &Args) -> Result<boo
     reuse_swift(base, root, args, &index, &old, key, &file)
 }
 
-#[cfg(feature = "swift")]
+#[cfg(feature = "swift-lsp")]
 fn reuse_swift(
     base: &Path,
     root: &Path,
@@ -468,7 +468,10 @@ pub fn load(
     (root, lang): &workspace::Workspace,
     args: &Args,
 ) -> Option<Layer> {
-    if !args.saved(lang) || crate::profiles::policy(lang).native && args.rust_native.is_some() {
+    if !args.saved(lang)
+        || codegraph_languages::provider(lang).is_some_and(|p| p.native)
+            && args.rust_native.is_some()
+    {
         return None;
     }
     let valid = |l: &Layer| {
@@ -919,7 +922,8 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
                 let file = path(base, root, lang)?;
                 let mut row = json!({"files":files,"state":"missing"});
                 if !args.saved(lang)
-                    || crate::profiles::policy(lang).native && args.rust_native.is_some()
+                    || codegraph_languages::provider(lang).is_some_and(|p| p.native)
+                        && args.rust_native.is_some()
                 {
                     row["state"] = json!("disabled");
                 } else if file.try_exists()? {

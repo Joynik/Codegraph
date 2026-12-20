@@ -245,7 +245,7 @@ fn signature(args: &Args) -> Result<u64> {
     let base = args.root.as_deref().context("missing project")?;
     let cfg = Config::load(base, args.config.as_deref())?;
     for program in [
-        #[cfg(feature = "swift")]
+        #[cfg(feature = "swift-lsp")]
         cfg.swift.command.first(),
         cfg.typescript.as_ref().and_then(|cmd| cmd.first()),
     ]

@@ -122,7 +122,7 @@ pub fn stamp(root: &Path, explicit: &[PathBuf], lang: &str) -> Result<Stamp> {
     }
     let mut hash = Xxh3::new();
     apps.hash(&mut hash);
-    #[cfg(feature = "python")]
+    #[cfg(feature = "python-lsp")]
     if lang == "python" {
         python_inputs(root).hash(&mut hash);
     }
@@ -547,7 +547,7 @@ pub fn batch_methods(
 
 // Dependency changes can affect definitions without touching a source file.
 // Inspect only environment markers and package directories, never package trees.
-#[cfg(feature = "python")]
+#[cfg(feature = "python-lsp")]
 pub use codegraph_python_lsp::{python_dependencies, python_inputs, python_modules};
 pub fn dependency_files(lang: &str) -> &'static [&'static str] {
     codegraph_languages::provider(lang).map_or(&[], |p| p.dependencies)

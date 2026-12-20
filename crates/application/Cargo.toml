@@ -7,7 +7,6 @@ publish = false
 [dependencies]
 codegraph-semantic-layer = { path = "../semantic-layer", version = "0.1.0" }
 codegraph-rust-native-adapter = { optional=true,path = "../rust-native-adapter", version = "0.1.0" }
-codegraph-native-client = { optional=true,path = "../native-client", version = "0.1.0" }
 
 codegraph-dart-lsp = { optional = true, path = "../dart-lsp", version = "0.1.0" }
 codegraph-css-lsp = { optional = true, path = "../css-lsp", version = "0.1.0" }
@@ -40,10 +39,25 @@ xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }
 
 [features]
 default = ["rust", "python", "typescript", "swift", "html", "css", "dart"]
-rust = ["dep:codegraph-rust-native-adapter","dep:codegraph-native-client","dep:codegraph-rust-lsp","codegraph-analysis/rust"]
-python = ["dep:codegraph-python-lsp","codegraph-analysis/python"]
-typescript = ["dep:codegraph-typescript-lsp","codegraph-analysis/typescript"]
-swift = ["dep:codegraph-swift-lsp","codegraph-analysis/swift"]
-html = ["dep:codegraph-html-lsp","codegraph-analysis/html"]
-css = ["dep:codegraph-css-lsp","codegraph-analysis/css"]
-dart = ["dep:codegraph-dart-lsp","codegraph-analysis/dart"]
+rust-syntax = ["codegraph-analysis/rust"]
+rust-lsp = ["rust-syntax","dep:codegraph-rust-lsp"]
+rust = ["rust-lsp","rust-native"]
+python-syntax = ["codegraph-analysis/python"]
+python-lsp = ["python-syntax","dep:codegraph-python-lsp"]
+python = ["python-lsp"]
+typescript-syntax = ["codegraph-analysis/typescript"]
+typescript-lsp = ["typescript-syntax","dep:codegraph-typescript-lsp"]
+typescript = ["typescript-lsp"]
+swift-syntax = ["codegraph-analysis/swift"]
+swift-lsp = ["swift-syntax","dep:codegraph-swift-lsp"]
+swift = ["swift-lsp"]
+html-syntax = ["codegraph-analysis/html"]
+html-lsp = ["html-syntax","dep:codegraph-html-lsp"]
+html = ["html-lsp"]
+css-syntax = ["codegraph-analysis/css"]
+css-lsp = ["css-syntax","dep:codegraph-css-lsp"]
+css = ["css-lsp"]
+dart-syntax = ["codegraph-analysis/dart"]
+dart-lsp = ["dart-syntax","dep:codegraph-dart-lsp"]
+dart = ["dart-lsp"]
+rust-native = ["rust-syntax","dep:codegraph-rust-native-adapter"]

@@ -7,18 +7,18 @@ pub type Language = codegraph_api::Provider<tree_sitter::Language>;
 macro_rules! catalog {
     ($consumer:ident) => {
         $consumer! {
-            ("rust", codegraph_rust, codegraph_rust_lsp, codegraph_rust_semantics),
-            ("python", codegraph_python, codegraph_python_lsp, codegraph_python_semantics),
-            ("typescript", codegraph_typescript, codegraph_typescript_lsp, codegraph_typescript_semantics),
-            ("swift", codegraph_swift, codegraph_swift_lsp, codegraph_swift_semantics),
-            ("html", codegraph_html, codegraph_html_lsp),
-            ("css", codegraph_css, codegraph_css_lsp),
-            ("dart", codegraph_dart, codegraph_dart_lsp, codegraph_dart_semantics)
+            ("rust", codegraph_rust, "rust-lsp", codegraph_rust_lsp, codegraph_rust_semantics),
+            ("python", codegraph_python, "python-lsp", codegraph_python_lsp, codegraph_python_semantics),
+            ("typescript", codegraph_typescript, "typescript-lsp", codegraph_typescript_lsp, codegraph_typescript_semantics),
+            ("swift", codegraph_swift, "swift-lsp", codegraph_swift_lsp, codegraph_swift_semantics),
+            ("html", codegraph_html, "html-lsp", codegraph_html_lsp),
+            ("css", codegraph_css, "css-lsp", codegraph_css_lsp),
+            ("dart", codegraph_dart, "dart-lsp", codegraph_dart_lsp, codegraph_dart_semantics)
         }
     };
 }
 macro_rules! registry {
-    ($(($feature:literal, $module:ident, $server:ident $(, $analysis:ident)?)),+) => {
+    ($(($feature:literal, $module:ident, $server_feature:literal, $server:ident $(, $analysis:ident)?)),+) => {
         pub fn source_rules(path: &Path) -> codegraph_syntax::SourceRules {
             match language(path) {
                 $(#[cfg(feature = $feature)] Some($feature) => $module::source_rules(),)+

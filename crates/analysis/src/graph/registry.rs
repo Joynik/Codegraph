@@ -3,7 +3,7 @@ use codegraph_core::graph::Graph;
 use codegraph_frontend::{Analyzer, Observers, Sites};
 use inference::Rules;
 macro_rules! analyzers {
-    ($(($feature:literal, $module:ident, $server:ident $(, $analysis:ident)?)),+) => {
+    ($(($feature:literal, $module:ident, $server_feature:literal, $server:ident $(, $analysis:ident)?)),+) => {
         static PROVIDERS: &[&dyn Analyzer] = &[
             #[cfg(any(feature="typescript", feature="html", feature="css"))]
             &resources::Provider,

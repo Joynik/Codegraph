@@ -7,14 +7,79 @@ fn discovery_and_index_agree_with_the_compiled_languages() {
     let root = tmp.path().canonicalize().unwrap();
     let mut expected = BTreeSet::new();
     for (file, lang, enabled) in [
-        ("lib.rs", "rust", cfg!(feature = "rust")),
-        ("test.py", "python", cfg!(feature = "python")),
-        ("main.swift", "swift", cfg!(feature = "swift")),
-        ("app.tsx", "typescript", cfg!(feature = "typescript")),
-        ("view.js", "typescript", cfg!(feature = "typescript")),
-        ("index.html", "html", cfg!(feature = "html")),
-        ("style.css", "css", cfg!(feature = "css")),
-        ("app.dart", "dart", cfg!(feature = "dart")),
+        (
+            "lib.rs",
+            "rust",
+            cfg!(any(
+                feature = "rust",
+                feature = "rust-syntax",
+                feature = "rust-lsp",
+                feature = "rust-native"
+            )),
+        ),
+        (
+            "test.py",
+            "python",
+            cfg!(any(
+                feature = "python",
+                feature = "python-syntax",
+                feature = "python-lsp"
+            )),
+        ),
+        (
+            "main.swift",
+            "swift",
+            cfg!(any(
+                feature = "swift",
+                feature = "swift-syntax",
+                feature = "swift-lsp"
+            )),
+        ),
+        (
+            "app.tsx",
+            "typescript",
+            cfg!(any(
+                feature = "typescript",
+                feature = "typescript-syntax",
+                feature = "typescript-lsp"
+            )),
+        ),
+        (
+            "view.js",
+            "typescript",
+            cfg!(any(
+                feature = "typescript",
+                feature = "typescript-syntax",
+                feature = "typescript-lsp"
+            )),
+        ),
+        (
+            "index.html",
+            "html",
+            cfg!(any(
+                feature = "html",
+                feature = "html-syntax",
+                feature = "html-lsp"
+            )),
+        ),
+        (
+            "style.css",
+            "css",
+            cfg!(any(
+                feature = "css",
+                feature = "css-syntax",
+                feature = "css-lsp"
+            )),
+        ),
+        (
+            "app.dart",
+            "dart",
+            cfg!(any(
+                feature = "dart",
+                feature = "dart-syntax",
+                feature = "dart-lsp"
+            )),
+        ),
     ] {
         let path = root.join(file);
         fs::write(&path, "\n").unwrap();
@@ -78,13 +143,63 @@ fn published_snapshot_identifies_the_active_grammars() {
         assert!(names.contains(name));
     }
     for (name, enabled) in [
-        ("rust", cfg!(feature = "rust")),
-        ("python", cfg!(feature = "python")),
-        ("swift", cfg!(feature = "swift")),
-        ("typescript", cfg!(feature = "typescript")),
-        ("css", cfg!(feature = "css")),
-        ("html", cfg!(feature = "html")),
-        ("dart", cfg!(feature = "dart")),
+        (
+            "rust",
+            cfg!(any(
+                feature = "rust",
+                feature = "rust-syntax",
+                feature = "rust-lsp",
+                feature = "rust-native"
+            )),
+        ),
+        (
+            "python",
+            cfg!(any(
+                feature = "python",
+                feature = "python-syntax",
+                feature = "python-lsp"
+            )),
+        ),
+        (
+            "swift",
+            cfg!(any(
+                feature = "swift",
+                feature = "swift-syntax",
+                feature = "swift-lsp"
+            )),
+        ),
+        (
+            "typescript",
+            cfg!(any(
+                feature = "typescript",
+                feature = "typescript-syntax",
+                feature = "typescript-lsp"
+            )),
+        ),
+        (
+            "css",
+            cfg!(any(
+                feature = "css",
+                feature = "css-syntax",
+                feature = "css-lsp"
+            )),
+        ),
+        (
+            "html",
+            cfg!(any(
+                feature = "html",
+                feature = "html-syntax",
+                feature = "html-lsp"
+            )),
+        ),
+        (
+            "dart",
+            cfg!(any(
+                feature = "dart",
+                feature = "dart-syntax",
+                feature = "dart-lsp"
+            )),
+        ),
     ] {
         assert_eq!(names.contains(name), enabled, "{name}");
         for suffix in ["", "-syntax", "-semantics", "-project"] {

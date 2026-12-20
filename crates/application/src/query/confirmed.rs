@@ -34,7 +34,7 @@ fn revision(
         });
         stamp.hash(&mut hash);
     }
-    #[cfg(feature = "python")]
+    #[cfg(feature = "python-lsp")]
     if crate::profiles::policy(lang).environment
         && let Ok(index) = Index::current(base)
     {

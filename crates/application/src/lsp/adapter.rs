@@ -1,9 +1,9 @@
-#[cfg(any(feature = "rust", test))]
+#[cfg(any(feature = "rust-lsp", test))]
 use super::*;
 pub(crate) use codegraph_cli::Adapter;
 // A successful empty response is final. Only unavailability or a missing
 // operation permits advancing to another candidate.
-#[cfg(any(feature = "rust", test))]
+#[cfg(any(feature = "rust-lsp", test))]
 pub(crate) fn select<T, U>(ordered: &[T], mut connect: impl FnMut(&T) -> Result<U>) -> Result<U> {
     let mut last = anyhow::anyhow!("no compatible server");
     for id in ordered {
@@ -14,7 +14,7 @@ pub(crate) fn select<T, U>(ordered: &[T], mut connect: impl FnMut(&T) -> Result<
     }
     Err(last)
 }
-#[cfg(feature = "rust")]
+#[cfg(feature = "rust-lsp")]
 pub(crate) fn connect<T>(
     args: &crate::Args,
     root: &Path,

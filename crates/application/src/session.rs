@@ -437,7 +437,7 @@ struct Monitor {
     args: Args,
     generation: Option<codegraph::Generation>,
     dependency_key: Option<u64>,
-    #[cfg(feature = "python")]
+    #[cfg(feature = "python-lsp")]
     modules: Vec<PathBuf>,
     next: Instant,
 }
@@ -450,7 +450,7 @@ impl Monitor {
         Some(Self {
             args: args.clone(),
             generation: Index::generation(base).ok(),
-            #[cfg(feature = "python")]
+            #[cfg(feature = "python-lsp")]
             modules: Vec::new(),
             dependency_key: None,
             next: Instant::now(),
@@ -469,7 +469,7 @@ impl Monitor {
         let base = self.args.root.as_deref().context("missing index root")?;
         let current = Index::generation(base)?;
         let dependency_key = match crate::profiles::policy(&setup.lang).dependency_key {
-            #[cfg(feature = "python")]
+            #[cfg(feature = "python-lsp")]
             Some(key) => {
                 if self.dependency_key.is_none() || self.generation != Some(current) {
                     self.modules = workspace::python_modules(Index::current(base)?.graph()?);
@@ -496,7 +496,7 @@ impl Monitor {
             identity.is_some() && identity == workspace::command_id(&setup.root, &setup.cmd),
             "server configuration changed, restart the session"
         );
-        #[cfg(feature = "swift")]
+        #[cfg(feature = "swift-lsp")]
         if crate::profiles::policy(&setup.lang).rebase
             && query::semantic::refresh_swift(base, &setup.root, &self.args)?
         {

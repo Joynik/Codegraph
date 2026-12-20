@@ -1,13 +1,13 @@
 use super::*;
-#[cfg(feature = "python")]
+#[cfg(feature = "python-lsp")]
 use codegraph::callback::{argument, parameter_at};
-#[cfg(not(feature = "python"))]
+#[cfg(not(feature = "python-lsp"))]
 impl Project {
     pub fn callback(&mut self, _: &str, _: &str, _: usize) -> Result<Vec<(String, String)>> {
         Ok(Vec::new())
     }
 }
-#[cfg(feature = "python")]
+#[cfg(feature = "python-lsp")]
 impl Project {
     pub fn callback(&mut self, name: &str, uri: &str, row: usize) -> Result<Vec<(String, String)>> {
         let line = self

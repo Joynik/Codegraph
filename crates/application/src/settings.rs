@@ -242,9 +242,9 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
             "agent" | "prefer_project_tsc" => {
                 ensure!(value.is_bool(), "{key} expects true or false")
             }
-            #[cfg(feature = "swift")]
+            #[cfg(feature = "swift-lsp")]
             "swift" if value.is_table() => crate::swift::validate(value)?,
-            #[cfg(not(feature = "swift"))]
+            #[cfg(not(feature = "swift-lsp"))]
             "swift" if value.is_table() => {}
             lang if codegraph_languages::KNOWN.contains(&lang) => ensure!(
                 strings()
@@ -482,17 +482,20 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
             table.get(lang)
         };
         let executable = command.and_then(|v| v.as_array()?.first()?.as_str());
-        if options.lsp_enabled.get(lang) != Some(&true) || executable.is_none() {
+        if !crate::profiles::compiled(lang)
+            || options.lsp_enabled.get(lang) != Some(&true)
+            || executable.is_none()
+        {
             *mode = crate::analysis::Policy::Syntax;
             continue;
         }
         let standard_tsc = lang == "typescript" && is_standard_tsc(command);
         let found = if standard_tsc {
-            #[cfg(not(feature = "typescript"))]
+            #[cfg(not(feature = "typescript-lsp"))]
             {
                 false
             }
-            #[cfg(feature = "typescript")]
+            #[cfg(feature = "typescript-lsp")]
             {
                 crate::typescript::available(base, &table)
             }
@@ -543,9 +546,9 @@ pub fn startup_options(base: &Path, explicit: Option<&Path>) -> Result<Options> 
 pub fn options(base: &Path, explicit: Option<&Path>) -> Result<Options> {
     Ok(load(base, explicit, false)?.1)
 }
-#[cfg(feature = "typescript")]
+#[cfg(feature = "typescript-lsp")]
 use crate::typescript::is_standard_tsc;
-#[cfg(not(feature = "typescript"))]
+#[cfg(not(feature = "typescript-lsp"))]
 fn is_standard_tsc(_: Option<&toml::Value>) -> bool {
     false
 }
@@ -574,7 +577,7 @@ impl Config {
                 }
             }
         }
-        #[cfg(not(feature = "swift"))]
+        #[cfg(not(feature = "swift-lsp"))]
         table.remove("swift");
         let mut config: Self = table.try_into()?;
         config.commands = commands;
