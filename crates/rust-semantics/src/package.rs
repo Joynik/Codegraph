@@ -1,6 +1,6 @@
 use super::*;
-use crate::graph::modules::{Modules, Symbol};
-use codegraph_project::cargo::{Manifest, Package};
+use codegraph_core::graph::modules::{Modules, Symbol};
+use codegraph_project::cargo::Manifest;
 fn module_path(table: &Modules, mut i: usize, path: &str) -> Option<usize> {
     for (pos, part) in path
         .strip_suffix("::*")
@@ -19,7 +19,7 @@ fn module_path(table: &Modules, mut i: usize, path: &str) -> Option<usize> {
     Some(i)
 }
 
-pub(in crate::graph) fn register(g: &Graph, paths: &HashMap<PathBuf, usize>, table: &mut Modules) {
+pub fn register(g: &Graph, paths: &HashMap<PathBuf, usize>, table: &mut Modules) {
     if !g.configs.values().any(|c| c.package.is_some()) {
         return;
     }

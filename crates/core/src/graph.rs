@@ -16,6 +16,7 @@ pub trait Pipeline {
     fn resolve(graph: &Graph, from: Id, call: &Call, names: &Names, paths: &Paths) -> Option<Id>;
     fn invoked(graph: &Graph, file: usize, outer: &Call, paths: &Paths) -> Option<bool>;
 }
+pub mod bindings;
 pub mod config;
 pub mod dispatch;
 pub mod forwarding;

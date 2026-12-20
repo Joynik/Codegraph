@@ -8,7 +8,7 @@ mod extract;
 pub mod interop;
 
 mod python;
-mod rust;
+use codegraph_rust_semantics as rust;
 
 mod dart;
 
@@ -28,24 +28,13 @@ pub use codegraph_core::graph::{
     dispatch, forwarding, import_path, indexed_path, inference, modules,
 };
 use config::Mapping;
-use rust::{RustLookup, package::CargoLookup};
+use rust::RustLookup;
 
+pub use rust::rust_file_module;
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
 };
-/// File-based Rust module qualifier for free functions.
-pub fn rust_file_module(path: &Path) -> Option<&str> {
-    if path.extension()? != "rs" {
-        return None;
-    }
-    match path.file_stem()?.to_str()? {
-        "mod" => path.parent()?.file_name()?.to_str(),
-        "main" | "lib" => None,
-        stem => Some(stem),
-    }
-}
-
 pub fn file_module(path: &Path) -> Option<&str> {
     if language(path) != Some("python") {
         return rust_file_module(path);
@@ -212,76 +201,17 @@ impl Lookup for Graph {
     // Only follow explicit renames. A cycle or a competing binding needs LSP.
     fn imported<'a>(
         &'a self,
-        mut file: usize,
-        mut source: &'a str,
-        mut name: &'a str,
-        paths: &HashMap<PathBuf, usize>,
+        file: usize,
+        source: &'a str,
+        name: &'a str,
+        paths: &Paths,
     ) -> Option<Id> {
-        let mut seen = std::collections::HashSet::new();
-        loop {
-            let path = &self.files[file].path;
-            let lang = language(path)?;
-            file = if lang == "rust" {
-                self.rust_source(file, source, paths)?
-            } else if lang == "python" {
-                self.python_file(path, source, paths)?
-            } else {
-                self.script_file(path, source, paths)?
-            };
-            if lang == "rust" && self.modules.scope(file).is_some() {
-                return match self.modules.value(file, name)? {
-                    modules::Symbol::Function(id) => Some(id),
-                    _ => None,
-                };
-            }
-            let m = self.files.get(file)?;
-            if m.incomplete || language(&m.path) != Some(lang) || !seen.insert((file, name)) {
-                return None;
-            }
-            if lang == "python"
-                && let Some((src, original)) = m.imports.get(name)
-            {
-                if original == "*"
-                    || src.is_empty()
-                    || m.functions
-                        .iter()
-                        .any(|f| f.parent.is_none() && f.owner.is_empty() && f.name == name)
-                {
-                    return None;
-                }
-                source = src;
-                name = original;
-                continue;
-            }
-            if let Some((src, original)) = m.exports.get(name) {
-                if !src.is_empty() {
-                    if m.functions
-                        .iter()
-                        .any(|f| f.name == name && f.owner.is_empty())
-                    {
-                        return None;
-                    }
-                    source = src;
-                    name = original;
-                    continue;
-                }
-                name = original;
-                if let Some((src, original)) = m.imports.get(name) {
-                    source = src;
-                    name = original;
-                    continue;
-                }
-            }
-            return single(
-                m.functions
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, f)| f.name == name && f.owner.is_empty())
-                    .map(|(i, _)| (file, i)),
-            );
+        if language(&self.files[file].path) == Some("python") {
+            self.imported_by::<Py>(file, source, name, paths)
+        } else {
+            self.imported_by::<Script>(file, source, name, paths)
         }
     }
-
     fn resolve(
         &self,
         from: Id,
@@ -291,6 +221,9 @@ impl Lookup for Graph {
     ) -> Option<Id> {
         let module = &self.files[from.0];
         let lang = language(&module.path)?;
+        if lang == "rust" {
+            return self.resolve_rust(from, call, names, paths);
+        }
         if lang == "dart" {
             return dart::resolve(self, from, call, names.get(&call.name)?, paths);
         }
@@ -318,52 +251,7 @@ impl Lookup for Graph {
                 }
                 self.imported(from.0, src, &call.name, paths)
             }
-            Receiver::TraitMethod(owner, base) => {
-                let id = self.rust_method(from.0, owner, &call.name, paths)?;
-                let target = self.function(id);
-                let expected = format!("{base}.{}", call.name);
-                self.files[id.0]
-                    .relations
-                    .iter()
-                    .any(|r| {
-                        r.kind == "implements-method"
-                            && (r.line, r.column) == (target.line, target.col)
-                            && r.detail.rsplit("::").next() == Some(expected.as_str())
-                    })
-                    .then_some(id)
-            }
-            Receiver::This
-                if lang == "rust"
-                    && let Some(id) =
-                        self.rust_method(from.0, self.method_owner(from), &call.name, paths) =>
-            {
-                Some(id)
-            }
-            Receiver::Typed(owner) => self.rust_method(from.0, owner, &call.name, paths),
-            Receiver::Named(source)
-                if lang == "rust"
-                    && source.starts_with(char::is_uppercase)
-                    && let Some(target) = self.rust_method(from.0, source, &call.name, paths) =>
-            {
-                Some(target)
-            }
-            Receiver::Named(source)
-                if lang == "rust"
-                    && source
-                        .rsplit_once("::")
-                        .is_some_and(|(_, ty)| ty.starts_with(char::is_uppercase)) =>
-            {
-                self.rust_method(from.0, source, &call.name, paths)
-            }
-            Receiver::Named(source)
-                if lang == "rust"
-                    && matches!(source.split("::").next(), Some("crate" | "self" | "super")) =>
-            {
-                self.imported(from.0, source, &call.name, paths)
-            }
-            Receiver::Named(source) if lang == "rust" && source.starts_with(char::is_lowercase) => {
-                self.rust_binding(from.0, Some(source), &call.name, paths)
-            }
+            Receiver::TraitMethod(..) | Receiver::Typed(_) => None,
             Receiver::This | Receiver::Super | Receiver::Named(_) => {
                 if lang == "python" {
                     let owner = match &call.receiver {
@@ -385,24 +273,11 @@ impl Lookup for Graph {
                 };
                 let mut seen = std::collections::HashSet::new();
                 while !owner.is_empty() && seen.insert(owner) {
-                    let origin = (lang == "rust")
-                        .then(|| self.rust_type(from.0, owner, paths))
-                        .flatten();
-                    let mut hits = names.get(&call.name)?.iter().copied().filter(|&id| {
-                        let candidate = &local(id).owner;
-                        if candidate.is_empty() {
-                            return false;
-                        }
-                        if id.0 == from.0
-                            && candidate == owner
-                            && (lang != "rust" || self.method_owner(id) == owner)
-                        {
-                            return true;
-                        }
-                        origin.is_some()
-                            && language(&self.files[id.0].path) == Some("rust")
-                            && self.rust_type(id.0, candidate, paths) == origin
-                    });
+                    let mut hits = names
+                        .get(&call.name)?
+                        .iter()
+                        .copied()
+                        .filter(|&id| id.0 == from.0 && local(id).owner == *owner);
                     if let Some(hit) = hits.next() {
                         return hits.next().is_none().then_some(hit);
                     }
@@ -411,79 +286,31 @@ impl Lookup for Graph {
                 None
             }
             Receiver::Local => {
-                if lang == "rust"
-                    && !module.inline.is_empty()
-                    && let Some(options) = names.get(&call.name)
-                {
-                    for namespace in module
-                        .inline
-                        .iter()
-                        .rev()
-                        .filter(|s| s.contains((call.line, call.col)))
-                    {
-                        let mut candidates = options
-                            .iter()
-                            .copied()
-                            .filter(|&id| {
-                                let f = local(id);
-                                id.0 == from.0
-                                    && f.parent.is_none()
-                                    && f.owner.is_empty()
-                                    && module
-                                        .inline
-                                        .iter()
-                                        .rev()
-                                        .find(|s| s.contains((f.line, f.col)))
-                                        .is_some_and(|s| s.start == namespace.start)
-                            })
-                            .peekable();
-                        if candidates.peek().is_some()
-                            && !options
-                                .iter()
-                                .any(|&id| id.0 == from.0 && local(id).parent == Some(from.1))
-                        {
-                            return single(candidates);
-                        }
-                    }
-                }
-                if let Some((source, original)) = module.imports.get(&call.name) {
-                    if module.functions.iter().any(|f| f.name == call.name) {
-                        return None;
-                    }
-                    return self.imported(from.0, source, original, paths);
-                }
-                let options = names.get(&call.name)?;
-                let mut scope = Some(from.1);
-                loop {
-                    let mut hits = options.iter().copied().filter(|&id| {
-                        id.0 == from.0
-                            && local(id).parent == scope
-                            && (lang != "rust"
-                                || module.inline.iter().all(|s| {
-                                    !s.contains((local(id).line, local(id).col))
-                                        || s.contains((call.line, call.col))
-                                }))
-                            && (scope.is_some() || local(id).owner.is_empty())
-                    });
-                    if let Some(hit) = hits.next() {
-                        let Some(second) = hits.next() else {
-                            return Some(hit);
-                        };
-                        if lang != "rust" {
-                            return None;
-                        }
-                        return self.active_rust_definition([hit, second].into_iter().chain(hits));
-                    }
-                    let Some(current) = scope else {
-                        return if lang == "rust" {
-                            self.rust_binding(from.0, None, &call.name, paths)
-                        } else {
-                            None
-                        };
-                    };
-                    scope = local((from.0, current)).parent;
+                if lang == "python" {
+                    self.local_binding::<Py>(from, call, names, paths)
+                } else {
+                    self.local_binding::<Script>(from, call, names, paths)
                 }
             }
         }
+    }
+}
+struct Py;
+impl codegraph_core::graph::bindings::Bindings for Py {
+    const FOLLOW_IMPORTS: bool = true;
+    fn accepts(p: &Path) -> bool {
+        language(p) == Some("python")
+    }
+    fn source(graph: &Graph, file: usize, source: &str, paths: &Paths) -> Option<usize> {
+        graph.python_file(&graph.files[file].path, source, paths)
+    }
+}
+struct Script;
+impl codegraph_core::graph::bindings::Bindings for Script {
+    fn accepts(p: &Path) -> bool {
+        language(p) == Some("typescript")
+    }
+    fn source(graph: &Graph, file: usize, source: &str, paths: &Paths) -> Option<usize> {
+        graph.script_file(&graph.files[file].path, source, paths)
     }
 }

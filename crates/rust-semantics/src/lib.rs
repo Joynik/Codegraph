@@ -1,8 +1,17 @@
-use super::inference::Expr;
-use super::*;
-pub(super) mod package;
+use codegraph_api::{Receiver, single};
+use codegraph_core::graph::*;
+use codegraph_project::language;
+use inference::Expr;
+use package::CargoLookup;
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+};
+
+pub mod package;
 use codegraph_rust::rust_module;
 pub trait RustLookup: Sized {
+    fn resolve_rust(&self, from: Id, call: &Call, names: &Names, paths: &Paths) -> Option<Id>;
     fn rust_source(
         &self,
         file: usize,
@@ -31,6 +40,140 @@ pub trait RustLookup: Sized {
     ) -> Option<(usize, &'a str)>;
 }
 impl RustLookup for Graph {
+    fn resolve_rust(
+        &self,
+        from: Id,
+        call: &Call,
+        names: &HashMap<String, Vec<Id>>,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<Id> {
+        let module = &self.files[from.0];
+        let local = |id: Id| self.function(id);
+        match &call.receiver {
+            Receiver::Fixture(line, col) => module
+                .functions
+                .iter()
+                .position(|f| (f.line, f.col) == (*line, *col))
+                .map(|i| (from.0, i)),
+            Receiver::Unknown | Receiver::Forwarded | Receiver::Inferred(..) => None,
+            Receiver::Imported(src, name) => self.imported_by::<Rust>(from.0, src, name, paths),
+            Receiver::Namespace(alias) => {
+                let (src, key) = module.imports.get(alias)?;
+                if key != "*" {
+                    return None;
+                }
+                self.imported_by::<Rust>(from.0, src, &call.name, paths)
+            }
+            Receiver::TraitMethod(owner, base) => {
+                let id = self.rust_method(from.0, owner, &call.name, paths)?;
+                let target = self.function(id);
+                let expected = format!("{base}.{}", call.name);
+                self.files[id.0]
+                    .relations
+                    .iter()
+                    .any(|r| {
+                        r.kind == "implements-method"
+                            && (r.line, r.column) == (target.line, target.col)
+                            && r.detail.rsplit("::").next() == Some(expected.as_str())
+                    })
+                    .then_some(id)
+            }
+            Receiver::This
+                if let Some(id) =
+                    self.rust_method(from.0, self.method_owner(from), &call.name, paths) =>
+            {
+                Some(id)
+            }
+            Receiver::Typed(owner) => self.rust_method(from.0, owner, &call.name, paths),
+            Receiver::Named(source)
+                if source.starts_with(char::is_uppercase)
+                    && let Some(target) = self.rust_method(from.0, source, &call.name, paths) =>
+            {
+                Some(target)
+            }
+            Receiver::Named(source)
+                if source
+                    .rsplit_once("::")
+                    .is_some_and(|(_, ty)| ty.starts_with(char::is_uppercase)) =>
+            {
+                self.rust_method(from.0, source, &call.name, paths)
+            }
+            Receiver::Named(source)
+                if matches!(source.split("::").next(), Some("crate" | "self" | "super")) =>
+            {
+                self.imported_by::<Rust>(from.0, source, &call.name, paths)
+            }
+            Receiver::Named(source) if source.starts_with(char::is_lowercase) => {
+                self.rust_binding(from.0, Some(source), &call.name, paths)
+            }
+            Receiver::This | Receiver::Super | Receiver::Named(_) => {
+                let mut owner = match &call.receiver {
+                    Receiver::Named(s) => s,
+                    Receiver::Super => module.bases.get(&local(from).owner)?,
+                    _ => &local(from).owner,
+                };
+                let mut seen = std::collections::HashSet::new();
+                while !owner.is_empty() && seen.insert(owner) {
+                    let origin = self.rust_type(from.0, owner, paths);
+                    let mut hits = names.get(&call.name)?.iter().copied().filter(|&id| {
+                        let candidate = &local(id).owner;
+                        if candidate.is_empty() {
+                            return false;
+                        }
+                        if id.0 == from.0 && candidate == owner && self.method_owner(id) == owner {
+                            return true;
+                        }
+                        origin.is_some()
+                            && language(&self.files[id.0].path) == Some("rust")
+                            && self.rust_type(id.0, candidate, paths) == origin
+                    });
+                    if let Some(hit) = hits.next() {
+                        return hits.next().is_none().then_some(hit);
+                    }
+                    owner = module.bases.get(owner)?;
+                }
+                None
+            }
+            Receiver::Local => {
+                if !module.inline.is_empty()
+                    && let Some(options) = names.get(&call.name)
+                {
+                    for namespace in module
+                        .inline
+                        .iter()
+                        .rev()
+                        .filter(|s| s.contains((call.line, call.col)))
+                    {
+                        let mut candidates = options
+                            .iter()
+                            .copied()
+                            .filter(|&id| {
+                                let f = local(id);
+                                id.0 == from.0
+                                    && f.parent.is_none()
+                                    && f.owner.is_empty()
+                                    && module
+                                        .inline
+                                        .iter()
+                                        .rev()
+                                        .find(|s| s.contains((f.line, f.col)))
+                                        .is_some_and(|s| s.start == namespace.start)
+                            })
+                            .peekable();
+                        if candidates.peek().is_some()
+                            && !options
+                                .iter()
+                                .any(|&id| id.0 == from.0 && local(id).parent == Some(from.1))
+                        {
+                            return single(candidates);
+                        }
+                    }
+                }
+                self.local_binding::<Rust>(from, call, names, paths)
+            }
+        }
+    }
+
     fn rust_source(
         &self,
         file: usize,
@@ -99,19 +242,19 @@ impl RustLookup for Graph {
             }
             if let Some((src, key)) = module.imports.get(head) {
                 if qualifier.is_none() {
-                    return self.imported(file, src, key, paths);
+                    return self.imported_by::<Rust>(file, src, key, paths);
                 }
                 let mut path = format!("{src}::{key}");
                 if !suffix.is_empty() {
                     path.push_str("::");
                     path.push_str(suffix);
                 }
-                return self.imported(file, &path, name, paths);
+                return self.imported_by::<Rust>(file, &path, name, paths);
             }
             if let Some(path) = qualifier
                 && module.children.iter().any(|child| child == head)
             {
-                return self.imported(file, &format!("self::{path}"), name, paths);
+                return self.imported_by::<Rust>(file, &format!("self::{path}"), name, paths);
             }
             if module.globs.len() != 1 || module.globs[0] != "super::*" {
                 return None;
@@ -127,7 +270,7 @@ impl RustLookup for Graph {
                     .iter()
                     .any(|f| f.name == name && f.owner.is_empty())
             {
-                return self.imported(file, "super", name, paths);
+                return self.imported_by::<Rust>(file, "super", name, paths);
             }
             file = parent;
         }
@@ -177,9 +320,9 @@ impl RustLookup for Graph {
     }
 }
 
-use super::inference::{Rules, Ty};
+use inference::{Rules, Ty};
 
-pub(super) struct RustRules<'a> {
+pub struct RustRules<'a> {
     pub graph: &'a Graph,
     pub paths: &'a HashMap<PathBuf, usize>,
 }
@@ -1467,7 +1610,7 @@ fn local_path(m: &Module, at: (usize, usize), label: &str) -> String {
     path
 }
 
-pub(super) fn dispatch(g: &Graph, paths: &HashMap<PathBuf, usize>) -> dispatch::Dispatch {
+pub fn dispatch(g: &Graph, paths: &HashMap<PathBuf, usize>) -> dispatch::Dispatch {
     let mut direct = dispatch::Dispatch::default();
     let mut extensions = dispatch::Dispatch::default();
     let mut references = dispatch::Dispatch::default();
@@ -1734,4 +1877,32 @@ pub(super) fn dispatch(g: &Graph, paths: &HashMap<PathBuf, usize>) -> dispatch::
     }
     direct.inherit(defaults);
     direct
+}
+/// File-based Rust module qualifier for free functions.
+pub fn rust_file_module(path: &Path) -> Option<&str> {
+    if path.extension()? != "rs" {
+        return None;
+    }
+    match path.file_stem()?.to_str()? {
+        "mod" => path.parent()?.file_name()?.to_str(),
+        "main" | "lib" => None,
+        stem => Some(stem),
+    }
+}
+
+struct Rust;
+impl bindings::Bindings for Rust {
+    const INLINE: bool = true;
+    fn accepts(path: &Path) -> bool {
+        language(path) == Some("rust")
+    }
+    fn source(g: &Graph, file: usize, src: &str, paths: &Paths) -> Option<usize> {
+        g.rust_source(file, src, paths)
+    }
+    fn select(g: &Graph, ids: impl Iterator<Item = Id>) -> Option<Id> {
+        g.active_rust_definition(ids)
+    }
+    fn fallback(g: &Graph, file: usize, name: &str, paths: &Paths) -> Option<Id> {
+        g.rust_binding(file, None, name, paths)
+    }
 }

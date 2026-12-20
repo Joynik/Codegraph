@@ -170,7 +170,7 @@ dependencies = [
  "codegraph-model",
  "codegraph-project",
  "codegraph-python-syntax",
- "codegraph-rust",
+ "codegraph-rust-semantics",
  "codegraph-rust-syntax",
  "codegraph-swift-syntax",
  "codegraph-syntax",
@@ -433,6 +433,16 @@ dependencies = [
  "serde_json",
  "tempfile",
  "xxhash-rust",
+]
+
+[[package]]
+name = "codegraph-rust-semantics"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-core",
+ "codegraph-project",
+ "codegraph-rust",
 ]
 
 [[package]]
