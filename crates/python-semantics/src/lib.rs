@@ -421,3 +421,5 @@ pub mod scan;
 
 mod provider;
 pub use provider::Provider;
+
+pub use codegraph_python_syntax::callback;

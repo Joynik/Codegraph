@@ -585,6 +585,8 @@ name = "codegraph-python-syntax"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-languages",
+ "codegraph-parser",
  "codegraph-syntax",
  "tree-sitter",
 ]

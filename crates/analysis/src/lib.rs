@@ -64,3 +64,6 @@ impl codegraph_storage::Backend for graph::Graph {
 pub fn affects(lang: &str, other: &str) -> bool {
     lang == other || bridges::inputs().any(|set| set.contains(&lang) && set.contains(&other))
 }
+
+#[cfg(feature = "python")]
+pub use codegraph_python_semantics::callback;

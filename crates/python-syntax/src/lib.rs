@@ -305,3 +305,5 @@ pub fn python_import(text: &str, n: Node) -> Option<(String, (String, String))> 
         (source, name.into()),
     ))
 }
+
+pub mod callback;
