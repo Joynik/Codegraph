@@ -79,19 +79,28 @@ The default executable includes all seven languages. Select a subset at the prod
 ```sh
 cargo build --locked -p codegraph --no-default-features --features rust,python
 cargo tree --locked -p codegraph --no-default-features --features rust
+cargo build --locked -p codegraph --no-default-features --features rust-syntax,python-lsp
+cargo build --locked -p codegraph --no-default-features --features rust-native
 ```
+
+Each language has two build profiles. The `-syntax` profile includes the local analyzer. The `-lsp`
+profile adds the language server adapter. The `rust-native` profile adds the worker adapter to local
+Rust analysis. Cargo combines these profiles when you select more than one. The plain language name
+selects the complete set of adapters for that language. If a build omits an LSP adapter,
+configuration cannot enable it. Local queries still work.
 
 The CLI and discovery use the selected grammars. Settings can still contain other known languages.
 Reindex after switching feature sets. HTML needs CSS and TypeScript enabled to analyze embedded
 styles and scripts. Use the full workspace for integration tests. Cargo combines features across
-selected packages. The catalog retains names for common configuration files. Each feature selects
-its grammar, syntax, semantics, optional project reader and LSP adapter at compile time. Rust also
-selects the Native client. A configured command alone does not start a server.
+selected packages. The catalog retains known settings names across builds. Language providers select
+the configuration files that discovery should include. A configured command alone does not start a
+server.
 
 Run `python3 scripts/check-language-matrix.py` with Python 3.11 or later to check the CLI with every
 nonempty subset of default languages. It also checks the resolved Cargo tree for missing or
-unexpected providers. Use `cargo test --test selection` with the same feature flags for runtime
-coverage of discovery and snapshot versions.
+unexpected providers. It includes 17 additional checks for split profiles and mixed builds. Use
+`cargo test --test selection` with the same feature flags for runtime coverage of discovery and
+snapshot versions.
 
 ## Development and versions
 
@@ -123,8 +132,15 @@ select evidence, module qualifiers, test scopes, preparation and recovery. The a
 orchestrates sessions. Server policies select queue ownership, startup dependencies and environment
 keys. Swift owns edit validation and revision translation. The shared layer owns stored coordinates.
 
-Register IPC rules in `analysis/src/bridges.rs`. Only bridges that contribute to live call trees
-should invalidate those trees. Resolved FFI and build relations use graph passes after extraction.
+The `Analyzer` interface supplies optional contract, ambiguity, dispatch and flow hooks. Language
+providers register configuration files, incremental edit rules and tool identities. The LSP policy
+supplies optional lifecycle callbacks. Application owns timeouts, cancellation, query budgets and
+publication. Typed slots in `facts` are compiled only for their consumers.
+
+Language semantics extract positioned endpoint evidence. Build and FFI passes consume that evidence
+in the ordered graph registry. Register IPC rules in `analysis/src/bridges.rs`. Only bridges that
+contribute to live call trees should invalidate those trees. Resolved FFI and build relations use
+graph passes after extraction.
 
 Library callers import `codegraph::graph::MatchesTarget` for qualified method lookup. Use
 `codegraph::TestScopes::parse(path, text)` to select the test rules for a source file.
