@@ -224,10 +224,19 @@ Application -> provider registry -> Native client -> language worker
 The [Rust worker](../tools/rust-native/README.md) supplies definitions, resolved targets and
 unresolved sites. Tree-sitter supplements structural facts for bridges, imports and types. Static
 references cover calls and IPC. The worker exits after publishing its response. Native uses a
-separate snapshot keyed by provider and environment. A changed snapshot requires a full rebuild.
-Concurrent writers serialize on that snapshot. A static query warns on stale data and uses Syntax if
-no snapshot exists. Dynamic Native refreshes on demand. Missing or invalid workers fall back to
-Syntax. A partial Cargo workspace is reported separately.
+separate snapshot keyed by provider and environment. A changed snapshot requires a new provider
+graph. Concurrent writers serialize on that snapshot. A static query warns on stale data and uses
+Syntax if no snapshot exists. Dynamic Native refreshes on demand. Missing or invalid workers fall
+back to Syntax. A partial Cargo workspace is reported separately.
+
+After a complete provider exits, Storage can process files in up to four threads. The reader
+enforces the input budget in path order. Each worker reuses a parser. Storage merges results in the
+original order and reruns the linkers. The watcher releases the worker pool after the pass.
+
+The optional `structure` file beside a Native snapshot stores local observations before linking. It
+has a 64 MiB limit. Storage checks file stamps, analyzer and bridge versions, and the checksum
+before reuse. Missing or damaged data triggers fresh extraction. The cache never supplies Native
+call targets. Syntax-only snapshots retain their existing incremental update path.
 
 Release archives include `codegraph-native-rust`. For source builds use Python 3.12+ and run these
 commands from the repository root with the default Cargo target directories.

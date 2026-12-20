@@ -9,6 +9,11 @@
 - Resolve qualified Rust trait calls from the type of the first argument.
 - Build and verify Linux x86_64 and arm64 release archives alongside macOS arm64.
 
+### Changed
+
+- Process structural data in parallel after Native exits. Reuse local observations from unchanged
+  files while rebuilding call targets and cross-language links.
+
 ## 0.6.1 — 2026-12-20
 
 ### Fixed
