@@ -1,12 +1,19 @@
 //! TypeScript and JavaScript lowering. Framework-specific syntax is converted
 //! into ordinary imports, named scopes, expression facts and argument slots.
-use super::{inference::*, *};
-use crate::syntax::{ancestors, field, js_binds, raw};
+use codegraph_api::{Frontend, Receiver, single};
+use codegraph_core::graph::{inference::*, *};
+use codegraph_project::{config::Mapping, language};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+use codegraph_syntax::{ancestors, field, js_binds, raw};
 use tree_sitter::Node;
 type Scopes = HashMap<usize, usize>;
 
 use codegraph_typescript_syntax::{arg, body, children, dynamic, ty, ungroup};
-pub(super) use codegraph_typescript_syntax::{react, test_title};
+pub use codegraph_typescript_syntax::{react, test_title};
 fn lazy(m: &Module, text: &str, n: Node) -> Option<(String, String)> {
     if react(&m.imports, field(text, n, "function")?)? != "lazy" {
         return None;
@@ -76,7 +83,7 @@ fn prop(text: &str, n: Node, scopes: &Scopes, value: &str) -> Option<(usize, Str
 }
 
 #[derive(Default)]
-pub(super) struct Builder<'a> {
+pub struct Builder<'a> {
     pub facts: Facts,
     cache: HashMap<usize, Option<Key>>,
     vars: ScopeIndex<'a, Node<'a>>,
@@ -417,7 +424,7 @@ impl<'a> Builder<'a> {
                             return self.facts.push(Expr::Project(k, "item".into()));
                         }
                     }
-                    if crate::syntax::loop_binding(text, a, name) {
+                    if codegraph_syntax::loop_binding(text, a, name) {
                         if field(text, a, "operator") != Some("of")
                             || field(text, a, "left") != Some(name)
                         {
@@ -472,7 +479,7 @@ impl<'a> Builder<'a> {
                     None
                 };
                 Expr::Invoke {
-                    site: extract::coordinates(text, id),
+                    site: codegraph_syntax::coordinates(text, id),
                     object,
                     args: vec![],
                     types: vec![],
@@ -483,7 +490,7 @@ impl<'a> Builder<'a> {
         self.facts.push(expr)
     }
 }
-pub(super) struct ScriptRules<'a> {
+pub struct ScriptRules<'a> {
     pub graph: &'a Graph,
     pub paths: &'a HashMap<PathBuf, usize>,
     pub names: &'a HashMap<String, Vec<Id>>,
@@ -533,5 +540,130 @@ impl Rules for ScriptRules<'_> {
     }
     fn intrinsic(&self, _: usize, _: &Call, _: Option<&Ty>, _: Option<Ty>, _: &[Ty]) -> Option<Ty> {
         None
+    }
+}
+pub trait ScriptLookup: Sized {
+    fn script_file(
+        &self,
+        path: &Path,
+        source: &str,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<usize>;
+    fn imported<'a>(
+        &'a self,
+        file: usize,
+        source: &'a str,
+        name: &'a str,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<Id>;
+    fn resolve_script(
+        &self,
+        from: Id,
+        call: &Call,
+        names: &HashMap<String, Vec<Id>>,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<Id>;
+}
+impl ScriptLookup for Graph {
+    fn script_file(
+        &self,
+        path: &Path,
+        source: &str,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<usize> {
+        Some({
+            let path = if !source.starts_with('.') {
+                self.mapped(path, source)?
+            } else {
+                import_path(path, source)?
+            };
+            if let Some(&i) = paths.get(&path) {
+                i
+            } else {
+                let stem = if path.extension().is_some_and(|v| v == "js") {
+                    path.with_extension("")
+                } else {
+                    path
+                };
+                single(
+                    ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"]
+                        .into_iter()
+                        .flat_map(|ext| {
+                            [
+                                stem.with_added_extension(ext),
+                                stem.join("index").with_extension(ext),
+                            ]
+                        })
+                        .filter_map(|p| paths.get(&p).copied()),
+                )?
+            }
+        })
+    }
+    // Only follow explicit renames. A cycle or a competing binding needs LSP.
+    fn imported<'a>(
+        &'a self,
+        file: usize,
+        source: &'a str,
+        name: &'a str,
+        paths: &Paths,
+    ) -> Option<Id> {
+        self.imported_by::<Script>(file, source, name, paths)
+    }
+    fn resolve_script(
+        &self,
+        from: Id,
+        call: &Call,
+        names: &HashMap<String, Vec<Id>>,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<Id> {
+        let module = &self.files[from.0];
+        let local = |id: Id| self.function(id);
+        match &call.receiver {
+            Receiver::Fixture(line, col) => module
+                .functions
+                .iter()
+                .position(|f| (f.line, f.col) == (*line, *col))
+                .map(|i| (from.0, i)),
+            Receiver::Unknown | Receiver::Forwarded | Receiver::Inferred(..) => None,
+            Receiver::Imported(src, name) => self.imported(from.0, src, name, paths),
+            Receiver::Namespace(alias) => {
+                let (src, key) = module.imports.get(alias)?;
+                if key != "*" {
+                    return None;
+                }
+                self.imported(from.0, src, &call.name, paths)
+            }
+            Receiver::TraitMethod(..) | Receiver::Typed(_) => None,
+            Receiver::This | Receiver::Super | Receiver::Named(_) => {
+                let mut owner = match &call.receiver {
+                    Receiver::Named(s) => s,
+                    Receiver::Super => module.bases.get(&local(from).owner)?,
+                    _ => &local(from).owner,
+                };
+                let mut seen = std::collections::HashSet::new();
+                while !owner.is_empty() && seen.insert(owner) {
+                    let mut hits = names
+                        .get(&call.name)?
+                        .iter()
+                        .copied()
+                        .filter(|&id| id.0 == from.0 && local(id).owner == *owner);
+                    if let Some(hit) = hits.next() {
+                        return hits.next().is_none().then_some(hit);
+                    }
+                    owner = module.bases.get(owner)?;
+                }
+                None
+            }
+            Receiver::Local => self.local_binding::<Script>(from, call, names, paths),
+        }
+    }
+}
+struct Script;
+impl codegraph_core::graph::bindings::Bindings for Script {
+    fn accepts(p: &Path) -> bool {
+        language(p) == Some("typescript")
+    }
+    fn source(graph: &Graph, file: usize, source: &str, paths: &Paths) -> Option<usize> {
+        graph.script_file(&graph.files[file].path, source, paths)
     }
 }

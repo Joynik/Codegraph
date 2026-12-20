@@ -175,7 +175,7 @@ dependencies = [
  "codegraph-rust-syntax",
  "codegraph-swift-syntax",
  "codegraph-syntax",
- "codegraph-typescript-syntax",
+ "codegraph-typescript-semantics",
  "serde_json",
  "tree-sitter",
  "url",
@@ -518,6 +518,18 @@ dependencies = [
  "codegraph-api",
  "tree-sitter",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "codegraph-typescript-semantics"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-core",
+ "codegraph-project",
+ "codegraph-syntax",
+ "codegraph-typescript-syntax",
+ "tree-sitter",
 ]
 
 [[package]]

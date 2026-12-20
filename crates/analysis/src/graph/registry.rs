@@ -24,7 +24,14 @@ impl Pipeline for Registry {
         interop::link(graph, paths, &artifacts);
     }
     fn resolve(graph: &Graph, from: Id, call: &Call, names: &Names, paths: &Paths) -> Option<Id> {
-        graph.resolve(from, call, names, paths)
+        match language(&graph.files[from.0].path)? {
+            "python" => graph.resolve_python(from, call, names, paths),
+            "rust" => graph.resolve_rust(from, call, names, paths),
+            "dart" => dart::resolve(graph, from, call, names.get(&call.name)?, paths),
+            "swift" => swift::resolve(graph, from, call, names.get(&call.name)?),
+            "typescript" => graph.resolve_script(from, call, names, paths),
+            _ => None,
+        }
     }
     fn invoked(graph: &Graph, file: usize, outer: &Call, paths: &Paths) -> Option<bool> {
         graph.invoked(file, outer, paths)
