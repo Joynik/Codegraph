@@ -157,13 +157,6 @@ dependencies = [
  "tempfile",
  "toml",
  "tree-sitter",
- "tree-sitter-css",
- "tree-sitter-dart",
- "tree-sitter-html",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-swift",
- "tree-sitter-typescript",
  "url",
  "xxhash-rust",
 ]
@@ -181,20 +174,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "codegraph-api",
+ "codegraph-syntax",
  "ignore",
  "libc",
  "serde",
  "serde_json",
- "tempfile",
  "toml",
  "tree-sitter",
- "tree-sitter-css",
- "tree-sitter-dart",
- "tree-sitter-html",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-swift",
- "tree-sitter-typescript",
  "url",
  "xxhash-rust",
 ]
@@ -210,6 +196,22 @@ dependencies = [
  "serde_json",
  "tempfile",
  "xxhash-rust",
+]
+
+[[package]]
+name = "codegraph-syntax"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-api",
+ "tree-sitter",
+ "tree-sitter-css",
+ "tree-sitter-dart",
+ "tree-sitter-html",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-swift",
+ "tree-sitter-typescript",
 ]
 
 [[package]]

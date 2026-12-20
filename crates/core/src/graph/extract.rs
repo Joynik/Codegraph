@@ -5,15 +5,7 @@ use rust::{rust_operation, rust_receiver, rust_use};
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
-pub(super) fn coordinates(text: &str, n: Node) -> (usize, usize) {
-    let point = n.start_position();
-    (
-        point.row + 1,
-        1 + text[n.start_byte() - point.column..n.start_byte()]
-            .chars()
-            .count(),
-    )
-}
+pub(super) use crate::syntax::coordinates;
 fn definition<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<Node<'a>> {
     match n.kind() {
         "function_item"
@@ -546,20 +538,7 @@ fn call_target<'a>(
     Some((id, receiver, render))
 }
 
-// A type annotation such as Props<typeof Button> does not bind Button.
-fn parameter_binds(text: &str, params: Node, name: &str) -> bool {
-    if matches!(
-        params.kind(),
-        "formal_parameters" | "object_pattern" | "array_pattern"
-    ) {
-        return js_binds(text, params, name);
-    }
-    let binding = params.child_by_field_name("pattern").unwrap_or(params);
-    raw(text, binding)
-        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
-        .any(|word| word == name)
-}
-
+use crate::syntax::{BlockBindings, block_bindings, parameter_binds};
 // Rust macro arguments are token trees. Collect candidate calls inside
 // standard expression macros only. Opaque token streams remain LSP candidates.
 fn macro_call(m: &Module, text: &str, id: Node) -> bool {
@@ -587,26 +566,6 @@ fn macro_call(m: &Module, text: &str, id: Node) -> bool {
     false
 }
 
-// Keep candidate declarations per block. Whether a binding is visible still
-// depends on the name and position of each individual call.
-type BlockBindings<'tree> = HashMap<usize, Vec<Node<'tree>>>;
-fn block_bindings<'a, 'tree>(
-    a: Node<'tree>,
-    bindings: &'a mut BlockBindings<'tree>,
-) -> &'a [Node<'tree>] {
-    bindings.entry(a.id()).or_insert_with(|| {
-        let mut cursor = a.walk();
-        a.named_children(&mut cursor)
-            .filter(|s| match s.kind() {
-                "expression_statement" => {
-                    s.named_child(0).is_some_and(|v| v.kind() == "assignment")
-                }
-                "let_declaration" | "lexical_declaration" | "variable_declaration" => true,
-                _ => false,
-            })
-            .collect()
-    })
-}
 fn shadowed<'tree>(
     m: &Module,
     text: &str,

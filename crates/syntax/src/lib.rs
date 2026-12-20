@@ -3,8 +3,9 @@ mod embedded;
 mod recovery;
 pub use recovery::Recovery;
 mod related;
-use crate::language;
 use anyhow::{Context, Result};
+use codegraph_api::language;
+use std::collections::HashMap;
 use std::path::Path;
 use tree_sitter::{Node, Parser, Tree};
 
@@ -368,4 +369,48 @@ pub fn evidence(
             })
         })
         .collect())
+}
+
+// A type annotation such as Props<typeof Button> does not bind Button.
+pub fn parameter_binds(text: &str, params: Node, name: &str) -> bool {
+    if matches!(
+        params.kind(),
+        "formal_parameters" | "object_pattern" | "array_pattern"
+    ) {
+        return js_binds(text, params, name);
+    }
+    let binding = params.child_by_field_name("pattern").unwrap_or(params);
+    raw(text, binding)
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+        .any(|word| word == name)
+}
+
+// Keep candidate declarations per block. Whether a binding is visible still
+// depends on the name and position of each individual call.
+pub type BlockBindings<'tree> = HashMap<usize, Vec<Node<'tree>>>;
+pub fn block_bindings<'a, 'tree>(
+    a: Node<'tree>,
+    bindings: &'a mut BlockBindings<'tree>,
+) -> &'a [Node<'tree>] {
+    bindings.entry(a.id()).or_insert_with(|| {
+        let mut cursor = a.walk();
+        a.named_children(&mut cursor)
+            .filter(|s| match s.kind() {
+                "expression_statement" => {
+                    s.named_child(0).is_some_and(|v| v.kind() == "assignment")
+                }
+                "let_declaration" | "lexical_declaration" | "variable_declaration" => true,
+                _ => false,
+            })
+            .collect()
+    })
+}
+pub fn coordinates(text: &str, n: Node) -> (usize, usize) {
+    let point = n.start_position();
+    (
+        point.row + 1,
+        1 + text[n.start_byte() - point.column..n.start_byte()]
+            .chars()
+            .count(),
+    )
 }
