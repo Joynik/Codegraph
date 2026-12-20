@@ -260,6 +260,16 @@ pub fn extract(
         swift::collect(&mut module, text, tree, interop::observe);
         return module;
     }
+    if language(path) == Some("rust") {
+        return codegraph_rust_semantics::scan::collect(
+            module,
+            text,
+            tree,
+            registrations,
+            interop::observe,
+            relations::record,
+        );
+    }
     let script = language(path) == Some("typescript");
     let mut js = typescript::Builder::default();
     let mut py_flow = python::Builder::default();

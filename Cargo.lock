@@ -473,6 +473,7 @@ dependencies = [
  "codegraph-api",
  "codegraph-bridge-build",
  "codegraph-core",
+ "codegraph-frontend",
  "codegraph-model",
  "codegraph-project",
  "codegraph-rust",
