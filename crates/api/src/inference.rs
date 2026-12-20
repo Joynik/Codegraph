@@ -94,6 +94,17 @@ impl<'a> LexicalScope<'a> {
 pub struct Ty(pub String, pub Vec<Ty>, #[serde(skip)] pub usize);
 
 impl Ty {
+    /// Canonical type markers shared by producers and the evaluator.
+    /// Wire spellings stay stable across cache generations.
+    pub const OWNER: &'static str = "Self";
+    pub const TUPLE: &'static str = "()";
+    pub fn is_tuple(&self) -> bool {
+        self.0 == Self::TUPLE
+    }
+    pub fn is_owner(name: &str) -> bool {
+        name == Self::OWNER
+    }
+
     pub fn incomplete(&self) -> bool {
         self.0.is_empty() || self.1.iter().any(Self::incomplete)
     }
@@ -280,7 +291,7 @@ impl Signature {
             {
                 env.insert(name.clone(), item.clone());
             }
-            env.insert("Self".into(), r.clone());
+            env.insert(Ty::OWNER.into(), r.clone());
         }
         for (var, ty) in self.generics.iter().zip(types) {
             env.insert(
@@ -304,7 +315,7 @@ impl Signature {
         if receiver.is_none()
             && let Some(owner) = &self.owner
         {
-            env.insert("Self".into(), owner.instantiate(callee, &env, &mut 64)?);
+            env.insert(Ty::OWNER.into(), owner.instantiate(callee, &env, &mut 64)?);
         }
         Some(env)
     }

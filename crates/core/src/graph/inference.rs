@@ -226,7 +226,7 @@ impl Engine<'_> {
                 let mut env = Bindings::new();
                 let owner = self.graph.method_owner(from);
                 if !owner.is_empty() {
-                    env.insert("Self".into(), Ty::named(owner).with_origin(from.0));
+                    env.insert(Ty::OWNER.into(), Ty::named(owner).with_origin(from.0));
                 }
                 ty.instantiate(from.0, &env, &mut 64)?
             }
@@ -386,7 +386,7 @@ impl Engine<'_> {
                         eval,
                     )?;
                 } else if let Some(r) = receiver {
-                    env.insert("Self".into(), self.rules.deref(&r).clone());
+                    env.insert(Ty::OWNER.into(), self.rules.deref(&r).clone());
                 }
                 param.instantiate(id.0, &env, &mut 64)
             }
@@ -411,7 +411,10 @@ impl Engine<'_> {
                     env.insert(name.clone(), Ty::default());
                 }
                 if let Some(owner) = &sig.owner {
-                    env.insert("Self".into(), owner.instantiate(target.0, &env, &mut 64)?);
+                    env.insert(
+                        Ty::OWNER.into(),
+                        owner.instantiate(target.0, &env, &mut 64)?,
+                    );
                 }
                 sig.output.instantiate(target.0, &env, &mut 64)
             }
@@ -442,7 +445,7 @@ impl Engine<'_> {
                 Some(Ty(container.clone(), vec![item], from.0))
             }
             Expr::Variant(k, base, case, field) => {
-                let label = if base == "Self" {
+                let label = if Ty::is_owner(base) {
                     self.graph.method_owner(from)
                 } else {
                     base.as_str()
@@ -501,12 +504,12 @@ impl Engine<'_> {
                     .get(&from.1)
                     .unwrap_or(&self.graph.function(from).owner);
                 if !owner.is_empty() {
-                    env.insert("Self".into(), Ty::named(owner).with_origin(from.0));
+                    env.insert(Ty::OWNER.into(), Ty::named(owner).with_origin(from.0));
                 }
                 ty.instantiate(from.0, &env, &mut 64)
             }
             Expr::Tuple(items) => Some(Ty(
-                "()".into(),
+                Ty::TUPLE.into(),
                 items.iter().map(|k| eval(*k)).collect::<Option<_>>()?,
                 from.0,
             )),
@@ -518,7 +521,7 @@ impl Engine<'_> {
                     return eval(*parts.get(*n)?);
                 }
                 let ty = eval(*k)?;
-                if ty.0 != "()" || ty.1.len() != *len {
+                if !ty.is_tuple() || ty.1.len() != *len {
                     return None;
                 }
                 ty.1.get(*n).cloned()
@@ -532,7 +535,7 @@ impl Engine<'_> {
                     let Expr::PatternField(_, _, owner) = expr else {
                         return None;
                     };
-                    let name = if owner == "Self" {
+                    let name = if Ty::is_owner(owner) {
                         self.graph.method_owner(from)
                     } else {
                         owner
@@ -540,7 +543,7 @@ impl Engine<'_> {
                     Some(Ty::named(name).with_origin(from.0))
                 })?;
                 let ty = self.rules.deref(&ty);
-                if ty.0 == "()" {
+                if ty.is_tuple() {
                     return ty.1.get(name.parse::<usize>().ok()?).cloned();
                 }
                 let (file, owner) = self.rules.field_declaration(ty, name)?;
