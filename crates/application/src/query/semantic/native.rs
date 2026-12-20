@@ -1,13 +1,7 @@
 //! Explicit, disposable Native call evidence. The worker never writes the shared index.
 use super::*;
-use codegraph_api::{NATIVE_PROTOCOL, NativeDelta, NativeInput, Source};
-use std::{
-    io::{BufReader, BufWriter, Seek},
-    os::unix::{fs::MetadataExt, process::CommandExt},
-    process::Command,
-    time::Duration,
-};
-
+use codegraph_api::{NATIVE_PROTOCOL, NativeInput, Source};
+use std::os::unix::fs::MetadataExt;
 fn profile(base: &Path, bin: &Path, index: &Index) -> Result<u64> {
     let m = bin.metadata()?;
     ensure!(m.is_file(), "invalid Native worker");
@@ -50,47 +44,6 @@ pub(crate) fn apply(base: &Path, index: &mut Index, bin: &Path) {
     }
 }
 
-fn execute(
-    bin: &Path,
-    base: &Path,
-    roots: &[PathBuf],
-    request: &NativeInput,
-    timeout: u64,
-) -> Result<NativeDelta> {
-    let mut input = BufWriter::new(tempfile::tempfile()?);
-    serde_json::to_writer(&mut input, request)?;
-    let mut input = input.into_inner()?;
-    input.rewind()?;
-    let mut output = tempfile::tempfile()?;
-    let mut child = Command::new(bin)
-        .current_dir(base)
-        .process_group(0)
-        .arg("--prepared")
-        .arg(&roots[0])
-        .args(&roots[1..])
-        .stdin(input)
-        .stdout(output.try_clone()?)
-        .spawn()?;
-    let started = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            ensure!(status.success(), "Native analysis failed");
-            break;
-        }
-        if started.elapsed() >= Duration::from_secs(timeout) || output.metadata()?.len() > LIMIT {
-            // SAFETY: the unreaped child leads its own process group.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
-            let _ = child.wait();
-            bail!("Native analysis exceeded its budget");
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    ensure!(output.metadata()?.len() <= LIMIT, "Native result too large");
-    output.rewind()?;
-    Ok(serde_json::from_reader(BufReader::new(output))?)
-}
 pub(crate) fn index(base: &Path, args: &Args, bin: &Path) -> Result<()> {
     let index = Index::current(base)?;
     let key = index.semantic_key("rust");
@@ -138,7 +91,8 @@ pub(crate) fn index(base: &Path, args: &Args, bin: &Path) -> Result<()> {
         version: NATIVE_PROTOCOL,
         sources,
     };
-    let delta = execute(bin, base, &roots, &request, args.index_timeout)?;
+    let delta =
+        codegraph_native_client::execute(bin, base, &roots, &request, args.index_timeout, LIMIT)?;
     ensure!(
         delta.version == NATIVE_PROTOCOL,
         "incompatible Native protocol"

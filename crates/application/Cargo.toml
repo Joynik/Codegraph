@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-native-client = { path = "../native-client", version = "0.1.0" }
 codegraph-rust-project = { optional=true,path = "../rust-project", version = "0.1.0" }
 
 codegraph-dart-lsp = { optional = true, path = "../dart-lsp", version = "0.1.0" }

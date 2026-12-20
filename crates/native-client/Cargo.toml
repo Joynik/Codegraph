@@ -1,0 +1,12 @@
+[package]
+name = "codegraph-native-client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+codegraph-api = { path = "../api", version = "0.1.0" }
+anyhow="1"
+serde_json="1"
+libc="0.2"
+tempfile="3"

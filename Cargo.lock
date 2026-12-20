@@ -200,6 +200,7 @@ dependencies = [
  "codegraph-html-lsp",
  "codegraph-languages",
  "codegraph-lsp",
+ "codegraph-native-client",
  "codegraph-output",
  "codegraph-python-lsp",
  "codegraph-query",
@@ -498,6 +499,17 @@ dependencies = [
  "codegraph-api",
  "codegraph-facts",
  "serde",
+]
+
+[[package]]
+name = "codegraph-native-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-api",
+ "libc",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
