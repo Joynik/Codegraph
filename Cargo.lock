@@ -146,6 +146,7 @@ dependencies = [
  "anyhow",
  "clap",
  "codegraph-api",
+ "codegraph-core",
  "ignore",
  "libc",
  "notify",
@@ -171,6 +172,30 @@ name = "codegraph-api"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "codegraph-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-api",
+ "ignore",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "tree-sitter",
+ "tree-sitter-css",
+ "tree-sitter-dart",
+ "tree-sitter-html",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-swift",
+ "tree-sitter-typescript",
+ "url",
+ "xxhash-rust",
 ]
 
 [[package]]

@@ -1,14 +1,14 @@
 //! A single syntax tree per changed file feeds both language and bridge extractors.
 mod embedded;
 mod recovery;
-pub(crate) use recovery::Recovery;
+pub use recovery::Recovery;
 mod related;
 use crate::language;
 use anyhow::{Context, Result};
 use std::path::Path;
 use tree_sitter::{Node, Parser, Tree};
 
-pub(crate) fn timeout_ms() -> u64 {
+pub fn timeout_ms() -> u64 {
     static LIMIT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
         std::env::var("CODEGRAPH_PARSE_TIMEOUT_MS")
@@ -22,7 +22,7 @@ pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
     Ok(parse_report(path, text)?.map(|(tree, _)| tree))
 }
 
-pub(crate) fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Recovery>)>> {
+pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Recovery>)>> {
     let grammar = match language(path) {
         Some("rust") => tree_sitter_rust::LANGUAGE,
         Some("html") => tree_sitter_html::LANGUAGE,
@@ -75,7 +75,7 @@ pub fn walk<'tree>(root: Node<'tree>, mut f: impl FnMut(Node<'tree>)) {
 }
 
 /// Visit named nodes in source order. Return false to skip a node's descendants.
-pub(crate) fn walk_pruned<'tree>(root: Node<'tree>, mut descend: impl FnMut(Node<'tree>) -> bool) {
+pub fn walk_pruned<'tree>(root: Node<'tree>, mut descend: impl FnMut(Node<'tree>) -> bool) {
     let mut cursor = root.walk();
     loop {
         let node = cursor.node();
@@ -141,7 +141,7 @@ fn cfg_without_tests(text: &str, group: Node, op: &str, depth: u8) -> Option<boo
 }
 
 // Inspect the attribute path rather than searching arbitrary arguments and doc strings.
-pub(crate) fn rust_test_item(text: &str, item: Node) -> bool {
+pub fn rust_test_item(text: &str, item: Node) -> bool {
     if item.kind() == "mod_item" && field(text, item, "name") == Some("tests") {
         return true;
     }
@@ -195,12 +195,12 @@ impl RustTestScopes {
 
 // Only the binding side introduces a name. Object keys, type annotations
 // and default expressions may refer to completely different symbols.
-pub(crate) fn loop_binding(text: &str, n: Node, name: &str) -> bool {
+pub fn loop_binding(text: &str, n: Node, name: &str) -> bool {
     n.kind() == "for_in_statement"
         && n.child_by_field_name("left")
             .is_some_and(|pattern| js_binds(text, pattern, name))
 }
-pub(crate) fn js_binds(text: &str, n: Node, name: &str) -> bool {
+pub fn js_binds(text: &str, n: Node, name: &str) -> bool {
     match n.kind() {
         "identifier" | "shorthand_property_identifier_pattern" => raw(text, n) == name,
         "pair_pattern" => n

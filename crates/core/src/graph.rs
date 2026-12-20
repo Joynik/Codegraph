@@ -1,7 +1,7 @@
 //! Language-neutral call graph. IDs are valid only within one published snapshot.
 mod compilation;
 mod conditions;
-pub(crate) mod config;
+pub mod config;
 pub use config::supported as is_configuration;
 mod extract;
 mod inference;
@@ -20,7 +20,7 @@ mod swift;
 pub mod targets;
 mod typescript;
 use crate::language;
-pub(crate) use extract::extract;
+pub use extract::extract;
 pub use relations::Relation;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -50,7 +50,7 @@ pub enum AnalysisIssue {
     FragmentLimit,
 }
 impl Module {
-    pub(crate) fn flag(&mut self, issue: AnalysisIssue) {
+    pub fn flag(&mut self, issue: AnalysisIssue) {
         self.incomplete = true;
         if !self.issues.contains(&issue) {
             self.issues.push(issue);
@@ -382,7 +382,7 @@ impl Graph {
     pub fn invalidate_reverse(&mut self) {
         self.reverse.take();
     }
-    pub(crate) fn link(&mut self) {
+    pub fn link(&mut self) {
         self.reverse.take();
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
         let mut names: HashMap<String, Vec<Id>> = HashMap::new();

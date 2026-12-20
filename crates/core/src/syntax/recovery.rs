@@ -3,7 +3,7 @@ use super::*;
 use std::ops::Range;
 
 #[derive(Clone, Copy)]
-pub(crate) struct Recovery {
+pub struct Recovery {
     pub line: usize,
     pub column: usize,
     pub construct: &'static str,

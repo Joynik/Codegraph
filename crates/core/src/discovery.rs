@@ -85,7 +85,7 @@ impl Local {
 }
 
 // Match known generated directories at any depth. A plain env/ can contain source.
-pub(crate) fn generated(name: &str) -> bool {
+pub fn generated(name: &str) -> bool {
     matches!(
         name,
         "graphify-out"
@@ -249,7 +249,7 @@ pub fn visit_with_apps(
 ) -> Result<()> {
     walk_configured(root, f, apps, true).map(|_| ())
 }
-pub(crate) fn walk_configured(
+pub fn walk_configured(
     root: &Path,
     f: &mut impl FnMut(&Path) -> Result<()>,
     apps: &mut std::collections::BTreeSet<PathBuf>,

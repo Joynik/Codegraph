@@ -3,7 +3,7 @@ use super::*;
 use crate::syntax::{parse, raw};
 use tree_sitter::Node;
 
-pub(crate) fn build_script(path: &Path) -> bool {
+pub fn build_script(path: &Path) -> bool {
     matches!(
         path.file_name().and_then(|s| s.to_str()),
         Some("Makefile" | "build.sh" | "build.bash" | "build.zsh")
@@ -49,7 +49,7 @@ pub fn supported(path: &Path) -> bool {
         || path.starts_with(".github/workflows")
             && (name.ends_with(".yml") || name.ends_with(".yaml"))
 }
-pub(crate) fn is_ts(file: &Path) -> bool {
+pub fn is_ts(file: &Path) -> bool {
     file.file_name()
         .and_then(|s| s.to_str())
         .is_some_and(|s| s == "jsconfig.json" || s.starts_with("tsconfig.") && s.ends_with(".json"))
@@ -95,7 +95,7 @@ fn property<'a>(node: Node<'a>, text: &str, key: &str) -> Option<Node<'a>> {
 }
 impl ConfigFile {
     // Parse JSON with comments and trailing commas using the existing TS grammar.
-    pub(crate) fn read(path: &Path) -> Option<Self> {
+    pub fn read(path: &Path) -> Option<Self> {
         if build_script(path) {
             let text = crate::source::read(path.parent()?, path).ok()?;
             return Some(Self {

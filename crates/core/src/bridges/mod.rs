@@ -41,7 +41,7 @@ enum Kind {
     Register(String),
 }
 #[derive(Serialize, Deserialize, Clone)]
-pub(crate) struct Fact {
+pub struct Fact {
     pub file_site: Site,
     name: String,
     mechanism: u16,
@@ -49,7 +49,7 @@ pub(crate) struct Fact {
 }
 
 impl Fact {
-    pub(crate) fn registration(&self) -> Option<&str> {
+    pub fn registration(&self) -> Option<&str> {
         matches!(self.kind, Kind::Register(_)).then_some(&self.name)
     }
 }
@@ -73,10 +73,10 @@ struct Rule {
 }
 const RULES: &[Rule] = &[tauri::RULE];
 
-pub(crate) fn versions() -> Vec<(u16, u16)> {
+pub fn versions() -> Vec<(u16, u16)> {
     RULES.iter().map(|r| (r.id, r.version)).collect()
 }
-pub(crate) fn extract(path: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
+pub fn extract(path: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
     collect(RULES, path, text, root, out)
 }
 fn collect(rules: &[Rule], path: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
@@ -101,7 +101,7 @@ impl std::ops::Deref for Link {
         &self.edge
     }
 }
-pub(crate) fn link(facts: &[Fact], apps: &BTreeSet<PathBuf>) -> Vec<Link> {
+pub fn link(facts: &[Fact], apps: &BTreeSet<PathBuf>) -> Vec<Link> {
     resolve(RULES, facts, apps)
 }
 fn resolve(rules: &[Rule], facts: &[Fact], apps: &BTreeSet<PathBuf>) -> Vec<Link> {

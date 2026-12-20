@@ -693,7 +693,7 @@ fn variants(text: &str, pattern: Node, output: &mut Vec<String>) {
         }
     }
 }
-pub(crate) fn extract(
+pub fn extract(
     path: &Path,
     text: &str,
     tree: Node,
