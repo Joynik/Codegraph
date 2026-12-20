@@ -9,6 +9,7 @@ default-run = "codegraph"
 ignored = []
 
 [dependencies]
+codegraph-storage = { path = "crates/storage", version = "0.1.0" }
 codegraph-core = { path = "crates/core", version = "0.1.0" }
 codegraph-api = { path = "crates/api", version = "0.1.0" }
 anyhow = "1.0.105"

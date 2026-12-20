@@ -147,6 +147,7 @@ dependencies = [
  "clap",
  "codegraph-api",
  "codegraph-core",
+ "codegraph-storage",
  "ignore",
  "libc",
  "notify",
@@ -195,6 +196,19 @@ dependencies = [
  "tree-sitter-swift",
  "tree-sitter-typescript",
  "url",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "codegraph-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-core",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
  "xxhash-rust",
 ]
 
