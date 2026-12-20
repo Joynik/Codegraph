@@ -9,14 +9,13 @@ codegraph-dom = { path = "../dom", version = "0.1.0" }
 codegraph-frontend = { path = "../frontend", version = "0.1.0" }
 codegraph-core = { path = "../core", version = "0.1.0" }
 codegraph-project = { path = "../project", version = "0.1.0" }
-codegraph-parser = { path = "../parser", version = "0.1.0" }
-codegraph-html-syntax = { path = "../html-syntax", version = "0.1.0" }
-codegraph-css-semantics = { path = "../css-semantics", version = "0.1.0" }
+codegraph-html-semantics = { optional = true, path = "../html-semantics", version = "0.1.0" }
+codegraph-css-semantics = { optional = true, path = "../css-semantics", version = "0.1.0" }
 codegraph-typescript-semantics = { optional = true, path = "../typescript-semantics", version = "0.1.0" }
 tree-sitter = "=0.27.3"
 url = "2.5.9"
 
 [features]
 typescript = ["dep:codegraph-typescript-semantics"]
-html = []
-css = []
+html = ["dep:codegraph-html-semantics"]
+css = ["dep:codegraph-css-semantics"]

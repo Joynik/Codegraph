@@ -1,0 +1,12 @@
+[package]
+name = "codegraph-html-semantics"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+codegraph-dom = { path = "../dom", version = "0.1.0" }
+codegraph-html-syntax = { path = "../html-syntax", version = "0.1.0" }
+codegraph-core = { path = "../core", version = "0.1.0" }
+codegraph-parser = { path = "../parser", version = "0.1.0" }
+tree-sitter = "=0.27.3"

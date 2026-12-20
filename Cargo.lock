@@ -415,6 +415,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-html-semantics"
+version = "0.1.0"
+dependencies = [
+ "codegraph-core",
+ "codegraph-dom",
+ "codegraph-html-syntax",
+ "codegraph-parser",
+ "tree-sitter",
+]
+
+[[package]]
 name = "codegraph-html-syntax"
 version = "0.1.0"
 dependencies = [
@@ -791,8 +802,7 @@ dependencies = [
  "codegraph-css-semantics",
  "codegraph-dom",
  "codegraph-frontend",
- "codegraph-html-syntax",
- "codegraph-parser",
+ "codegraph-html-semantics",
  "codegraph-project",
  "codegraph-typescript-semantics",
  "tree-sitter",

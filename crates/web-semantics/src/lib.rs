@@ -2,7 +2,7 @@
 //! A selector token match is a candidate, not proof of a computed style.
 use codegraph_core::graph::{Module, Relation};
 pub use codegraph_dom as dom;
-use codegraph_parser::{parse, raw, walk};
+
 use codegraph_project::language;
 pub use dom::edge as dom_edge;
 use std::{
@@ -13,46 +13,30 @@ use tree_sitter::Node;
 use url::Url;
 
 use codegraph_css_semantics::css;
-use codegraph_parser::emit;
 pub fn collect(m: &mut Module, text: &str, root: Node) -> bool {
-    let mut document = dom::Document::default();
     match language(&m.path) {
-        Some("css") => css(m, text, root, (0, 0)),
-        Some("html") => walk(root, |n| {
-            if !document.active(n) {
-                return;
-            }
-            if cfg!(feature = "typescript")
-                && n.kind() == "raw_text"
-                && n.parent().is_some_and(|p| p.kind() == "script_element")
-            {
-                dom::inline(m, text, n);
-                return;
-            }
-            if cfg!(feature = "css")
-                && n.kind() == "raw_text"
-                && n.parent().is_some_and(|p| p.kind() == "style_element")
-            {
-                let body = raw(text, n);
-                let (row, col) = codegraph_parser::coordinates(text, n);
-                match parse(Path::new("inline.css"), body) {
-                    Ok(Some(tree)) => css(m, body, tree.root_node(), (row - 1, col - 1)),
-                    _ => m.flag(codegraph_core::graph::AnalysisIssue::Embedded),
+        #[cfg(feature = "css")]
+        Some("css") => codegraph_css_semantics::css(m, text, root, (0, 0)),
+        #[cfg(feature = "html")]
+        Some("html") => {
+            codegraph_html_semantics::collect(m, text, root, cfg!(feature = "typescript"), {
+                #[cfg(feature = "css")]
+                {
+                    Some(codegraph_css_semantics::css)
                 }
-            }
-            let begin = m.relations.len();
-            if let Some(tag) = codegraph_html_syntax::tag(text, n, &mut m.relations) {
-                document.element(m, text, n, begin, tag.inline);
-                if let Some((kind, v)) = tag.href {
-                    emit(&mut m.relations, kind, raw(text, v), v, text, (0, 0));
+                #[cfg(not(feature = "css"))]
+                {
+                    None
                 }
-            }
-        }),
-        _ => return false,
+            })
+        }
+        _ => {
+            let _ = (text, root);
+            return false;
+        }
     }
     true
 }
-
 pub const LANGUAGES: [&str; cfg!(feature = "html") as usize + cfg!(feature = "css") as usize] = [
     #[cfg(feature = "html")]
     "html",
