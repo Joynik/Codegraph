@@ -610,8 +610,6 @@ name = "codegraph-watch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "codegraph-project",
- "codegraph-storage",
  "notify",
 ]
 

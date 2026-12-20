@@ -2,15 +2,15 @@ use notify::{RecursiveMode, Watcher};
 use std::{path::Path, sync::mpsc, time::Duration};
 
 // The user settings file lives outside the watched workspace. Check metadata only.
-pub fn settings_stamp() -> Option<(u64, i64, i64)> {
+pub fn settings_stamp(path: Option<std::path::PathBuf>) -> Option<(u64, i64, i64)> {
     use std::os::unix::fs::MetadataExt;
-    let m = codegraph_project::global_settings()?
-        .symlink_metadata()
-        .ok()?;
+    let m = path?.symlink_metadata().ok()?;
     Some((m.ino(), m.ctime(), m.ctime_nsec()))
 }
 
+pub type Settings = fn() -> Option<std::path::PathBuf>;
 pub struct Changes {
+    settings_path: Settings,
     settings: Option<(u64, i64, i64)>,
     settings_at: std::time::Instant,
     watcher: Option<notify::RecommendedWatcher>,
@@ -20,10 +20,16 @@ pub struct Changes {
     due: Option<std::time::Instant>,
 }
 impl Changes {
-    pub fn new(root: &Path, relevant: fn(&Path, &Path) -> bool, log: fn(&anyhow::Error)) -> Self {
+    pub fn new(
+        root: &Path,
+        cache: Option<std::path::PathBuf>,
+        settings_path: Settings,
+        relevant: fn(&Path, &Path) -> bool,
+        log: fn(&anyhow::Error),
+    ) -> Self {
         let (tx, events) = mpsc::sync_channel(1);
         let base = root.to_owned();
-        let cache = codegraph_storage::cache_dir(root).ok();
+
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if res.map_or(true, |e| {
                 e.need_rescan()
@@ -44,7 +50,8 @@ impl Changes {
         })
         .ok();
         Self {
-            settings: settings_stamp(),
+            settings_path,
+            settings: settings_stamp(settings_path()),
             settings_at: std::time::Instant::now() + Duration::from_secs(2),
             watcher,
             events,
@@ -64,7 +71,7 @@ impl Changes {
         }
         if now >= self.settings_at {
             self.settings_at = now + Duration::from_secs(2);
-            let settings = settings_stamp();
+            let settings = settings_stamp((self.settings_path)());
             if self.settings != settings {
                 self.settings = settings;
                 return true;

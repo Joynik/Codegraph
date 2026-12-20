@@ -71,13 +71,19 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(crate) use codegraph_watch::settings_stamp;
+pub(crate) fn settings_stamp() -> Option<(u64, i64, i64)> {
+    codegraph_watch::settings_stamp(codegraph::global_settings())
+}
 pub(crate) struct Changes(codegraph_watch::Changes);
 impl Changes {
     pub fn new(root: &Path) -> Self {
-        Self(codegraph_watch::Changes::new(root, relevant, |e| {
-            crate::logging::error("watch_fallback", e)
-        }))
+        Self(codegraph_watch::Changes::new(
+            root,
+            Index::cache_dir(root).ok(),
+            codegraph::global_settings,
+            relevant,
+            |e| crate::logging::error("watch_fallback", e),
+        ))
     }
     pub fn ready(&mut self, root: &Path, args: &super::Args) -> bool {
         self.0.ready(|last| poll(root, args, last))

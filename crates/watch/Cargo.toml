@@ -5,7 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-codegraph-project = { path = "../project", version = "0.1.0" }
-codegraph-storage = { path = "../storage", version = "0.1.0" }
 notify = "9.0.0"
 anyhow = "1.0.105"
