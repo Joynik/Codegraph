@@ -24,6 +24,13 @@
   executable launches with `codegraph relations compiles embeds launches`. Existing indexes rebuild
   on first use.
 
+### Fixed
+
+- Keep active watcher sessions alive during edits. Ignore read-only filesystem events and avoid
+  restarting idle language servers for unrelated edits. Share one snapshot across workspaces.
+- Rebuild saved language results when previously skipped sources fit the indexing budget.
+- Resolve compiler inputs that start with `./` and rebuild older indexes on first use.
+
 ## 0.5.0 — 2026-12-20
 
 ### Added
