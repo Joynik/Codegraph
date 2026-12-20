@@ -13,10 +13,7 @@ pub fn versions() -> Vec<(u16, u16)> {
     RULES.iter().map(|rule| (rule.id, rule.version)).collect()
 }
 pub(crate) fn inputs() -> impl Iterator<Item = &'static [&'static str]> {
-    RULES
-        .iter()
-        .map(|r| r.languages)
-        .chain([codegraph_bridge_ffi::INPUTS])
+    RULES.iter().map(|r| r.languages)
 }
 pub fn extract(path: &Path, text: &str, root: tree_sitter::Node, out: &mut Vec<Fact>) {
     if let Some(lang) = crate::language(path) {

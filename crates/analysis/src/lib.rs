@@ -59,7 +59,8 @@ impl codegraph_storage::Backend for graph::Graph {
     }
 }
 
-/// Include other languages only when a bridge can consume both endpoints.
+/// Only IPC bridges augment live call trees. FFI relations live in the
+/// syntax snapshot and have their own invalidation scope.
 pub fn affects(lang: &str, other: &str) -> bool {
     lang == other || bridges::inputs().any(|set| set.contains(&lang) && set.contains(&other))
 }
