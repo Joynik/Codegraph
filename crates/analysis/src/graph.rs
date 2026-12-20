@@ -48,7 +48,7 @@ pub use codegraph_core::graph::{
 };
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     path::{Path, PathBuf},
 };
 

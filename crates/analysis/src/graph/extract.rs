@@ -11,28 +11,9 @@ pub fn extract(
     recovery: Option<crate::syntax::Recovery>,
 ) -> Module {
     let mut module = Module {
-        endpoints: vec![],
-        builds: vec![],
-        dom: None,
-        dart_imports: vec![],
-        facts: None,
         path: path.into(),
-        functions: vec![],
-        relations: vec![],
-        imports: BTreeMap::new(),
-        globs: vec![],
-        inline: vec![],
-        children: vec![],
-        child_paths: BTreeMap::new(),
-        exports: BTreeMap::new(),
-        bases: BTreeMap::new(),
-        python_bases: BTreeMap::new(),
-        swift_hashes: None,
-        swift: None,
         incomplete: tree.has_error(),
-        issues: Vec::new(),
-        links_incomplete: false,
-        indirect: vec![],
+        ..Default::default()
     };
     if let Some(note) = recovery {
         module.relations.push(Relation {
