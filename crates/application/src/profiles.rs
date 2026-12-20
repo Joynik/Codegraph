@@ -10,12 +10,15 @@ pub fn policy(lang: &str) -> Policy {
     if lang == "python" {
         return codegraph_python_lsp::policy();
     }
+    if lang == "html" {
+        return codegraph_html_lsp::policy();
+    }
     match lang {
+        "css" => p.resources = true,
         "rust" => {
             p.native = true;
             p.occurrences = Some((256, &["identifier", "field_identifier"]));
         }
-        "html" | "css" => p.resources = true,
         "dart" => p.call_sites = true,
         _ => {}
     }

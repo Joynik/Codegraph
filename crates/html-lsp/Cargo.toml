@@ -1,0 +1,8 @@
+[package]
+name = "codegraph-html-lsp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+codegraph-server-policy = { path = "../server-policy", version = "0.1.0" }
