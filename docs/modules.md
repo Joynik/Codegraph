@@ -182,7 +182,7 @@ wire contract changes. The CLI always reports the product version.
 
 | Change | What to check |
 | --- | --- |
-| Selected analyzers or grammar versions | [Package inventory](../crates/analysis/build.rs) and [registry](../crates/analysis/src/graph/registry.rs) |
+| Selected analyzers or grammar versions | [Package inventory](../crates/analysis/src/build.rs) and [registry](../crates/analysis/src/graph/registry.rs) |
 | Compilation links or Tauri evidence | Build rule version or the affected IPC rule version |
 | Stored record layout | [Storage format](../crates/storage/src/index.rs) and migration by reindexing |
 | Server inputs or recovered files | Workspace settings, language source keys and skipped paths |
