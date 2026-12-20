@@ -190,6 +190,7 @@ dependencies = [
  "codegraph-python-syntax",
  "codegraph-rust",
  "codegraph-rust-syntax",
+ "codegraph-swift-syntax",
  "codegraph-syntax",
  "codegraph-typescript-syntax",
  "ignore",
@@ -314,6 +315,15 @@ name = "codegraph-swift"
 version = "0.1.0"
 dependencies = [
  "tree-sitter-swift",
+]
+
+[[package]]
+name = "codegraph-swift-syntax"
+version = "0.1.0"
+dependencies = [
+ "codegraph-syntax",
+ "tree-sitter",
+ "xxhash-rust",
 ]
 
 [[package]]

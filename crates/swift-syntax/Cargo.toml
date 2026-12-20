@@ -1,0 +1,10 @@
+[package]
+name = "codegraph-swift-syntax"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+codegraph-syntax = { path = "../syntax", version = "0.1.0" }
+tree-sitter = "=0.27.3"
+xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }

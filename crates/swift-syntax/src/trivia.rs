@@ -1,6 +1,6 @@
 //! Fingerprint syntax without storing source. Keep token boundaries, whitespace
 //! sensitivity of Swift operators and the entire contents of literals.
-use crate::syntax::raw;
+use codegraph_syntax::raw;
 use std::hash::{Hash, Hasher};
 use tree_sitter::Node;
 use xxhash_rust::xxh3::Xxh3;
@@ -29,7 +29,7 @@ fn edges(text: &str) -> Option<&str> {
     core.ends_with("}\n").then_some(core)
 }
 
-pub(super) fn fingerprint(text: &str, root: Node) -> Option<u128> {
+pub fn fingerprint(text: &str, root: Node) -> Option<u128> {
     if text.contains('\r')
         || text.contains("#sourceLocation")
         || text.contains("#line")
@@ -90,7 +90,7 @@ mod tests {
     use std::path::Path;
 
     fn signature(source: &str) -> Option<u128> {
-        let tree = crate::syntax::parse(Path::new("Test.swift"), source)
+        let tree = codegraph_syntax::parse(Path::new("Test.swift"), source)
             .unwrap()
             .unwrap();
         fingerprint(source, tree.root_node())
