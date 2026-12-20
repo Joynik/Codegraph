@@ -22,13 +22,7 @@ pub fn kind(k: &str) -> bool {
     )
 }
 
-pub(super) struct Artifact {
-    pub file: usize,
-    pub line: usize,
-    pub kind: &'static str,
-    pub name: String,
-    pub inputs: Vec<usize>,
-}
+pub(super) use codegraph_bridge_build::Artifact;
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Endpoint {
     line: usize,
