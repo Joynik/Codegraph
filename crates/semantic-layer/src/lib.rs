@@ -55,3 +55,67 @@ pub fn publish(
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+use anyhow::Context;
+use codegraph_core::graph::{Graph, Id};
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, path::PathBuf};
+#[derive(Serialize, Deserialize, Clone, Debug, Hash, PartialEq, Eq)]
+pub struct Point(pub PathBuf, pub usize, pub usize);
+impl Point {
+    pub fn of(g: &Graph, id: Id) -> Self {
+        let f = g.function(id);
+        Self(g.files[id.0].path.clone(), f.line, f.col)
+    }
+}
+impl Point {
+    pub fn site(&self) -> String {
+        format!("{}:{}:{}", self.0.display(), self.1, self.2)
+    }
+    pub fn line(&self, base: &Path) -> Result<String> {
+        let text = codegraph_project::source::read(base, &base.join(&self.0))?;
+        Ok(text
+            .lines()
+            .nth(self.1.checked_sub(1).context("invalid row")?)
+            .context("missing row")?
+            .to_owned())
+    }
+}
+/// Apply evidence only to the requested language and preserve displaced syntax targets.
+pub fn overlay(
+    graph: &mut Graph,
+    calls: &[(Point, Point)],
+    direct_only: bool,
+    accepts: impl Fn(&Path) -> bool,
+) {
+    let ids: HashMap<_, _> = graph
+        .definitions()
+        .filter(|(id, _)| accepts(&graph.files[id.0].path))
+        .map(|(id, _)| (Point::of(graph, id), id))
+        .collect();
+    let calls: HashMap<_, _> = calls
+        .iter()
+        .filter_map(|(site, to)| Some((site, *ids.get(to)?)))
+        .collect();
+    graph.invalidate_reverse();
+    for m in &mut graph.files {
+        if !accepts(&m.path) {
+            continue;
+        }
+        let mut site = Point(m.path.clone(), 0, 0);
+        for f in &mut m.functions {
+            for c in &mut f.calls {
+                if direct_only && c.callback {
+                    continue;
+                }
+                site.1 = c.line;
+                site.2 = c.col;
+                if let Some(id) = calls.get(&site) {
+                    c.displaced = c.to.filter(|prior| prior != id).map(Box::new);
+                    c.confirmed = true;
+                    c.to = Some(*id)
+                }
+            }
+        }
+    }
+}

@@ -670,6 +670,8 @@ name = "codegraph-semantic-layer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "codegraph-core",
+ "codegraph-project",
  "libc",
  "serde",
  "serde_json",

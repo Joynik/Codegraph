@@ -18,15 +18,8 @@ use codegraph::graph::{Graph, Id};
 pub(crate) use delta::Delta;
 use std::hash::{Hash, Hasher};
 
+use codegraph_semantic_layer::Point;
 use codegraph_semantic_layer::{LIMIT, decode};
-#[derive(Serialize, Deserialize, Clone, Debug, Hash, PartialEq, Eq)]
-struct Point(PathBuf, usize, usize);
-impl Point {
-    fn of(g: &Graph, id: Id) -> Self {
-        let f = g.function(id);
-        Self(g.files[id.0].path.clone(), f.line, f.col)
-    }
-}
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Layer {
     // A partial layer lists only declarations with a complete references response.
@@ -528,52 +521,10 @@ pub fn load(
     Some(layer)
 }
 fn overlay(index: &mut Index, lang: &str, layer: &Layer, direct_only: bool) -> Option<()> {
-    let graph = index.graph_mut().ok()?;
-    let ids: HashMap<_, _> = graph
-        .definitions()
-        .filter(|(id, _)| language(&graph.files[id.0].path) == Some(lang))
-        .map(|(id, _)| (Point::of(graph, id), id))
-        .collect();
-    let calls: HashMap<_, _> = layer
-        .calls
-        .iter()
-        .filter_map(|(site, to)| Some((site, *ids.get(to)?)))
-        .collect();
-    graph.invalidate_reverse();
-    for m in &mut graph.files {
-        if language(&m.path) != Some(lang) {
-            continue;
-        }
-        let mut site = Point(m.path.clone(), 0, 0);
-        for f in &mut m.functions {
-            for c in &mut f.calls {
-                if direct_only && c.callback {
-                    continue;
-                }
-                site.1 = c.line;
-                site.2 = c.col;
-                if let Some(id) = calls.get(&site) {
-                    c.displaced = c.to.filter(|prior| prior != id).map(Box::new);
-                    c.confirmed = true;
-                    c.to = Some(*id)
-                }
-            }
-        }
-    }
+    codegraph_semantic_layer::overlay(index.graph_mut().ok()?, &layer.calls, direct_only, |path| {
+        language(path) == Some(lang)
+    });
     Some(())
-}
-impl Point {
-    fn site(&self) -> String {
-        format!("{}:{}:{}", self.0.display(), self.1, self.2)
-    }
-    fn line(&self, base: &Path) -> Result<String> {
-        let text = codegraph::source::read(base, &base.join(&self.0))?;
-        Ok(text
-            .lines()
-            .nth(self.1.checked_sub(1).context("invalid row")?)
-            .context("missing row")?
-            .to_owned())
-    }
 }
 impl Layer {
     pub(crate) fn into_call_sites(self) -> impl Iterator<Item = (PathBuf, usize, usize)> {
