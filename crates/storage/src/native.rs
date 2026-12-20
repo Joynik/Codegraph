@@ -15,7 +15,20 @@ pub struct Provider {
     pub dynamic: bool,
     pub analyze: Box<Analyze>,
 }
+#[derive(Debug)]
+pub(crate) struct Failure;
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Native provider failed")
+    }
+}
+pub(crate) fn report(root: &Path, e: &anyhow::Error) {
+    if let Some(p) = plan(root) {
+        (p.on_error)(e)
+    }
+}
 struct Plan {
+    on_error: fn(&anyhow::Error),
     root: PathBuf,
     providers: Vec<Provider>,
 }
@@ -26,11 +39,12 @@ impl Drop for Scope {
         CURRENT.with(|v| v.replace(self.0.take()));
     }
 }
-pub fn select(root: &Path, providers: Vec<Provider>) -> Scope {
+pub fn select(root: &Path, providers: Vec<Provider>, on_error: fn(&anyhow::Error)) -> Scope {
     let plan = (!providers.is_empty()).then(|| {
         Rc::new(Plan {
             root: root.to_owned(),
             providers,
+            on_error,
         })
     });
     Scope(CURRENT.with(|v| v.replace(plan)), std::marker::PhantomData)
@@ -200,10 +214,15 @@ impl Batch {
             .map(|(i, m)| (m.path.clone(), i))
             .collect();
         // Keep native definitions visible to bridges. Never feed their call sites to a syntax resolver.
+        let mut partial = Vec::new();
         let mut saved = Vec::new();
         for (i, m) in g.files.iter_mut().enumerate() {
             if !native.contains(&m.path) {
                 continue;
+            }
+            // Bridge preparation resets link diagnostics, including those on empty modules.
+            if m.links_incomplete {
+                partial.push(i);
             }
             for (j, f) in m.functions.iter_mut().enumerate() {
                 let mut calls = std::mem::take(&mut f.calls);
@@ -215,6 +234,9 @@ impl Batch {
             }
         }
         g.link();
+        for i in partial {
+            g.files[i].links_incomplete = true;
+        }
         for (i, j, mut calls) in saved {
             let f = &mut g.files[i].functions[j];
             calls.append(&mut f.calls);

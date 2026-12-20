@@ -599,7 +599,7 @@ impl<G: Backend> Index<G> {
         let mut batch = if isolated {
             native::Batch::default()
         } else {
-            native::Batch::run(root, snapshot.files.keys()).context("Native provider failed")?
+            native::Batch::run(root, snapshot.files.keys()).context(native::Failure)?
         };
         let mut supplied = BTreeSet::new();
         let mut previous = BTreeMap::new();
@@ -690,7 +690,7 @@ impl<G: Backend> Index<G> {
                 }
             }
             if let Some(mut m) = module {
-                native::names(&mut m, &text).context("Native provider failed")?;
+                native::names(&mut m, &text).context(native::Failure)?;
                 supplied.insert(path.clone());
                 graph.files.push(m);
             }
@@ -742,7 +742,8 @@ impl<G: Backend> Index<G> {
     /// None indicates no new publication. Deletion-only changes may reparse zero files.
     pub fn refresh_count(root: &Path, verbose: bool) -> Result<Option<usize>> {
         match Self::refresh_selected(root, verbose) {
-            Err(e) if native::enabled(root) && e.to_string() == "Native provider failed" => {
+            Err(e) if native::enabled(root) && e.is::<native::Failure>() => {
+                native::report(root, &e);
                 eprintln!("{e:#}. Using syntax.");
                 native::fallback();
                 Self::refresh_selected(root, verbose)
