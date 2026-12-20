@@ -1,6 +1,6 @@
 //! Compose registered frontends, workspace policies and bridge passes.
 mod compilation;
-pub mod config;
+pub use codegraph_project::config;
 mod registry;
 pub use config::supported as is_configuration;
 mod extract;

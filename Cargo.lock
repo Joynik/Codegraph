@@ -158,7 +158,6 @@ dependencies = [
 name = "codegraph-analysis"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "codegraph-api",
  "codegraph-bridge-build",
  "codegraph-bridge-dom",
@@ -168,19 +167,15 @@ dependencies = [
  "codegraph-css-syntax",
  "codegraph-dart-syntax",
  "codegraph-html-syntax",
- "codegraph-languages",
  "codegraph-model",
+ "codegraph-project",
  "codegraph-python-syntax",
  "codegraph-rust",
  "codegraph-rust-syntax",
  "codegraph-swift-syntax",
  "codegraph-syntax",
  "codegraph-typescript-syntax",
- "ignore",
- "libc",
- "serde",
  "serde_json",
- "toml",
  "tree-sitter",
  "url",
  "xxhash-rust",
@@ -355,6 +350,25 @@ dependencies = [
  "codegraph-languages",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "codegraph-project"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-api",
+ "codegraph-bridge-build",
+ "codegraph-core",
+ "codegraph-languages",
+ "codegraph-model",
+ "codegraph-syntax",
+ "ignore",
+ "libc",
+ "serde",
+ "serde_json",
+ "toml",
+ "tree-sitter",
 ]
 
 [[package]]

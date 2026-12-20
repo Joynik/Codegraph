@@ -1,7 +1,7 @@
 //! Configuration records store paths and import mappings, never raw configuration bodies.
 use super::*;
+use crate::cargo::Manifest;
 use crate::syntax::{parse, raw};
-use rust::package::Manifest;
 use tree_sitter::Node;
 
 pub fn build_script(path: &Path) -> bool {
@@ -116,7 +116,7 @@ impl ReadConfig for ConfigFile {
         }
         if path.ends_with("Cargo.toml") {
             return Some(Self {
-                package: rust::package::Package::read(path),
+                package: crate::cargo::Package::read(path),
                 ..Self::default()
             });
         }
@@ -173,7 +173,7 @@ impl ReadConfig for ConfigFile {
                 .map(|n| string(n, &text))
                 .collect::<Option<Vec<_>>>()?;
             let id = array.parent()?.child_by_field_name("key")?;
-            let (line, col) = super::extract::coordinates(&text, id);
+            let (line, col) = syntax::coordinates(&text, id);
             sites.insert(key.clone(), (line, col - usize::from(line == 1)));
             aliases.insert(key, targets);
         }
