@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-languages = { path = "../languages", version = "0.1.0" }
 codegraph-rust-lsp = { path = "../rust-lsp", version = "0.1.0" }
 codegraph-api = { path = "../api", version = "0.1.0" }
 codegraph-core = { path = "../core", version = "0.1.0" }

@@ -73,7 +73,7 @@ fn analyze(
     let mut work = Vec::new();
     let mut count = 0;
     for (i, source) in sources.iter().enumerate() {
-        if codegraph_api::language(&source.path) != Some("rust") {
+        if codegraph::language(&source.path) != Some("rust") {
             continue;
         }
         let path = root.join(&source.path);

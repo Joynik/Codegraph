@@ -4,7 +4,7 @@ mod recovery;
 pub use recovery::Recovery;
 mod related;
 use anyhow::{Context, Result};
-use codegraph_api::language;
+use codegraph_languages::language;
 use std::collections::HashMap;
 use std::path::Path;
 use tree_sitter::{Node, Parser, Tree};
@@ -24,22 +24,13 @@ pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
 }
 
 pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Recovery>)>> {
-    let grammar = match language(path) {
-        Some("rust") => codegraph_rust::LANGUAGE,
-        Some("html") => html::LANGUAGE,
-        Some("css") => css::LANGUAGE,
-        Some("dart") => dart::LANGUAGE,
-        Some("swift") => swift::LANGUAGE,
-        Some("python") => python::LANGUAGE,
-        Some("typescript") if path.extension().is_some_and(|x| x == "tsx" || x == "jsx") => {
-            typescript::LANGUAGE_TSX
-        }
-        Some("typescript") => typescript::LANGUAGE_TYPESCRIPT,
-        _ => return Ok(None),
+    let Some(provider) = codegraph_languages::detect(path) else {
+        return Ok(None);
     };
+    let grammar = (provider.grammar)(path);
     let input = embedded::prepare(path, text);
     let mut parser = Parser::new();
-    parser.set_language(&grammar.into())?;
+    parser.set_language(&grammar)?;
     let timeout = std::time::Duration::from_millis(timeout_ms());
     let started = std::time::Instant::now();
     let mut progress = |_: &tree_sitter::ParseState| {
@@ -415,15 +406,9 @@ pub fn coordinates(text: &str, n: Node) -> (usize, usize) {
     )
 }
 
-pub use codegraph_python as python;
-
-pub use codegraph_typescript as typescript;
-
 pub use codegraph_swift as swift;
 
 pub use codegraph_dart as dart;
-
-pub use codegraph_html as html;
 
 pub fn emit(
     relations: &mut Vec<codegraph_api::Relation>,
@@ -442,5 +427,3 @@ pub fn emit(
         column: col + if line == 1 { origin.1 } else { 0 },
     });
 }
-
-pub use codegraph_css as css;

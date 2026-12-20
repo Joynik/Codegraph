@@ -91,23 +91,13 @@ impl Server {
     pub fn start(
         cmd: &[String],
         root: &Path,
-        language: &str,
+        language: &'static str,
         deadline: Instant,
         profile: Profile,
         client: Option<std::fs::File>,
     ) -> Result<Self> {
         let root = profile.mapping.as_ref().map_or(root, |p| p.root());
 
-        let language = match language {
-            "rust" => "rust",
-            "typescript" => "typescript",
-            "python" => "python",
-            "swift" => "swift",
-            "html" => "html",
-            "css" => "css",
-            "dart" => "dart",
-            _ => "unknown",
-        };
         // Signal handlers belong to the process, including across workspace restarts.
         static CANCEL: std::sync::LazyLock<std::io::Result<Arc<AtomicBool>>> =
             std::sync::LazyLock::new(|| {

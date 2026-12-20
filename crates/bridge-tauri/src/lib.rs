@@ -1,6 +1,6 @@
 //! Rules share the file parser. Only positioned evidence survives publication.
 pub mod tauri;
-use codegraph_api::language;
+use codegraph_languages::language;
 use codegraph_syntax as syntax;
 use serde::{Deserialize, Serialize};
 use std::{

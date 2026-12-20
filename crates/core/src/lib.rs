@@ -6,7 +6,7 @@ use std::{
 };
 
 pub mod source;
-pub use codegraph_api::language;
+pub use codegraph_languages::language;
 
 pub fn skip(name: &str) -> bool {
     name.starts_with('.') || discovery::generated(name)

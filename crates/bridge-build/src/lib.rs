@@ -1,6 +1,7 @@
 //! Literal compilation inputs and artifact consumers. No command execution.
 //! A file can belong to several units without making those units interchangeable.
-use codegraph_api::{Relation, language};
+use codegraph_api::Relation;
+use codegraph_languages::language;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,

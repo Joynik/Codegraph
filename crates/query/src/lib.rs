@@ -128,6 +128,9 @@ impl Project {
         client: Option<std::fs::File>,
     ) -> Result<Self> {
         ensure!(args.live(lang), "server disabled for {lang}");
+        let lang = codegraph_languages::provider(lang)
+            .context("unknown language")?
+            .name;
         let command_id = workspace::command_id(root, cmd);
         let package = if lang == "swift" {
             swift::Package::prepare(args.root.as_deref().unwrap_or(root), root)

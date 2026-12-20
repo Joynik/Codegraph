@@ -14,29 +14,15 @@ pub enum Policy {
     #[serde(alias = "auto", alias = "adaptive")]
     Dynamic,
 }
-pub const LANGUAGES: [&str; 7] = [
-    "rust",
-    "python",
-    "typescript",
-    "swift",
-    "html",
-    "css",
-    "dart",
-];
-
-pub fn language(file: &Path) -> Option<&'static str> {
-    match file.extension()?.to_str()? {
-        "rs" => Some("rust"),
-        "py" | "pyi" => Some("python"),
-        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => Some("typescript"),
-        "swift" => Some("swift"),
-        "dart" => Some("dart"),
-        "html" | "htm" | "vue" | "svelte" => Some("html"),
-        "css" => Some("css"),
-        _ => None,
-    }
+/// Static declaration used for discovery, parsing and workspace invalidation.
+pub struct Provider<G> {
+    pub name: &'static str,
+    pub version: &'static str,
+    pub extensions: &'static [&'static str],
+    pub markers: &'static [&'static str],
+    pub dependencies: &'static [&'static str],
+    pub grammar: fn(&Path) -> G,
 }
-
 /// A position is one-based and counts Unicode scalar values.
 pub type Point = (usize, usize, usize);
 #[derive(Default, Serialize, Deserialize)]
@@ -44,15 +30,6 @@ pub struct Source {
     pub path: std::path::PathBuf,
     pub defs: Vec<(usize, usize)>,
     pub calls: std::collections::BTreeSet<(usize, usize)>,
-}
-#[test]
-fn recognized_extensions_have_a_policy() {
-    for ext in [
-        "rs", "py", "pyi", "jsx", "tsx", "swift", "dart", "html", "css", "vue", "svelte",
-    ] {
-        assert!(LANGUAGES.contains(&language(Path::new(&format!("x.{ext}"))).unwrap()));
-    }
-    assert_eq!(language(Path::new("x.txt")), None);
 }
 pub fn single<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
     let first = iter.next()?;

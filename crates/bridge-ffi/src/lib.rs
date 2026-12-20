@@ -1,7 +1,8 @@
 //! Cross-language evidence is separate from the call graph. Rebuild edges
 //! from stored endpoint facts on every link, including incremental refreshes.
-use codegraph_api::{language, single};
+use codegraph_api::single;
 use codegraph_bridge_build as compilation;
+use codegraph_languages::language;
 use codegraph_syntax as extract;
 pub use compilation::Artifact;
 use serde::{Deserialize, Serialize};

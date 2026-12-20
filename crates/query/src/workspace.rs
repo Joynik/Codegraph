@@ -6,14 +6,7 @@ use xxhash_rust::xxh3::Xxh3;
 
 pub type Workspace = (PathBuf, String);
 pub(crate) fn marker(root: &Path, lang: &str) -> bool {
-    let names: &[&str] = match lang {
-        "rust" => &["Cargo.toml"],
-        "python" => &["pyproject.toml", "setup.py"],
-        "typescript" => codegraph::syntax::typescript::DEPENDENCIES,
-        "dart" => codegraph::syntax::dart::DEPENDENCIES,
-        "swift" => codegraph::syntax::swift::DEPENDENCIES,
-        _ => &[],
-    };
+    let names = codegraph_languages::provider(lang).map_or(&[][..], |p| p.markers);
     names.iter().any(|m| root.join(m).is_file())
 }
 fn nearest(start: &Path, base: &Path, lang: &str, explicit: bool) -> Workspace {
@@ -666,36 +659,7 @@ pub fn python_dependencies(root: &Path, modules: &[PathBuf]) -> u64 {
 }
 
 pub fn dependency_files(lang: &str) -> &'static [&'static str] {
-    match lang {
-        "rust" => &[
-            "Cargo.lock",
-            "rust-toolchain",
-            "rust-toolchain.toml",
-            ".cargo/config.toml",
-            ".cargo/config",
-        ],
-        "dart" => &[
-            "pubspec.yaml",
-            "pubspec.lock",
-            "analysis_options.yaml",
-            ".dart_tool/package_config.json",
-        ],
-        "swift" => &[
-            "Package.swift",
-            "Package.resolved",
-            "project.yml",
-            "buildServer.json",
-        ],
-        "typescript" => &[
-            "package-lock.json",
-            "yarn.lock",
-            "pnpm-lock.yaml",
-            "node_modules/typescript/package.json",
-            "node_modules/.package-lock.json",
-            "node_modules/.modules.yaml",
-        ],
-        _ => &[],
-    }
+    codegraph_languages::provider(lang).map_or(&[], |p| p.dependencies)
 }
 pub fn dependency_stamp(root: &Path, lang: &str) -> u64 {
     use std::os::unix::fs::MetadataExt;

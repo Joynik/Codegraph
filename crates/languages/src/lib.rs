@@ -1,0 +1,51 @@
+//! Register each provider once. The parser and workspace use the same descriptor.
+use std::path::Path;
+pub type Language = codegraph_api::Provider<tree_sitter::Language>;
+macro_rules! registry {
+ ($($module:ident),+)=> {
+ pub const PROVIDERS:&[Language]=&[$($module::PROVIDER),+];
+ pub const LANGUAGES:[&str;PROVIDERS.len()]=[$($module::PROVIDER.name),+];
+ };
+}
+registry!(
+    codegraph_rust,
+    codegraph_python,
+    codegraph_typescript,
+    codegraph_swift,
+    codegraph_html,
+    codegraph_css,
+    codegraph_dart
+);
+pub fn provider(name: &str) -> Option<&'static Language> {
+    PROVIDERS.iter().find(|p| p.name == name)
+}
+pub fn detect(file: &Path) -> Option<&'static Language> {
+    let ext = file.extension()?.to_str()?;
+    PROVIDERS.iter().find(|p| p.extensions.contains(&ext))
+}
+pub fn language(file: &Path) -> Option<&'static str> {
+    Some(detect(file)?.name)
+}
+#[test]
+fn every_provider_owns_its_extensions() {
+    for p in PROVIDERS {
+        assert_eq!(LANGUAGES.iter().filter(|s| **s == p.name).count(), 1);
+        for ext in p.extensions {
+            let path = format!("x.{ext}");
+            let path = Path::new(&path);
+            assert_eq!(language(path), Some(p.name));
+            tree_sitter::Parser::new()
+                .set_language(&(p.grammar)(path))
+                .unwrap();
+        }
+    }
+}
+#[test]
+fn recognized_extensions_have_a_policy() {
+    for ext in [
+        "rs", "py", "pyi", "jsx", "tsx", "swift", "dart", "html", "css", "vue", "svelte",
+    ] {
+        assert!(LANGUAGES.contains(&language(Path::new(&format!("x.{ext}"))).unwrap()));
+    }
+    assert_eq!(language(Path::new("x.txt")), None);
+}

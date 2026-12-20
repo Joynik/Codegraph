@@ -109,7 +109,7 @@ pub struct Args {
     #[arg(long)]
     pub root: Option<PathBuf>,
     /// Restrict workspace detection to one language.
-    #[arg(long,value_parser=codegraph_api::LANGUAGES)]
+    #[arg(long,value_parser=codegraph_languages::LANGUAGES)]
     pub lang: Option<String>,
     /// Maximum call depth.
     #[arg(long,default_value_t=4,value_parser=clap::value_parser!(u64).range(1..=16))]

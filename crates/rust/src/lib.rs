@@ -53,3 +53,18 @@ pub fn rust_module(file: &Path, source: &str, paths: &HashMap<PathBuf, usize>) -
             .filter_map(|p| paths.get(&p).copied()),
     )
 }
+
+pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_api::Provider {
+    name: "rust",
+    version: env!("CARGO_PKG_VERSION"),
+    extensions: &["rs"],
+    markers: &["Cargo.toml"],
+    dependencies: &[
+        "Cargo.lock",
+        "rust-toolchain",
+        "rust-toolchain.toml",
+        ".cargo/config.toml",
+        ".cargo/config",
+    ],
+    grammar: |_| LANGUAGE.into(),
+};

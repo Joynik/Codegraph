@@ -5,12 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
-codegraph-css = { path = "../css", version = "0.1.0" }
-codegraph-html = { path = "../html", version = "0.1.0" }
+codegraph-languages = { path = "../languages", version = "0.1.0" }
 codegraph-dart = { path = "../dart", version = "0.1.0" }
 codegraph-swift = { path = "../swift", version = "0.1.0" }
-codegraph-typescript = { path = "../typescript", version = "0.1.0" }
-codegraph-python = { path = "../python", version = "0.1.0" }
 codegraph-rust = { path = "../rust", version = "0.1.0" }
 codegraph-api = { path = "../api", version = "0.1.0" }
 anyhow = "1.0.105"

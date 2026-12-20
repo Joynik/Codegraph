@@ -15,7 +15,7 @@ pub(crate) fn occurrence_kinds(lang: &str, files: usize) -> Option<&'static [&'s
     }
 }
 pub(crate) const GENERIC_SERVERS: [&str; 3] = ["html", "css", "dart"];
-pub(crate) use codegraph_api::LANGUAGES;
+pub(crate) use codegraph_languages::LANGUAGES;
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Language {

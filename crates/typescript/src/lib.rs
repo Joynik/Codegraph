@@ -1,2 +1,23 @@
 pub use tree_sitter_typescript::{LANGUAGE_TSX, LANGUAGE_TYPESCRIPT};
-pub const DEPENDENCIES: &[&str] = &["jsconfig.json", "tsconfig.json", "package.json"];
+
+pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_api::Provider {
+    name: "typescript",
+    version: env!("CARGO_PKG_VERSION"),
+    extensions: &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"],
+    markers: &["jsconfig.json", "tsconfig.json", "package.json"],
+    dependencies: &[
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "node_modules/typescript/package.json",
+        "node_modules/.package-lock.json",
+        "node_modules/.modules.yaml",
+    ],
+    grammar: |path| {
+        if path.extension().is_some_and(|x| x == "tsx" || x == "jsx") {
+            LANGUAGE_TSX.into()
+        } else {
+            LANGUAGE_TYPESCRIPT.into()
+        }
+    },
+};

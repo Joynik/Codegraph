@@ -1,8 +1,8 @@
 //! Render borrowed rows without copying the graph or invoking an analyzer.
 use anyhow::Result;
 use clap::ValueEnum;
-use codegraph_api::language;
 use codegraph_cli::Args;
+use codegraph_languages::language;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
