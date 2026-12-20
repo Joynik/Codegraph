@@ -136,16 +136,11 @@ fn normalize(entries: &mut toml::Table) -> Result<()> {
         Some(_) => anyhow::bail!("Use idle_timeout in a language section"),
         None => toml::Table::new(),
     };
-    for section in [
-        "rust",
-        "swift",
-        "python",
-        "typescript",
-        "javascript",
-        "html",
-        "css",
-        "dart",
-    ] {
+    for section in codegraph_languages::KNOWN
+        .iter()
+        .copied()
+        .chain(["javascript"])
+    {
         let lang = if section == "javascript" {
             "typescript"
         } else {
@@ -261,7 +256,7 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
             "swift" if value.is_table() => crate::swift::validate(value)?,
             #[cfg(not(feature = "swift"))]
             "swift" if value.is_table() => {}
-            "rust" | "python" | "swift" | "html" | "css" | "dart" | "typescript" => ensure!(
+            lang if codegraph_languages::KNOWN.contains(&lang) => ensure!(
                 strings()
                     .and_then(|a| a.first())
                     .and_then(|v| v.as_str())
@@ -298,13 +293,12 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
                         | ("index", "respect_gitignore") => {
                             ensure!(v.is_bool(), "{key}.{field} expects true or false")
                         }
-                        (
-                            "idle_timeout",
-                            "rust" | "typescript" | "python" | "swift" | "html" | "css" | "dart",
-                        ) => ensure!(
-                            v.as_integer().is_some_and(|n| n > 0),
-                            "idle_timeout.{field} expects positive whole seconds"
-                        ),
+                        ("idle_timeout", lang) if codegraph_languages::KNOWN.contains(&lang) => {
+                            ensure!(
+                                v.as_integer().is_some_and(|n| n > 0),
+                                "idle_timeout.{field} expects positive whole seconds"
+                            )
+                        }
                         ("session", "hook_timeout_minutes") => ensure!(
                             v.as_integer().is_some_and(|n| n > 0 && n <= i64::MAX / 60),
                             "session.hook_timeout_minutes expects positive whole minutes"
@@ -589,7 +583,10 @@ impl Config {
             table.remove("typescript");
         }
         let mut generic_servers = std::collections::BTreeMap::new();
-        for lang in crate::analysis::GENERIC_SERVERS {
+        for &lang in codegraph_languages::KNOWN {
+            if !crate::profiles::generic(lang) {
+                continue;
+            }
             if let Some(command) = table.remove(lang) {
                 generic_servers.insert(lang.to_owned(), command.try_into()?);
             }

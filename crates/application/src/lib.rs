@@ -90,7 +90,7 @@ impl Config {
         if lang == "python" {
             return workspace::command_id(root, &self.python);
         }
-        if analysis::GENERIC_SERVERS.contains(&lang) {
+        if profiles::generic(lang) {
             return workspace::command_id(root, self.generic_servers.get(lang)?);
         }
         if lang != "typescript" {
@@ -123,7 +123,7 @@ impl Config {
         match lang {
             "rust" => Ok(self.rust),
             "python" => Ok(self.python),
-            l if analysis::GENERIC_SERVERS.contains(&l) => self
+            l if profiles::generic(l) => self
                 .generic_servers
                 .get(l)
                 .cloned()
