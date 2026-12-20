@@ -4,14 +4,16 @@ Run `codegraph index --root .` at project startup to prepare the index. It print
 exits. Use the same project root for queries. The CLI starts its own index worker in the background
 when the index is missing, corrupt or stale. Concurrent queries share one automatic index build per
 cache directory. Named `callers`, `callees` and `impact` queries wait for an existing stale snapshot
-to refresh before routing. Other queries continue with ordinary scans when necessary. Use
-`--no-index` to bypass both reading and refreshing the index. Run `codegraph init --index-only` to
-create a persistent project index without starting servers.
+to refresh before routing. Other queries continue with ordinary scans when necessary. With
+[live access](queries.md#choose-the-evidence-source), `--no-index` bypasses both reading and
+refreshing the index. It does not force a server in Syntax or Indexed mode. Run
+`codegraph init --index-only` to create a persistent project index without starting servers.
 
-The index filters candidate files for Rust, Python, Swift, JavaScript and TypeScript names.
-Codegraph verifies matches in source and routes calls through the graph or language server.
-JavaScript uses the TypeScript server and `--lang typescript`. Use a project with a compatible
-TypeScript installation and JS support enabled.
+The index filters candidate files from the [compiled providers](modules.md#selective-builds). The
+default build covers Rust, Python, Swift, JS/TS, Dart, HTML and CSS. Codegraph verifies matches in
+source and routes calls through the graph or language server. JavaScript uses the TypeScript server
+and `--lang typescript`. A compatible TypeScript installation is needed only for TypeScript server
+requests.
 
 Queries check source paths and metadata. Only the indexer checks Git HEAD. See
 [discovery rules](servers.md#project-exclusions) for ignored and excluded files. Use
@@ -27,13 +29,15 @@ several workspaces define the same method, specify a language, root or position.
 
 ## Semantic coverage
 
-Explicit indexing and startup store Rust, Python and JS/TS function positions, references and
-resolved calls in separate checksummed files. Each file has a 48 MiB limit. The CLI checks source
-metadata and server settings before reading the layer. With a current layer, a local function query
-uses the graph, including exact indexed positions. Use `--no-index` for other symbols, external
-targets and live dispatch checks when the [analysis mode](servers.md#analysis-modes) permits LSP.
-Automatic source refresh and `init --index-only` only build syntax. Run `index` to refresh
-semantics.
+With LSP enabled, explicit indexing and startup save checksummed layers by workspace and language.
+Rust, Python, JS/TS and Swift can record function positions, references and calls. Swift coverage
+can be partial. [Dart](servers.md#dart-and-flutter) probes call sites. Its saved references cover
+resolved calls and callbacks. [HTML and CSS](servers.md#html-and-css) use resource evidence such as
+document links and CSS properties. Each file has a 48 MiB limit. The CLI checks source metadata and
+server settings before reading the layer. With a current layer, a local function query uses the
+graph, including exact indexed positions. Use `--no-index` for other symbols, external targets and
+live dispatch checks when the [analysis mode](servers.md#analysis-modes) permits LSP. Automatic
+source refresh and `init --index-only` only build syntax. Run `index` to refresh semantics.
 
 In `dynamic` mode, a live query can add verified local edges to the graph. The CLI stores these
 additions separately from the full layer. It checks source and server versions again before
@@ -71,6 +75,20 @@ Codegraph checks Python lock files and virtual environment metadata, including c
 site-packages directory and directly imported Python modules in known search paths. For dynamic
 imports or dependencies outside those paths, use a fresh `--no-index --idle 0` query.
 
+## Rust Native and cross-language evidence
+
+[Native indexing](modules.md#optional-native-analysis) saves direct Rust calls separately from LSP
+results. A query with the same worker path can use the overlay if the source and worker profile
+still match. Look for `nativegraph` in full output or `n` in compact output. Missing Native evidence
+leaves the local graph available. Native does not supply a reference index.
+
+The [analysis pipeline](modules.md#analysis-pipeline) resolves compilation units before calls. It
+then uses artifacts to match process and native endpoints. Inspect
+`cg relations compiles embeds launches` for build evidence and `cg relations interop` for data
+exchange and native symbols. These relationships do not guarantee a runtime call. Follow
+[Tauri](#tauri-command-graph) and [DOM](servers.md#trace-a-script-through-the-dom-to-css) links with
+their own queries.
+
 ## Reading the index summary
 
 A fresh build prints `symbols` for indexed definitions with bodies. `calls` counts resolved call
@@ -96,9 +114,9 @@ metadata even when no source file changed.
 
 ## Hybrid call graph
 
-The indexer parses changed Rust, Swift, JS/TS and Python files with Tree-sitter. A shared graph
-records functions, methods, named components, calls and JSX renders. It relinks unchanged callers
-after a file moves or changes. Languages stay separate unless a bridge supplies explicit evidence.
+Tree-sitter parses changed files using the selected language grammars. A shared graph records
+functions, methods, named components, calls and JSX renders. It relinks unchanged callers after a
+file moves or changes. Languages stay separate unless a bridge supplies explicit evidence.
 
 Swift records functions, initializers, computed properties and calls. The syntax graph reads literal
 target paths and dependencies from XcodeGen project.yml, Xcode project.pbxproj and SwiftPM
@@ -143,8 +161,8 @@ codegraph impact ExampleClass.exampleMethod exampleFunction --depth 6 --max-resu
 ```
 
 With [current semantic coverage](#semantic-coverage), local function queries can run offline.
-Otherwise, named call trees try the syntax graph. Unresolved calls may need a live server. Use
-`--no-index` for a direct server check.
+Otherwise, named call trees try the syntax graph. Unresolved calls may need a live server. In
+Dynamic mode, use `--no-index` for a direct server check.
 
 TypeScript and JavaScript resolve literal awaited imports, React lazy components, named exports
 selected by a lazy loader, memoized callbacks and simple methods returned by custom hooks. The type
@@ -232,15 +250,15 @@ Frontend continuation uses known static edges only and skips unparsed modules.
 For trait or interface methods, try `codegraph impact Store.save --include-possible`. During full
 Rust and TypeScript impact queries, servers with implementation support can return method bodies as
 `impl?` leaves. These are possible dispatch targets. Codegraph does not count them as calls. Use
-`--no-index` to force the server query. Package aliases and cross-crate calls can also require
-server resolution.
+`--no-index` only when the effective policy permits live requests. Package aliases and cross-crate
+calls can also require server resolution.
 
 ## Selective server checks
 
-For Rust and TypeScript, Codegraph can ask the server for the definition at up to 12 unresolved call
-sites per target. A unique location must match a function in the current graph. If a check fails,
-the target falls back to a full language server query. Indirect references can also require a full
-impact query. A confirmed definition does not guarantee runtime dispatch.
+For live Rust and TypeScript queries, Codegraph can ask the server for the definition at up to 12
+unresolved call sites per target. A unique location must match a function in the current graph. If a
+check fails, the target falls back to a full language server query. Indirect references can also
+require a full impact query. A confirmed definition does not guarantee runtime dispatch.
 
 ### Reverse lookups and saved trees
 

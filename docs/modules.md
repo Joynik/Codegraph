@@ -107,22 +107,28 @@ prepares language and bridge indices, selects a resolver and constructs borrowed
 completes interop links after the last round. Syntax mode uses these local semantic rules without
 starting a server. The application calls `graph.link()` through the Analysis facade.
 
-Add a language in its provider, syntax and semantics packages. Register it in the
-`languages::catalog!` macro and connect the corresponding Cargo features. Implement the
-`frontend::Analyzer` hooks. Add package readers through `manifests` and server policy through the
-language LSP package. Providers classify declarations, callback sites and structural relations. Use
-`facts` for language records and preserve the stored layout when changing `model`. Keep Core
-independent of parsers, providers and bridges. Verify with `cargo tree --locked -p codegraph-core`
-and `cargo test --test modules`.
+### Add a language
 
-The shared LSP client serves all seven languages. The application coordinates discovery and calls
-server-specific hooks for workspace preparation. The watcher calls application hooks to check
-dependencies and update the graph. Only the host publishes snapshots. Graph IDs are local to a
-snapshot.
+1. Define the grammar, extensions and workspace markers in the provider. Register it in
+   [the catalog](../crates/languages/src/lib.rs). Forward the feature through the host packages.
+2. Lower syntax nodes to positioned facts in the language syntax package. Add shared records to
+   `facts` only when needed. Check compatibility before changing persisted records in `model`.
+3. Implement the [Analyzer hooks](../crates/frontend/src/lib.rs) in the semantics package. Register
+   one analyzer per enabled grammar. Keep Core independent of parsers and providers.
+4. Connect optional project readers through `manifests`. Supply server policy in the language LSP
+   package. Test the syntax profile without a server and the LSP profile with an explicit command.
+5. Verify ownership with `cargo tree --locked -p codegraph-core` and `cargo test --test modules`.
+   Check discovery and indexing with the [selective builds](#selective-builds).
+
+The shared LSP client supports all seven providers. A syntax-only build omits the corresponding LSP
+adapters. The application coordinates discovery and calls server-specific hooks for workspace
+preparation. The watcher calls application hooks to check dependencies and update the graph. Only
+the host publishes snapshots. Graph IDs are local to a snapshot.
 
 ## Selective builds
 
-The default executable includes all seven languages. Select a subset at the product root.
+The default executable includes all seven providers. TypeScript also handles JavaScript. Select a
+subset at the product root.
 
 ```sh
 cargo build --locked -p codegraph --no-default-features --features rust,python
@@ -131,11 +137,11 @@ cargo build --locked -p codegraph --no-default-features --features rust-syntax,p
 cargo build --locked -p codegraph --no-default-features --features rust-native
 ```
 
-Each language has two build profiles. The `-syntax` profile includes the local analyzer. The `-lsp`
-profile adds the language server adapter. The `rust-native` profile adds the worker adapter to local
-Rust analysis. Cargo combines these profiles when you select more than one. The plain language name
-selects the complete set of adapters for that language. If a build omits an LSP adapter,
-configuration cannot enable it. Local queries still work.
+Each language has a syntax profile and an LSP profile. Rust also has a Native profile. The `-syntax`
+profile includes the local analyzer. The `-lsp` profile adds the language server adapter. The
+`rust-native` profile adds the worker adapter to local Rust analysis. Cargo combines these profiles
+when you select more than one. The plain language name selects the complete set of adapters for that
+language. If a build omits an LSP adapter, configuration cannot enable it. Local queries still work.
 
 The CLI and discovery use the selected grammars. Settings can still contain other known languages.
 Reindex after switching feature sets. HTML needs CSS and TypeScript enabled to analyze embedded
@@ -171,6 +177,20 @@ Before 1.0, use a minor version for new features and incompatible changes. Use a
 compatible fixes. Bump the storage format when changing persisted layouts or invalidating old facts.
 Update bridge rule versions when their evidence changes. Change the Native protocol version when the
 wire contract changes. The CLI always reports the product version.
+
+### Cache compatibility
+
+| Change | What to check |
+| --- | --- |
+| Selected analyzers or grammar versions | [Package inventory](../crates/analysis/build.rs) and [registry](../crates/analysis/src/graph/registry.rs) |
+| Compilation links or Tauri evidence | Build rule version or the affected IPC rule version |
+| Stored record layout | [Storage format](../crates/storage/src/index.rs) and migration by reindexing |
+| Server inputs or recovered files | Workspace settings, language source keys and skipped paths |
+| Native worker contract | Protocol version, adapter and worker lockfile |
+
+Test an upgrade with an unchanged project first. Open the previous snapshot, run `codegraph index`
+and compare the resulting links with a fresh build. Then edit a source file and repeat the
+comparison through the watcher. Refresh Native explicitly.
 
 ## Provider interfaces
 

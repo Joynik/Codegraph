@@ -39,13 +39,15 @@ files. Existing `servers.toml` files are ignored and left untouched.
 ## Analysis modes
 
 Choose a mode in `[rust]`, `[python]`, `[javascript]`, `[swift]`, `[html]`, `[css]` or `[dart]`.
-JavaScript shares the TypeScript graph. Every language defaults to `syntax` with
-`dynamic_fallback = false`. An explicit mode in global or project settings takes precedence. To
-enable LSP, set both `enabled = true` and a command in the language's `-lsp` section. Either setting
-can be inherited. Set `enabled = false` locally to override a global opt-in. Without both settings
-or an available server, Codegraph uses the syntax graph even when the configured mode is `indexed`
-or `dynamic`. A server failure can leave partial results. The watcher continues updating the syntax
-graph. With `--no-index`, no graph is available for recovery. This example configures two languages.
+JavaScript shares the TypeScript graph. The CLI uses `--lang typescript` for both. In a
+[selective build](modules.md#selective-builds), settings cannot add an omitted server adapter. Every
+language defaults to `syntax` with `dynamic_fallback = false`. An explicit mode in global or project
+settings takes precedence. To enable LSP, set both `enabled = true` and a command in the language's
+`-lsp` section. Either setting can be inherited. Set `enabled = false` locally to override a global
+opt-in. Without both settings or an available server, Codegraph uses the syntax graph even when the
+configured mode is `indexed` or `dynamic`. A server failure can leave partial results. The watcher
+continues updating the syntax graph. With `--no-index`, no graph is available for recovery. This
+example configures two languages.
 
 ```toml
 [rust]
@@ -89,9 +91,16 @@ disconnects.
 Earlier experimental settings still accept `lsp` as an alias for `mode`, `off` for `syntax`, `index`
 for `indexed` and `auto` or `adaptive` for `dynamic`.
 
-Use `[rust-lsp].command` for the executable and arguments. The only Rust adapter is `rust-analyzer`.
-Changing the executable name does not change the adapter. Global and local keys merge separately.
-Explicit configuration replaces both.
+Use `[rust-lsp].command` for the executable and arguments. The Rust LSP adapter targets
+`rust-analyzer`. Changing the executable name does not change the adapter. Global and local keys
+merge separately. Explicit configuration replaces both.
+
+The optional [Rust Native worker](modules.md#optional-native-analysis) runs separately from LSP. Do
+not put `codegraph-ra` in `[rust-lsp].command`. The `--rust-native` flag selects saved direct calls
+and bypasses Rust LSP for that command. Cargo can execute build scripts and procedural macros in
+this path. Use only trusted projects and workers.
+
+For Rust LSP, select `indexed` or `dynamic` and enable the server before these steps.
 
 1. Run `codegraph index --lang rust` to publish syntax first and then collect evidence.
 2. Run `codegraph index --status --lang rust` to inspect coverage.
@@ -117,11 +126,12 @@ checks the version during normal parsing. It skips the merge for a current file.
 project settings update independently, including projects reopened after a long break. Use
 `codegraph init --index-only --no-skill` to create missing files.
 
-Version 6 requires explicit LSP opt-in. Existing commands stay in place. Version 5 groups analyzer
-settings under each language. Server commands, timeouts and server-specific options move to
-`[rust-lsp]`, `[swift-lsp]`, `[python-lsp]` and `[javascript-lsp]`. JavaScript and TypeScript share
-`[javascript]` and `[javascript-lsp]`. Older `[analysis.*]` tables and server options in language
-sections remain readable.
+Codegraph 0.6.0 ships [template version 9](../config.toml). The CLI manages the number. Analyzer
+settings live in each language section. Commands, timeouts and server options belong in
+`[rust-lsp]`, `[swift-lsp]`, `[python-lsp]`, `[javascript-lsp]`, `[dart-lsp]`, `[html-lsp]` or
+`[css-lsp]`. JavaScript and TypeScript share `[javascript]` and `[javascript-lsp]`. Older
+`[analysis.*]` tables and server options in language sections remain readable. A command alone does
+not enable LSP.
 
 The update retains active values and inline comments, verifies the parsed values and replaces the
 file atomically. Commented examples can change. Invalid files, unknown active settings and newer
@@ -257,9 +267,10 @@ optimize_modules = true
 These options apply to generated packages with the default `sourcekit-lsp` command. Native packages,
 custom server commands and `SWIFTPM_MODULECACHE_OVERRIDE` retain their own settings.
 
-The generated package treats `Sources/` as one executable target. It does not reproduce Xcode
-dependencies, build flags or multiple targets. Use a compatible build server for those projects.
-Swift references and calls remain partial because synchronization cannot verify target coverage.
+The generated package treats `Sources/` as one executable target and can add supported unit and UI
+test targets. It cannot reproduce arbitrary target graphs, build flags or external Xcode
+dependencies. Use a compatible build server for those projects. Swift references and calls remain
+partial because synchronization cannot verify target coverage.
 
 ## Name lookup
 

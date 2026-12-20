@@ -1,9 +1,10 @@
 # Release automation
 
 The [release workflow](../.github/workflows/release.yml) runs on a pushed numeric tag such as
-`0.1.0`. It verifies the tag against Cargo metadata. The runner builds and tests for Apple Silicon
-on macOS. The archive contains the ad hoc signed executable, the `cg` symlink, README and Apache
-license. GitHub Releases receives the archive and a SHA-256 file.
+`0.1.0`. It compares the tag with the version of the root `codegraph` package in Cargo metadata.
+Workspace packages have [independent versions](modules.md#development-and-versions). The runner
+builds and tests for Apple Silicon on macOS. The archive contains the ad hoc signed executable, the
+`cg` symlink, README and Apache license. GitHub Releases receives the archive and a SHA-256 file.
 
 ```text
 version tag → checks → macOS arm64 archive → GitHub Release → Homebrew formula
@@ -17,6 +18,18 @@ The [Homebrew workflow](../.github/workflows/homebrew.yml) reads the published a
 updates `Formula/codegraph.rb` on the tap's main branch. It skips superseded tags and unchanged
 formulas. If this step fails after publication, run **Update Codegraph Homebrew formula** from
 Actions with the existing release version. Do not recreate the tag or release.
+
+## What the release includes
+
+The workflow checks formatting, runs Clippy across workspace targets and runs workspace tests with
+the locked dependencies. It builds the default `codegraph` binary, checks its architecture and
+signature, verifies both executable names and initializes a sample index from the archive.
+
+The default build includes all seven language providers and their adapters. Users supply language
+servers separately. The archive includes the Rust Native client. The
+[optional worker](../tools/ra-native/README.md) lives outside the workspace and uses a separate
+lockfile. Build and test it separately before using `--rust-native`. The Homebrew formula installs
+the standard release archive.
 
 ## Local publication check
 

@@ -1,10 +1,15 @@
-# Codegraph user guide
+# Codegraph 0.6.0 user guide
 
 Start with [installation](../README.md#install). Run commands from the root of a trusted project.
 
 | Task | Guide |
 | --- | --- |
 | Browse every command and parameter | [Command reference](commands.md) |
+| Choose Syntax, Indexed or Dynamic | [Analysis modes](servers.md#analysis-modes) |
+| Follow an edit or query through the modules | [Architecture diagram](modules.md#analysis-pipeline) |
+| Build a subset of languages | [Cargo features](modules.md#selective-builds) |
+| Verify direct Rust calls with a separate worker | [Rust Native](modules.md#optional-native-analysis) |
+| Inspect build inputs, data exchange and native symbols | [Cross-language relations](commands.md#relations) |
 | Select a language server or override its path | [Language servers](servers.md) |
 | Find definitions, references and call chains | [Queries](queries.md) |
 | Limit output and read partial results | [Source context and output budget](queries.md#source-context-and-output-budget) |
@@ -15,6 +20,7 @@ Start with [installation](../README.md#install). Run commands from the root of a
 
 ## Build and test from source
 
-Use `mise run build-release` to build the standalone `codegraph` binary. Run `mise run verify` to
-check the project. The tests use Python 3 to simulate a language server. See
+Use `mise run build-release` to build the workspace. Build the optional
+[Rust worker](../tools/ra-native/README.md) separately. Run `mise run verify` to check the project.
+The tests use Python 3 to simulate a language server. See
 [release automation](release.md).

@@ -11,17 +11,35 @@ codegraph def exampleFunction
 codegraph callees ExampleClass.exampleMethod --depth 1
 ```
 
+## Choose the evidence source
+
+| Effective mode | What a query can use |
+| --- | --- |
+| `syntax` (default) | Local rules, call edges and bridges from the selected providers |
+| `indexed` | The local graph and current saved evidence, without live requests |
+| `dynamic` | The graph, saved evidence and live requests when needed |
+
+Check `codegraph status --json` before requesting a live check. With an enabled server and an
+effective `dynamic` policy, `--no-index` bypasses the graph. It cannot enable a server or change the
+configured mode. With `syntax` or effective `indexed`, a server-only query fails. An indexed
+language can switch to Dynamic through [watcher fallback](servers.md#analysis-modes).
+
+Use `--safe` for an isolated, in-memory check of a named call tree. For direct Rust calls, the
+[Native worker](modules.md#optional-native-analysis) supplies a separate saved result.
+
+## Select targets
+
 Batch across languages from the repository root. Codegraph groups targets by the nearest project
-marker and language. Name routing uses declaration hints before asking the server for document
+marker and language. Name routing uses declaration hints. Live queries can also request document
 symbols. Use `--lang`, `--root` or a file position to disambiguate. File arguments are relative to
 `--root` or the current directory. Reported paths are relative to the search root or the detected
 parent workspace. Repeated paths have aliases such as `@1`. Lines and Unicode scalar columns start
 at one. The wire format uses zero-based UTF-16. A compact suffix such as `a.rs:10:4,14:8` records
 two sites. JSON preserves individual rows.
 
-Use `refs` for references outside the original definition. For JavaScript and TypeScript, Codegraph
-asks the language server for imported bindings when it can locate the definition. It removes
-duplicate reference locations and keeps distinct uses on the same line.
+Use `refs` for references outside the original definition. For JavaScript and TypeScript, a live
+query can ask the language server for imported bindings when it can locate the definition. It
+removes duplicate reference locations and keeps distinct uses on the same line.
 
 Use `callers` for incoming calls and `callees` for outgoing calls when supported. The number before
 an arrow is the distance from the target. A shared node is expanded only once per target. `impact`
@@ -51,8 +69,10 @@ Use `--context N` to show each site and up to N surrounding lines on both sides 
 one-based line number.
 
 `--max-tokens N` limits the whole standard output to 3 × N UTF-8 bytes (32–1,000,000). This
-approximation includes formatting and the final newline. Model token counts vary. The default is
-unlimited. The cap does not cover diagnostics on stderr, other tools or agent context.
+approximation includes formatting and the final newline. Model token counts vary. Standard output
+has no cap unless a budget or output profile sets one. The short `cg` command defaults to 2,000
+estimated tokens for text call trees and references. The cap does not cover diagnostics on stderr,
+other tools or agent context.
 
 Rows take priority over snippets. Matching lines take priority over their neighbors. When rows must
 be dropped, targets share the budget in rounds. Text and JSON keep complete rows and lines. Exit 2
@@ -73,9 +93,9 @@ codegraph callers exampleFunction --compact --include-possible
 line 109, column 14 in file @1. First-level calls can omit the parent already named in the target
 heading. Compact call trees fold unique aliases of the same method. Methods can inherit the owner
 from a qualified heading when the short name is unambiguous in that group. A pipe separates
-siblings. Commas separate sites. The suffixes `g`, `l` and `ipc` indicate local graph evidence, a
-live or saved LSP result and a Tauri command. A trailing `!` marks the depth limit, `*` a shared
-node and `↻` recursion. Question marks mark possible callbacks.
+siblings. Commas separate sites. The suffixes `g`, `l`, `n` and `ipc` indicate local graph evidence,
+a live or saved LSP result, a Rust Native call and a Tauri command respectively. A trailing `!`
+marks the depth limit, `*` a shared node and `↻` recursion. Question marks mark possible callbacks.
 
 Compact text keeps the definition location and omits its source text. For IPC it shows the command,
 frontend symbol and frontend location. Use ordinary text or `--json` to get the backend and
@@ -92,6 +112,10 @@ excerpt appears. The default radius with focus is one line, including when `--co
 specified. Use `--context N` to increase it.
 
 ## Partial results
+
+A syntax-only `refs` lookup at a function declaration covers resolved calls and IPC sites. It exits
+with code 2. In JSON, inspect both `rows` and `errors`. With matches the status is `partial`. With
+no matches the status can be `error`. Neither outcome proves the symbol is unused.
 
 If a server fails, Codegraph can add resolved static sites from a current index for named call trees
 or an exact definition position. It retains the failure, returns exit status 2 for partial results

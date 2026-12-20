@@ -13,11 +13,11 @@ usual defaults. Use `codegraph` for full text output.
 
 | Command | Purpose | What stays running |
 | --- | --- | --- |
-| [init](#init) | Set up the project, build the graph and run start | Watcher and language servers |
+| [init](#init) | Set up the project, build the graph and run start | Watcher and optional servers |
 | [doctor](#doctor) | Check settings, server availability and index coverage | Nothing |
 | [skill](#skill) | Install or update the bundled project skill | Nothing |
 | [index](#index) | Create or refresh the local graph | Nothing |
-| [start](#start) | Reuse or refresh the graph and warm detected servers | Watcher and language servers |
+| [start / watch](#start) | Reuse or refresh the graph and warm enabled servers | Watcher and optional servers |
 | [status](#status) | Show project watch, index and server state | No change |
 | [stop](#stop) | Disconnect one client or stop the whole project | Other clients keep watching |
 | [def](#def) | Find definitions | Uses the session if available |
@@ -82,6 +82,7 @@ codegraph index
 codegraph index --syntax-only
 codegraph index --status --json
 codegraph index --root ./example --events
+codegraph index --lang rust --index-timeout 3600
 ```
 
 Build file filters and static relationships, including calls, imports and Tauri links. Reuse
@@ -91,7 +92,8 @@ indexed or dynamic mode the indexer also requests semantic data from available s
 to limit enrichment. Use `--syntax-only` to avoid launching servers. Use `--status` with optional
 `--json` to inspect freshness, skipped files and confirmed counts without a rebuild. Use the same
 `--config` as during indexing. The status describes local function coverage. It cannot prove runtime
-dispatch. Use `--root` to limit the scope or a file position to distinguish identical names.
+dispatch. Use `--root` to limit indexing. For queries, a file position can distinguish identical
+names.
 
 With Rust semantic analysis enabled, Codegraph groups Cargo members under one server using
 `cargo metadata --offline --locked --no-deps`. Independent packages keep separate servers. If
@@ -109,6 +111,11 @@ never supplies query results. Use `--timings` to separate startup from analysis.
 A synchronized server reuses unaffected references after trailing blank lines or an isolated
 function addition or removal at the end of a file. Changes to imports, shared names and settings
 trigger a full language pass.
+
+For [Rust Native](modules.md#optional-native-analysis), pass the same absolute worker path to
+`index` and to `callers`, `callees` or `impact`. This selects indexed Rust analysis for that
+invocation and bypasses Rust LSP. Use the worker only with trusted code. It can run Cargo build
+scripts and procedural macros. Reindex after edits. The watcher does not refresh Native results.
 
 ### start
 
@@ -129,7 +136,8 @@ connection. Without a terminal, the connection uses the longest selected server 
 `--foreground` for an editor that keeps the command running. See [sessions](sessions.md) for
 lifecycle and settings.
 
-Use `--no-index` to warm servers alone. Other options include `--root`, `--lang`, `--config`,
+To warm private servers alone, use `start --no-index` with live access enabled for every selected
+language. This bypasses the shared watcher. Other options include `--root`, `--lang`, `--config`,
 `--timeout`, `--idle`, `--enrich`, `--json`, `--events` and `--timings`.
 
 A warm server can answer new queries. A saved tree can answer a matching repeat query even after the
@@ -151,14 +159,16 @@ The saved index remains available. Supports `--root` and `--json`.
 
 ### Editor events
 
-For a trusted project with a `.codegraph` directory, launch one child per workspace.
+For a trusted project with a `.codegraph` directory, launch one foreground client per project root.
+The worker can manage multiple workspaces for the same language.
 
 ```sh
 codegraph start --foreground --events --root ./example
 ```
 
 Read stdout as JSON Lines. Keep stderr for diagnostics. Each event has a numeric `version` and a
-stable `event` ID. Ignore unknown fields and IDs within version 1. A typical stream looks like this.
+stable `event` ID. Ignore unknown fields and IDs within version 1. With Rust LSP enabled, a typical
+stream looks like this.
 
 ```jsonl
 {"version":1,"event":"start.started"}
@@ -211,7 +221,9 @@ Locate the declaration or implementation of a symbol. Use a position when names 
 codegraph refs ExampleClass.exampleMethod --context 1
 ```
 
-Find uses outside the definition. References can include imports or values passed as callbacks.
+Find uses outside the definition. Syntax reports resolved calls and IPC sites only. It returns exit
+code 2 for incomplete symbol references, even when it finds matches. A server can also identify
+imports or values passed as callbacks. See [query coverage](queries.md#partial-results).
 
 ### callers
 
@@ -228,7 +240,8 @@ Trace incoming calls. Use `--depth 1` for direct callers, `--tests` to expand te
 codegraph callees exampleFunction --depth 2
 ```
 
-Follow outgoing calls up to `--depth` levels. Coverage depends on the index and server.
+Choose a function that calls another local function. Follow outgoing calls up to `--depth` levels.
+If static analysis cannot answer and live access is disabled, the command can return exit code 2.
 
 ### impact
 
@@ -307,7 +320,7 @@ expressions and ambiguous producers can leave gaps.
 | `-h`, `--help` | Show command and option help |
 | `-V`, `-v`, `--version` | Show the installed version |
 | `--root DIR` | Search from DIR, default current directory |
-| `--lang LANG` | Choose `rust`, `python`, `typescript` (includes JS) or experimental `swift` for queries |
+| `--lang LANG` | Select a compiled provider. The default build accepts `rust`, `python`, `typescript` (includes JS), `swift` (experimental), `html`, `css` and `dart` |
 | `--config FILE` | Select a trusted TOML server configuration |
 | `--no-skill` | Skip skill installation during `init` |
 | `--index-only` | Initialize without launching servers |
@@ -316,11 +329,11 @@ expressions and ambiguous producers can leave gaps.
 | `--status` | Inspect index freshness and semantic coverage without refreshing |
 | `--foreground` | Keep the editor client attached to the project |
 | `--all` | Stop all clients for this project |
-| `--events` | Stream [editor events](#editor-events) for `index` or foreground `start` |
+| `--events` | Stream [editor events](#editor-events) for `index` or `start`. Add `--foreground` to keep receiving updates |
 | `--enrich` | On start, warm up to eight impact trees. Optionally supply named targets or positions |
 | `--detach` | Start or stop a hook connection |
 | `--safe` | In-memory static impact, callers, callees, ipc or relations. No Git, servers or disk cache |
-| `--no-index` | Bypass the index, saved trees and automatic refresh |
+| `--no-index` | Bypass the index, saved trees and automatic refresh. Queries and startup require [live access](queries.md#choose-the-evidence-source) |
 | `--rpc-timeout N` | Per LSP request after initialization, 1–600 seconds, default 5. The overall deadline still applies |
 | `--timeout N` | Server startup or live query in seconds, 1–600, default 45 |
 | `--index-timeout N` | Semantic analysis per workspace after startup, 1–86400 seconds, default 1800 |

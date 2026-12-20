@@ -14,15 +14,25 @@ and its servers.
 Use `status` to check the project. Use `stop --all` to end every connection. For editor integration,
 see [editor events](commands.md#editor-events).
 
-Codegraph warms detected Rust, Python and JS/TS servers in parallel. Use `--lang` to select one
-language or `--root` to narrow a workspace. Each language has its own idle timeout. Watching
-continues. An edit or live query can restart a server. Saved results remain usable. When native
-notifications fail, Codegraph polls every two seconds.
+The default `syntax` mode keeps the local graph current without starting language servers. With
+[LSP enabled](servers.md#analysis-modes), the worker warms selected servers in parallel. One project
+can contain several workspaces for the same language. Each workspace and language pair has its own
+server slot and saved layer. Use `--lang` to select one language or `--root` to narrow discovery.
+Inspect `codegraph status --json` for workspace errors.
+
+Each refresh shares one snapshot across workspaces. An unrelated edit can leave an idle server
+asleep. Successful refreshes renew matching nonterminal idle clients. Edits do not extend detached
+hook deadlines. [Rust Native](modules.md#optional-native-analysis) requires explicit indexing.
+
+Each language has its own idle timeout. Watching continues. An edit or live query can restart a
+server. Saved results remain usable. When native notifications fail, Codegraph polls every two
+seconds.
 
 An ordinary live query can reuse a server without starting a watcher. Use `--idle 0` to run once.
-`start --no-index` warms private servers only. Project `status` and `stop` manage the shared
-watcher. Use the same trusted environment and configuration across clients. Restart after changing
-tools.
+`start --no-index` warms private servers only. It requires
+[live access](queries.md#choose-the-evidence-source) for all selected languages. Project `status`
+and `stop` manage the shared watcher. Use the same trusted environment and configuration across
+clients. Restart after changing tools.
 
 Rust clients using the same Codegraph executable, workspace, server command, user, temporary
 directory and compatible tool and sandbox settings share a queue across terminals and agent
@@ -47,6 +57,15 @@ idle_timeout = 30
 
 [javascript-lsp]
 idle_timeout = 300
+
+[dart-lsp]
+idle_timeout = 300
+
+[html-lsp]
+idle_timeout = 30
+
+[css-lsp]
+idle_timeout = 30
 ```
 
 JavaScript and TypeScript share the same server and timeout. `--idle N` overrides the selected
