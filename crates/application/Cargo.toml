@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-state = { path = "../state", version = "0.1.0" }
 codegraph-server-policy = { path = "../server-policy", version = "0.1.0" }
 codegraph-query = { path = "../query", version = "0.1.0" }
 codegraph-languages = { default-features = false, path = "../languages", version = "0.1.0" }

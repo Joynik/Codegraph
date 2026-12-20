@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
@@ -18,46 +18,7 @@ prefer_project_tsc = true
 fn global_dir() -> Option<PathBuf> {
     codegraph::global_settings()?.parent().map(Path::to_owned)
 }
-pub(crate) fn create(path: &Path, content: &str) -> Result<()> {
-    let dir = path.parent().context("missing settings directory")?;
-    fs::create_dir_all(dir)?;
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    file.write_all(content.as_bytes())?;
-    if let Err(e) = file.persist_noclobber(path) {
-        ensure!(
-            e.error.kind() == std::io::ErrorKind::AlreadyExists
-                && path.symlink_metadata()?.is_file(),
-            "cannot initialize {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-pub fn private_dir(path: &Path) -> Result<()> {
-    match fs::DirBuilder::new().mode(0o700).create(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
-        _ => {}
-    }
-    let m = path.symlink_metadata()?;
-    ensure!(
-        m.is_dir() && private(&m),
-        "directory must be private: {}",
-        path.display()
-    );
-    Ok(())
-}
-fn private(m: &fs::Metadata) -> bool {
-    // SAFETY: geteuid has no preconditions.
-    m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0
-}
-pub fn state(base: &Path) -> Result<PathBuf> {
-    let dir = base.join(".codegraph");
-    private_dir(&dir)?;
-    if !dir.join(".gitignore").try_exists()? {
-        create(&dir.join(".gitignore"), "*\n")?;
-    }
-    Ok(dir)
-}
+pub(crate) use codegraph_state::{create, private, private_dir, state};
 fn read(path: &Path, local: bool, update: bool) -> Result<toml::Table> {
     if local {
         let m = path
