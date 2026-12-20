@@ -11,7 +11,6 @@ codegraph-manifests = { default-features=false,path = "../manifests", version = 
 codegraph-languages = { default-features = false, path = "../languages", version = "0.1.0" }
 codegraph-storage = { path = "../storage", version = "0.1.0" }
 codegraph-frontend = { path = "../frontend", version = "0.1.0" }
-codegraph-model = { path = "../model", version = "0.1.0" }
 codegraph-web-semantics = { optional = true, path = "../web-semantics", version = "0.1.0" }
 codegraph-dart-semantics = { optional = true, path = "../dart-semantics", version = "0.1.0" }
 codegraph-swift-semantics = { optional = true, path = "../swift-semantics", version = "0.1.0" }

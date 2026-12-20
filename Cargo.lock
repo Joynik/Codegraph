@@ -167,7 +167,6 @@ dependencies = [
  "codegraph-ipc",
  "codegraph-languages",
  "codegraph-manifests",
- "codegraph-model",
  "codegraph-parser",
  "codegraph-project",
  "codegraph-python-semantics",
