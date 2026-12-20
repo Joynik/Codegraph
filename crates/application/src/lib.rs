@@ -213,7 +213,7 @@ impl Project {
         #[cfg(feature = "swift")]
         let server = if prepare_index {
             let mut server = server;
-            codegraph_swift_lsp::sync_swift_index(&mut server)?;
+            crate::profiles::policy(lang).sync(&mut server)?;
             server
         } else {
             server

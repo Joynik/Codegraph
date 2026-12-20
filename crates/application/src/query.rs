@@ -659,9 +659,8 @@ impl Project {
             return Ok(());
         }
         let loc = self.resolve(target, args, index)?;
-        if self.lang == "swift" && args.mode != Mode::Def {
-            #[cfg(feature = "swift")]
-            codegraph_swift_lsp::sync_swift_index(&mut self.server)?;
+        if args.mode != Mode::Def {
+            crate::profiles::policy(&self.lang).sync(&mut self.server)?;
         }
         let before = out.rows.len();
         match args.mode {

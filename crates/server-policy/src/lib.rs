@@ -9,6 +9,7 @@ pub struct Policy {
     pub workspace_members: bool,
     pub environment: bool,
     pub call_sites: bool,
+    pub synchronize: Option<fn(&mut codegraph_lsp::Server) -> anyhow::Result<()>>,
     pub rebase: bool,
     pub synthetic_tests: bool,
     pub resources: bool,
@@ -17,3 +18,12 @@ pub struct Policy {
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+impl Policy {
+    pub fn sync(&self, server: &mut codegraph_lsp::Server) -> anyhow::Result<()> {
+        if let Some(sync) = self.synchronize {
+            sync(server)?;
+        }
+        Ok(())
+    }
+}

@@ -695,6 +695,10 @@ dependencies = [
 [[package]]
 name = "codegraph-server-policy"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-lsp",
+]
 
 [[package]]
 name = "codegraph-state"

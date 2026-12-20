@@ -412,6 +412,7 @@ impl codegraph_lsp::Mapping for Package {
 
 pub fn policy() -> codegraph_server_policy::Policy {
     codegraph_server_policy::Policy {
+        synchronize: Some(sync_swift_index),
         rebase: true,
         session_env: &["HOME", "SWIFTPM_MODULECACHE_OVERRIDE"],
         ..Default::default()

@@ -5,3 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
+anyhow="1"
+codegraph-lsp = { path = "../lsp", version = "0.1.0" }
