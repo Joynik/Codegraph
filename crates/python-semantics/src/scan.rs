@@ -95,8 +95,9 @@ pub fn collect(
     let mut block_bindings = BlockBindings::new();
     let mut py_flow = python::Builder::default();
     module.base_lists = python::bases(text, tree);
-    let bindings = python::Bindings::collect(text, tree);
-    py_flow.imports = python::collect(&module.path, text, tree);
+    let bindings = python::Bindings::collect_with(text, tree, |n| {
+        python::observe_import(&mut py_flow.imports, text, n)
+    });
     walk(tree, |n| {
         observe(&mut module, text, n, "python");
         py_flow.observe(text, n, module.functions.len());
