@@ -1,5 +1,5 @@
 //! Stored facts only. No parser, resolver or language registry.
-use codegraph_api::{Frontend, Id, Publish, Receiver, Relation, SiteResolution, inference};
+use codegraph_api::{Id, Publish, Receiver, Relation, SiteResolution, inference};
 pub use codegraph_facts::build;
 pub use codegraph_facts::cargo;
 pub use codegraph_facts::dart;
@@ -54,12 +54,8 @@ pub struct Module {
     pub endpoints: Vec<crate::ffi::Endpoint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub builds: Vec<crate::build::Fact>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dom: Option<Box<crate::dom::Data>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub dart_imports: Vec<crate::dart::Import>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub swift: Option<Box<crate::swift::Data>>,
+    #[serde(flatten)]
+    pub language: codegraph_facts::LanguageData,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facts: Option<Box<inference::Facts>>,
     pub path: PathBuf,
@@ -76,9 +72,11 @@ pub struct Module {
     pub exports: BTreeMap<String, (String, String)>,
     pub bases: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub python_bases: BTreeMap<String, Vec<String>>,
+    #[serde(rename = "python_bases")]
+    pub base_lists: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub swift_hashes: Option<(u128, Option<u128>)>,
+    #[serde(rename = "swift_hashes")]
+    pub fingerprints: Option<(u128, Option<u128>)>,
     pub incomplete: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub issues: Vec<AnalysisIssue>,
@@ -198,17 +196,5 @@ impl Function {
         !owner.is_empty()
             && name == self.name
             && (self.owner == owner || (self.owner.is_empty() && file_module(path) == Some(owner)))
-    }
-}
-impl Call {
-    pub fn legacy_receiver_language(&self) -> Option<&'static str> {
-        match self.receiver {
-            Receiver::TraitMethod(_, _)
-            | Receiver::Typed(_)
-            | Receiver::Inferred(_, Frontend::Rust) => Some("rust"),
-            Receiver::Inferred(_, Frontend::Python) => Some("python"),
-            Receiver::Inferred(_, Frontend::TypeScript) => Some("typescript"),
-            _ => None,
-        }
     }
 }

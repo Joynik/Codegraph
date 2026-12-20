@@ -190,7 +190,7 @@ pub fn collect(
     tree: Node,
     mut observe: impl FnMut(&mut Module, &str, Node, &str),
 ) {
-    module.swift_hashes = Some((
+    module.fingerprints = Some((
         xxhash_rust::xxh3::xxh3_128(text.as_bytes()),
         trivia::fingerprint(text, tree),
     ));
@@ -336,7 +336,7 @@ pub fn collect(
             });
         }
     });
-    module.swift = Some(Box::new(data));
+    module.language.swift = Some(Box::new(data));
     module.facts = Some(Box::new(flow.facts));
 }
 
@@ -391,18 +391,18 @@ fn visible(g: &Graph, a: usize, b: usize) -> bool {
     }
     let m = &g.files[a];
     g.targets
-        .visible(a, b, &m.swift.as_ref().unwrap().imports)
+        .visible(a, b, &m.language.swift.as_ref().unwrap().imports)
         .unwrap_or_else(|| scope(&m.path) == scope(&g.files[b].path))
 }
 fn method(g: &Graph, from: Id, call: &Call, candidates: &[Id], expected: &str) -> Option<Id> {
-    let data = g.files[from.0].swift.as_ref()?;
+    let data = g.files[from.0].language.swift.as_ref()?;
     let empty = Arguments::default();
     let args = data.calls.get(&site(call.line, call.col)).unwrap_or(&empty);
     signature::best(candidates.iter().copied().filter_map(|id| {
         let dest = &g.files[id.0];
         let f = g.function(id);
-        let params = dest.swift.as_ref()?.params.get(id.1)?;
-        if dest.swift.as_ref()?.properties.contains(&id.1)
+        let params = dest.language.swift.as_ref()?.params.get(id.1)?;
+        if dest.language.swift.as_ref()?.properties.contains(&id.1)
             || f.parent.is_some()
             || !visible(g, from.0, id.0)
         {

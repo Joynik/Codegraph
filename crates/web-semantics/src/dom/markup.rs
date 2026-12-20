@@ -145,7 +145,7 @@ pub(super) fn join(
         }
         let mut matches = scripts
             .iter()
-            .filter_map(|&j| Some((j, files[j].dom.as_ref()?)))
+            .filter_map(|&j| Some((j, files[j].language.dom.as_ref()?)))
             .flat_map(|(j, d)| {
                 d.functions
                     .iter()

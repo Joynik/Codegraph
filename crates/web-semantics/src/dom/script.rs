@@ -267,6 +267,7 @@ fn record(
     let site = pos(text, at, origin);
     let receiver_pos = pos(text, receiver, origin);
     if let Some(c) = m
+        .language
         .dom
         .as_deref_mut()
         .and_then(|d| d.creations.iter_mut().find(|v| v.node.at == receiver_pos))
@@ -366,7 +367,7 @@ fn actions(m: &mut Module, text: &str, n: Node, origin: Pos) -> Option<()> {
                 },
             ) {
                 if let Some(init) = resolve(text, child)
-                    && let Some(v) = m.dom.as_deref_mut().and_then(|d| {
+                    && let Some(v) = m.language.dom.as_deref_mut().and_then(|d| {
                         d.creations
                             .iter_mut()
                             .find(|v| v.node.at == pos(text, init, origin))

@@ -339,7 +339,7 @@ impl DartRules<'_> {
         if prefix.is_empty() {
             files.push(file);
         }
-        for import in &m.dart_imports {
+        for import in &m.language.dart_imports {
             let Some(path) = &import.path else { continue };
             let (alias, spec) = (&import.alias, &import.spec);
             if prefix != alias || spec.starts_with("import_specification ") && !visible(spec, name)
@@ -349,7 +349,7 @@ impl DartRules<'_> {
             if let Some(&i) = self.paths.get(path) {
                 files.push(i);
                 let lib = &self.graph.files[i];
-                for part in &lib.dart_imports {
+                for part in &lib.language.dart_imports {
                     if let Some(path) = &part.path
                         && part.spec.starts_with("part_directive ")
                         && let Some(&j) = self.paths.get(path)

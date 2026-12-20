@@ -116,7 +116,7 @@ pub fn collect(
                     .map(|v| raw(text, v))
                     .collect::<Vec<_>>()
                     .join(" ");
-                m.dart_imports.push(Import {
+                m.language.dart_imports.push(Import {
                     uri: src.into(),
                     alias: alias.into(),
                     spec: format!("{} {filters}", n.kind()),
@@ -213,7 +213,7 @@ pub fn link(files: &mut [Module], configs: &BTreeMap<PathBuf, config::ConfigFile
         .iter_mut()
         .filter(|m| language(&m.path) == Some("dart"))
     {
-        for import in &mut m.dart_imports {
+        for import in &mut m.language.dart_imports {
             import.path = None;
             let src = &import.uri;
             let Some(parent) = m.path.parent() else {
@@ -243,7 +243,7 @@ pub fn link(files: &mut [Module], configs: &BTreeMap<PathBuf, config::ConfigFile
     // Validate both directions once for name resolution and type inference.
     let mut edges = std::collections::HashSet::new();
     for m in files.iter() {
-        for v in &m.dart_imports {
+        for v in &m.language.dart_imports {
             if let Some(path) = &v.path
                 && (v.spec.starts_with("part_directive ")
                     || v.spec.starts_with("part_of_directive "))
@@ -257,7 +257,7 @@ pub fn link(files: &mut [Module], configs: &BTreeMap<PathBuf, config::ConfigFile
         }
     }
     for m in files {
-        for v in &mut m.dart_imports {
+        for v in &mut m.language.dart_imports {
             if let Some(path) = &v.path
                 && (v.spec.starts_with("part_directive ")
                     || v.spec.starts_with("part_of_directive "))
@@ -311,13 +311,15 @@ fn library<'a>(
     paths: &HashMap<PathBuf, usize>,
 ) -> Option<&'a PathBuf> {
     let parent = part
+        .language
         .dart_imports
         .iter()
         .find(|v| v.spec.starts_with("part_of_directive "))?
         .path
         .as_ref()?;
     let lib = &g.files[*paths.get(parent)?];
-    lib.dart_imports
+    lib.language
+        .dart_imports
         .iter()
         .any(|v| v.path.as_ref() == Some(&part.path) && v.spec.starts_with("part_directive "))
         .then_some(parent)
@@ -353,7 +355,7 @@ pub fn resolve(
         let mut prefix = "";
         if !local {
             let lib = library(g, &g.files[id.0], paths);
-            let Some(import) = g.files[source].dart_imports.iter().find(|v| {
+            let Some(import) = g.files[source].language.dart_imports.iter().find(|v| {
                 let Some(dest) = v.path.as_ref() else {
                     return false;
                 };

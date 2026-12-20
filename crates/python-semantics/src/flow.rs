@@ -17,7 +17,7 @@ impl PythonRules<'_> {
             if m.incomplete {
                 return None;
             }
-            if m.python_bases.contains_key(key) {
+            if m.base_lists.contains_key(key) {
                 return Some((file, key.into()));
             }
             let (prefix, rest) = key.split_once('.').unwrap_or((key, ""));
@@ -47,7 +47,7 @@ impl PythonRules<'_> {
             if *i == usize::MAX {
                 return Some(Vec::new());
             }
-            let parents = self.graph.files[*i].python_bases.get(class)?;
+            let parents = self.graph.files[*i].base_lists.get(class)?;
             Some(
                 parents
                     .iter()

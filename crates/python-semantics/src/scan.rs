@@ -94,7 +94,7 @@ pub fn collect(
     let mut scan = Scan::default();
     let mut block_bindings = BlockBindings::new();
     let mut py_flow = python::Builder::default();
-    module.python_bases = python::bases(text, tree);
+    module.base_lists = python::bases(text, tree);
     let bindings = python::Bindings::collect(text, tree);
     py_flow.imports = python::collect(&module.path, text, tree);
     walk(tree, |n| {

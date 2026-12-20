@@ -469,6 +469,7 @@ pub(super) fn inherits(g: &Graph, file: usize, name: &str, base: &str) -> bool {
         if base == "View"
             && view(t)
             && g.files[file]
+                .language
                 .swift
                 .as_ref()
                 .is_some_and(|d| d.imports.iter().any(|s| s == "SwiftUI"))
@@ -477,7 +478,7 @@ pub(super) fn inherits(g: &Graph, file: usize, name: &str, base: &str) -> bool {
         }
         for &i in g.targets.types.get(t).into_iter().flatten() {
             if visible(g, file, i) {
-                for b in &g.files[i].swift.as_ref().unwrap().parents[t] {
+                for b in &g.files[i].language.swift.as_ref().unwrap().parents[t] {
                     if b == base {
                         return true;
                     }

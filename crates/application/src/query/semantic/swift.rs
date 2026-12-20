@@ -27,7 +27,7 @@ impl Layout {
             if language(&module.path) != Some("swift") {
                 continue;
             }
-            let (raw, syntax) = module.swift_hashes?;
+            let (raw, syntax) = module.fingerprints?;
             let positions = module
                 .functions
                 .iter()

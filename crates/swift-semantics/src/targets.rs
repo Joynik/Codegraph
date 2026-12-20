@@ -17,7 +17,7 @@ pub fn link(g: &Graph) -> Map {
         }
     }
     for m in &g.files {
-        if let Some(data) = &m.swift
+        if let Some(data) = &m.language.swift
             && !data.targets.is_empty()
             && let Some(root) = m.path.parent()
         {
@@ -51,7 +51,9 @@ pub fn link(g: &Graph) -> Map {
         }
     }
     for (i, m) in g.files.iter().enumerate() {
-        let Some(data) = &m.swift else { continue };
+        let Some(data) = &m.language.swift else {
+            continue;
+        };
         for name in data.parents.keys() {
             result.types.entry(name.clone()).or_default().push(i)
         }

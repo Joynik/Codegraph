@@ -1292,3 +1292,20 @@ pub fn run_cli() -> std::process::ExitCode {
         }
     }
 }
+
+trait LegacyLanguage {
+    fn legacy_receiver_language(&self) -> Option<&'static str>;
+}
+impl LegacyLanguage for codegraph::graph::Call {
+    fn legacy_receiver_language(&self) -> Option<&'static str> {
+        use codegraph_api::{Frontend, Receiver};
+        match self.receiver {
+            Receiver::TraitMethod(_, _)
+            | Receiver::Typed(_)
+            | Receiver::Inferred(_, Frontend::Rust) => Some("rust"),
+            Receiver::Inferred(_, Frontend::Python) => Some("python"),
+            Receiver::Inferred(_, Frontend::TypeScript) => Some("typescript"),
+            _ => None,
+        }
+    }
+}

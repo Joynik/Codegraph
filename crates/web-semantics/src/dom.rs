@@ -36,7 +36,7 @@ impl OrderingNeeded for Data {
     }
 }
 fn data(m: &mut Module) -> &mut Data {
-    m.dom.get_or_insert_default()
+    m.language.dom.get_or_insert_default()
 }
 fn pos(text: &str, n: Node, origin: Pos) -> Pos {
     let (row, col) = codegraph_parser::coordinates(text, n);
@@ -149,7 +149,7 @@ pub fn link(g: &mut codegraph_core::graph::Graph, paths: &HashMap<PathBuf, usize
         .enumerate()
         .filter(|(_, m)| language(&m.path) == Some("html") || markup::jsx(&m.path))
     {
-        let Some(doc) = page.dom.as_deref() else {
+        let Some(doc) = page.language.dom.as_deref() else {
             continue;
         };
         let mut scripts = BTreeSet::new();
@@ -161,7 +161,7 @@ pub fn link(g: &mut codegraph_core::graph::Graph, paths: &HashMap<PathBuf, usize
                 continue;
             }
             let m = &g.files[j];
-            if let Some(facts) = m.dom.as_deref() {
+            if let Some(facts) = m.language.dom.as_deref() {
                 if !facts.queries.is_empty()
                     || !facts.creations.is_empty()
                     || !facts.functions.is_empty()
@@ -203,9 +203,13 @@ pub fn link(g: &mut codegraph_core::graph::Graph, paths: &HashMap<PathBuf, usize
             }
         }
         let needs_order = rules.iter().any(|r| r.3.needs_order())
-            || scripts
-                .iter()
-                .any(|&j| g.files[j].dom.as_deref().is_some_and(Data::needs_order));
+            || scripts.iter().any(|&j| {
+                g.files[j]
+                    .language
+                    .dom
+                    .as_deref()
+                    .is_some_and(Data::needs_order)
+            });
         let mut indexed;
         let doc = if needs_order && !doc.elements.is_empty() {
             indexed = doc.clone();
@@ -242,7 +246,7 @@ pub fn link(g: &mut codegraph_core::graph::Graph, paths: &HashMap<PathBuf, usize
             &mut remaining,
         );
         'scripts: for j in scripts {
-            let Some(facts) = g.files[j].dom.as_deref() else {
+            let Some(facts) = g.files[j].language.dom.as_deref() else {
                 continue;
             };
             generated::join(facts, j, doc, i, &rules, &mut emit, &mut remaining);
