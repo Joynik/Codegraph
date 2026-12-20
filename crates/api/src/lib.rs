@@ -95,3 +95,11 @@ pub struct NativeDelta {
     pub version: u32,
     pub calls: Vec<(Point, Point)>,
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Relation {
+    pub kind: String,
+    pub symbol: String,
+    pub detail: String,
+    pub line: usize,
+    pub column: usize,
+}

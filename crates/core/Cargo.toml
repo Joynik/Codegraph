@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-html-syntax = { path = "../html-syntax", version = "0.1.0" }
 codegraph-dart-syntax = { path = "../dart-syntax", version = "0.1.0" }
 codegraph-swift-syntax = { path = "../swift-syntax", version = "0.1.0" }
 codegraph-typescript-syntax = { path = "../typescript-syntax", version = "0.1.0" }

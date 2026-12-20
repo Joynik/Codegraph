@@ -11,17 +11,7 @@ use std::{
 use tree_sitter::Node;
 use url::Url;
 
-fn emit(m: &mut Module, kind: &str, symbol: &str, n: Node, text: &str, origin: (usize, usize)) {
-    let (line, col) = super::extract::coordinates(text, n);
-    m.relations.push(Relation {
-        kind: kind.into(),
-        symbol: symbol.into(),
-        detail: String::new(),
-        line: line + origin.0,
-        column: col + if line == 1 { origin.1 } else { 0 },
-    });
-}
-
+use codegraph_syntax::emit;
 fn css(m: &mut Module, text: &str, root: Node, origin: (usize, usize)) {
     walk(root, |n| {
         dom::rule(m, text, n, origin);
@@ -30,7 +20,7 @@ fn css(m: &mut Module, text: &str, root: Node, origin: (usize, usize)) {
             "at_rule" if s.starts_with("@custom-variant") => {
                 if let Some(name) = s.split_whitespace().nth(1) {
                     emit(
-                        m,
+                        &mut m.relations,
                         "css-variant",
                         name.trim_end_matches(';'),
                         n,
@@ -42,11 +32,25 @@ fn css(m: &mut Module, text: &str, root: Node, origin: (usize, usize)) {
             "class_name"
                 if text.as_bytes().get(n.start_byte().saturating_sub(1)) == Some(&b'.') =>
             {
-                emit(m, "selector", &format!(".{s}"), n, text, origin)
+                emit(
+                    &mut m.relations,
+                    "selector",
+                    &format!(".{s}"),
+                    n,
+                    text,
+                    origin,
+                )
             }
-            "id_name" => emit(m, "selector", &format!("#{s}"), n, text, origin),
+            "id_name" => emit(
+                &mut m.relations,
+                "selector",
+                &format!("#{s}"),
+                n,
+                text,
+                origin,
+            ),
             "property_name" if s.starts_with("--") => {
-                emit(m, "custom-property", s, n, text, origin)
+                emit(&mut m.relations, "custom-property", s, n, text, origin)
             }
             "plain_value"
                 if s.starts_with("--")
@@ -54,7 +58,7 @@ fn css(m: &mut Module, text: &str, root: Node, origin: (usize, usize)) {
                         a.kind() == "call_expression" && raw(text, a).starts_with("var(")
                     }) =>
             {
-                emit(m, "property-use", s, n, text, origin)
+                emit(&mut m.relations, "property-use", s, n, text, origin)
             }
             "import_statement" => {
                 if let Some(v) = n.named_child(0) {
@@ -65,7 +69,7 @@ fn css(m: &mut Module, text: &str, root: Node, origin: (usize, usize)) {
                         .unwrap_or(s)
                         .trim()
                         .trim_matches(['\'', '"']);
-                    emit(m, "css-import", s, v, text, origin)
+                    emit(&mut m.relations, "css-import", s, v, text, origin)
                 }
             }
             _ => {}
@@ -93,96 +97,12 @@ pub(super) fn collect(m: &mut Module, text: &str, root: Node) -> bool {
                     _ => m.flag(crate::graph::AnalysisIssue::Embedded),
                 }
             }
-            if !matches!(n.kind(), "start_tag" | "self_closing_tag") {
-                return;
-            }
-            let Some(tag) = n.named_child(0) else { return };
-            let tag = raw(text, tag).to_ascii_lowercase();
             let begin = m.relations.len();
-            let mut executable = true;
-            let mut src = None;
-            let mut href = None;
-            let mut sheet = false;
-            let mut cursor = n.walk();
-            for attr in n
-                .named_children(&mut cursor)
-                .filter(|a| a.kind() == "attribute")
-            {
-                let (Some(key), Some(mut v)) = (attr.named_child(0), attr.named_child(1)) else {
-                    continue;
-                };
-                if v.kind() == "quoted_attribute_value" {
-                    let Some(inner) = v.named_child(0) else {
-                        continue;
-                    };
-                    v = inner;
+            if let Some(tag) = codegraph_html_syntax::tag(text, n, &mut m.relations) {
+                document.element(m, text, n, begin, tag.inline);
+                if let Some((kind, v)) = tag.href {
+                    emit(&mut m.relations, kind, raw(text, v), v, text, (0, 0));
                 }
-                let value = raw(text, v);
-                match raw(text, key).to_ascii_lowercase().as_str() {
-                    "rel" => {
-                        sheet = value
-                            .split_ascii_whitespace()
-                            .any(|s| s.eq_ignore_ascii_case("stylesheet"))
-                    }
-                    "href" => href = Some(v),
-                    "src" if tag == "script" => src = Some(v),
-                    "type" if tag == "script" => {
-                        executable = matches!(
-                            value
-                                .split(';')
-                                .next()
-                                .unwrap_or("")
-                                .trim()
-                                .to_ascii_lowercase()
-                                .as_str(),
-                            "" | "module"
-                                | "text/javascript"
-                                | "application/javascript"
-                                | "text/ecmascript"
-                                | "application/ecmascript"
-                        )
-                    }
-                    "id" => emit(m, "dom-id", &format!("#{value}"), v, text, (0, 0)),
-                    "class" => {
-                        let (mut line, mut column) = super::extract::coordinates(text, v);
-                        let mut previous = 0;
-                        for word in value.split_ascii_whitespace() {
-                            let offset = word.as_ptr() as usize - value.as_ptr() as usize;
-                            for c in value[previous..offset].chars() {
-                                if c == '\n' {
-                                    line += 1;
-                                    column = 1;
-                                } else {
-                                    column += 1;
-                                }
-                            }
-                            previous = offset;
-                            m.relations.push(Relation {
-                                kind: "dom-class".into(),
-                                symbol: format!(".{word}"),
-                                detail: String::new(),
-                                line,
-                                column,
-                            });
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if let Some(v) = src
-                && executable
-            {
-                emit(m, "script", raw(text, v), v, text, (0, 0));
-            }
-            document.element(m, text, n, begin, executable && src.is_none());
-            if let Some(v) = href {
-                let kind = match tag.as_str() {
-                    "link" if sheet => "stylesheet",
-                    "base" => "base-url",
-                    "a" => "hyperlink",
-                    _ => return,
-                };
-                emit(m, kind, raw(text, v), v, text, (0, 0));
             }
         }),
         _ => return false,

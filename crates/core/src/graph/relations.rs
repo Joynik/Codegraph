@@ -4,18 +4,10 @@ use super::{
     extract::{coordinates, import},
 };
 use crate::syntax::{ancestors, field, raw};
-use serde::{Deserialize, Serialize};
+
 use tree_sitter::Node;
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Relation {
-    pub kind: String,
-    pub symbol: String,
-    pub detail: String,
-    pub line: usize,
-    pub column: usize,
-}
-
+pub use codegraph_api::Relation;
 pub(super) fn record(m: &mut Module, text: &str, n: Node) {
     let mut add = |kind: &str, symbol: &str, detail: &str, at: Node| {
         let (line, column) = coordinates(text, at);

@@ -424,3 +424,21 @@ pub use codegraph_swift as swift;
 pub use codegraph_dart as dart;
 
 pub use codegraph_html as html;
+
+pub fn emit(
+    relations: &mut Vec<codegraph_api::Relation>,
+    kind: &str,
+    symbol: &str,
+    n: Node,
+    text: &str,
+    origin: (usize, usize),
+) {
+    let (line, col) = coordinates(text, n);
+    relations.push(codegraph_api::Relation {
+        kind: kind.into(),
+        symbol: symbol.into(),
+        detail: String::new(),
+        line: line + origin.0,
+        column: col + if line == 1 { origin.1 } else { 0 },
+    });
+}
