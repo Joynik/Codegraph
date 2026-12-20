@@ -257,7 +257,8 @@ impl Graph {
                             }
                             _ => None,
                         }
-                        .or_else(|| engine.conversion((i, j), call));
+                        .or_else(|| engine.conversion((i, j), call))
+                        .or_else(|| engine.qualified((i, j), call));
                         if let Some(to) = target
                             && call.to != Some(to)
                         {
