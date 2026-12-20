@@ -1,6 +1,6 @@
 use codegraph_project::source;
+pub use codegraph_rust_project as cargo;
 use std::path::{Path, PathBuf};
-pub mod cargo;
 pub mod config;
 pub mod targets;
 use codegraph_api::single;

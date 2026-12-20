@@ -428,8 +428,8 @@ dependencies = [
  "codegraph-model",
  "codegraph-parser",
  "codegraph-project",
+ "codegraph-rust-project",
  "serde_json",
- "toml",
  "tree-sitter",
 ]
 
@@ -542,6 +542,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "xxhash-rust",
+]
+
+[[package]]
+name = "codegraph-rust-project"
+version = "0.1.0"
+dependencies = [
+ "codegraph-model",
+ "codegraph-project",
+ "toml",
 ]
 
 [[package]]

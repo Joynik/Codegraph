@@ -1,5 +1,8 @@
 //! Read only target identity from Cargo. Never invoke Cargo or build scripts.
-use super::*;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use codegraph_model::cargo::Dependency;
 pub use codegraph_model::cargo::Package;
@@ -38,7 +41,7 @@ pub trait Manifest: Sized {
 }
 impl Manifest for Package {
     fn read(path: &Path) -> Option<Self> {
-        let text = crate::source::read(path.parent()?, path).ok()?;
+        let text = codegraph_project::source::read(path.parent()?, path).ok()?;
         let manifest: toml::Value = toml::from_str(&text).ok()?;
         let workspace = manifest
             .get("workspace")
