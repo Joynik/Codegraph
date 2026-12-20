@@ -221,6 +221,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-html"
+version = "0.1.0"
+dependencies = [
+ "tree-sitter-html",
+]
+
+[[package]]
 name = "codegraph-lsp"
 version = "0.1.0"
 dependencies = [
@@ -350,13 +357,13 @@ dependencies = [
  "anyhow",
  "codegraph-api",
  "codegraph-dart",
+ "codegraph-html",
  "codegraph-python",
  "codegraph-rust",
  "codegraph-swift",
  "codegraph-typescript",
  "tree-sitter",
  "tree-sitter-css",
- "tree-sitter-html",
 ]
 
 [[package]]

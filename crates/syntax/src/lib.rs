@@ -26,7 +26,7 @@ pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
 pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Recovery>)>> {
     let grammar = match language(path) {
         Some("rust") => codegraph_rust::LANGUAGE,
-        Some("html") => tree_sitter_html::LANGUAGE,
+        Some("html") => html::LANGUAGE,
         Some("css") => tree_sitter_css::LANGUAGE,
         Some("dart") => dart::LANGUAGE,
         Some("swift") => swift::LANGUAGE,
@@ -422,3 +422,5 @@ pub use codegraph_typescript as typescript;
 pub use codegraph_swift as swift;
 
 pub use codegraph_dart as dart;
+
+pub use codegraph_html as html;
