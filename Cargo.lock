@@ -250,7 +250,6 @@ dependencies = [
  "codegraph-languages",
  "codegraph-model",
  "codegraph-syntax",
- "serde",
  "tree-sitter",
  "xxhash-rust",
 ]
