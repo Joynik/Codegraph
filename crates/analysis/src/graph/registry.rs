@@ -1,3 +1,7 @@
+// The catalog macro resolves these crates at its invocation site.
+#[cfg(feature = "dart")]
+use ::codegraph_dart_semantics;
+
 use super::*;
 use codegraph_core::graph::Graph;
 use codegraph_frontend::{Analyzer, Observers, Sites};
