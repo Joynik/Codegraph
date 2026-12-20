@@ -40,6 +40,7 @@ fn revision(
         });
         stamp.hash(&mut hash);
     }
+    #[cfg(feature = "python")]
     if lang == "python"
         && let Ok(index) = Index::current(base)
     {

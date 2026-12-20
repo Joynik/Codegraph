@@ -5,18 +5,18 @@ edition = "2024"
 publish = false
 
 [dependencies]
-codegraph-dart-lsp = { path = "../dart-lsp", version = "0.1.0" }
-codegraph-css-lsp = { path = "../css-lsp", version = "0.1.0" }
-codegraph-html-lsp = { path = "../html-lsp", version = "0.1.0" }
-codegraph-python-lsp = { path = "../python-lsp", version = "0.1.0" }
-codegraph-typescript-lsp = { path = "../typescript-lsp", version = "0.1.0" }
-codegraph-swift-lsp = { path = "../swift-lsp", version = "0.1.0" }
+codegraph-dart-lsp = { optional = true, path = "../dart-lsp", version = "0.1.0" }
+codegraph-css-lsp = { optional = true, path = "../css-lsp", version = "0.1.0" }
+codegraph-html-lsp = { optional = true, path = "../html-lsp", version = "0.1.0" }
+codegraph-python-lsp = { optional = true, path = "../python-lsp", version = "0.1.0" }
+codegraph-typescript-lsp = { optional = true, path = "../typescript-lsp", version = "0.1.0" }
+codegraph-swift-lsp = { optional = true, path = "../swift-lsp", version = "0.1.0" }
 codegraph-state = { path = "../state", version = "0.1.0" }
 codegraph-server-policy = { path = "../server-policy", version = "0.1.0" }
 codegraph-query = { path = "../query", version = "0.1.0" }
 codegraph-languages = { default-features = false, path = "../languages", version = "0.1.0" }
 codegraph-watch = { path = "../watch", version = "0.1.0" }
-codegraph-rust-lsp = { path = "../rust-lsp", version = "0.1.0" }
+codegraph-rust-lsp = { optional = true, path = "../rust-lsp", version = "0.1.0" }
 codegraph-lsp = { path = "../lsp", version = "0.1.0" }
 codegraph-output = { path = "../output", version = "0.1.0" }
 codegraph-analysis = { default-features = false, path = "../analysis", version = "0.1.0" }
@@ -36,10 +36,10 @@ xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }
 
 [features]
 default = ["rust", "python", "typescript", "swift", "html", "css", "dart"]
-rust = ["codegraph-analysis/rust"]
-python = ["codegraph-analysis/python"]
-typescript = ["codegraph-analysis/typescript"]
-swift = ["codegraph-analysis/swift"]
-html = ["codegraph-analysis/html"]
-css = ["codegraph-analysis/css"]
-dart = ["codegraph-analysis/dart"]
+rust = ["dep:codegraph-rust-lsp","codegraph-analysis/rust"]
+python = ["dep:codegraph-python-lsp","codegraph-analysis/python"]
+typescript = ["dep:codegraph-typescript-lsp","codegraph-analysis/typescript"]
+swift = ["dep:codegraph-swift-lsp","codegraph-analysis/swift"]
+html = ["dep:codegraph-html-lsp","codegraph-analysis/html"]
+css = ["dep:codegraph-css-lsp","codegraph-analysis/css"]
+dart = ["dep:codegraph-dart-lsp","codegraph-analysis/dart"]

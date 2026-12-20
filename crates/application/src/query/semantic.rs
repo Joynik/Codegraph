@@ -61,6 +61,7 @@ fn layer_path(base: &Path, root: &Path, lang: &str, kind: &str) -> Result<PathBu
     Ok(Index::cache_dir(base)?.join(name))
 }
 fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) -> Result<u64> {
+    let _ = index;
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
     let config = Config::load(base, args.config.as_deref())?;
     let identity = config
@@ -71,6 +72,7 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) ->
     }
     (root, config, identity).hash(&mut hash);
     workspace::hash_environment(&mut hash);
+    #[cfg(feature = "python")]
     if crate::profiles::policy(lang).environment {
         workspace::python_dependencies(root, &workspace::python_modules(index.graph()?))
             .hash(&mut hash);
@@ -233,7 +235,9 @@ fn build(
         return Ok(());
     }
     let g = index.graph()?;
+    #[cfg(feature = "swift")]
     let generated = crate::profiles::policy(lang).rebase && crate::swift::generated(root)?;
+    #[cfg(feature = "swift")]
     let layout = generated
         .then(|| crate::swift::Layout::read(root))
         .transpose()?;
@@ -249,10 +253,17 @@ fn build(
     let local = |id: Id| {
         let path = &g.files[id.0].path;
         local_files.contains(path.as_path())
-            && base
-                .join(path)
-                .strip_prefix(root)
-                .is_ok_and(|file| layout.as_ref().is_none_or(|l| l.includes(file)))
+            && base.join(path).strip_prefix(root).is_ok_and(|file| {
+                #[cfg(feature = "swift")]
+                {
+                    layout.as_ref().is_none_or(|l| l.includes(file))
+                }
+                #[cfg(not(feature = "swift"))]
+                {
+                    let _ = file;
+                    true
+                }
+            })
     };
     if !g.definitions().any(|(id, _)| local(id)) && !codegraph::graph::resources::supports(lang) {
         return publish(
@@ -316,6 +327,7 @@ fn build(
         &mut owned
     };
     p.excluded = codegraph::Exclusions::load(base)?;
+    #[cfg(feature = "swift")]
     if crate::profiles::policy(lang).rebase && !generated {
         codegraph_swift_lsp::sync_swift_index(&mut p.server)?;
     }

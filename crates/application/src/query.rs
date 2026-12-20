@@ -657,6 +657,7 @@ impl Project {
         }
         let loc = self.resolve(target, args, index)?;
         if self.lang == "swift" && args.mode != Mode::Def {
+            #[cfg(feature = "swift")]
             codegraph_swift_lsp::sync_swift_index(&mut self.server)?;
         }
         let before = out.rows.len();

@@ -432,6 +432,7 @@ struct Monitor {
     args: Args,
     generation: Option<codegraph::Generation>,
     dependency_key: Option<u64>,
+    #[cfg(feature = "python")]
     modules: Vec<PathBuf>,
     next: Instant,
 }
@@ -444,6 +445,7 @@ impl Monitor {
         Some(Self {
             args: args.clone(),
             generation: Index::generation(base).ok(),
+            #[cfg(feature = "python")]
             modules: Vec::new(),
             dependency_key: None,
             next: Instant::now(),
@@ -461,13 +463,15 @@ impl Monitor {
             Instant::now() + Duration::from_millis(if setup.lang == "python" { 750 } else { 200 });
         let base = self.args.root.as_deref().context("missing index root")?;
         let current = Index::generation(base)?;
-        let dependency_key = if setup.lang == "python" {
-            if self.dependency_key.is_none() || self.generation != Some(current) {
-                self.modules = workspace::python_modules(Index::current(base)?.graph()?);
+        let dependency_key = match setup.lang.as_str() {
+            #[cfg(feature = "python")]
+            "python" => {
+                if self.dependency_key.is_none() || self.generation != Some(current) {
+                    self.modules = workspace::python_modules(Index::current(base)?.graph()?);
+                }
+                Some(workspace::python_dependencies(&setup.root, &self.modules))
             }
-            Some(workspace::python_dependencies(&setup.root, &self.modules))
-        } else {
-            Some(workspace::dependency_stamp(&setup.root, &setup.lang))
+            _ => Some(workspace::dependency_stamp(&setup.root, &setup.lang)),
         };
         // The first observation establishes a baseline for the already warm server.
         if self.dependency_key.is_none() && self.generation == Some(current) {

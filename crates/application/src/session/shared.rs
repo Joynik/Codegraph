@@ -245,6 +245,7 @@ fn signature(args: &Args) -> Result<u64> {
     let base = args.root.as_deref().context("missing project")?;
     let cfg = Config::load(base, args.config.as_deref())?;
     for program in [
+        #[cfg(feature = "swift")]
         cfg.swift.command.first(),
         cfg.rust.first(),
         cfg.python.first(),

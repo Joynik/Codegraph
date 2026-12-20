@@ -14,7 +14,9 @@ mod query;
 mod session;
 mod settings;
 mod skill;
+#[cfg(feature = "swift")]
 use codegraph_swift_lsp as swift;
+#[cfg(feature = "typescript")]
 use codegraph_typescript_lsp as typescript;
 mod workspace;
 use anyhow::{Context, Result, bail, ensure};
@@ -58,12 +60,14 @@ struct Config {
     #[serde(skip)]
     generic_servers: std::collections::BTreeMap<String, Vec<String>>,
     typescript: Option<Vec<String>>,
+    #[cfg(feature = "swift")]
     swift: swift::Settings,
     prefer_project_tsc: bool,
     #[serde(default)]
     trusted_projects: Vec<PathBuf>,
 }
 impl Config {
+    #[cfg(feature = "typescript")]
     fn trusted_tsc(&self, root: &Path) -> bool {
         self.prefer_project_tsc
             && self
@@ -76,6 +80,7 @@ impl Config {
         if lang == "rust" {
             return workspace::command_id(root, &self.rust);
         }
+        #[cfg(feature = "swift")]
         if lang == "swift" {
             return workspace::command_id(
                 root,
@@ -88,22 +93,33 @@ impl Config {
         if analysis::GENERIC_SERVERS.contains(&lang) {
             return workspace::command_id(root, self.generic_servers.get(lang)?);
         }
-        if let Some(cmd) = &self.typescript {
-            return workspace::command_id(root, cmd);
+        if lang != "typescript" {
+            return None;
         }
-        let binary = self
-            .trusted_tsc(root)
-            .then(|| typescript::project(root))
-            .flatten()
-            .or_else(|| {
-                typescript::system_path(root)?
-                    .into_os_string()
-                    .into_string()
-                    .ok()
-            })?;
-        workspace::command_id(root, &[binary, "--lsp".into(), "--stdio".into()])
+        #[cfg(not(feature = "typescript"))]
+        {
+            None
+        }
+        #[cfg(feature = "typescript")]
+        {
+            if let Some(cmd) = &self.typescript {
+                return workspace::command_id(root, cmd);
+            }
+            let binary = self
+                .trusted_tsc(root)
+                .then(|| typescript::project(root))
+                .flatten()
+                .or_else(|| {
+                    typescript::system_path(root)?
+                        .into_os_string()
+                        .into_string()
+                        .ok()
+                })?;
+            workspace::command_id(root, &[binary, "--lsp".into(), "--stdio".into()])
+        }
     }
     fn command(self, lang: &str, root: &Path) -> Result<Vec<String>> {
+        let _ = root;
         match lang {
             "rust" => Ok(self.rust),
             "python" => Ok(self.python),
@@ -112,8 +128,11 @@ impl Config {
                 .get(l)
                 .cloned()
                 .context("language server is not configured"),
+            #[cfg(feature = "swift")]
             "swift" => self.swift.server_args(root, true, logging::error),
-            _ => typescript::command(root, self.trusted_tsc(root), self.typescript),
+            #[cfg(feature = "typescript")]
+            "typescript" => typescript::command(root, self.trusted_tsc(root), self.typescript),
+            _ => bail!("unsupported server: {lang}"),
         }
     }
 }
@@ -156,52 +175,64 @@ impl Project {
             .context("unknown language")?
             .name;
         let command_id = workspace::command_id(root, cmd);
+        #[cfg(not(feature = "swift"))]
+        let package = None;
+        #[cfg(feature = "swift")]
         let package = if lang == "swift" {
             swift::Package::prepare(args.root.as_deref().unwrap_or(root), root)
+                .map(|p| p.map(|v| Box::new(v) as Box<dyn codegraph_lsp::Mapping>))
                 .inspect_err(|e| logging::error("swift_package", e))?
         } else {
             None
         };
+        #[cfg(feature = "swift")]
         let prepare_index = package.is_some();
         let deadline = Instant::now() + std::time::Duration::from_secs(args.timeout);
-        let mut server = if lang == "rust" {
-            let ids = if args.rust_servers.is_empty() {
-                &[codegraph_rust_lsp::ADAPTER][..]
-            } else {
-                &args.rust_servers
-            };
-            lsp::adapter::connect(args, root, command_id, || {
-                lsp::adapter::select(ids, |id| {
-                    ensure!(Instant::now() < deadline, "server selection timed out");
-                    let server = lsp::Server::start(
-                        cmd,
-                        root,
-                        lang,
-                        deadline,
-                        lsp::profile(lang, id.clone(), None),
-                        client.as_ref().map(fs::File::try_clone).transpose()?,
-                    )?;
-                    if args.mode == Mode::Index {
-                        let caps = &server.caps["definitionProvider"];
-                        ensure!(caps == true || caps.is_object(), "no definition provider");
-                    }
-                    Ok(server)
-                })
-            })?
-        } else {
-            lsp::Server::start(
+        let server = match lang {
+            #[cfg(feature = "rust")]
+            "rust" => {
+                let ids = if args.rust_servers.is_empty() {
+                    &[codegraph_rust_lsp::ADAPTER][..]
+                } else {
+                    &args.rust_servers
+                };
+                lsp::adapter::connect(args, root, command_id, || {
+                    lsp::adapter::select(ids, |id| {
+                        ensure!(Instant::now() < deadline, "server selection timed out");
+                        let server = lsp::Server::start(
+                            cmd,
+                            root,
+                            lang,
+                            deadline,
+                            lsp::profile(lang, id.clone(), None),
+                            client.as_ref().map(fs::File::try_clone).transpose()?,
+                        )?;
+                        if args.mode == Mode::Index {
+                            let caps = &server.caps["definitionProvider"];
+                            ensure!(caps == true || caps.is_object(), "no definition provider");
+                        }
+                        Ok(server)
+                    })
+                })?
+            }
+            _ => lsp::Server::start(
                 cmd,
                 root,
                 lang,
                 deadline,
                 lsp::profile(lang, lsp::adapter::Adapter::named("generic"), package),
                 client,
-            )?
+            )?,
         };
         // A generated package needs its first build before the shorter per-query deadline.
-        if prepare_index {
+        #[cfg(feature = "swift")]
+        let server = if prepare_index {
+            let mut server = server;
             codegraph_swift_lsp::sync_swift_index(&mut server)?;
-        }
+            server
+        } else {
+            server
+        };
         Ok(Self {
             swift_buffers: Default::default(),
             semantic_delta: None,
@@ -356,6 +387,7 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
         .context("no workspace")?;
     ensure!(idle > 0, "start requires a nonzero idle timeout");
     if !args.no_index {
+        #[cfg(feature = "swift")]
         swift::prepare_state(base, &roots)?;
         return session::shared::start(base, &request, &roots, idle);
     }
@@ -568,7 +600,7 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
     args.rust_servers = options
         .rust_servers
         .clone()
-        .unwrap_or_else(|| vec![codegraph_rust_lsp::ADAPTER]);
+        .unwrap_or_else(|| vec![codegraph_api::Adapter::named("rust-analyzer")]);
     args.idle_timeout.clone_from(&options.idle_timeout);
     args.hook_minutes = options.hook_timeout_minutes.unwrap_or(30);
     if args.live("rust")

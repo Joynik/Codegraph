@@ -257,7 +257,10 @@ fn validate(entries: &toml::Table, local: bool) -> Result<()> {
             "agent" | "prefer_project_tsc" => {
                 ensure!(value.is_bool(), "{key} expects true or false")
             }
+            #[cfg(feature = "swift")]
             "swift" if value.is_table() => crate::swift::validate(value)?,
+            #[cfg(not(feature = "swift"))]
+            "swift" if value.is_table() => {}
             "rust" | "python" | "swift" | "html" | "css" | "dart" | "typescript" => ensure!(
                 strings()
                     .and_then(|a| a.first())
@@ -501,21 +504,28 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
         }
         let standard_tsc = lang == "typescript" && is_standard_tsc(command);
         let found = if standard_tsc {
-            crate::typescript::system_path(base).is_some()
-                || (table
-                    .get("prefer_project_tsc")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true)
-                    && table
-                        .get("trusted_projects")
-                        .and_then(|v| v.as_array())
-                        .is_some_and(|paths| {
-                            paths
-                                .iter()
-                                .filter_map(|v| v.as_str())
-                                .any(|s| Path::new(s).canonicalize().is_ok_and(|p| p == base))
-                        })
-                    && crate::typescript::project(base).is_some())
+            #[cfg(not(feature = "typescript"))]
+            {
+                false
+            }
+            #[cfg(feature = "typescript")]
+            {
+                crate::typescript::system_path(base).is_some()
+                    || (table
+                        .get("prefer_project_tsc")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true)
+                        && table
+                            .get("trusted_projects")
+                            .and_then(|v| v.as_array())
+                            .is_some_and(|paths| {
+                                paths
+                                    .iter()
+                                    .filter_map(|v| v.as_str())
+                                    .any(|s| Path::new(s).canonicalize().is_ok_and(|p| p == base))
+                            })
+                        && crate::typescript::project(base).is_some())
+            }
         } else {
             executable.is_some_and(|exe| crate::workspace::executable(base, exe).is_some())
         };
@@ -584,6 +594,8 @@ impl Config {
                 generic_servers.insert(lang.to_owned(), command.try_into()?);
             }
         }
+        #[cfg(not(feature = "swift"))]
+        table.remove("swift");
         let mut config: Self = table.try_into()?;
         config.generic_servers = generic_servers;
         Ok(config)

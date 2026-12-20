@@ -3,7 +3,7 @@ macro_rules! policies {
     ($(($feature:literal, $module:ident, $server:ident $(, $analysis:ident)?)),+) => {
         pub fn policy(lang:&str)->Policy{
             match lang {
-                $($feature => $server::policy(),)+
+                $ (#[cfg(feature=$feature)] $feature => $server::policy(),)+
                 _ => Policy::default(),
             }
         }

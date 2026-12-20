@@ -36,7 +36,7 @@ pub(crate) fn parse(
         );
         if let Some(ids) = &cfg.servers {
             anyhow::ensure!(
-                lang == "rust" && ids.as_slice() == [codegraph_rust_lsp::ADAPTER],
+                lang == "rust" && ids.as_slice() == [Adapter::named("rust-analyzer")],
                 "only analysis.rust.servers supports the rust-analyzer adapter"
             );
         }
