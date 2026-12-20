@@ -204,6 +204,7 @@ dependencies = [
  "codegraph-python-lsp",
  "codegraph-query",
  "codegraph-rust-lsp",
+ "codegraph-rust-project",
  "codegraph-server-policy",
  "codegraph-state",
  "codegraph-swift-lsp",
@@ -613,6 +614,7 @@ version = "0.1.0"
 dependencies = [
  "codegraph-model",
  "codegraph-project",
+ "serde_json",
  "toml",
 ]
 

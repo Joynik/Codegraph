@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-rust-project = { optional=true,path = "../rust-project", version = "0.1.0" }
+
 codegraph-dart-lsp = { optional = true, path = "../dart-lsp", version = "0.1.0" }
 codegraph-css-lsp = { optional = true, path = "../css-lsp", version = "0.1.0" }
 codegraph-html-lsp = { optional = true, path = "../html-lsp", version = "0.1.0" }
@@ -36,7 +38,7 @@ xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }
 
 [features]
 default = ["rust", "python", "typescript", "swift", "html", "css", "dart"]
-rust = ["dep:codegraph-rust-lsp","codegraph-analysis/rust"]
+rust = ["dep:codegraph-rust-project","dep:codegraph-rust-lsp","codegraph-analysis/rust"]
 python = ["dep:codegraph-python-lsp","codegraph-analysis/python"]
 typescript = ["dep:codegraph-typescript-lsp","codegraph-analysis/typescript"]
 swift = ["dep:codegraph-swift-lsp","codegraph-analysis/swift"]

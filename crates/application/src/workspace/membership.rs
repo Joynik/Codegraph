@@ -19,7 +19,7 @@ impl Discovery {
     }
     pub(super) fn resolve(&mut self, base: &Path, package: Workspace, args: &Args) -> Workspace {
         let (dir, lang) = &package;
-        if !args.saved(lang) || lang != "rust" {
+        if !args.saved(lang) || !crate::profiles::policy(lang).workspace_members {
             return package;
         }
         for ancestor in dir.ancestors().skip(1).take_while(|p| p.starts_with(base)) {
@@ -39,7 +39,8 @@ impl Discovery {
 impl Membership {
     pub(crate) fn load(root: &Path, lang: &str) -> Self {
         match lang {
-            "rust" => cargo_members(root).unwrap_or_default(),
+            #[cfg(feature = "rust")]
+            "rust" => Self(codegraph_rust_project::membership::members(root).unwrap_or_default()),
             _ => Self::default(),
         }
     }
@@ -50,43 +51,4 @@ impl Membership {
         let (package, _) = nearest(file.parent().unwrap_or(root), root, lang, true);
         package == root || self.0.contains(&package)
     }
-}
-fn cargo_members(root: &Path) -> Option<Membership> {
-    let manifest = root.join("Cargo.toml");
-    let text = codegraph::source::read(root, &manifest).ok()?;
-    let parsed: toml::Table = toml::from_str(&text).ok()?;
-    parsed.get("workspace")?;
-    let output = std::process::Command::new("cargo")
-        .args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--offline",
-            "--locked",
-            "--no-deps",
-            "--manifest-path",
-        ])
-        .arg(&manifest)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let metadata: Value = serde_json::from_slice(&output.stdout).ok()?;
-    if Path::new(metadata["workspace_root"].as_str()?) != root {
-        return None;
-    }
-    let ids: HashSet<_> = metadata["workspace_members"]
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    let mut members = HashSet::new();
-    for pkg in metadata["packages"].as_array()? {
-        let dir = Path::new(pkg["manifest_path"].as_str()?).parent()?;
-        if dir.starts_with(root) && ids.contains(pkg["id"].as_str()?) {
-            members.insert(dir.to_owned());
-        }
-    }
-    Some(Membership(members))
 }

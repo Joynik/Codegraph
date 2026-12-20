@@ -115,3 +115,5 @@ impl Manifest for Package {
         )
     }
 }
+
+pub mod membership;
