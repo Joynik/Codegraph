@@ -2,7 +2,7 @@
 use super::*;
 
 #[derive(Clone, Serialize, Deserialize)]
-pub(super) enum Condition {
+pub enum Condition {
     Flag(String, String),
     Not(Box<Condition>),
     All(Vec<Condition>),

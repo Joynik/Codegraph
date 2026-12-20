@@ -553,7 +553,7 @@ fn macro_call(m: &Module, text: &str, id: Node) -> bool {
     }
     for node in ancestors(id) {
         if node.kind() == "macro_invocation" {
-            return rust::macros::expression(m, text, node, id);
+            return rust::macros::expression(&m.imports, text, node, id);
         }
         if node.kind() != "token_tree"
             || node.prev_sibling().is_some_and(|p| {

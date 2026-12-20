@@ -1,5 +1,5 @@
 use super::*;
-use crate::graph::conditions::Condition;
+use codegraph_api::conditions::Condition;
 
 fn group(text: &str, node: Node, op: &str, depth: u8) -> Condition {
     if depth == 0 || node.end_byte() - node.start_byte() > 4096 {
@@ -36,7 +36,7 @@ fn group(text: &str, node: Node, op: &str, depth: u8) -> Condition {
     }
 }
 
-pub(in crate::graph::extract) fn guard(text: &str, node: Node) -> Option<Condition> {
+pub fn guard(text: &str, node: Node) -> Option<Condition> {
     let attrs: Vec<_> =
         std::iter::successors(node.prev_named_sibling(), |n| n.prev_named_sibling())
             .take_while(|n| {

@@ -1,11 +1,16 @@
 //! Recognize expression regions only. Never expand procedural or user macros.
 use super::*;
 
-pub(in crate::graph::extract) fn expression(m: &Module, text: &str, node: Node, id: Node) -> bool {
+pub fn expression(
+    imports: &BTreeMap<String, (String, String)>,
+    text: &str,
+    node: Node,
+    id: Node,
+) -> bool {
     let Some(name) = field(text, node, "macro") else {
         return false;
     };
-    let import = m.imports.get(name);
+    let import = imports.get(name);
     let (namespace, op) = name
         .rsplit_once("::")
         .or_else(|| import.map(|(a, b)| (a.as_str(), b.as_str())))

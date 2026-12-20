@@ -2,24 +2,7 @@
 //! call indexes only. Targets are snapshot-specific, never persisted as facts.
 use super::*;
 
-#[derive(Default, Serialize, Deserialize, Clone)]
-pub(super) struct Flow {
-    pub passes: Vec<Pass>,
-    pub uses: Vec<(usize, usize, usize, String)>,
-}
-impl Flow {
-    pub fn empty(&self) -> bool {
-        self.passes.is_empty() && self.uses.is_empty()
-    }
-}
-#[derive(Serialize, Deserialize, Clone)]
-pub(super) struct Pass {
-    pub caller: usize,
-    pub call: usize,
-    pub slot: String,
-    pub argument: Option<usize>,
-    pub forwarded: Option<(usize, String)>,
-}
+pub(super) use codegraph_api::inference::Pass;
 type Slot = (Id, String);
 enum Source {
     Target(Id),

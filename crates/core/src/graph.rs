@@ -1,6 +1,5 @@
 //! Language-neutral call graph. IDs are valid only within one published snapshot.
 mod compilation;
-mod conditions;
 pub mod config;
 pub use config::supported as is_configuration;
 mod extract;
@@ -236,31 +235,8 @@ impl Call {
         }
     }
 }
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
-enum Frontend {
-    Rust,
-    Python,
-    TypeScript,
-    Swift,
-    Dart,
-}
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
-enum Receiver {
-    Fixture(usize, usize),
-    Imported(String, String),
-    Local,
-    This,
-    Super,
-    Namespace(String),
-    Named(String),
-    Typed(String),
-    TraitMethod(String, String),
-    Inferred(inference::Key, Frontend),
-    Forwarded,
-    Unknown,
-}
-
 use codegraph_api::single;
+use codegraph_api::{Frontend, Receiver};
 // Resolve an indexed path lexically. Never consult the filesystem or
 // accept a parent component that escapes the snapshot.
 fn indexed_path(path: &Path) -> Option<PathBuf> {

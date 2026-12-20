@@ -58,3 +58,28 @@ pub fn single<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
     let first = iter.next()?;
     iter.next().is_none().then_some(first)
 }
+pub mod conditions;
+pub mod inference;
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub enum Frontend {
+    Rust,
+    Python,
+    TypeScript,
+    Swift,
+    Dart,
+}
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub enum Receiver {
+    Fixture(usize, usize),
+    Imported(String, String),
+    Local,
+    This,
+    Super,
+    Namespace(String),
+    Named(String),
+    Typed(String),
+    TraitMethod(String, String),
+    Inferred(inference::Key, Frontend),
+    Forwarded,
+    Unknown,
+}

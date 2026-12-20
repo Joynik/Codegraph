@@ -1,8 +1,6 @@
 pub(super) mod commands;
-pub(super) mod conditions;
-pub(super) mod infer;
-pub(super) mod macros;
 use super::*;
+pub(super) use codegraph_rust_syntax::{conditions, infer, macros};
 pub(super) fn module_declaration(m: &mut Module, text: &str, node: Node, name: &str) {
     for attr in std::iter::successors(node.prev_named_sibling(), |v| v.prev_named_sibling())
         .take_while(|v| v.kind() == "attribute_item")

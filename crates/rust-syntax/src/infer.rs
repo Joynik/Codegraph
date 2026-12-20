@@ -1,7 +1,7 @@
 //! Lower only expressions needed by a method receiver. Cache each initializer
 //! once per syntax tree, sharing it across uses and destructured bindings.
 use super::*;
-use crate::graph::inference::{Expected, Expr, Facts, Key, Signature, Ty};
+use codegraph_api::inference::{Expected, Expr, Facts, Key, Signature, Ty};
 
 fn children(n: Node) -> Vec<Node> {
     let mut cursor = n.walk();
@@ -44,7 +44,7 @@ fn local_binding<'t>(
 }
 
 #[derive(Default)]
-pub(crate) struct Builder {
+pub struct Builder {
     pub facts: Facts,
     inserts: HashMap<usize, Option<Vec<Key>>>,
     cache: HashMap<usize, Option<Key>>,
