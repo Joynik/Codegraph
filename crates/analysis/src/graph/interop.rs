@@ -1,6 +1,7 @@
 use super::*;
 pub use codegraph_bridge_ffi::{Artifact, Endpoint, LIMIT, kind};
 use codegraph_bridge_ffi::{Edge, Inputs};
+use codegraph_core::graph::Graph;
 pub(super) fn observe(m: &mut Module, text: &str, n: tree_sitter::Node, lang: &str) {
     codegraph_bridge_ffi::observe(&mut m.endpoints, text, n, lang)
 }

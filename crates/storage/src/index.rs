@@ -412,7 +412,7 @@ impl Index {
         }
         let mut g = self.modules()?;
         if !self.changes.is_empty() {
-            graph::Link::link(&mut g);
+            g.link();
         }
         Ok(self.graph.get_or_init(|| g))
     }
@@ -581,7 +581,7 @@ impl Index {
         let mut facts = Vec::new();
         if let Some(index) = old {
             let modules = index.modules()?;
-            for module in modules.files {
+            for module in modules.into_files() {
                 if snapshot.files.get(&module.path) == index.snapshot.files.get(&module.path) {
                     graph.files.push(module);
                 }
@@ -673,7 +673,7 @@ impl Index {
             Snapshot::read(root)?
         };
         ensure!(snapshot == current, "sources changed during indexing");
-        graph::Link::link(&mut graph);
+        graph.link();
         let edges = bridges::link(&facts, &snapshot.apps);
         Ok((
             Header {

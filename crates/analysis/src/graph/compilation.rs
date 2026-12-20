@@ -1,5 +1,6 @@
 use super::*;
 pub(super) use codegraph_bridge_build::*;
+use codegraph_core::graph::Graph;
 pub(super) fn link(
     g: &mut Graph,
     paths: &HashMap<PathBuf, usize>,

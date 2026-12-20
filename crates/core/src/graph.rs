@@ -17,12 +17,12 @@ pub trait Pipeline {
     fn invoked(graph: &Graph, file: usize, outer: &Call, paths: &Paths) -> Option<bool>;
 }
 pub mod bindings;
-pub mod config;
+pub use codegraph_model::{AnalysisIssue, Call, Effect, Function, Landmark, Module, config};
 pub mod dispatch;
 pub mod forwarding;
 pub mod inference;
 pub mod modules;
-mod relations;
+
 pub mod targets;
 pub use codegraph_api::Relation;
 use serde::{Deserialize, Serialize};
@@ -42,12 +42,6 @@ impl GraphRead for Graph {
         Graph::definitions(self)
     }
 }
-impl Publish for Call {
-    fn publish(&mut self, result: SiteResolution) {
-        self.to = result.target;
-        self.immediate = result.immediate;
-    }
-}
 #[derive(Serialize, Deserialize, Default)]
 pub struct Graph {
     pub files: Vec<Module>,
@@ -62,21 +56,6 @@ pub struct Graph {
     reverse: std::sync::OnceLock<Reverse>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub enum AnalysisIssue {
-    Syntax(usize, usize),
-    Embedded,
-    FragmentLimit,
-}
-impl Module {
-    pub fn flag(&mut self, issue: AnalysisIssue) {
-        self.incomplete = true;
-        if !self.issues.contains(&issue) {
-            self.issues.push(issue);
-        }
-    }
-}
-
 // Preserve definition and source order, including unresolved receiver calls.
 // Resolved aliases belong to the destination's bucket, not the spelling at the call site.
 #[derive(Default)]
@@ -84,131 +63,6 @@ struct Reverse {
     callbacks: HashMap<Id, Vec<(Id, usize)>>,
     calls: HashMap<String, Vec<(Id, usize)>>,
     indirect: HashMap<String, Vec<usize>>,
-}
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Module {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub endpoints: Vec<codegraph_model::ffi::Endpoint>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub builds: Vec<codegraph_model::build::Fact>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dom: Option<Box<codegraph_model::dom::Data>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub dart_imports: Vec<codegraph_model::dart::Import>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub swift: Option<Box<codegraph_model::swift::Data>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub facts: Option<Box<inference::Facts>>,
-    pub path: PathBuf,
-    pub functions: Vec<Function>,
-    #[serde(with = "relations::storage")]
-    pub relations: Vec<Relation>,
-    pub globs: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub inline: Vec<modules::Namespace>,
-    pub children: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub child_paths: BTreeMap<String, PathBuf>,
-    pub imports: BTreeMap<String, (String, String)>,
-    pub exports: BTreeMap<String, (String, String)>,
-    pub bases: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub python_bases: BTreeMap<String, Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub swift_hashes: Option<(u128, Option<u128>)>,
-    pub incomplete: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub issues: Vec<AnalysisIssue>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub links_incomplete: bool,
-    pub indirect: Vec<String>,
-}
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Function {
-    pub name: String,
-    pub owner: String,
-    pub line: usize,
-    pub col: usize,
-    pub end: usize,
-    pub test: bool,
-    pub parent: Option<usize>,
-    #[serde(default)]
-    pub invokes_first: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub flow: Vec<Landmark>,
-    pub calls: Vec<Call>,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Landmark {
-    pub role: Box<str>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub condition: Option<Box<str>>,
-    pub line: usize,
-    pub end: usize,
-}
-#[derive(Serialize, Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
-#[derive(Debug)]
-pub enum Effect {
-    Read,
-    Write,
-    Delete,
-    Process,
-    Network,
-    Event,
-    State,
-    Database,
-}
-impl Function {
-    pub fn immediate_via(&self, c: &Call) -> Option<&str> {
-        if !c.immediate {
-            return None;
-        }
-        Some(&self.calls.get(c.via? as usize)?.name)
-    }
-    pub fn label(&self) -> String {
-        if self.owner.is_empty() {
-            self.name.clone()
-        } else {
-            format!("{}.{}", self.owner, self.name)
-        }
-    }
-}
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Call {
-    // The disk graph stays immutable. Keep the original destination when a
-    // query overlays a different semantic target.
-    #[serde(skip)]
-    pub confirmed: bool,
-    #[serde(skip)]
-    pub displaced: Option<Box<Id>>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub context_manager: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file_mode: Option<u16>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operation: Option<Box<str>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effect: Option<Effect>,
-    pub name: String,
-    pub line: usize,
-    pub col: usize,
-    pub render: bool,
-    pub callback: bool,
-    #[serde(default)]
-    pub lambda_body: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub via: Option<u32>,
-    #[serde(default)]
-    pub immediate: bool,
-    pub receiver: Receiver,
-    pub to: Option<Id>,
-}
-impl Call {
-    pub fn forwarded_call(&self) -> bool {
-        self.receiver == Receiver::Forwarded
-    }
 }
 use codegraph_api::Receiver;
 use codegraph_api::single;

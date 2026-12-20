@@ -1,4 +1,5 @@
 use super::*;
+use codegraph_core::graph::Graph;
 use inference::Rules;
 pub struct Registry;
 impl Pipeline for Registry {

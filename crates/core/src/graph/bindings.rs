@@ -23,7 +23,7 @@ impl Graph {
         let mut seen = std::collections::HashSet::new();
         loop {
             file = B::source(self, file, source, paths)?;
-            if self.modules.scope(file).is_some() {
+            if B::INLINE && self.modules.scope(file).is_some() {
                 return match self.modules.value(file, name)? {
                     modules::Symbol::Function(id) => Some(id),
                     _ => None,

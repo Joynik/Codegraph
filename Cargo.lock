@@ -164,6 +164,7 @@ dependencies = [
  "codegraph-bridge-tauri",
  "codegraph-core",
  "codegraph-dart-semantics",
+ "codegraph-model",
  "codegraph-project",
  "codegraph-python-semantics",
  "codegraph-python-syntax",
@@ -172,6 +173,7 @@ dependencies = [
  "codegraph-syntax",
  "codegraph-typescript-semantics",
  "codegraph-web-semantics",
+ "serde",
  "tree-sitter",
 ]
 
@@ -344,6 +346,7 @@ dependencies = [
 name = "codegraph-model"
 version = "0.1.0"
 dependencies = [
+ "codegraph-api",
  "serde",
 ]
 
@@ -461,6 +464,7 @@ dependencies = [
  "codegraph-api",
  "codegraph-bridge-build",
  "codegraph-core",
+ "codegraph-model",
  "codegraph-project",
  "codegraph-rust",
  "codegraph-rust-syntax",

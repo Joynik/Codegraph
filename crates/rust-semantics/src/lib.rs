@@ -1878,18 +1878,7 @@ pub fn dispatch(g: &Graph, paths: &HashMap<PathBuf, usize>) -> dispatch::Dispatc
     direct.inherit(defaults);
     direct
 }
-/// File-based Rust module qualifier for free functions.
-pub fn rust_file_module(path: &Path) -> Option<&str> {
-    if path.extension()? != "rs" {
-        return None;
-    }
-    match path.file_stem()?.to_str()? {
-        "mod" => path.parent()?.file_name()?.to_str(),
-        "main" | "lib" => None,
-        stem => Some(stem),
-    }
-}
-
+pub use codegraph_model::cargo::rust_file_module;
 struct Rust;
 impl bindings::Bindings for Rust {
     const INLINE: bool = true;

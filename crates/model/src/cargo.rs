@@ -20,3 +20,14 @@ pub struct Dependency {
     pub path: Option<PathBuf>,
     pub inherited: bool,
 }
+/// File-based Rust module qualifier for free functions.
+pub fn rust_file_module(path: &std::path::Path) -> Option<&str> {
+    if path.extension()? != "rs" {
+        return None;
+    }
+    match path.file_stem()?.to_str()? {
+        "mod" => path.parent()?.file_name()?.to_str(),
+        "main" | "lib" => None,
+        stem => Some(stem),
+    }
+}

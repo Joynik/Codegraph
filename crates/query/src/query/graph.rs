@@ -469,5 +469,3 @@ impl Project {
         Some(id)
     }
 }
-
-use codegraph::graph::TargetMatch;

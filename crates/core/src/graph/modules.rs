@@ -43,21 +43,7 @@ impl Scope {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Namespace {
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub imports: BTreeMap<String, (String, String)>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub globs: Vec<String>,
-    pub name: String,
-    pub start: (usize, usize),
-    pub end: (usize, usize),
-}
-impl Namespace {
-    pub fn contains(&self, at: (usize, usize)) -> bool {
-        self.start <= at && at < self.end
-    }
-}
+pub use codegraph_model::Namespace;
 #[derive(Default)]
 pub struct Modules(Vec<Scope>);
 impl Modules {

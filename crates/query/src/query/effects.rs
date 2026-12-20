@@ -442,5 +442,3 @@ fn classify(calls: &[&codegraph::graph::Call]) -> String {
         parts.join(" ")
     }
 }
-
-use codegraph::graph::TargetMatch;
