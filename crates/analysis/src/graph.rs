@@ -7,27 +7,15 @@ mod extract;
 
 pub mod interop;
 
-#[cfg(feature = "python")]
-use codegraph_python_semantics as python;
-#[cfg(feature = "rust")]
-use codegraph_rust_semantics as rust;
-
-#[cfg(feature = "dart")]
-use codegraph_dart_semantics as dart;
-
 use crate::language;
 pub use codegraph_api::Relation;
 #[cfg(not(feature = "swift"))]
 pub use codegraph_manifests::targets;
 #[cfg(feature = "swift")]
-use codegraph_swift_semantics as swift;
-#[cfg(feature = "typescript")]
-use codegraph_typescript_semantics as typescript;
+pub use codegraph_swift_semantics::targets;
 #[cfg(any(feature = "typescript", feature = "html", feature = "css"))]
 pub use codegraph_web_semantics as resources;
 pub use extract::extract;
-#[cfg(feature = "swift")]
-pub use swift::targets;
 #[cfg(not(any(feature = "typescript", feature = "html", feature = "css")))]
 pub mod resources {
     pub const LANGUAGES: [&str; 0] = [];

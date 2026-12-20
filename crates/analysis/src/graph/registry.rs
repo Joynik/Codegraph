@@ -2,20 +2,16 @@ use super::*;
 use codegraph_core::graph::Graph;
 use codegraph_frontend::{Analyzer, Observers, Sites};
 use inference::Rules;
-static PROVIDERS: &[&dyn Analyzer] = &[
-    #[cfg(feature = "dart")]
-    &dart::Provider,
-    #[cfg(any(feature = "typescript", feature = "html", feature = "css"))]
-    &resources::Provider,
-    #[cfg(feature = "rust")]
-    &rust::Provider,
-    #[cfg(feature = "swift")]
-    &swift::Provider,
-    #[cfg(feature = "python")]
-    &python::Provider,
-    #[cfg(feature = "typescript")]
-    &typescript::Provider,
-];
+macro_rules! analyzers {
+    ($(($feature:literal, $module:ident, $server:ident $(, $analysis:ident)?)),+) => {
+        static PROVIDERS: &[&dyn Analyzer] = &[
+            #[cfg(any(feature="typescript", feature="html", feature="css"))]
+            &resources::Provider,
+            $($(#[cfg(feature=$feature)] &$analysis::Provider,)?)*
+        ];
+    };
+}
+codegraph_languages::catalog!(analyzers);
 fn provider(path: &Path) -> Option<&'static dyn Analyzer> {
     let lang = language(path)?;
     PROVIDERS

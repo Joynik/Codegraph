@@ -1,20 +1,30 @@
 //! Register each provider once. The parser and workspace use the same descriptor.
 use std::path::Path;
 pub type Language = codegraph_api::Provider<tree_sitter::Language>;
-macro_rules! registry{
- ($($feature:literal => $module:ident),+)=> {
- pub const KNOWN:&[&str]=&[$($feature),+];
- pub const PROVIDERS:&[Language]=&[$(#[cfg(feature=$feature)] $module::PROVIDER),+];
- pub const LANGUAGES:[&str;PROVIDERS.len()]=[$(#[cfg(feature=$feature)] $module::PROVIDER.name),+];
- };
+/// One catalog supplies grammar, semantic adapter and server policy to each host.
+/// HTML and CSS share a single document linking pass.
+#[macro_export]
+macro_rules! catalog {
+    ($consumer:ident) => {
+        $consumer! {
+            ("rust", codegraph_rust, codegraph_rust_lsp, codegraph_rust_semantics),
+            ("python", codegraph_python, codegraph_python_lsp, codegraph_python_semantics),
+            ("typescript", codegraph_typescript, codegraph_typescript_lsp, codegraph_typescript_semantics),
+            ("swift", codegraph_swift, codegraph_swift_lsp, codegraph_swift_semantics),
+            ("html", codegraph_html, codegraph_html_lsp),
+            ("css", codegraph_css, codegraph_css_lsp),
+            ("dart", codegraph_dart, codegraph_dart_lsp, codegraph_dart_semantics)
+        }
+    };
 }
-registry!("rust"=>codegraph_rust,
-"python"=>codegraph_python,
-"typescript"=>codegraph_typescript,
-"swift"=>codegraph_swift,
-"html"=>codegraph_html,
-"css"=>codegraph_css,
-"dart"=>codegraph_dart);
+macro_rules! registry {
+    ($(($feature:literal, $module:ident, $server:ident $(, $analysis:ident)?)),+) => {
+        pub const KNOWN: &[&str] = &[$($feature),+];
+        pub const PROVIDERS: &[Language] = &[$(#[cfg(feature=$feature)] $module::PROVIDER),+];
+        pub const LANGUAGES: [&str; PROVIDERS.len()] = [$(#[cfg(feature=$feature)] $module::PROVIDER.name),+];
+    };
+}
+catalog!(registry);
 pub fn provider(name: &str) -> Option<&'static Language> {
     PROVIDERS.iter().find(|p| p.name == name)
 }
