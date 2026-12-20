@@ -108,17 +108,7 @@ fn endpoint(setup: &Setup) -> Result<PathBuf> {
     Ok(dir)
 }
 
-// Probe a separately opened descriptor. The OS releases the lock even after a forced exit.
-pub fn locked(file: &File) -> Result<bool> {
-    match file.try_lock() {
-        Err(TryLockError::WouldBlock) => Ok(true),
-        Err(TryLockError::Error(e)) => Err(e.into()),
-        Ok(()) => {
-            file.unlock()?;
-            Ok(false)
-        }
-    }
-}
+pub use codegraph_lsp::locked;
 // Lock the private directory itself so a clean exit leaves no lock file.
 pub(crate) struct SessionDir(PathBuf);
 impl Drop for SessionDir {

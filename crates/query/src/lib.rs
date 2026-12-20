@@ -151,9 +151,8 @@ impl Project {
                         root,
                         lang,
                         deadline,
-                        *id,
+                        lsp::profile(lang, *id, None),
                         client.as_ref().map(fs::File::try_clone).transpose()?,
-                        None,
                     )?;
                     if args.mode == Mode::Index {
                         let caps = &server.caps["definitionProvider"];
@@ -168,9 +167,8 @@ impl Project {
                 root,
                 lang,
                 deadline,
-                lsp::adapter::Adapter::Generic,
+                lsp::profile(lang, lsp::adapter::Adapter::Generic, package),
                 client,
-                package,
             )?
         };
         // A generated package needs its first build before the shorter per-query deadline.

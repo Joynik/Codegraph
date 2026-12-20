@@ -86,18 +86,7 @@ pub(crate) fn error(stage: &'static str, e: &anyhow::Error) {
     }
 }
 
-#[derive(serde::Serialize)]
-pub(crate) struct Rpc {
-    pub language: &'static str,
-    pub method: &'static str,
-    pub elapsed_ms: u128,
-    pub limit_ms: u128,
-    pub remaining_ms: u128,
-    pub request_id: u64,
-    pub rpc_code: Option<i64>,
-    pub attempt: u8,
-    pub indexing: bool,
-}
+use codegraph_lsp::Rpc;
 pub(crate) fn rpc(details: Rpc, e: &anyhow::Error) {
     if let Some(path) = directory() {
         let _ = append(&path, "lsp_request", kind(e), Some(details));

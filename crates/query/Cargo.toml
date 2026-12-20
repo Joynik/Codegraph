@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-lsp = { path = "../lsp", version = "0.1.0" }
 codegraph-output = { path = "../output", version = "0.1.0" }
 codegraph-storage = { path = "../storage", version = "0.1.0" }
 codegraph-cli = { path = "../cli", version = "0.1.0" }
