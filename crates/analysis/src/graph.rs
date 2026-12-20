@@ -40,7 +40,26 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use codegraph_model::{file_module, rust_file_module};
+pub fn file_module(path: &Path) -> Option<&str> {
+    codegraph_languages::source_rules(path).module?(path)
+}
+pub trait MatchesTarget {
+    fn matches_target(&self, path: &Path, target: &str) -> bool;
+}
+impl MatchesTarget for Function {
+    fn matches_target(&self, path: &Path, target: &str) -> bool {
+        if self.name == target {
+            return true;
+        }
+        let Some((owner, name)) = target.rsplit_once('.') else {
+            return false;
+        };
+        !owner.is_empty()
+            && name == self.name
+            && (self.owner == owner || (self.owner.is_empty() && file_module(path) == Some(owner)))
+    }
+}
+
 /// Preserve the application API while allowing different link pipelines in the engine.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]

@@ -1878,7 +1878,7 @@ pub fn dispatch(g: &Graph, paths: &HashMap<PathBuf, usize>) -> dispatch::Dispatc
     direct.inherit(defaults);
     direct
 }
-pub use codegraph_model::cargo::rust_file_module;
+pub use codegraph_rust::rust_file_module;
 struct Rust;
 impl bindings::Bindings for Rust {
     const INLINE: bool = true;

@@ -1,4 +1,5 @@
 //! Compatibility across the library boundary and the installed executables.
+use codegraph::graph::MatchesTarget;
 use std::{fs, process::Command};
 
 #[test]

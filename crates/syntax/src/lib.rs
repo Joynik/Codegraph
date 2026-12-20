@@ -121,6 +121,7 @@ pub trait EvidenceContext<'a> {
 pub type EvidenceFactory = for<'a> fn(Node<'a>, &'a str) -> Box<dyn EvidenceContext<'a> + 'a>;
 #[derive(Default)]
 pub struct SourceRules {
+    pub module: Option<fn(&std::path::Path) -> Option<&str>>,
     pub context: Option<EvidenceFactory>,
     pub test_item: Option<fn(&str, Node) -> bool>,
     pub definitions: &'static [&'static str],

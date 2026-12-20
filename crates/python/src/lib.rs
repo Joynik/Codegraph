@@ -2,6 +2,7 @@ pub use tree_sitter_python::LANGUAGE;
 
 pub fn source_rules() -> codegraph_syntax::SourceRules {
     codegraph_syntax::SourceRules {
+        module: Some(python_module),
         definitions: &["function_definition"],
         calls: &["call"],
         guards: &["if_statement"],
@@ -39,4 +40,11 @@ pub fn latin1(data: &[u8]) -> bool {
                     )
             })
     })
+}
+
+fn python_module(path: &std::path::Path) -> Option<&str> {
+    match path.file_stem()?.to_str()? {
+        "__init__" => path.parent()?.file_name()?.to_str(),
+        name => Some(name),
+    }
 }

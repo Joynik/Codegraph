@@ -1,6 +1,7 @@
 //! Resolve static edges first, then probe individual call sites in the LSP worker.
 //! Retry incomplete routes without unresolved edges only after failure.
 use super::*;
+use codegraph::graph::MatchesTarget;
 use codegraph::graph::{Call, Graph, Id};
 
 pub fn indexed(

@@ -1,5 +1,6 @@
 use super::*;
 use codegraph::graph::Graph;
+use codegraph::graph::MatchesTarget;
 
 impl Report {
     pub(crate) fn effects(

@@ -1,5 +1,6 @@
 mod membership;
 use super::*;
+use codegraph::graph::MatchesTarget;
 pub(crate) use membership::{Discovery, Membership};
 use std::hash::{Hash, Hasher};
 use xxhash_rust::xxh3::Xxh3;

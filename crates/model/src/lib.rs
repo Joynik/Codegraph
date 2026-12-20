@@ -7,7 +7,6 @@ pub use codegraph_facts::dom;
 pub use codegraph_facts::ffi;
 pub use codegraph_facts::swift;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 use std::{collections::BTreeMap, path::PathBuf};
 pub use swift::Build;
 pub mod config;
@@ -169,32 +168,5 @@ pub struct Call {
 impl Call {
     pub fn forwarded_call(&self) -> bool {
         self.receiver == Receiver::Forwarded
-    }
-}
-pub use cargo::rust_file_module;
-pub fn file_module(path: &Path) -> Option<&str> {
-    if !matches!(
-        path.extension().and_then(|x| x.to_str()),
-        Some("py" | "pyi")
-    ) {
-        return rust_file_module(path);
-    }
-    match path.file_stem()?.to_str()? {
-        "__init__" => path.parent()?.file_name()?.to_str(),
-        name => Some(name),
-    }
-}
-
-impl Function {
-    pub fn matches_target(&self, path: &Path, target: &str) -> bool {
-        if self.name == target {
-            return true;
-        }
-        let Some((owner, name)) = target.rsplit_once('.') else {
-            return false;
-        };
-        !owner.is_empty()
-            && name == self.name
-            && (self.owner == owner || (self.owner.is_empty() && file_module(path) == Some(owner)))
     }
 }

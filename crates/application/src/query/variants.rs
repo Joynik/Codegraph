@@ -1,5 +1,6 @@
 //! Syntactic Rust dispatch evidence. A variant is not a callable function.
 use super::*;
+use codegraph::graph::MatchesTarget;
 pub fn variant(index: &Index, args: &Args, target: &str) -> Option<Report> {
     if !matches!(
         args.mode,

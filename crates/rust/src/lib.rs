@@ -56,6 +56,7 @@ pub fn rust_module(file: &Path, source: &str, paths: &HashMap<PathBuf, usize>) -
 
 pub fn source_rules() -> codegraph_syntax::SourceRules {
     codegraph_syntax::SourceRules {
+        module: Some(rust_file_module),
         context: Some(codegraph_rust_syntax::related::context),
         test_item: Some(codegraph_rust_syntax::rust_test_item),
         definitions: &["function_item"],
@@ -188,5 +189,17 @@ mod rust {
             candidate,
             Recovery::at(text, first, "Rust #[cfg] on a pattern field"),
         ))
+    }
+}
+
+/// File-based Rust module qualifier for free functions.
+pub fn rust_file_module(path: &std::path::Path) -> Option<&str> {
+    if path.extension()? != "rs" {
+        return None;
+    }
+    match path.file_stem()?.to_str()? {
+        "mod" => path.parent()?.file_name()?.to_str(),
+        "main" | "lib" => None,
+        stem => Some(stem),
     }
 }
