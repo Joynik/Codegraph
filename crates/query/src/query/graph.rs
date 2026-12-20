@@ -391,6 +391,8 @@ impl Traversal<'_> {
                             .is_some_and(|l| self.args.policy(l) != analysis::Policy::Legacy))
                 {
                     "graph"
+                } else if self.args.rust_native.is_some() && language(&src.path) == Some("rust") {
+                    "nativegraph"
                 } else {
                     "lspgraph"
                 };

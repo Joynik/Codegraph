@@ -63,6 +63,7 @@ echo '{"version":1,"calls":[[[0,3,15],[0,2,4]]]}'
     run(&["index", "--rust-native", path]);
     let calls = || run(&["callees", "caller", "--json", "--rust-native", path]);
     let native = calls();
+    assert!(native.contains("→nativegraph"), "{native}");
     assert!(native.contains("\"symbol\":\"b\""), "{native}");
     assert!(run(&["callees", "caller", "--json"]).contains("\"symbol\":\"a\""));
     assert_eq!(fs::read_to_string(root.join("count")).unwrap(), "run\n");

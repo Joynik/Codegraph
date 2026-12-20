@@ -344,6 +344,7 @@ fn compact(
             let mut kind = r
                 .kind
                 .replace("?effectgraph", "?")
+                .replace("nativegraph", "n")
                 .replace("lspgraph", "l")
                 .replace("graph", "g");
             if kind.ends_with(['←', '→']) {

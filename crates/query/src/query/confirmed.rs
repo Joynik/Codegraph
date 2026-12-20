@@ -72,7 +72,8 @@ impl Trees {
         cmd: &[String],
         targets: &[String],
     ) -> Option<Self> {
-        if args.no_index
+        if args.rust_native.is_some()
+            || args.no_index
             || args.context > 0
             || args.include_possible
             || !matches!(args.mode, Mode::Impact | Mode::Callers | Mode::Callees)
