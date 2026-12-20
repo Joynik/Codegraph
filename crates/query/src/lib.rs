@@ -17,7 +17,7 @@ mod swift;
 mod typescript;
 mod workspace;
 use anyhow::{Context, Result, bail, ensure};
-use clap::{Parser, ValueEnum};
+use clap::ValueEnum;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
