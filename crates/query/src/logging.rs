@@ -137,7 +137,7 @@ fn append(dir: &Path, stage: &str, kind: &str, rpc: Option<Rpc>) -> Result<()> {
     );
     let mut event = json!({
         "timestamp_ms":SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
-        "operation_id":OPERATION.load(Ordering::Relaxed),"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"stage":stage,"kind":kind
+        "operation_id":OPERATION.load(Ordering::Relaxed),"pid":std::process::id(),"version":codegraph_cli::VERSION,"stage":stage,"kind":kind
     });
     if let Some(details) = rpc
         && let Value::Object(fields) = serde_json::to_value(details)?

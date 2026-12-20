@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const TEMPLATE: &str = include_str!("../config.toml");
+const TEMPLATE: &str = include_str!("../../../config.toml");
 const DEFAULTS: &str = r#"
 rust = ["rust-analyzer"]
 python = ["ty","server"]

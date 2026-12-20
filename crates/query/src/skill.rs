@@ -2,10 +2,13 @@
 use super::*;
 use std::{io::Write, os::unix::fs::MetadataExt};
 const FILES: [(&str, &str); 2] = [
-    ("SKILL.md", include_str!("../skills/codegraph/SKILL.md")),
+    (
+        "SKILL.md",
+        include_str!("../../../skills/codegraph/SKILL.md"),
+    ),
     (
         "agents/openai.yaml",
-        include_str!("../skills/codegraph/agents/openai.yaml"),
+        include_str!("../../../skills/codegraph/agents/openai.yaml"),
     ),
 ];
 const OWNER: &str = ".codegraph-managed";

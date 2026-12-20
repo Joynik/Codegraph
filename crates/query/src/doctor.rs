@@ -50,7 +50,7 @@ pub fn run(base: &Path, args: &Args) -> Result<bool> {
         hints.push("Review skipped files with codegraph index --status.".into());
     }
     let info = json!({
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": codegraph_cli::VERSION,
         "configuration": "valid",
         "servers": servers,
         "index": index["index"],
@@ -65,7 +65,7 @@ pub fn run(base: &Path, args: &Args) -> Result<bool> {
     } else {
         println!(
             "Codegraph {}  config=valid  index={}  logging={}  journal={}",
-            env!("CARGO_PKG_VERSION"),
+            codegraph_cli::VERSION,
             index["index"].as_str().unwrap_or("unknown"),
             options.logging,
             options.journal

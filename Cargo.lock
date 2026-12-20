@@ -145,9 +145,8 @@ version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
- "codegraph-api",
- "codegraph-cli",
  "codegraph-core",
+ "codegraph-query",
  "codegraph-storage",
  "ignore",
  "libc",
@@ -194,6 +193,27 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "toml",
+ "tree-sitter",
+ "url",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "codegraph-query"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "codegraph-api",
+ "codegraph-cli",
+ "codegraph-storage",
+ "libc",
+ "notify",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
  "toml",
  "tree-sitter",
  "url",

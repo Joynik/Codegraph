@@ -29,7 +29,7 @@ impl Entry {
                 include_response: false,
                 retention_days: settings::safe_journal_days(base)?,
                 data: json!({
-                    "version": env!("CARGO_PKG_VERSION"), "command": args.mode.to_possible_value()?.get_name(),
+                    "version": codegraph_cli::VERSION, "command": args.mode.to_possible_value()?.get_name(),
                     "safe": true, "index": "memory", "agent": args.agent, "effects": args.effects,
                     "task_success": null, "assessment": "failed"
                 }),
@@ -78,7 +78,7 @@ impl Entry {
             include_response: opts.include_responses,
             retention_days: opts.retention_days.map_or(7, |n| n.get()),
             data: json!({
-                "session_hash":session,"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"command":mode.get_name(),"targets":targets,
+                "session_hash":session,"pid":std::process::id(),"version":codegraph_cli::VERSION,"command":mode.get_name(),"targets":targets,
                 "safe":false,"operation_id":args.operation,"agent":args.agent,"effects":args.effects,"compact":args.compact,"json":args.json,
                 "lang":args.lang,"depth":args.depth,"max_tokens":args.max_tokens,"max_results":args.max_results,
                 "context":args.context,"tests":args.tests,"include_possible":args.include_possible,
