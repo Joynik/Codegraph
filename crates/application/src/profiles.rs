@@ -1,6 +1,5 @@
 use codegraph_server_policy::Policy;
 pub fn policy(lang: &str) -> Policy {
-    let mut p = Policy::default();
     if lang == "swift" {
         return codegraph_swift_lsp::policy();
     }
@@ -19,14 +18,10 @@ pub fn policy(lang: &str) -> Policy {
     if lang == "dart" {
         return codegraph_dart_lsp::policy();
     }
-    match lang {
-        "rust" => {
-            p.native = true;
-            p.occurrences = Some((256, &["identifier", "field_identifier"]));
-        }
-        _ => {}
+    if lang == "rust" {
+        return codegraph_rust_lsp::policy();
     }
-    p
+    Policy::default()
 }
 pub fn occurrence_kinds(lang: &str, files: usize) -> Option<&'static [&'static str]> {
     let (min, kinds) = policy(lang).occurrences?;
