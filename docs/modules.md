@@ -19,9 +19,9 @@ requirement. A build uses the checked-out sources and the workspace lockfile.
 | `model` | Persisted records, positions, display names and serialization |
 | `core` | Graph, scoped lookup, reverse traversal, inference rounds and ordered publication |
 | `project` | Source discovery, exclusions and test paths |
-| `manifests`, `*-project` | Configuration dispatch and package metadata for Cargo, Swift and Dart |
+| `manifests`, `*-project` | Optional Cargo, Swift, TypeScript and Dart project readers |
 | `state` | Private workspace directories |
-| `ipc` | Shared endpoint and link records |
+| `ipc` | Bridge contracts, evidence selection and link resolution |
 | `analysis` | Provider registration, pipeline, index adapter and public graph facade |
 | `rust-semantics` | Cargo scopes, macros, traits, dispatch, type inference and build commands |
 | `python-semantics` | Local imports, effects, class hierarchy, flow and calls |
@@ -31,6 +31,9 @@ requirement. A build uses the checked-out sources and the workspace lockfile.
 | `web-semantics` | Document resources and embedded analyzers |
 | `html-semantics`, `css-semantics` | Document and stylesheet collection |
 | `dom`, `script-bindings` | DOM linking and shared script binding recognition |
+| `semantic-layer` | Semantic records, checksums, atomic publication and call overlays |
+| `native-client` | Bounded worker execution with the shared Native protocol |
+| `rust-native-adapter` | Rust source selection and validation of worker locations |
 | `storage` | Filters, index generations, validation, atomic writes and incremental updates |
 | `bridge-tauri`, `bridge-ffi`, `bridge-build`, `bridge-dom` | IPC, endpoint matching, artifacts and document selector matching |
 | `lsp` | Process ownership, transport, timeouts, cancellation and workspace mapping |
@@ -81,12 +84,14 @@ cargo tree --locked -p codegraph --no-default-features --features rust
 The CLI and discovery use the selected grammars. Settings can still contain other known languages.
 Reindex after switching feature sets. HTML needs CSS and TypeScript enabled to analyze embedded
 styles and scripts. Use the full workspace for integration tests. Cargo combines features across
-selected packages. The application retains server adapters for known configurations. The features
-select grammars and analysis passes at compile time.
+selected packages. The catalog retains names for common configuration files. Each feature selects
+its grammar, syntax, semantics, optional project reader and LSP adapter at compile time. Rust also
+selects the Native client. A configured command alone does not start a server.
 
 Run `python3 scripts/check-language-matrix.py` with Python 3.11 or later to check the CLI with every
-nonempty subset of default languages. Use `cargo test --test selection` with the same feature flags
-for runtime coverage of discovery and snapshot versions.
+nonempty subset of default languages. It also checks the resolved Cargo tree for missing or
+unexpected providers. Use `cargo test --test selection` with the same feature flags for runtime
+coverage of discovery and snapshot versions.
 
 ## Development and versions
 
@@ -101,14 +106,28 @@ for runtime coverage of discovery and snapshot versions.
    incremental edit produce equivalent relations. Check both executables and structured output.
 5. Integrate the checked commit. Keep the product version in the root manifest. Each module owns its
    package version. Update affected version requirements and lockfiles when releasing a module. The
-   cache records the selected grammar and analyzer versions plus Core, Parser and Analysis. Update
-   the owning analyzer version for changes in subordinate libraries that affect facts. Refresh
-   rebuilds a snapshot if the version list differs or is absent.
+   snapshot tracks the versions of local packages used by Analysis. The build script follows local
+   dependencies and explicit `dep:` entries under language features. Keep the same feature names
+   when forwarding optional dependencies. The server profile and Native client also include their
+   package versions. A refresh rebuilds snapshots with missing or incompatible versions.
 
 Before 1.0, use a minor version for new features and incompatible changes. Use a patch version for
 compatible fixes. Bump the storage format when changing persisted layouts or invalidating old facts.
 Update bridge rule versions when their evidence changes. Change the Native protocol version when the
 wire contract changes. The CLI always reports the product version.
+
+## Provider interfaces
+
+The grammar descriptor supplies server defaults, discovery rules and receiver matching. Source hooks
+select evidence, module qualifiers, test scopes, preparation and recovery. The application
+orchestrates sessions. Server policies select queue ownership, startup dependencies and environment
+keys. Swift owns edit validation and revision translation. The shared layer owns stored coordinates.
+
+Register IPC rules in `analysis/src/bridges.rs`. Only bridges that contribute to live call trees
+should invalidate those trees. Resolved FFI and build relations use graph passes after extraction.
+
+Library callers import `codegraph::graph::MatchesTarget` for qualified method lookup. Use
+`codegraph::TestScopes::parse(path, text)` to select the test rules for a source file.
 
 ## Optional Native analysis
 
