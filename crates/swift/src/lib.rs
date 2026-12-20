@@ -1,6 +1,17 @@
 pub use tree_sitter_swift::LANGUAGE;
 pub fn source_rules() -> codegraph_syntax::SourceRules {
     codegraph_syntax::SourceRules {
+        incremental_function: Some("function_declaration"),
+        incremental_nodes: &[
+            "parameters",
+            "block",
+            "return_statement",
+            "expression_statement",
+            "call_expression",
+            "arguments",
+            "integer_literal",
+            "boolean_literal",
+        ],
         definitions: &["function_declaration"],
         calls: &["call_expression"],
         guards: &["if_statement"],

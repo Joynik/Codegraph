@@ -124,6 +124,8 @@ pub struct SourceRules {
     pub module: Option<fn(&std::path::Path) -> Option<&str>>,
     pub context: Option<EvidenceFactory>,
     pub test_item: Option<fn(&str, Node) -> bool>,
+    pub incremental_function: Option<&'static str>,
+    pub incremental_nodes: &'static [&'static str],
     pub definitions: &'static [&'static str],
     pub calls: &'static [&'static str],
     pub guards: &'static [&'static str],

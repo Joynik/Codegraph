@@ -2,6 +2,18 @@ pub use tree_sitter_typescript::{LANGUAGE_TSX, LANGUAGE_TYPESCRIPT};
 
 pub fn source_rules() -> codegraph_syntax::SourceRules {
     codegraph_syntax::SourceRules {
+        incremental_function: Some("function_declaration"),
+        incremental_nodes: &[
+            "formal_parameters",
+            "statement_block",
+            "return_statement",
+            "expression_statement",
+            "call_expression",
+            "arguments",
+            "number",
+            "true",
+            "false",
+        ],
         definitions: &[
             "function_declaration",
             "method_definition",

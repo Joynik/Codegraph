@@ -3,6 +3,20 @@ pub use tree_sitter_python::LANGUAGE;
 pub fn source_rules() -> codegraph_syntax::SourceRules {
     codegraph_syntax::SourceRules {
         module: Some(python_module),
+        incremental_function: Some("function_definition"),
+        incremental_nodes: &[
+            "parameters",
+            "block",
+            "expression_statement",
+            "return_statement",
+            "call",
+            "argument_list",
+            "integer",
+            "true",
+            "false",
+            "pass_statement",
+            "none",
+        ],
         definitions: &["function_definition"],
         calls: &["call"],
         guards: &["if_statement"],
