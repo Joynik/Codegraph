@@ -22,7 +22,7 @@ impl Compatible for Ty {
 }
 // Each frontend supplies name resolution and library semantics. Tuple
 // projection, expression evaluation and parameter substitution are shared.
-pub(super) trait Rules {
+pub trait Rules {
     fn redirects(&self, _call: &Call) -> bool {
         false
     }
@@ -73,39 +73,15 @@ pub(super) trait Rules {
     ) -> Option<Ty>;
 }
 
-pub(super) fn engine<'a>(
-    graph: &'a Graph,
-    path: &std::path::Path,
-    paths: &'a HashMap<PathBuf, usize>,
-    names: &'a HashMap<String, Vec<Id>>,
-) -> Option<Engine<'a>> {
-    let rules: Box<dyn Rules + 'a> = match language(path)? {
-        "dart" => Box::new(dart::flow::DartRules {
+impl<'a> Engine<'a> {
+    pub fn new(graph: &'a Graph, rules: Box<dyn Rules + 'a>) -> Self {
+        Self {
             graph,
-            paths,
-            names,
-        }),
-        "swift" => Box::new(swift::flow::SwiftRules { graph, names }),
-        "typescript" => Box::new(typescript::ScriptRules {
-            graph,
-            paths,
-            names,
-        }),
-        "python" => Box::new(python::PythonRules {
-            graph,
-            paths,
-            names,
-        }),
-        "rust" => Box::new(rust::RustRules { graph, paths }),
-        _ => return None,
-    };
-    Some(Engine {
-        graph,
-        rules,
-        cache: Default::default(),
-    })
+            rules,
+            cache: Default::default(),
+        }
+    }
 }
-
 pub(super) struct Engine<'a> {
     pub graph: &'a Graph,
     rules: Box<dyn Rules + 'a>,

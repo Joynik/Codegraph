@@ -1,4 +1,21 @@
 //! Language-neutral call graph. IDs are valid only within one published snapshot.
+mod registry;
+pub type Paths = HashMap<PathBuf, usize>;
+pub type Names = HashMap<String, Vec<Id>>;
+/// One static implementation per assembled analyzer. Rules borrow the current snapshot.
+pub trait Pipeline {
+    type Artifacts;
+    fn prepare(graph: &mut Graph, paths: &Paths) -> Self::Artifacts;
+    fn finish(graph: &mut Graph, paths: &Paths, artifacts: Self::Artifacts);
+    fn rules<'a>(
+        graph: &'a Graph,
+        path: &Path,
+        paths: &'a Paths,
+        names: &'a Names,
+    ) -> Option<Box<dyn inference::Rules + 'a>>;
+    fn resolve(graph: &Graph, from: Id, call: &Call, names: &Names, paths: &Paths) -> Option<Id>;
+    fn invoked(graph: &Graph, file: usize, outer: &Call, paths: &Paths) -> Option<bool>;
+}
 mod compilation;
 pub mod config;
 pub use config::supported as is_configuration;
@@ -372,6 +389,9 @@ impl Graph {
         self.reverse.take();
     }
     pub fn link(&mut self) {
+        self.link_with::<registry::Registry>()
+    }
+    pub fn link_with<P: Pipeline>(&mut self) {
         self.reverse.take();
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
         let mut names: HashMap<String, Vec<Id>> = HashMap::new();
@@ -384,27 +404,17 @@ impl Graph {
             .enumerate()
             .map(|(i, m)| (m.path.clone(), i))
             .collect();
-        dart::link(&mut self.files, &self.configs);
-        for m in &mut self.files {
-            m.links_incomplete = m.endpoints.len() > interop::LIMIT;
-        }
-        resources::link(&mut self.files, &paths);
-        resources::dom::link(self, &paths);
-        self.modules = modules::link(self, &paths);
-        self.dispatch = rust::dispatch(self, &paths);
-        self.targets = targets::link(self);
-        let (units, artifacts) = compilation::link(self, &paths);
-        self.targets.units = units;
+        let artifacts = P::prepare(self, &paths);
         let mut resolutions = Vec::new();
         for (id, f) in self.definitions() {
             for call in &f.calls {
                 let immediate = call
                     .via
                     .and_then(|v| f.calls.get(v as usize))
-                    .and_then(|outer| self.invoked(id.0, outer, &paths))
+                    .and_then(|outer| P::invoked(self, id.0, outer, &paths))
                     .unwrap_or(false);
                 resolutions.push(SiteResolution {
-                    target: self.resolve(id, call, &names, &paths),
+                    target: P::resolve(self, id, call, &names, &paths),
                     immediate,
                 })
             }
@@ -431,9 +441,10 @@ impl Graph {
                 if module.incomplete || module.facts.is_none() {
                     continue;
                 }
-                let Some(engine) = inference::engine(self, &module.path, &paths, &names) else {
+                let Some(engine) = P::rules(self, &module.path, &paths, &names) else {
                     continue;
                 };
+                let engine = inference::Engine::new(self, engine);
                 for (j, f) in module.functions.iter().enumerate() {
                     if round > 0 && !active.contains(&(i, j)) {
                         continue;
@@ -491,7 +502,7 @@ impl Graph {
         self.targets = targets::Map::default();
         self.modules = modules::Modules::default();
         self.dispatch = dispatch::Dispatch::default();
-        interop::link(self, &paths, &artifacts);
+        P::finish(self, &paths, artifacts);
     }
 
     fn python_file(

@@ -332,7 +332,6 @@ dependencies = [
 name = "codegraph-model"
 version = "0.1.0"
 dependencies = [
- "codegraph-api",
  "serde",
 ]
 
