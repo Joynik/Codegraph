@@ -154,6 +154,7 @@ dependencies = [
  "codegraph-project",
  "codegraph-rust-semantics",
  "codegraph-storage",
+ "codegraph-syntax",
  "serde",
  "toml",
  "tree-sitter",
@@ -240,6 +241,7 @@ version = "0.1.0"
 dependencies = [
  "codegraph-bridge-build",
  "codegraph-core",
+ "codegraph-languages",
  "codegraph-project",
  "codegraph-rust-project",
 ]
@@ -317,6 +319,7 @@ version = "0.1.0"
 dependencies = [
  "codegraph-api",
  "codegraph-bridge-build",
+ "codegraph-bridge-ffi",
  "codegraph-core",
  "codegraph-frontend",
  "codegraph-model",
