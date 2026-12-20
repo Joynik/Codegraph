@@ -1,0 +1,247 @@
+//! Complete graph providers for the current indexing or query scope.
+use super::*;
+use codegraph_core::graph::{Call, Function, Module};
+use codegraph_core::{GRAPH_PROTOCOL, NativeGraph, Receiver};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    rc::Rc,
+};
+
+type Analyze = dyn Fn(&Path) -> Result<NativeGraph>;
+pub struct Provider {
+    pub language: String,
+    pub identity: u64,
+    pub dynamic: bool,
+    pub analyze: Box<Analyze>,
+}
+struct Plan {
+    root: PathBuf,
+    providers: Vec<Provider>,
+}
+thread_local! {static CURRENT:RefCell<Option<Rc<Plan>>>=const{RefCell::new(None)};}
+pub struct Scope(Option<Rc<Plan>>, std::marker::PhantomData<std::rc::Rc<()>>);
+impl Drop for Scope {
+    fn drop(&mut self) {
+        CURRENT.with(|v| v.replace(self.0.take()));
+    }
+}
+pub fn select(root: &Path, providers: Vec<Provider>) -> Scope {
+    let plan = (!providers.is_empty()).then(|| {
+        Rc::new(Plan {
+            root: root.to_owned(),
+            providers,
+        })
+    });
+    Scope(CURRENT.with(|v| v.replace(plan)), std::marker::PhantomData)
+}
+fn plan(root: &Path) -> Option<Rc<Plan>> {
+    CURRENT
+        .with(|v| v.borrow().clone())
+        .filter(|p| p.root == root)
+}
+pub fn active(lang: &str) -> bool {
+    CURRENT.with(|v| {
+        v.borrow()
+            .as_ref()
+            .is_some_and(|p| p.providers.iter().any(|v| v.language == lang))
+    })
+}
+pub fn enabled(root: &Path) -> bool {
+    plan(root).is_some()
+}
+pub fn dynamic(root: &Path) -> bool {
+    plan(root).is_some_and(|p| p.providers.iter().any(|v| v.dynamic))
+}
+pub fn fallback() {
+    CURRENT.with(|v| v.replace(None));
+}
+pub(crate) fn key(root: &Path) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let plan = plan(root)?;
+    let mut h = xxhash_rust::xxh3::Xxh3::new();
+    GRAPH_PROTOCOL.hash(&mut h);
+    for p in &plan.providers {
+        (&p.language, p.identity).hash(&mut h);
+    }
+    Some(h.finish())
+}
+#[derive(Default)]
+pub(crate) struct Batch {
+    pub modules: BTreeMap<PathBuf, Module>,
+    paths: Vec<PathBuf>,
+}
+impl Batch {
+    pub fn run<'a>(root: &Path, files: impl Iterator<Item = &'a PathBuf>) -> Result<Self> {
+        let mut out = Self::default();
+        let Some(plan) = plan(root) else {
+            return Ok(out);
+        };
+        let selected: BTreeSet<_> = files.collect();
+        for provider in &plan.providers {
+            let lang = &provider.language;
+            if !selected.iter().any(|p| language(p) == Some(lang.as_str())) {
+                continue;
+            }
+            let graph = (provider.analyze)(root)?;
+            ensure!(
+                graph.version == GRAPH_PROTOCOL && graph.language == *lang,
+                "incompatible Native graph"
+            );
+            let before = out.paths.len();
+            for ws in graph.workspaces {
+                let mut defs = HashMap::new();
+                let mut modules = Vec::new();
+                let start = out.paths.len();
+                for path in ws.files {
+                    ensure!(
+                        path.is_relative()
+                            && path
+                                .components()
+                                .all(|p| matches!(p, std::path::Component::Normal(_)))
+                            && language(&path) == Some(lang.as_str()),
+                        "invalid Native path"
+                    );
+                    out.paths.push(path.clone());
+                    modules.push(Module {
+                        path,
+                        links_incomplete: ws.partial,
+                        ..Default::default()
+                    });
+                }
+                for d in ws.definitions {
+                    let (i, line, col) = d.at;
+                    let m = modules.get_mut(i).context("unknown Native file")?;
+                    ensure!(
+                        line > 0
+                            && col > 0
+                            && d.end >= line
+                            && !d.name.is_empty()
+                            && defs.insert(d.at, (start + i, m.functions.len())).is_none(),
+                        "invalid Native definition"
+                    );
+                    m.functions.push(Function {
+                        name: d.name,
+                        owner: d.owner,
+                        line,
+                        col,
+                        end: d.end,
+                        test: d.test || is_test_file(&m.path),
+                        parent: None,
+                        invokes_first: false,
+                        flow: vec![],
+                        calls: vec![],
+                    });
+                }
+                let mut seen = HashSet::new();
+                for (from, site, to) in ws.sites {
+                    let (_, j) = *defs.get(&from).context("unknown Native caller")?;
+                    let (i, line, col) = site;
+                    ensure!(
+                        i == from.0
+                            && line >= from.1
+                            && line <= modules[i].functions[j].end
+                            && col > 0
+                            && seen.insert(site),
+                        "invalid Native site"
+                    );
+                    let to = to
+                        .map(|t| defs.get(&t).copied().context("unknown Native target"))
+                        .transpose()?;
+                    modules[i].functions[j].calls.push(Call {
+                        confirmed: false,
+                        displaced: None,
+                        context_manager: false,
+                        file_mode: None,
+                        operation: None,
+                        effect: None,
+                        name: String::new(),
+                        line,
+                        col,
+                        render: false,
+                        callback: false,
+                        lambda_body: false,
+                        via: None,
+                        immediate: false,
+                        receiver: Receiver::Unknown,
+                        to,
+                    });
+                }
+                for m in modules {
+                    if selected.contains(&m.path) {
+                        ensure!(
+                            out.modules.insert(m.path.clone(), m).is_none(),
+                            "duplicate Native file"
+                        );
+                    }
+                }
+            }
+            ensure!(
+                out.paths.len() > before
+                    && selected
+                        .iter()
+                        .filter(|p| language(p) == Some(lang.as_str()))
+                        .all(|p| out.modules.contains_key(*p)),
+                "incomplete Native file inventory for {lang}"
+            );
+        }
+        Ok(out)
+    }
+    pub fn link<G: Backend>(&self, g: &mut G, native: &BTreeSet<PathBuf>) {
+        if native.is_empty() {
+            g.link();
+            return;
+        }
+        g.files.sort_by(|a, b| a.path.cmp(&b.path));
+        let paths: HashMap<_, _> = g
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.path.clone(), i))
+            .collect();
+        // Keep native definitions visible to bridges. Never feed their call sites to a syntax resolver.
+        let mut saved = Vec::new();
+        for (i, m) in g.files.iter_mut().enumerate() {
+            if !native.contains(&m.path) {
+                continue;
+            }
+            for (j, f) in m.functions.iter_mut().enumerate() {
+                let mut calls = std::mem::take(&mut f.calls);
+                for c in &mut calls {
+                    c.to =
+                        c.to.and_then(|(k, n)| Some((*paths.get(&self.paths[k])?, n)));
+                }
+                saved.push((i, j, calls));
+            }
+        }
+        g.link();
+        for (i, j, mut calls) in saved {
+            let f = &mut g.files[i].functions[j];
+            calls.append(&mut f.calls);
+            f.calls = calls;
+        }
+    }
+}
+pub(crate) fn names(m: &mut Module, text: &str) -> Result<()> {
+    let lines: Vec<_> = text.lines().collect();
+    for f in &mut m.functions {
+        ensure!(f.end <= lines.len(), "Native definition outside source");
+        for c in &mut f.calls {
+            let line = lines
+                .get(c.line - 1)
+                .context("Native site outside source")?;
+            let start = line
+                .char_indices()
+                .nth(c.col - 1)
+                .context("invalid Native column")?
+                .0;
+            c.name = line[start..]
+                .trim_start_matches("r#")
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            ensure!(!c.name.is_empty(), "invalid Native call name");
+        }
+    }
+    Ok(())
+}

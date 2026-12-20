@@ -225,6 +225,14 @@ pub fn directory(root: &Path) -> Result<PathBuf> {
     private_dir(&path)?;
     Ok(path)
 }
+fn graph_dir(root: &Path) -> Result<PathBuf> {
+    let mut dir = directory(root)?;
+    if let Some(key) = native::key(root) {
+        dir.push(format!("native-{key:016x}"));
+        private_dir(&dir)?;
+    }
+    Ok(dir)
+}
 fn private_dir(path: &Path) -> Result<()> {
     match fs::DirBuilder::new().mode(0o700).create(path) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
@@ -283,9 +291,9 @@ impl<G: Backend> Index<G> {
         ))
     }
     pub fn generation(root: &Path) -> Result<Generation> {
-        let meta = directory(root)?.join("sources").symlink_metadata()?;
+        let meta = graph_dir(root)?.join("sources").symlink_metadata()?;
         ensure!(meta.is_file(), "invalid publication");
-        let changes = directory(root)?
+        let changes = graph_dir(root)?
             .join("changes")
             .symlink_metadata()
             .ok()
@@ -350,7 +358,7 @@ impl<G: Backend> Index<G> {
         let file = fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(directory(root)?.join("sources"))?;
+            .open(graph_dir(root)?.join("sources"))?;
         let meta = file.metadata()?;
         ensure!(
             meta.is_file() && meta.len() <= 1024 * 1024 * 1024,
@@ -408,7 +416,7 @@ impl<G: Backend> Index<G> {
             facts,
             edges,
         };
-        index.overlay(&directory(root)?)?;
+        index.overlay(&graph_dir(root)?)?;
         Ok(index)
     }
     // Queries that only need file filters or IPC skip decoding the call graph.
@@ -483,6 +491,18 @@ impl<G: Backend> Index<G> {
         if let Ok(index) = Self::current(root) {
             return Ok(index);
         }
+        if native::enabled(root) {
+            if native::dynamic(root) {
+                Self::refresh_with_output(root, false)?;
+                return Self::current(root);
+            }
+            if let Ok(previous) = Self::load(root) {
+                eprintln!("Native snapshot is stale. Run codegraph index to refresh it.");
+                return Ok(previous);
+            }
+            eprintln!("No Native snapshot. Using syntax until codegraph index runs.");
+            native::fallback();
+        }
         let gate = Self::launch_gate(root)?;
         gate.lock()?;
         if let Ok(index) = Self::current(root) {
@@ -505,6 +525,9 @@ impl<G: Backend> Index<G> {
     pub fn automatic(root: &Path) -> Option<Self> {
         if let Ok(index) = Self::current(root) {
             return Some(index);
+        }
+        if native::enabled(root) {
+            return Self::require(root).ok();
         }
         let gate = Self::launch_gate(root).ok()?;
         gate.try_lock().ok()?;
@@ -573,6 +596,12 @@ impl<G: Backend> Index<G> {
         old: Option<&Self>,
         isolated: bool,
     ) -> Result<(Header, Vec<u8>, G, usize)> {
+        let mut batch = if isolated {
+            native::Batch::default()
+        } else {
+            native::Batch::run(root, snapshot.files.keys()).context("Native provider failed")?
+        };
+        let mut supplied = BTreeSet::new();
         let mut previous = BTreeMap::new();
         if let Some(index) = old {
             for ((path, stamp), filter) in index
@@ -636,24 +665,34 @@ impl<G: Backend> Index<G> {
                 continue;
             };
             let tree = source::optional(syntax::parse_report(path, &text));
-            if tree.is_none() {
+            let mut module = batch.modules.remove(path);
+            if module.is_none() && tree.is_none() {
                 skipped.insert(path.clone());
             }
             if let Some(Some((tree, recovery))) = tree {
                 let start = facts.len();
                 G::collect_bridge(path, &text, tree.root_node(), &mut facts);
-                let registrations = facts[start..]
-                    .iter()
-                    .filter(|f| f.registration().is_some())
-                    .map(|f| (f.file_site.line, f.file_site.column))
-                    .collect();
-                graph.files.push(G::extract(
-                    path,
-                    &text,
-                    tree.root_node(),
-                    &registrations,
-                    recovery,
-                ));
+                if let Some(m) = module.as_mut() {
+                    G::supplement(m, &text, tree.root_node());
+                } else {
+                    let registrations = facts[start..]
+                        .iter()
+                        .filter(|f| f.registration().is_some())
+                        .map(|f| (f.file_site.line, f.file_site.column))
+                        .collect();
+                    graph.files.push(G::extract(
+                        path,
+                        &text,
+                        tree.root_node(),
+                        &registrations,
+                        recovery,
+                    ));
+                }
+            }
+            if let Some(mut m) = module {
+                native::names(&mut m, &text).context("Native provider failed")?;
+                supplied.insert(path.clone());
+                graph.files.push(m);
             }
             for bit in bits(text.as_bytes()) {
                 filter[bit / 8] |= 1 << (bit % 8);
@@ -672,7 +711,7 @@ impl<G: Backend> Index<G> {
             Snapshot::read::<G>(root)?
         };
         ensure!(snapshot == current, "sources changed during indexing");
-        graph.link();
+        batch.link(&mut graph, &supplied);
         let edges = G::link_bridges(&facts, &snapshot.apps);
         Ok((
             Header {
@@ -702,7 +741,17 @@ impl<G: Backend> Index<G> {
     }
     /// None indicates no new publication. Deletion-only changes may reparse zero files.
     pub fn refresh_count(root: &Path, verbose: bool) -> Result<Option<usize>> {
-        let dir = directory(root)?;
+        match Self::refresh_selected(root, verbose) {
+            Err(e) if native::enabled(root) && e.to_string() == "Native provider failed" => {
+                eprintln!("{e:#}. Using syntax.");
+                native::fallback();
+                Self::refresh_selected(root, verbose)
+            }
+            result => result,
+        }
+    }
+    fn refresh_selected(root: &Path, verbose: bool) -> Result<Option<usize>> {
+        let dir = graph_dir(root)?;
         let lock = fs::File::open(&dir)?;
         lock.lock()?;
         let old = Self::load(root).ok();
@@ -718,6 +767,8 @@ impl<G: Backend> Index<G> {
             }
             return Ok(None);
         }
+        // Absolute native IDs must be regenerated together after insertions/deletions.
+        let old = old.filter(|_| !native::enabled(root));
         let (header, filters, graph, updated) =
             match Self::build(root, snapshot, old.as_ref(), false) {
                 Err(e) if e.to_string() == "sources changed during indexing" => {

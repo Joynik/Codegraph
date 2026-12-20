@@ -31,6 +31,7 @@ pub trait Backend:
 
     fn into_files(self) -> Vec<graph::Module>;
     fn resources(lang: &str) -> bool;
+    fn supplement(_module: &mut graph::Module, _text: &str, _tree: tree_sitter::Node) {}
     fn extract(
         path: &Path,
         text: &str,
@@ -46,4 +47,5 @@ use std::{
     path::{Path, PathBuf},
 };
 mod index;
+pub mod native;
 pub use index::{Generation, Index};
