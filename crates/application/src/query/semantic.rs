@@ -783,7 +783,7 @@ impl Layer {
                             out.rows[idx].detail = text.trim().chars().take(140).collect();
                         }
                     }
-                } else if crate::analysis::CALL_SITE_SERVERS.contains(&ws.1.as_str())
+                } else if codegraph_server_policy::policy(ws.1.as_str()).call_sites
                     && let Some(report) = static_lookup(i, base, ws, target, args)?
                 {
                     return Ok(report);
@@ -931,7 +931,7 @@ pub fn static_lookup(
                 .chain(
                     graph
                         .callbacks_to(id)
-                        .filter(|_| crate::analysis::CALL_SITE_SERVERS.contains(&ws.1.as_str())),
+                        .filter(|_| codegraph_server_policy::policy(ws.1.as_str()).call_sites),
                 )
                 .take(args.max_results as usize + 1)
                 .map(|(from, c)| {

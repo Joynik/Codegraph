@@ -4,18 +4,8 @@ use serde::Deserialize;
 
 pub(crate) use codegraph_api::Policy;
 pub(crate) type Policies = std::collections::BTreeMap<String, Policy>;
-// Servers that scan the entire workspace per references request use definition
-// probes at syntax call sites. Dynamic queries can still request full references.
-pub(crate) const CALL_SITE_SERVERS: [&str; 1] = ["dart"];
-// Prefer one lookup per occurrence to repeated project scans on large workspaces.
-pub(crate) fn occurrence_kinds(lang: &str, files: usize) -> Option<&'static [&'static str]> {
-    match lang {
-        "rust" if files >= 256 => Some(&["identifier", "field_identifier"]),
-        _ => None,
-    }
-}
-pub(crate) const GENERIC_SERVERS: [&str; 3] = ["html", "css", "dart"];
 pub(crate) use codegraph_languages::LANGUAGES;
+pub(crate) use codegraph_server_policy::{GENERIC_SERVERS, occurrence_kinds};
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Language {

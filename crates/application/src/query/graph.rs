@@ -279,13 +279,13 @@ impl codegraph_query::Policy for Traversal<'_> {
         self.args.policy(l) != analysis::Policy::Legacy
     }
     fn allow_incomplete_incoming(&self, path: &Path) -> bool {
-        language(path) == Some("swift")
+        language(path).is_some_and(|l| codegraph_server_policy::policy(l).rebase)
     }
     fn has_bridge(&self, path: &Path) -> bool {
         language(path) == Some("rust")
     }
     fn has_native(&self, path: &Path) -> bool {
-        language(path) == Some("rust")
+        language(path).is_some_and(|l| codegraph_server_policy::policy(l).native)
     }
 }
 struct Sink<'a, 'b> {

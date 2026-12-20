@@ -20,7 +20,7 @@ pub fn profile(
     adapter: adapter::Adapter,
     package: Option<swift::Package>,
 ) -> codegraph_lsp::Profile {
-    let options = if codegraph::graph::resources::supports(lang) {
+    let options = if codegraph_server_policy::policy(lang).resources {
         json!({"handledSchemas":["file"],"provideFormatter":false})
     } else {
         adapter.options()

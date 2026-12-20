@@ -199,6 +199,7 @@ dependencies = [
  "codegraph-output",
  "codegraph-query",
  "codegraph-rust-lsp",
+ "codegraph-server-policy",
  "codegraph-watch",
  "libc",
  "serde",
@@ -523,6 +524,10 @@ dependencies = [
  "codegraph-syntax",
  "tree-sitter",
 ]
+
+[[package]]
+name = "codegraph-server-policy"
+version = "0.1.0"
 
 [[package]]
 name = "codegraph-storage"

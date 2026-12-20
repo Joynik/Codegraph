@@ -27,7 +27,7 @@ pub(super) fn collect(
     };
     let mut defs = HashMap::new();
     let references = &p.server.caps["referencesProvider"];
-    if !crate::analysis::CALL_SITE_SERVERS.contains(&lang)
+    if !codegraph_server_policy::policy(lang).call_sites
         && (references == true || references.is_object())
     {
         layer.references.get_or_insert_default();
@@ -55,15 +55,16 @@ pub(super) fn collect(
             completed.entry(target).or_default().push((site, *test));
         }
     }
-    let mut swift_sites = if lang == "swift" && layer.references.is_some() {
-        previous
-            .as_ref()
-            .zip(layer.swift.as_ref())
-            .and_then(|(old, layout)| p.swift_buffers.reusable(base, g, old, layout))
-    } else {
-        None
-    };
-    let saved = if lang == "swift" {
+    let mut swift_sites =
+        if codegraph_server_policy::policy(lang).rebase && layer.references.is_some() {
+            previous
+                .as_ref()
+                .zip(layer.swift.as_ref())
+                .and_then(|(old, layout)| p.swift_buffers.reusable(base, g, old, layout))
+        } else {
+            None
+        };
+    let saved = if codegraph_server_policy::policy(lang).rebase {
         None
     } else {
         p.semantic_delta
@@ -75,7 +76,7 @@ pub(super) fn collect(
     // index possible call targets. Other symbols use live lookup.
     let called: HashSet<_> = g
         .definitions()
-        .filter(|(id, _)| lang == "swift" && local(*id))
+        .filter(|(id, _)| codegraph_server_policy::policy(lang).rebase && local(*id))
         .flat_map(|(_, f)| f.calls.iter().map(|c| c.name.as_str()))
         .collect();
     // Keep only one extra Swift document open. SourceKit schedules diagnostics
@@ -85,7 +86,7 @@ pub(super) fn collect(
         if restored.is_none() || layer.definitions.len() > completed.len() {
             pending.save(layer, 0, &additional_refs, false)?;
         }
-        if lang == "swift" {
+        if codegraph_server_policy::policy(lang).rebase {
             if !called.contains(f.name.as_str())
                 || g.files[id.0]
                     .relations
@@ -126,7 +127,10 @@ pub(super) fn collect(
         layer.definitions.push(target.clone());
         // A test title anchors its body in the graph but declares no TS symbol.
         // Calls inside the body still participate in the second pass.
-        if lang == "typescript" && f.test && f.name.starts_with("test: ") {
+        if codegraph_server_policy::policy(lang).synthetic_tests
+            && f.test
+            && f.name.starts_with("test: ")
+        {
             continue;
         }
         if let Some(refs) = &mut layer.references {
@@ -203,7 +207,7 @@ pub(super) fn collect(
         .collect();
     for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
         let path = &g.files[id.0].path;
-        let uri = if lang == "swift" && layer.references.is_some() {
+        let uri = if codegraph_server_policy::policy(lang).rebase && layer.references.is_some() {
             uri_of(&base.join(path))?
         } else {
             p.open(&base.join(path))?
@@ -221,7 +225,7 @@ pub(super) fn collect(
             let site = Point(path.clone(), c.line, c.col);
             // Swift references describe the identifier of the resolved overload. Join only
             // unique references at parser-confirmed call sites, never arbitrary name uses.
-            if lang == "swift" && layer.references.is_some() {
+            if codegraph_server_policy::policy(lang).rebase && layer.references.is_some() {
                 if let Some(Some(to)) = current.get(&site) {
                     charge(&site, to)?;
                     layer.calls.push((site, (*to).clone()));
@@ -230,7 +234,7 @@ pub(super) fn collect(
             }
             // Require both the current server reference and the syntax target.
             // Ambiguous references and conflicting targets need definition lookup.
-            if lang == "typescript"
+            if codegraph_server_policy::policy(lang).synthetic_tests
                 && let Some(id) = c.to
                 && let Some(Some(to)) = current.get(&site)
                 && **to == Point::of(g, id)
