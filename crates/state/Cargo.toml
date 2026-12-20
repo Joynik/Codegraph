@@ -5,6 +5,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
-anyhow = "1"
+anyhow = "1.0.105"
 tempfile = "3.27.0"
-libc = "0.2.191"
+libc = "0.2.192"
