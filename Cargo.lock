@@ -177,6 +177,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-bridge-dom"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "codegraph-bridge-ffi"
 version = "0.1.0"
 dependencies = [
@@ -218,6 +225,7 @@ dependencies = [
  "anyhow",
  "codegraph-api",
  "codegraph-bridge-build",
+ "codegraph-bridge-dom",
  "codegraph-bridge-ffi",
  "codegraph-bridge-tauri",
  "codegraph-css-syntax",

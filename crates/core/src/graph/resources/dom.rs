@@ -3,54 +3,13 @@
 mod generated;
 mod markup;
 pub(in crate::graph) mod script;
-mod selector;
+
 use super::*;
-use selector::Selector;
+use codegraph_bridge_dom::Selector;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-// Build sibling positions once per document. Appended nodes only update
-// the previous last child and previous last sibling with the same tag.
-#[derive(Default, Clone)]
-struct Order {
-    previous: Option<usize>,
-    before: usize,
-    same_before: usize,
-    has_next: bool,
-    same_next: bool,
-}
-#[derive(Default)]
-struct Siblings {
-    last: HashMap<Option<usize>, usize>,
-    same: HashMap<(Option<usize>, Box<str>), usize>,
-}
-impl Siblings {
-    fn index(nodes: &mut [Element]) -> Self {
-        let mut table = Self::default();
-        for i in 0..nodes.len() {
-            table.add(nodes, i);
-        }
-        table
-    }
-    fn add(&mut self, nodes: &mut [Element], i: usize) {
-        let parent = nodes[i].parent;
-        let previous = self.last.insert(parent, i);
-        let same = self.same.insert((parent, nodes[i].tag.clone()), i);
-        let mut order = Order {
-            previous,
-            ..Default::default()
-        };
-        if let Some(k) = previous {
-            nodes[k].order.has_next = true;
-            order.before = nodes[k].order.before + 1;
-        }
-        if let Some(k) = same {
-            nodes[k].order.same_next = true;
-            order.same_before = nodes[k].order.same_before + 1;
-        }
-        nodes[i].order = order;
-    }
-}
+use codegraph_bridge_dom::{Element, Siblings};
 type Pos = (usize, usize);
 use crate::graph::inference::Fragment;
 #[derive(Clone, Serialize, Deserialize)]
@@ -72,19 +31,6 @@ pub(in crate::graph) struct Data {
     fragments: Vec<Fragment<Vec<Element>>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     transfers: Vec<Transfer>,
-}
-#[derive(Clone, Serialize, Deserialize)]
-struct Element {
-    #[serde(skip)]
-    order: Order,
-    #[serde(rename = "t")]
-    tag: Box<str>,
-    #[serde(rename = "a", default, skip_serializing_if = "Vec::is_empty")]
-    tokens: Vec<Box<str>>,
-    #[serde(rename = "p")]
-    parent: Option<usize>,
-    #[serde(rename = "s")]
-    at: Pos,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Query {
