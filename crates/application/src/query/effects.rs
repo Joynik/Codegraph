@@ -33,7 +33,7 @@ impl Report {
         starts: Vec<(codegraph::graph::Id, u64)>,
     ) {
         let mut root = None;
-        let mut flows = Vec::new();
+        let mut flows = std::collections::BTreeMap::<_, Vec<_>>::new();
         let mut seen = HashSet::new();
         let mut queue = VecDeque::from_iter(starts.into_iter().filter(|(id, _)| seen.insert(*id)));
         while let Some((id, d)) = queue.pop_front() {
@@ -44,12 +44,12 @@ impl Report {
             if d == 0 {
                 root = Some(id);
             }
-            if language(&g.files[id.0].path)
-                .is_some_and(|l| codegraph_languages::query(l).effect_detail)
+            if let Some(lang) = language(&g.files[id.0].path)
+                && codegraph_languages::query(lang).effect_detail
                 && (!f.flow.is_empty()
                     || (args.agent && f.calls.iter().any(|c| c.file_mode.is_some())))
             {
-                flows.push((id, d));
+                flows.entry(lang).or_default().push((id, d));
             }
             for call in f.calls.iter().filter(|c| !c.callback) {
                 if let Some(next) = args.destination(call) {
@@ -74,8 +74,11 @@ impl Report {
                 }
             }
         }
-        if !flows.is_empty() {
-            codegraph::graph::flow(
+        for (lang, flows) in flows {
+            let Some(render) = codegraph::graph::flow(lang) else {
+                continue;
+            };
+            render(
                 g,
                 args.agent,
                 args.depth,

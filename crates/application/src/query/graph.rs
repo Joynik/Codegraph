@@ -29,11 +29,10 @@ impl Report {
         if position(target).is_some() {
             return Ok(false);
         }
-        let g = index.graph()?;
         let Some(label) = codegraph_languages::query(&ws.1).ambiguity else {
             return Ok(false);
         };
-        if !codegraph::graph::ambiguous(g, base, &ws.0, &ws.1, args.tests, target) {
+        if !codegraph::graph::ambiguous(index.graph()?, base, &ws.0, &ws.1, args.tests, target) {
             return Ok(false);
         }
         self.suggest(index, args, target);

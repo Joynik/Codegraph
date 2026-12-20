@@ -56,7 +56,11 @@ pub(super) fn collect(p: &mut Project, base: &Path, g: &Graph, layer: &mut Layer
         if provider != true && !provider.is_object() {
             continue;
         }
-        for r in m.relations.iter().filter(|r| r.kind == "property-use") {
+        for r in m
+            .relations
+            .iter()
+            .filter(|r| codegraph::graph::resources::property_use(r))
+        {
             let offset = utf16(p.source_line(&uri, r.line - 1)?, r.column)?;
             let reply = p.server.call(
                 "textDocument/definition",
@@ -71,9 +75,7 @@ pub(super) fn collect(p: &mut Project, base: &Path, g: &Graph, layer: &mut Layer
             if u.as_str() == Some(&uri) {
                 let target = point(p, &m.path, &uri, pos)?;
                 if m.relations.iter().any(|v| {
-                    v.kind == "custom-property"
-                        && v.symbol == r.symbol
-                        && (v.line, v.column) == (target.1, target.2)
+                    codegraph::graph::resources::property_definition(v, r, (target.1, target.2))
                 }) {
                     record(Point(m.path.clone(), r.line, r.column), target)?;
                 }
@@ -143,7 +145,7 @@ pub(super) fn lookup(g: &Graph, base: &Path, target: &str, args: &Args) -> Optio
             continue;
         }
         for r in &m.relations {
-            let candidate = matches!(r.kind.as_str(), "selector-candidate" | "property-candidate");
+            let candidate = codegraph::graph::resources::candidate(&r.kind);
             let dom = codegraph::graph::resources::dom_edge(&r.kind);
             let dest = if candidate || dom {
                 position(&r.detail)?

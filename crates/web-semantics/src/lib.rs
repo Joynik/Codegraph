@@ -144,18 +144,32 @@ pub use provider::Provider;
 
 pub fn relation(name: &str) -> bool {
     dom_edge(name)
-        || matches!(name, |"stylesheet"| "script"
-            | "hyperlink"
-            | "css-import"
-            | "css-variant"
-            | "selector"
-            | "selector-candidate"
-            | "dom-id"
-            | "dom-class"
-            | "custom-property"
-            | "property-use"
-            | "property-candidate")
+        || matches!(
+            name,
+            "stylesheet"
+                | "script"
+                | "hyperlink"
+                | "css-import"
+                | "css-variant"
+                | "selector"
+                | "selector-candidate"
+                | "dom-id"
+                | "dom-class"
+                | "custom-property"
+                | "property-use"
+                | "property-candidate"
+        )
 }
 pub fn query_language(lang: &str) -> bool {
     supports(lang) || cfg!(feature = "typescript") && lang == "typescript"
+}
+
+pub fn candidate(kind: &str) -> bool {
+    matches!(kind, "selector-candidate" | "property-candidate")
+}
+pub fn property_use(r: &Relation) -> bool {
+    r.kind == "property-use"
+}
+pub fn property_definition(v: &Relation, r: &Relation, site: (usize, usize)) -> bool {
+    v.kind == "custom-property" && v.symbol == r.symbol && (v.line, v.column) == site
 }

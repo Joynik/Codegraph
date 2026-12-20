@@ -13,7 +13,9 @@ macro_rules! analyzers {
 }
 codegraph_languages::catalog!(analyzers);
 fn provider(path: &Path) -> Option<&'static dyn Analyzer> {
-    let lang = language(path)?;
+    by_language(language(path)?)
+}
+pub(super) fn by_language(lang: &str) -> Option<&'static dyn Analyzer> {
     PROVIDERS
         .iter()
         .copied()

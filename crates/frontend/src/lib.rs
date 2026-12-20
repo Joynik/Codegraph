@@ -128,7 +128,35 @@ pub struct Observers {
     pub interop: Observer,
     pub script: Observer,
 }
+pub type FlowReporter = fn(
+    &Graph,
+    bool,
+    u64,
+    &mut dyn FnMut(&str, &str, String, String),
+    Vec<(Id, u64)>,
+    &std::collections::HashSet<Id>,
+);
 pub trait Analyzer: Sync {
+    fn contract(&self, _g: &Graph, _target: &str) -> Option<(std::path::PathBuf, usize, usize)> {
+        None
+    }
+    fn dispatch_kind(&self, _kind: &str) -> Option<bool> {
+        None
+    }
+    fn ambiguous(
+        &self,
+        _g: &Graph,
+        _base: &std::path::Path,
+        _root: &std::path::Path,
+        _tests: bool,
+        _matches: &dyn Fn(&std::path::Path, &Function) -> bool,
+    ) -> bool {
+        false
+    }
+    fn flow(&self) -> Option<FlowReporter> {
+        None
+    }
+
     fn identity(&self) -> &'static str;
     fn version(&self) -> &'static str;
     fn languages(&self) -> &'static [&'static str];

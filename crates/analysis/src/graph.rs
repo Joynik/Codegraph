@@ -16,6 +16,20 @@ pub use codegraph_web_semantics as resources;
 pub use extract::extract;
 #[cfg(not(any(feature = "typescript", feature = "html", feature = "css")))]
 pub mod resources {
+    pub fn candidate(_: &str) -> bool {
+        false
+    }
+    pub fn property_use(_: &super::Relation) -> bool {
+        false
+    }
+    pub fn property_definition(
+        _: &super::Relation,
+        _: &super::Relation,
+        _: (usize, usize),
+    ) -> bool {
+        false
+    }
+
     pub const LANGUAGES: [&str; 0] = [];
     pub fn supports(_: &str) -> bool {
         false
@@ -89,20 +103,10 @@ impl Graph {
 }
 
 pub fn contract(g: &Graph, lang: &str, target: &str) -> Option<(PathBuf, usize, usize)> {
-    #[cfg(feature = "rust")]
-    if lang == "rust" {
-        return codegraph_rust_semantics::contract(g, target);
-    }
-    let _ = (g, lang, target);
-    None
+    registry::by_language(lang)?.contract(g, target)
 }
 pub fn dispatch_kind(lang: &str, kind: &str) -> Option<bool> {
-    #[cfg(feature = "rust")]
-    if lang == "rust" {
-        return codegraph_rust_semantics::dispatch_kind(kind);
-    }
-    let _ = (lang, kind);
-    None
+    registry::by_language(lang)?.dispatch_kind(kind)
 }
 pub fn ambiguous(
     g: &Graph,
@@ -112,26 +116,12 @@ pub fn ambiguous(
     tests: bool,
     target: &str,
 ) -> bool {
-    #[cfg(feature = "rust")]
-    if lang == "rust" {
-        return codegraph_rust_semantics::ambiguous(g, base, root, tests, |p, f| {
-            f.matches_target(p, target)
-        });
-    }
-    let _ = (g, base, root, lang, tests, target);
-    false
+    registry::by_language(lang).is_some_and(|p| {
+        p.ambiguous(g, base, root, tests, &|path, f| {
+            f.matches_target(path, target)
+        })
+    })
 }
-
-pub fn flow(
-    g: &Graph,
-    agent: bool,
-    depth: u64,
-    emit: &mut dyn FnMut(&str, &str, String, String),
-    flows: Vec<(Id, u64)>,
-    seen: &std::collections::HashSet<Id>,
-) {
-    #[cfg(feature = "python")]
-    codegraph_python_semantics::effects::flow(g, agent, depth, emit, flows, seen);
-    #[cfg(not(feature = "python"))]
-    let _ = (g, agent, depth, emit, flows, seen);
+pub fn flow(lang: &str) -> Option<codegraph_frontend::FlowReporter> {
+    registry::by_language(lang)?.flow()
 }

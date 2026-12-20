@@ -5,6 +5,23 @@ use codegraph_frontend::{Analyzer, Observers, Sites};
 use tree_sitter::Node;
 pub struct Provider;
 impl Analyzer for Provider {
+    fn contract(&self, g: &Graph, target: &str) -> Option<(std::path::PathBuf, usize, usize)> {
+        crate::contract(g, target)
+    }
+    fn dispatch_kind(&self, kind: &str) -> Option<bool> {
+        crate::dispatch_kind(kind)
+    }
+    fn ambiguous(
+        &self,
+        g: &Graph,
+        base: &std::path::Path,
+        root: &std::path::Path,
+        tests: bool,
+        matches: &dyn Fn(&std::path::Path, &codegraph_core::graph::Function) -> bool,
+    ) -> bool {
+        crate::ambiguous(g, base, root, tests, matches)
+    }
+
     fn identity(&self) -> &'static str {
         env!("CARGO_PKG_NAME")
     }

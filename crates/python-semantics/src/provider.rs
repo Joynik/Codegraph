@@ -5,6 +5,10 @@ use codegraph_frontend::{Analyzer, Observers, Sites};
 use tree_sitter::Node;
 pub struct Provider;
 impl Analyzer for Provider {
+    fn flow(&self) -> Option<codegraph_frontend::FlowReporter> {
+        Some(crate::effects::flow)
+    }
+
     fn identity(&self) -> &'static str {
         env!("CARGO_PKG_NAME")
     }
