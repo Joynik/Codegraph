@@ -8,4 +8,4 @@ publish = false
 codegraph-model = { path = "../model", version = "0.1.0" }
 codegraph-project = { path = "../project", version = "0.1.0" }
 toml="1.2.3"
-serde_json="1"
+serde_json = "1.0.157"
