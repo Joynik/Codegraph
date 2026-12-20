@@ -10,7 +10,6 @@ ignored = []
 
 [dependencies]
 codegraph-query = { path = "crates/query", version = "0.1.0" }
-codegraph-storage = { path = "crates/storage", version = "0.1.0" }
 codegraph-analysis = { path = "crates/analysis", version = "0.1.0" }
 
 [dev-dependencies]

@@ -10,7 +10,7 @@ codegraph-watch = { path = "../watch", version = "0.1.0" }
 codegraph-rust-lsp = { path = "../rust-lsp", version = "0.1.0" }
 codegraph-lsp = { path = "../lsp", version = "0.1.0" }
 codegraph-output = { path = "../output", version = "0.1.0" }
-codegraph-storage = { path = "../storage", version = "0.1.0" }
+codegraph-analysis = { path = "../analysis", version = "0.1.0" }
 codegraph-cli = { path = "../cli", version = "0.1.0" }
 codegraph-api = { path = "../api", version = "0.1.0" }
 anyhow = "1.0.105"

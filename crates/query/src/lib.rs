@@ -1,4 +1,4 @@
-extern crate codegraph_storage as codegraph;
+extern crate codegraph_analysis as codegraph;
 use codegraph::{Index, language};
 mod analysis;
 mod callback;

@@ -146,7 +146,6 @@ dependencies = [
  "anyhow",
  "codegraph-analysis",
  "codegraph-query",
- "codegraph-storage",
  "libc",
  "serde",
  "serde_json",
@@ -170,6 +169,7 @@ dependencies = [
  "codegraph-project",
  "codegraph-python-semantics",
  "codegraph-rust-semantics",
+ "codegraph-storage",
  "codegraph-swift-semantics",
  "codegraph-typescript-semantics",
  "codegraph-web-semantics",
@@ -449,13 +449,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "codegraph-analysis",
  "codegraph-api",
  "codegraph-cli",
  "codegraph-languages",
  "codegraph-lsp",
  "codegraph-output",
  "codegraph-rust-lsp",
- "codegraph-storage",
  "codegraph-watch",
  "libc",
  "serde",
@@ -520,11 +520,15 @@ name = "codegraph-storage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "codegraph-analysis",
+ "codegraph-bridge-tauri",
+ "codegraph-core",
+ "codegraph-parser",
+ "codegraph-project",
  "libc",
  "serde",
  "serde_json",
  "tempfile",
+ "tree-sitter",
  "xxhash-rust",
 ]
 
@@ -606,6 +610,7 @@ name = "codegraph-watch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "codegraph-project",
  "codegraph-storage",
  "notify",
 ]

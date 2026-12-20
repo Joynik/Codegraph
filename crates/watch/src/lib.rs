@@ -1,12 +1,12 @@
-extern crate codegraph_storage as codegraph;
-use codegraph::Index;
 use notify::{RecursiveMode, Watcher};
 use std::{path::Path, sync::mpsc, time::Duration};
 
 // The user settings file lives outside the watched workspace. Check metadata only.
 pub fn settings_stamp() -> Option<(u64, i64, i64)> {
     use std::os::unix::fs::MetadataExt;
-    let m = codegraph::global_settings()?.symlink_metadata().ok()?;
+    let m = codegraph_project::global_settings()?
+        .symlink_metadata()
+        .ok()?;
     Some((m.ino(), m.ctime(), m.ctime_nsec()))
 }
 
@@ -23,7 +23,7 @@ impl Changes {
     pub fn new(root: &Path, relevant: fn(&Path, &Path) -> bool, log: fn(&anyhow::Error)) -> Self {
         let (tx, events) = mpsc::sync_channel(1);
         let base = root.to_owned();
-        let cache = Index::cache_dir(root).ok();
+        let cache = codegraph_storage::cache_dir(root).ok();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if res.map_or(true, |e| {
                 e.need_rescan()

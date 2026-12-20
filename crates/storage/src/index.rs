@@ -185,7 +185,7 @@ impl From<&fs::Metadata> for FileId {
         Self(m.ino(), m.len(), m.ctime(), m.ctime_nsec())
     }
 }
-pub struct Index {
+pub struct Index<G> {
     publication: Generation,
     checksum: u64,
     revision: u32,
@@ -198,7 +198,13 @@ pub struct Index {
     snapshot: Snapshot,
     data: Vec<u8>,
     offset: usize,
-    graph: std::sync::OnceLock<graph::Graph>,
+    graph: std::sync::OnceLock<G>,
+}
+fn temporary_path(root: &Path) -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "codegraph-index-v{VERSION}-{:016x}",
+        xxhash_rust::xxh3::xxh3_64(root.as_os_str().as_encoded_bytes())
+    ))
 }
 fn cache_path(root: &Path) -> Result<PathBuf> {
     let state = root.join(".codegraph");
@@ -206,11 +212,11 @@ fn cache_path(root: &Path) -> Result<PathBuf> {
         private_dir(&state)?;
         state.join("cache")
     } else {
-        Index::temporary_path(root)
+        temporary_path(root)
     };
     Ok(path)
 }
-fn directory(root: &Path) -> Result<PathBuf> {
+pub fn directory(root: &Path) -> Result<PathBuf> {
     let path = cache_path(root)?;
     private_dir(&path)?;
     Ok(path)
@@ -228,7 +234,7 @@ fn private_dir(path: &Path) -> Result<()> {
     );
     Ok(())
 }
-impl Index {
+impl<G: Backend> Index<G> {
     pub fn skipped(&self) -> &BTreeSet<PathBuf> {
         &self.skipped
     }
@@ -249,9 +255,7 @@ impl Index {
     pub fn semantic_key(&self, lang: &str) -> u64 {
         let mut hash = Xxh3::new();
         for (path, stamp) in &self.snapshot.files {
-            if language(path) == Some(lang)
-                || graph::resources::supports(lang) && language(path).is_some()
-            {
+            if language(path) == Some(lang) || G::resources(lang) && language(path).is_some() {
                 (
                     path,
                     if language(path) == Some(lang) {
@@ -295,15 +299,9 @@ impl Index {
         self.snapshot.head.as_deref()
     }
 
-    fn temporary_path(root: &Path) -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "codegraph-index-v{VERSION}-{:016x}",
-            xxhash_rust::xxh3::xxh3_64(root.as_os_str().as_encoded_bytes())
-        ))
-    }
     // A worker started before init owns its original lock until its last client leaves.
     pub fn existing_session_dir(root: &Path) -> Result<Option<PathBuf>> {
-        let old = Self::temporary_path(root);
+        let old = temporary_path(root);
         if root.join(".codegraph").is_dir() && old.is_dir() {
             private_dir(&old)?;
             match fs::OpenOptions::new()
@@ -402,11 +400,11 @@ impl Index {
         Ok(index)
     }
     // Queries that only need file filters or IPC skip decoding the call graph.
-    pub fn graph_mut(&mut self) -> Result<&mut graph::Graph> {
+    pub fn graph_mut(&mut self) -> Result<&mut G> {
         self.graph()?;
         self.graph.get_mut().context("unavailable graph")
     }
-    pub fn graph(&self) -> Result<&graph::Graph> {
+    pub fn graph(&self) -> Result<&G> {
         if let Some(g) = self.graph.get() {
             return Ok(g);
         }
@@ -562,7 +560,7 @@ impl Index {
         snapshot: Snapshot,
         old: Option<&Self>,
         isolated: bool,
-    ) -> Result<(Header, Vec<u8>, graph::Graph, usize)> {
+    ) -> Result<(Header, Vec<u8>, G, usize)> {
         let mut previous = BTreeMap::new();
         if let Some(index) = old {
             for ((path, stamp), filter) in index
@@ -577,7 +575,7 @@ impl Index {
                 }
             }
         }
-        let mut graph = graph::Graph::default();
+        let mut graph = G::default();
         let mut facts = Vec::new();
         if let Some(index) = old {
             let modules = index.modules()?;
@@ -637,7 +635,7 @@ impl Index {
                     .filter(|f| f.registration().is_some())
                     .map(|f| (f.file_site.line, f.file_site.column))
                     .collect();
-                graph.files.push(graph::extract(
+                graph.files.push(G::extract(
                     path,
                     &text,
                     tree.root_node(),

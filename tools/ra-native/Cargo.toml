@@ -13,7 +13,7 @@ ra_ap_project_model = "=0.0.370"
 anyhow = "1"
 serde_json = "1"
 codegraph-api = { path = "../../crates/api", version = "0.1.0" }
-codegraph = { package = "codegraph-storage", path = "../../crates/storage", version = "0.1.0" }
+codegraph = { package = "codegraph-analysis", path = "../../crates/analysis", version = "0.1.0" }
 
 [lib]
 name = "codegraph_rust_native"

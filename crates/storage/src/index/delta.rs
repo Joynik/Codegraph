@@ -17,7 +17,7 @@ struct Delta {
     changes: BTreeMap<PathBuf, Change>,
     facts: Vec<bridges::Fact>,
 }
-impl Index {
+impl<G: Backend> Index<G> {
     pub(super) fn overlay(&mut self, dir: &Path) -> Result<()> {
         let file = match fs::OpenOptions::new()
             .read(true)
@@ -74,7 +74,7 @@ impl Index {
         dir: &Path,
         h: &Header,
         filters: &[u8],
-        graph: &graph::Graph,
+        graph: &G,
     ) -> Result<Option<u64>> {
         let s = &h.snapshot;
         if h.deferred != self.deferred
@@ -140,8 +140,8 @@ impl Index {
         tmp.persist(dir.join("changes"))?;
         Ok(Some(self.data.len() as u64 + bytes))
     }
-    pub(super) fn modules(&self) -> Result<graph::Graph> {
-        let mut graph: graph::Graph =
+    pub(super) fn modules(&self) -> Result<G> {
+        let mut graph: G =
             serde_json::from_slice(&self.data[self.offset + self.snapshot.files.len() * WIDTH..])?;
         if !self.changes.is_empty() {
             for module in &mut graph.files {
