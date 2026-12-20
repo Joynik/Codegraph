@@ -8,6 +8,7 @@ use output::Output;
 use ra_ap_cfg::{CfgAtom, CfgDiff};
 use ra_ap_hir::{HasSource, ModuleDef, PathResolution, Semantics};
 use ra_ap_ide::{AnalysisHost, FilePosition, TextSize};
+use ra_ap_ide_db::base_db::salsa;
 use ra_ap_ide_db::defs::{Definition, IdentClass};
 use ra_ap_intern::sym;
 use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice, load_workspace_at};
