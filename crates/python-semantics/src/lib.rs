@@ -414,3 +414,5 @@ pub fn collect(path: &Path, text: &str, tree: Node) -> LocalImports {
     });
     result
 }
+
+pub mod observe;
