@@ -58,13 +58,17 @@ impl Slot {
             partial,
         })
     }
-    fn step(&mut self, idle: Duration) -> Result<bool> {
+    fn idle_at(&self, now: Instant, idle: Duration) -> bool {
+        self.cache.is_some() && now.saturating_duration_since(self.used) >= idle
+    }
+
+    fn step(&mut self, now: Instant, idle: Duration) -> Result<bool> {
         let active = self.cache.is_some();
         if let Some(job) = next_job(&self.queue.0)? {
             if handle_job(&self.setup, &mut self.cache, &job)?.is_some() {
                 self.used = Instant::now();
             }
-        } else if self.used.elapsed() >= idle {
+        } else if self.idle_at(now, idle) {
             self.cache.take();
         } else if self.used.elapsed() >= Duration::from_millis(150)
             && let Some(plan) = &mut self.plan
@@ -78,6 +82,17 @@ impl Slot {
             self.plan = None;
         }
         Ok(active != self.cache.is_some())
+    }
+}
+
+impl State {
+    fn server_timeout(&self, args: &Args, lang: &str) -> Duration {
+        Duration::from_secs(
+            self.idle_timeout
+                .get(lang)
+                .copied()
+                .unwrap_or_else(|| args.server_idle(lang)),
+        )
     }
 }
 
@@ -186,7 +201,14 @@ pub fn serve() -> Result<()> {
             }
             state.clients = current;
         }
-        let retry_due = retry.is_some_and(|t| Instant::now() >= t);
+        // Server timeouts run every tick, while leases are checked less often.
+        // Use one instant so a server cannot expire between the scan and step.
+        let tick = Instant::now();
+        expiring |= idle.is_some()
+            && slots
+                .iter()
+                .any(|((_, lang), slot)| slot.idle_at(tick, state.server_timeout(&args, lang)));
+        let retry_due = retry.is_some_and(|t| tick >= t);
         let due = changes.ready(&base, &args, idle, expiring) || retry_due;
         if first || dirty || due {
             let mut wanted: Vec<_> = state
@@ -366,12 +388,7 @@ pub fn serve() -> Result<()> {
             first = false;
         }
         for ((_, lang), slot) in &mut slots {
-            let seconds = state
-                .idle_timeout
-                .get(lang)
-                .copied()
-                .unwrap_or_else(|| args.server_idle(lang));
-            dirty |= slot.step(Duration::from_secs(seconds))?;
+            dirty |= slot.step(tick, state.server_timeout(&args, lang))?;
         }
         if dirty {
             state.servers.clear();
