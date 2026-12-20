@@ -311,6 +311,7 @@ expressions and ambiguous producers can leave gaps.
 | `--config FILE` | Select a trusted TOML server configuration |
 | `--no-skill` | Skip skill installation during `init` |
 | `--index-only` | Initialize without launching servers |
+| `--rust-native PATH` | Absolute path to the optional Rust worker. Index builds direct call evidence. Callers, callees and impact reuse it. Use only with trusted projects and binaries because Cargo can execute build scripts and procedural macros. |
 | `--syntax-only` | Build syntax and IPC without launching language servers |
 | `--status` | Inspect index freshness and semantic coverage without refreshing |
 | `--foreground` | Keep the editor client attached to the project |

@@ -237,8 +237,8 @@ dependencies = [
  "codegraph-output",
  "codegraph-rust-lsp",
  "codegraph-storage",
+ "codegraph-watch",
  "libc",
- "notify",
  "serde",
  "serde_json",
  "signal-hook",
@@ -305,6 +305,15 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-swift",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "codegraph-watch"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-storage",
+ "notify",
 ]
 
 [[package]]

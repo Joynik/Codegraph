@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-watch = { path = "../watch", version = "0.1.0" }
 codegraph-rust-lsp = { path = "../rust-lsp", version = "0.1.0" }
 codegraph-lsp = { path = "../lsp", version = "0.1.0" }
 codegraph-output = { path = "../output", version = "0.1.0" }
@@ -14,7 +15,6 @@ codegraph-api = { path = "../api", version = "0.1.0" }
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 libc = "0.2.191"
-notify = "9.0.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 signal-hook = "0.4.6"

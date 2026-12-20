@@ -1,0 +1,10 @@
+[package]
+name = "codegraph-watch"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+codegraph-storage = { path = "../storage", version = "0.1.0" }
+notify = "9.0.0"
+anyhow = "1.0.105"
