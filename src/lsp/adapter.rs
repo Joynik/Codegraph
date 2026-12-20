@@ -1,24 +1,5 @@
 use super::*;
-#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
-pub(crate) enum Adapter {
-    #[serde(rename = "rust-analyzer")]
-    RustAnalyzer,
-    #[serde(skip)]
-    Generic,
-}
-impl Adapter {
-    pub fn waits_for_status(self) -> bool {
-        self == Self::RustAnalyzer
-    }
-    pub fn options(self) -> Value {
-        if self == Self::RustAnalyzer {
-            json!({"checkOnSave":false,"cargo":{"buildScripts":{"enable":false}},"procMacro":{"enable":false}})
-        } else {
-            Value::Null
-        }
-    }
-}
-
+pub(crate) use codegraph_cli::Adapter;
 // A successful empty response is final. Only unavailability or a missing
 // operation permits advancing to another candidate.
 pub(crate) fn select<T, U>(ordered: &[T], mut connect: impl FnMut(&T) -> Result<U>) -> Result<U> {

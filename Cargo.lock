@@ -146,6 +146,7 @@ dependencies = [
  "anyhow",
  "clap",
  "codegraph-api",
+ "codegraph-cli",
  "codegraph-core",
  "codegraph-storage",
  "ignore",
@@ -166,6 +167,18 @@ name = "codegraph-api"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "codegraph-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "codegraph-api",
+ "codegraph-core",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

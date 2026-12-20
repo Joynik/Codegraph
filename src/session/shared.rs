@@ -455,7 +455,7 @@ fn report(args: &Args, roots: &[workspace::Workspace], state: &State) -> Result<
         rows.push(row);
     }
     if watching {
-        args.watching();
+        args.watching(crate::session::terminal_session().is_some());
     }
     if args.json {
         if rows.len() == 1 {

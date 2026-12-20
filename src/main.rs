@@ -7,7 +7,7 @@ mod indexer;
 mod journal;
 mod logging;
 mod lsp;
-mod progress;
+
 mod query;
 mod session;
 mod settings;
@@ -27,177 +27,7 @@ use std::{
 };
 use url::Url;
 
-#[derive(Clone, Copy, serde::Serialize, Deserialize, ValueEnum, PartialEq)]
-enum Mode {
-    /// Create project files, index sources and warm the servers.
-    Init,
-    /// Check settings, server executables and local index coverage.
-    Doctor,
-    /// Install or update the bundled project skill (skill install|update).
-    Skill,
-    /// Build the graph once and exit.
-    Index,
-    /// Reuse or build the graph, watch changes and warm language servers (alias: watch).
-    #[value(alias = "watch")]
-    Start,
-    /// Release this client. Use --all to stop the entire project session.
-    Stop,
-    /// Show project clients, language servers and index coverage.
-    Status,
-    /// List registered Tauri calls, optionally filtered by command or frontend function.
-    Ipc,
-    /// Inspect configurations, imports, exports and type relationships.
-    Relations,
-    /// Find definitions.
-    Def,
-    /// Find references.
-    Refs,
-    /// Trace incoming calls.
-    Callers,
-    /// Trace outgoing calls.
-    Callees,
-    /// Follow callers and report affected tests and bridges.
-    Impact,
-}
-#[derive(Parser, Clone, serde::Serialize, Deserialize)]
-#[command(
-    version,
-    disable_version_flag = true,
-    about = "Local code relationships. Use NAME, Owner.name or FILE:LINE:COLUMN (1-based Unicode)."
-)]
-struct Args {
-    /// Show the installed version.
-    #[arg(short='V',visible_short_alias='v',long="version",action=clap::ArgAction::Version)]
-    #[serde(skip)]
-    version: Option<bool>,
-    #[arg(skip)]
-    #[serde(default)]
-    operation: u64,
-    #[arg(skip)]
-    #[serde(default)]
-    policies: analysis::Policies,
-    #[arg(skip)]
-    #[serde(default)]
-    snapshot: Option<(u64, u64)>,
-    #[arg(skip)]
-    #[serde(default)]
-    rust_servers: Vec<lsp::adapter::Adapter>,
-    #[arg(skip)]
-    #[serde(default)]
-    expand_batch: bool,
-    #[arg(value_enum)]
-    mode: Mode,
-    /// Names, qualified names or file positions.
-    targets: Vec<String>,
-    /// Initialize storage without launching servers (init).
-    #[arg(long, conflicts_with = "detach")]
-    index_only: bool,
-    /// Skip project skill installation during init.
-    #[arg(long)]
-    #[serde(default)]
-    no_skill: bool,
-    /// Build only syntax and IPC facts without launching language servers.
-    #[arg(long)]
-    syntax_only: bool,
-    /// Inspect freshness and coverage without building an index (index).
-    #[arg(long,conflicts_with_all=["syntax_only","foreground"])]
-    status: bool,
-    /// Keep the editor client attached until signalled or its parent exits.
-    #[arg(long, conflicts_with_all=["detach","no_index"])]
-    #[serde(default)]
-    foreground: bool,
-    /// Release all clients for this project (stop).
-    #[arg(long, conflicts_with = "detach")]
-    #[serde(default)]
-    all: bool,
-    #[arg(skip)]
-    #[serde(default)]
-    hook_minutes: u64,
-    #[arg(skip)]
-    #[serde(default)]
-    idle_timeout: std::collections::BTreeMap<String, u64>,
-    #[arg(skip)]
-    #[serde(default)]
-    parent_workspace: bool,
-    /// Stream versioned JSON Lines events for index or foreground start.
-    #[arg(long, conflicts_with_all=["json","status","detach"])]
-    #[serde(default)]
-    events: bool,
-    /// Project directory (default is the current directory).
-    #[arg(long)]
-    root: Option<PathBuf>,
-    /// Restrict workspace detection to one language.
-    #[arg(long,value_parser=analysis::LANGUAGES)]
-    lang: Option<String>,
-    /// Maximum call depth.
-    #[arg(long,default_value_t=4,value_parser=clap::value_parser!(u64).range(1..=16))]
-    depth: u64,
-    /// Maximum number of results.
-    #[arg(long,default_value_t=60,value_parser=clap::value_parser!(u64).range(1..=2000))]
-    max_results: u64,
-    /// Source lines before and after each result (0 disables snippets).
-    #[arg(long,default_value_t=0,value_parser=clap::value_parser!(u64).range(0..=20))]
-    context: u64,
-    /// Approximate response cap, one token per three UTF-8 bytes.
-    #[arg(long,value_parser=clap::value_parser!(u64).range(32..=1_000_000))]
-    max_tokens: Option<u64>,
-    /// Language server timeout in seconds.
-    #[arg(long,default_value_t=45,value_parser=clap::value_parser!(u64).range(1..=600))]
-    timeout: u64,
-    /// Individual LSP request deadline after startup, in seconds.
-    #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u64).range(1..=600))]
-    rpc_timeout: u64,
-    /// Time budget per semantic workspace after server startup, in seconds.
-    #[arg(long,default_value_t=index_budget(),value_parser=clap::value_parser!(u64).range(1..=86400))]
-    #[serde(default = "index_budget")]
-    index_timeout: u64,
-    /// Idle timeout in seconds. Terminal start keeps watching after server release.
-    #[arg(long)]
-    idle: Option<u64>,
-    /// Print elapsed milliseconds and server reuse to stderr.
-    #[arg(long)]
-    timings: bool,
-    /// Return machine-readable JSON.
-    #[arg(long)]
-    json: bool,
-    /// Include candidate effects in named impact queries.
-    #[arg(long, conflicts_with = "no_index")]
-    effects: bool,
-    /// Compact call trees with syntax-selected evidence and a default 2000-token estimate.
-    #[arg(long, conflicts_with_all=["json","context","enrich"])]
-    agent: bool,
-    /// Ignore the configured agent output default for this request.
-    #[arg(long, conflicts_with = "agent")]
-    #[serde(default)]
-    no_agent: bool,
-    /// Group relationships by file and shorten repeated paths (text only).
-    #[arg(long, conflicts_with = "json")]
-    compact: bool,
-    /// Show source excerpts only for this result symbol (defaults to one line around it).
-    #[arg(long)]
-    focus: Option<String>,
-    /// Expand test sites instead of counting them in call trees.
-    #[arg(long)]
-    tests: bool,
-    /// Include possible callback registrations and LSP impact implementations as leaves.
-    #[arg(long)]
-    include_possible: bool,
-    /// Static analysis in memory without Git, server settings, disk caches or servers.
-    #[arg(long, conflicts_with_all=["no_index","config","detach","foreground"])]
-    safe: bool,
-    /// Warm up to eight impact trees during idle time (start only).
-    #[arg(long, conflicts_with_all=["no_index","safe","include_possible","context","focus"])]
-    enrich: bool,
-    /// Skip the local source index and its background refresh.
-    #[arg(long)]
-    no_index: bool,
-    /// Start or release a hook connection (start, init or stop).
-    #[arg(long)]
-    detach: bool,
-    /// Use an explicit trusted server configuration.
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
+use codegraph_cli::{Args, Mode};
 #[derive(Deserialize, Hash)]
 #[serde(deny_unknown_fields)]
 struct Config {
@@ -262,10 +92,6 @@ impl Config {
         }
     }
 }
-fn index_budget() -> u64 {
-    1800
-}
-
 fn position(s: &str) -> Option<(&Path, usize, usize)> {
     let (a, c) = s.rsplit_once(':')?;
     let (f, l) = a.rsplit_once(':')?;
@@ -488,38 +314,6 @@ fn parallel<T: Sync, U: Send>(jobs: &[T], work: impl Fn(&T) -> Result<U> + Sync)
     }
     output
 }
-impl Args {
-    // Each symbol keeps its own limit, including in a remote worker.
-    fn batch_limit(&self) -> usize {
-        let limit = self.max_results as usize;
-        if self.expand_batch {
-            limit.saturating_mul(self.targets.len()).clamp(limit, 2000)
-        } else {
-            limit
-        }
-    }
-
-    fn elapsed(&self, stage: &str, start: Instant) {
-        if self.timings {
-            eprintln!(
-                "codegraph {stage}_ms={:.3}",
-                start.elapsed().as_secs_f64() * 1000.0
-            );
-        }
-    }
-}
-impl Args {
-    fn server_idle(&self, lang: &str) -> u64 {
-        self.idle
-            .or_else(|| self.idle_timeout.get(lang).copied())
-            .unwrap_or(match lang {
-                "rust" => 1800,
-                "typescript" | "swift" | "dart" => 300,
-                _ => 30,
-            })
-    }
-}
-
 fn warm(base: &Path, args: &Args) -> Result<bool> {
     let roots = workspace::for_start(base, args)?;
     ensure!(

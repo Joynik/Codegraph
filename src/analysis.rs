@@ -1,5 +1,5 @@
 //! Execution policy is separate from the syntax graph and server processes.
-use crate::{Args, Mode, lsp::adapter::Adapter};
+use crate::lsp::adapter::Adapter;
 use serde::Deserialize;
 
 pub(crate) use codegraph_api::Policy;
@@ -52,42 +52,4 @@ pub(crate) fn parse(
         }
     }
     Ok(settings)
-}
-impl Args {
-    pub fn policy(&self, lang: &str) -> Policy {
-        self.policies.get(lang).copied().unwrap_or_default()
-    }
-    // Preserve the pre-policy contract for inferred methods and --safe.
-    pub fn destination(&self, call: &codegraph::graph::Call) -> Option<codegraph::graph::Id> {
-        if call
-            .legacy_receiver_language()
-            .is_some_and(|lang| self.policy(lang) == Policy::Legacy)
-            && !call.confirmed
-        {
-            None
-        } else {
-            call.to
-        }
-    }
-    pub fn saved(&self, lang: &str) -> bool {
-        !self.safe && !self.no_index && !self.syntax_only && self.policy(lang) != Policy::Syntax
-    }
-    pub fn live(&self, lang: &str) -> bool {
-        !self.safe
-            && !self.syntax_only
-            && match self.policy(lang) {
-                Policy::Syntax => false,
-                Policy::Indexed => {
-                    !self.no_index && matches!(self.mode, Mode::Index | Mode::Start | Mode::Init)
-                }
-                Policy::Legacy | Policy::Dynamic => true,
-            }
-    }
-    pub fn needs_snapshot(&self) -> bool {
-        !self.no_index
-            && self.lang.as_deref().map_or_else(
-                || !self.policies.is_empty(),
-                |lang| self.policies.contains_key(lang),
-            )
-    }
 }
