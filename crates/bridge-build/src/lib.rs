@@ -9,6 +9,10 @@ use std::{
 };
 
 pub use codegraph_model::build::*;
+
+/// Bump when saved compilation links need to be recomputed.
+pub const RULE_VERSION: &str = "2";
+
 pub fn safe(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 512
