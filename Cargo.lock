@@ -486,6 +486,7 @@ dependencies = [
  "codegraph-bridge-build",
  "codegraph-core",
  "codegraph-dart-project",
+ "codegraph-languages",
  "codegraph-project",
  "codegraph-rust-project",
  "codegraph-swift-project",

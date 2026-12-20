@@ -19,6 +19,7 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     legacy_receiver: |_| false,
     test_path: |_| false,
     app_dirs: &[],
+    configuration: |_| false,
     markers: &[],
     dependencies: &[],
     grammar: |_| LANGUAGE.into(),

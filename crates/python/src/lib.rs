@@ -26,6 +26,23 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     legacy_receiver: |r| matches!(r,codegraph_api::Receiver::Inferred(_,id) if id.name()=="Python"),
     test_path: |s| s.starts_with("test_"),
     app_dirs: &[],
+    configuration: |name| {
+        matches!(
+            name,
+            "pyproject.toml"
+                | "ty.toml"
+                | "uv.lock"
+                | "poetry.lock"
+                | "pdm.lock"
+                | "Pipfile.lock"
+                | "Pipfile"
+                | "requirements-dev.txt"
+                | "constraints.txt"
+                | "ruff.toml"
+                | "setup.cfg"
+                | "requirements.txt"
+        )
+    },
     markers: &["pyproject.toml", "setup.py"],
     dependencies: &[],
     grammar: |_| LANGUAGE.into(),

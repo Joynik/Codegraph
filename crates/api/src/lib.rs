@@ -37,6 +37,7 @@ pub struct Provider<G> {
     pub legacy_receiver: fn(&Receiver) -> bool,
     pub test_path: fn(&str) -> bool,
     pub app_dirs: &'static [&'static str],
+    pub configuration: fn(&str) -> bool,
     pub markers: &'static [&'static str],
     pub dependencies: &'static [&'static str],
     pub grammar: fn(&Path) -> G,

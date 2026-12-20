@@ -15,40 +15,14 @@ pub fn build_script(path: &Path) -> bool {
 pub fn supported(path: &Path) -> bool {
     let name = path.file_name().and_then(|p| p.to_str()).unwrap_or("");
     build_script(path)
-        || matches!(
-            name,
-            "project.yml"
-                | "pubspec.yaml"
-                | "project.pbxproj"
-                | "Cargo.toml"
-                | "pyproject.toml"
-                | "ty.toml"
-                | "uv.lock"
-                | "poetry.lock"
-                | "pdm.lock"
-                | "Pipfile.lock"
-                | "Pipfile"
-                | "requirements-dev.txt"
-                | "constraints.txt"
-                | "package.json"
-                | "tsconfig.json"
-                | "jsconfig.json"
-                | "components.json"
-                | "knip.json"
-                | "tauri.conf.json"
-                | "mise.toml"
-                | "bunfig.toml"
-                | "rustfmt.toml"
-                | "ruff.toml"
-                | "setup.cfg"
-                | "requirements.txt"
-                | "Dockerfile"
-                | "compose.yaml"
-                | "compose.yml"
-        )
+        || matches!(name, |"mise.toml"| "Dockerfile"
+            | "compose.yaml"
+            | "compose.yml")
         || name.ends_with(".config.json")
         || name.ends_with(".config.toml")
-        || name.starts_with("tsconfig.") && name.ends_with(".json")
+        || codegraph_languages::PROVIDERS
+            .iter()
+            .any(|p| (p.configuration)(name))
         || path.starts_with(".github/workflows")
             && (name.ends_with(".yml") || name.ends_with(".yaml"))
 }

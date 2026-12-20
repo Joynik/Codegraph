@@ -31,6 +31,17 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     legacy_receiver: |r| matches!(r,codegraph_api::Receiver::Inferred(_,id) if id.name()=="TypeScript"),
     test_path: |s| s == "__tests__" || s.contains(".test.") || s.contains(".spec."),
     app_dirs: &[],
+    configuration: |name| {
+        matches!(
+            name,
+            "package.json"
+                | "tsconfig.json"
+                | "jsconfig.json"
+                | "components.json"
+                | "knip.json"
+                | "bunfig.toml"
+        ) || name.starts_with("tsconfig.") && name.ends_with(".json")
+    },
     markers: &["jsconfig.json", "tsconfig.json", "package.json"],
     dependencies: &[
         "package-lock.json",

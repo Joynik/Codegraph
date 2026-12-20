@@ -88,6 +88,7 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     },
     test_path: |s| s == "tests.rs",
     app_dirs: &["src-tauri"],
+    configuration: |name| matches!(name, "Cargo.toml" | "tauri.conf.json" | "rustfmt.toml"),
     markers: &["Cargo.toml"],
     dependencies: &[
         "Cargo.lock",

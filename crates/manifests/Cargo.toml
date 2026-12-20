@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-languages={default-features=false,path="../languages",version="0.1.0"}
 codegraph-rust-project = { optional=true,path = "../rust-project", version = "0.1.0" }
 codegraph-dart-project = { optional=true,path = "../dart-project", version = "0.1.0" }
 codegraph-swift-project = { optional=true,path = "../swift-project", version = "0.1.0" }
