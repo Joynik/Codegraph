@@ -11,12 +11,15 @@ requirement. A build uses the checked-out sources and the workspace lockfile.
 | `api` | Language descriptors, policy, receiver types, inference facts, relations and Native wire types |
 | `languages` | Registry shared by discovery, CLI validation and parser selection |
 | `rust`, `python`, `typescript`, `swift`, `dart`, `html`, `css` | Grammar selection, extensions, workspace markers and dependency files |
-| `syntax` | Parsing, recovery, coordinates and common lexical operations |
+| `syntax` | Coordinates, lexical operations and grammar-independent tree traversal |
+| `parser` | Parser selection, time limits, recovery and source evidence |
+| `frontend` | Analyzer contract, scopes, calls and shared relation emission |
+| `facts` | Serializable language and bridge records |
 | Each `*-syntax` | Language-specific lowering and extraction from a shared tree |
 | `model` | Persisted records, positions, display names and serialization |
 | `core` | Graph, scoped lookup, reverse traversal, inference rounds and ordered publication |
 | `project` | Source discovery, exclusions, test paths and manifest readers |
-| `analysis` | Default pipeline, registration, shared syntax traversal and public graph facade |
+| `analysis` | Provider registration, pipeline, index adapter and public graph facade |
 | `rust-semantics` | Cargo scopes, macros, traits, dispatch, type inference and build commands |
 | `python-semantics` | Local imports, effects, class hierarchy, flow and calls |
 | `typescript-semantics` | JS and TS file lookup, JSX expressions, callback flow and calls |
@@ -29,15 +32,17 @@ requirement. A build uses the checked-out sources and the workspace lockfile.
 | `rust-lsp` | Initialization policy and failed startup reuse for Rust |
 | `watch` | Filesystem notifications, coalescing, settings and polling |
 | `cli` | Command parsing, analysis policy and progress events |
-| `query` | Application entry point, sessions, workspace selection, analyzers, graph traversal and result budgets |
+| `query` | Read-only traversal, supplied policy, output and optional probes |
+| `application` | CLI entry point, sessions, workspace selection, analyzers and result budgets |
 | `output` | Render borrowed rows for standard, compact, agent and JSON output |
 
 ## Analysis pipeline
 
 ```text
-Storage -> Analysis -> Project and language passes -> Core -> Model -> API
-                |                                      |
-                +-> Bridges                            +-> API
+Application -> Query -> Core -> Model -> Facts
+            -> Analysis -> Storage -> Parser -> Languages
+                        -> Providers -> Frontend -> Syntax
+            -> Watch
 ```
 
 Core accepts a static `Pipeline`. It sorts files, assigns local IDs, builds lookup tables, collects
@@ -47,15 +52,29 @@ completes interop links after the last round. Syntax mode uses these local seman
 starting a server. The application keeps `graph.link()`.
 
 Add a language in its provider, syntax and semantics packages. Register it in `languages` and
-`analysis/src/graph/registry.rs`. Wire extraction into the shared traversal and teach `project`
-about any new manifests. Shared traversal still handles declarations, callback sites and structural
-relations across grammars. Add stored data to `model` only when existing records cannot express the
-evidence. Keep Core independent of parsers, providers and bridges. Verify with
-`cargo tree --locked -p codegraph-core` and `cargo test --test modules`.
+`analysis/src/graph/registry.rs`. Implement the `frontend::Analyzer` hooks and teach `project` about
+new manifests. Providers classify declarations, callback sites and structural relations. Use `facts`
+for language records and preserve the stored layout when changing `model`. Keep Core independent of
+parsers, providers and bridges. Verify with `cargo tree --locked -p codegraph-core` and
+`cargo test --test modules`.
 
 The shared LSP client serves all seven languages. Server discovery and workspace-specific
 preparation remain in the application. The watcher calls application hooks to check dependencies and
 update the graph. Only the host publishes snapshots. Graph IDs are local to a snapshot.
+
+## Selective builds
+
+The default executable includes all seven languages. Select a subset at the product root.
+
+```sh
+cargo build --locked -p codegraph --no-default-features --features rust,python
+cargo tree --locked -p codegraph --no-default-features --features rust
+```
+
+The CLI and discovery use the selected grammars. Settings can still contain other known languages.
+Reindex after switching feature sets. HTML needs CSS and TypeScript enabled to analyze embedded
+styles and scripts. Use the full workspace for integration tests. Cargo combines features across
+selected packages.
 
 ## Development and versions
 

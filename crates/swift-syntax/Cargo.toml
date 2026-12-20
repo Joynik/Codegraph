@@ -11,3 +11,4 @@ xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }
 
 [dev-dependencies]
 codegraph-parser = { path = "../parser", version = "0.1.0" }
+codegraph-languages = { default-features = false, features = ["swift"], path = "../languages", version = "0.1.0" }

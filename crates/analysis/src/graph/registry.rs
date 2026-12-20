@@ -79,3 +79,22 @@ impl Pipeline for Registry {
         provider(path)?.rules(graph, paths, names)
     }
 }
+
+#[test]
+fn enabled_grammars_have_exactly_one_analyzer() {
+    for lang in codegraph_languages::LANGUAGES {
+        assert_eq!(
+            PROVIDERS
+                .iter()
+                .filter(|p| p.languages().contains(&lang))
+                .count(),
+            1,
+            "{lang}"
+        );
+    }
+    for p in PROVIDERS {
+        for lang in p.languages() {
+            assert!(codegraph_languages::LANGUAGES.contains(lang), "{lang}");
+        }
+    }
+}

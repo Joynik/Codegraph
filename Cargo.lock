@@ -570,6 +570,7 @@ dependencies = [
 name = "codegraph-swift-syntax"
 version = "0.1.0"
 dependencies = [
+ "codegraph-languages",
  "codegraph-parser",
  "codegraph-syntax",
  "tree-sitter",

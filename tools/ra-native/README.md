@@ -31,6 +31,15 @@ dependencies unresolved. Inspect stderr for workspace coverage and Cargo warning
 
 ## Integrated worker
 
+The default standalone feature includes the Rust indexer for direct CLI runs. For a worker that only
+receives prepared requests, build without it.
+
+```sh
+cargo build --release --locked --manifest-path tools/ra-native/Cargo.toml --no-default-features
+```
+
+This binary requires `--prepared`. The Codegraph host supplies this flag and the input graph.
+
 Build with `cargo build --release --locked --manifest-path tools/ra-native/Cargo.toml`. Use
 `codegraph index --rust-native /absolute/path/to/codegraph-ra` only on trusted projects. Pass the
 same option to callers, callees or impact to read the saved direct calls. The host supplies Syntax

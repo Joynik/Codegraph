@@ -20,6 +20,9 @@ fn call_target<'a>(
     n: Node<'a>,
     bindings: &mut BlockBindings<'a>,
 ) -> Option<(Node<'a>, Receiver, bool)> {
+    if n.kind() != "call" {
+        return None;
+    }
     let render = false;
     let fun = n.child_by_field_name("function")?;
     let fun = codegraph_frontend::unwrap(fun)?;
@@ -71,14 +74,10 @@ fn shadowed<'tree>(
         }
         let candidates = block_bindings(a, bindings);
         candidates.iter().copied().any(|s| {
-            if s.kind() == "expression_statement"
+            s.kind() == "expression_statement"
                 && s.named_child(0).is_some_and(|v| {
                     v.kind() == "assignment" && field(text, v, "left") == Some(name)
                 })
-            {
-                return true;
-            }
-            false
         })
     })
 }

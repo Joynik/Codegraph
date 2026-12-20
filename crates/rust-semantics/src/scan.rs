@@ -27,6 +27,9 @@ fn call_target<'a>(
     n: Node<'a>,
     bindings: &mut BlockBindings<'a>,
 ) -> Option<(Node<'a>, Receiver, bool)> {
+    if n.kind() != "call_expression" {
+        return None;
+    }
     let render = false;
     let fun = n.child_by_field_name("function")?;
     let fun = codegraph_frontend::unwrap(fun)?;
@@ -288,7 +291,7 @@ pub fn collect(
             let effect = if callback {
                 None
             } else {
-                field(text, n, "function").and_then(|callee| crate::observe::effect(callee))
+                field(text, n, "function").and_then(crate::observe::effect)
             };
             let mut edge = call(text, id, receiver, callback);
             edge.operation = if n.kind() == "call_expression" {

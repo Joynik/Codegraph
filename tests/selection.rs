@@ -1,0 +1,39 @@
+//! Exercise this target with individual product features as well as the default set.
+use std::{collections::BTreeSet, fs, path::PathBuf};
+
+#[test]
+fn discovery_and_index_agree_with_the_compiled_languages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let mut expected = BTreeSet::new();
+    for (file, lang, enabled) in [
+        ("lib.rs", "rust", cfg!(feature = "rust")),
+        ("test.py", "python", cfg!(feature = "python")),
+        ("main.swift", "swift", cfg!(feature = "swift")),
+        ("app.tsx", "typescript", cfg!(feature = "typescript")),
+        ("view.js", "typescript", cfg!(feature = "typescript")),
+        ("index.html", "html", cfg!(feature = "html")),
+        ("style.css", "css", cfg!(feature = "css")),
+        ("app.dart", "dart", cfg!(feature = "dart")),
+    ] {
+        let path = root.join(file);
+        fs::write(&path, "\n").unwrap();
+        assert_eq!(
+            codegraph::language(&path),
+            enabled.then_some(lang),
+            "{file}"
+        );
+        if enabled {
+            expected.insert(PathBuf::from(file));
+        }
+    }
+    let index = codegraph::Index::isolated(&root).unwrap();
+    let actual = index
+        .graph()
+        .unwrap()
+        .files
+        .iter()
+        .map(|m| m.path.clone())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(actual, expected);
+}

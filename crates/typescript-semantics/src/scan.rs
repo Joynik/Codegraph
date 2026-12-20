@@ -171,7 +171,7 @@ pub fn collect(
             let effect = if callback {
                 None
             } else {
-                field(text, n, "function").and_then(|callee| crate::observe::effect(callee))
+                field(text, n, "function").and_then(crate::observe::effect)
             };
             let mut edge = call(text, id, receiver, callback);
             edge.render = render;

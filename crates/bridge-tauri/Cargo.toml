@@ -12,3 +12,4 @@ serde = { version = "1.0.230", features = ["derive"] }
 
 [dev-dependencies]
 codegraph-parser = { path = "../parser", version = "0.1.0" }
+codegraph-languages = { default-features = false, features = ["rust", "typescript"], path = "../languages", version = "0.1.0" }

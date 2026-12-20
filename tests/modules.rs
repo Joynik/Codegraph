@@ -137,3 +137,47 @@ fn graph_engine_has_no_analyzer_dependencies() {
         }
     }
 }
+
+#[test]
+fn lower_layers_do_not_depend_on_hosts() {
+    for (package, allowed) in [
+        ("syntax", &["codegraph-api"][..]),
+        ("query", &["codegraph-core"][..]),
+        ("watch", &[][..]),
+        ("facts", &[][..]),
+        (
+            "frontend",
+            &["codegraph-api", "codegraph-syntax", "codegraph-core"][..],
+        ),
+        (
+            "storage",
+            &[
+                "codegraph-core",
+                "codegraph-parser",
+                "codegraph-project",
+                "codegraph-bridge-tauri",
+                "codegraph-languages",
+            ][..],
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("crates")
+            .join(package)
+            .join("Cargo.toml");
+        let manifest: toml::Table = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        for (name, dep) in manifest["dependencies"].as_table().unwrap() {
+            let name = dep
+                .get("package")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(name);
+            assert!(
+                !name.starts_with("codegraph-") || allowed.contains(&name),
+                "{package} depends on {name}"
+            );
+            assert!(
+                !name.starts_with("tree-sitter-"),
+                "{package} links a concrete grammar"
+            );
+        }
+    }
+}
