@@ -10,6 +10,6 @@ codegraph-core = { path = "../core", version = "0.1.0" }
 codegraph-api = { path = "../api", version = "0.1.0" }
 codegraph-semantic-layer = { path = "../semantic-layer", version = "0.1.0" }
 codegraph-project = { path = "../project", version = "0.1.0" }
-anyhow="1"
+anyhow = "1.0.105"
 xxhash-rust={version="=0.8.21",features=["xxh3"]}
 codegraph-rust-project = { path = "../rust-project", version = "0.1.0" }
