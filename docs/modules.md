@@ -12,24 +12,29 @@ requirement. A build uses the checked-out sources and the workspace lockfile.
 | `languages` | Registry shared by discovery, CLI validation and parser selection |
 | `rust`, `python`, `typescript`, `swift`, `dart`, `html`, `css` | Grammar selection, extensions, workspace markers and dependency files |
 | `syntax` | Coordinates, lexical operations and grammar-independent tree traversal |
-| `parser` | Parser selection, time limits, recovery and source evidence |
+| `parser` | Parser selection, time limits, delegated recovery and source evidence |
 | `frontend` | Analyzer contract, scopes, calls and shared relation emission |
 | `facts` | Serializable language and bridge records |
 | Each `*-syntax` | Language-specific lowering and extraction from a shared tree |
 | `model` | Persisted records, positions, display names and serialization |
 | `core` | Graph, scoped lookup, reverse traversal, inference rounds and ordered publication |
-| `project` | Source discovery, exclusions, test paths and manifest readers |
+| `project` | Source discovery, exclusions and test paths |
+| `manifests`, `*-project` | Configuration dispatch and package metadata for Cargo, Swift and Dart |
+| `state` | Private workspace directories |
+| `ipc` | Shared endpoint and link records |
 | `analysis` | Provider registration, pipeline, index adapter and public graph facade |
 | `rust-semantics` | Cargo scopes, macros, traits, dispatch, type inference and build commands |
 | `python-semantics` | Local imports, effects, class hierarchy, flow and calls |
 | `typescript-semantics` | JS and TS file lookup, JSX expressions, callback flow and calls |
 | `swift-semantics` | Visibility, target membership, signatures, overloads and flow |
 | `dart-semantics` | Libraries, Flutter callbacks, provider types and flow |
-| `web-semantics` | Embedded HTML, CSS and script facts joined through DOM evidence |
+| `web-semantics` | Document resources and embedded analyzers |
+| `html-semantics`, `css-semantics` | Document and stylesheet collection |
+| `dom`, `script-bindings` | DOM linking and shared script binding recognition |
 | `storage` | Filters, index generations, validation, atomic writes and incremental updates |
 | `bridge-tauri`, `bridge-ffi`, `bridge-build`, `bridge-dom` | IPC, endpoint matching, artifacts and document selector matching |
 | `lsp` | Process ownership, transport, timeouts, cancellation and workspace mapping |
-| `rust-lsp` | Initialization policy and failed startup reuse for Rust |
+| `server-policy`, `*-lsp` | Probe policy, server setup and language-specific workspace preparation |
 | `watch` | Filesystem notifications, coalescing, settings and polling |
 | `cli` | Command parsing, analysis policy and progress events |
 | `query` | Read-only traversal, supplied policy, output and optional probes |
@@ -51,16 +56,18 @@ prepares language and bridge indices, selects a resolver and constructs borrowed
 completes interop links after the last round. Syntax mode uses these local semantic rules without
 starting a server. The application keeps `graph.link()`.
 
-Add a language in its provider, syntax and semantics packages. Register it in `languages` and
-`analysis/src/graph/registry.rs`. Implement the `frontend::Analyzer` hooks and teach `project` about
-new manifests. Providers classify declarations, callback sites and structural relations. Use `facts`
-for language records and preserve the stored layout when changing `model`. Keep Core independent of
-parsers, providers and bridges. Verify with `cargo tree --locked -p codegraph-core` and
-`cargo test --test modules`.
+Add a language in its provider, syntax and semantics packages. Register it in the
+`languages::catalog!` macro and connect the corresponding Cargo features. Implement the
+`frontend::Analyzer` hooks. Add package readers through `manifests` and server policy through the
+language LSP package. Providers classify declarations, callback sites and structural relations. Use
+`facts` for language records and preserve the stored layout when changing `model`. Keep Core
+independent of parsers, providers and bridges. Verify with `cargo tree --locked -p codegraph-core`
+and `cargo test --test modules`.
 
-The shared LSP client serves all seven languages. Server discovery and workspace-specific
-preparation remain in the application. The watcher calls application hooks to check dependencies and
-update the graph. Only the host publishes snapshots. Graph IDs are local to a snapshot.
+The shared LSP client serves all seven languages. The application coordinates discovery and calls
+server-specific hooks for workspace preparation. The watcher calls application hooks to check
+dependencies and update the graph. Only the host publishes snapshots. Graph IDs are local to a
+snapshot.
 
 ## Selective builds
 
@@ -74,7 +81,12 @@ cargo tree --locked -p codegraph --no-default-features --features rust
 The CLI and discovery use the selected grammars. Settings can still contain other known languages.
 Reindex after switching feature sets. HTML needs CSS and TypeScript enabled to analyze embedded
 styles and scripts. Use the full workspace for integration tests. Cargo combines features across
-selected packages.
+selected packages. The application retains server adapters for known configurations. The features
+select grammars and analysis passes at compile time.
+
+Run `python3 scripts/check-language-matrix.py` with Python 3.11 or later to check the CLI with every
+nonempty subset of default languages. Use `cargo test --test selection` with the same feature flags
+for runtime coverage of discovery and snapshot versions.
 
 ## Development and versions
 
@@ -88,8 +100,10 @@ selected packages.
 4. Run `mise run check` and `cargo test --locked --workspace`. Verify that a full refresh and an
    incremental edit produce equivalent relations. Check both executables and structured output.
 5. Integrate the checked commit. Keep the product version in the root manifest. Each module owns its
-   package version. Update affected version requirements and lockfiles when releasing a module. A
-   change to the package version alone does not invalidate stored data.
+   package version. Update affected version requirements and lockfiles when releasing a module. The
+   cache records the selected grammar and analyzer versions plus Core, Parser and Analysis. Update
+   the owning analyzer version for changes in subordinate libraries that affect facts. Refresh
+   rebuilds a snapshot if the version list differs or is absent.
 
 Before 1.0, use a minor version for new features and incompatible changes. Use a patch version for
 compatible fixes. Bump the storage format when changing persisted layouts or invalidating old facts.
