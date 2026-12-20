@@ -16,7 +16,8 @@ pub struct Changes {
     watcher: Option<notify::RecommendedWatcher>,
     events: mpsc::Receiver<()>,
     last: Option<u64>,
-    poll_at: std::time::Instant,
+    last_poll: std::time::Instant,
+    poll_interval: Duration,
     due: Option<std::time::Instant>,
 }
 impl Changes {
@@ -54,20 +55,32 @@ impl Changes {
             watcher,
             events,
             last: None,
-            poll_at: std::time::Instant::now() + Duration::from_secs(2),
+            last_poll: std::time::Instant::now(),
+            poll_interval: Duration::from_secs(2),
             due: None,
         }
     }
     pub fn ready(&mut self, poll: impl FnOnce(&mut Option<u64>) -> bool) -> bool {
+        self.ready_for_idle(None, false, poll)
+    }
+
+    /// Poll before short idle leases expire. On the final check, flush queued
+    /// writes without waiting for the debounce window or the next scan.
+    pub fn ready_for_idle(
+        &mut self,
+        idle: Option<Duration>,
+        expiring: bool,
+        poll: impl FnOnce(&mut Option<u64>) -> bool,
+    ) -> bool {
         let now = std::time::Instant::now();
         if self.events.try_recv().is_ok() {
             self.due.get_or_insert(now + Duration::from_millis(100));
         }
-        if self.due.is_some_and(|t| t <= now) {
+        if self.due.is_some_and(|t| expiring || t <= now) {
             self.due = None;
             return true;
         }
-        if now >= self.settings_at {
+        if expiring || now >= self.settings_at {
             self.settings_at = now + Duration::from_secs(2);
             let settings = settings_stamp((self.settings_path)());
             if self.settings != settings {
@@ -75,8 +88,17 @@ impl Changes {
                 return true;
             }
         }
-        if now >= self.poll_at {
-            self.poll_at = now + Duration::from_secs(if self.watcher.is_none() { 2 } else { 60 });
+        let mut interval = self.poll_interval;
+        if self.watcher.is_none()
+            && let Some(limit) = idle
+        {
+            interval = interval.min(limit / 2);
+        }
+        if expiring || now.duration_since(self.last_poll) >= interval {
+            self.last_poll = now;
+            if self.watcher.is_some() {
+                self.poll_interval = Duration::from_secs(60);
+            }
             return poll(&mut self.last);
         }
         false
@@ -110,4 +132,28 @@ fn directory_reads_do_not_trigger_refresh_but_writes_and_rescans_do() {
         &event(Read).set_flag(Flag::Rescan),
         |_| false
     ));
+}
+
+#[test]
+fn fallback_polls_before_short_idle_and_flushes_at_expiry() {
+    let (tx, events) = mpsc::sync_channel(1);
+    let now = std::time::Instant::now();
+    let mut changes = Changes {
+        settings_path: || None,
+        settings: None,
+        settings_at: now + Duration::from_secs(2),
+        watcher: None,
+        events,
+        last: None,
+        last_poll: now - Duration::from_millis(600),
+        poll_interval: Duration::from_secs(2),
+        due: None,
+    };
+    let idle = Some(Duration::from_secs(1));
+    assert!(changes.ready_for_idle(idle, false, |_| true));
+    assert!(!changes.ready_for_idle(idle, false, |_| panic!("redundant scan")));
+    assert!(changes.ready_for_idle(idle, true, |_| true));
+    tx.send(()).unwrap();
+    assert!(changes.ready_for_idle(idle, true, |_| panic!("queued write")));
+    assert!(changes.due.is_none());
 }
