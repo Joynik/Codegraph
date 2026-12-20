@@ -1,4 +1,5 @@
 //! Parse using the enabled grammar registry.
+#[cfg(feature = "rust")]
 use codegraph_rust_syntax::rust_test_item;
 pub use codegraph_syntax::*;
 mod embedded;
@@ -63,6 +64,11 @@ pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Reco
 #[derive(Default)]
 pub struct RustTestScopes(Vec<std::ops::Range<tree_sitter::Point>>);
 impl RustTestScopes {
+    #[cfg(not(feature = "rust"))]
+    pub fn parse(_text: &str) -> Result<Self> {
+        Ok(Self::default())
+    }
+    #[cfg(feature = "rust")]
     pub fn parse(text: &str) -> Result<Self> {
         let mut ranges = Self::default();
         if text.contains("test")

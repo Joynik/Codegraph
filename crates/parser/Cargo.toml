@@ -7,6 +7,9 @@ publish = false
 [dependencies]
 codegraph-languages = { default-features = false, path = "../languages", version = "0.1.0" }
 codegraph-syntax = { path = "../syntax", version = "0.1.0" }
-codegraph-rust-syntax = { path = "../rust-syntax", version = "0.1.0" }
+codegraph-rust-syntax = { optional = true, path = "../rust-syntax", version = "0.1.0" }
 tree-sitter = "=0.27.3"
 anyhow = "1.0.105"
+
+[features]
+rust = ["dep:codegraph-rust-syntax"]
