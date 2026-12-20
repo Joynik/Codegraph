@@ -296,6 +296,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-frontend"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-core",
+ "codegraph-syntax",
+ "tree-sitter",
+]
+
+[[package]]
 name = "codegraph-html"
 version = "0.1.0"
 dependencies = [
