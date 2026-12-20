@@ -201,6 +201,7 @@ dependencies = [
  "codegraph-rust-lsp",
  "codegraph-server-policy",
  "codegraph-state",
+ "codegraph-swift-lsp",
  "codegraph-watch",
  "libc",
  "serde",
@@ -564,6 +565,23 @@ dependencies = [
  "codegraph-api",
  "tree-sitter",
  "tree-sitter-swift",
+]
+
+[[package]]
+name = "codegraph-swift-lsp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-lsp",
+ "codegraph-project",
+ "codegraph-server-policy",
+ "codegraph-state",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "url",
+ "xxhash-rust",
 ]
 
 [[package]]

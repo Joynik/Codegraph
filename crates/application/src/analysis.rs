@@ -4,8 +4,8 @@ use serde::Deserialize;
 
 pub(crate) use codegraph_api::Policy;
 pub(crate) type Policies = std::collections::BTreeMap<String, Policy>;
+pub(crate) use crate::profiles::{GENERIC_SERVERS, occurrence_kinds};
 pub(crate) use codegraph_languages::LANGUAGES;
-pub(crate) use codegraph_server_policy::{GENERIC_SERVERS, occurrence_kinds};
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Language {

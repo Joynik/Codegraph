@@ -1,0 +1,23 @@
+use codegraph_server_policy::Policy;
+pub fn policy(lang: &str) -> Policy {
+    let mut p = Policy::default();
+    if lang == "swift" {
+        return codegraph_swift_lsp::policy();
+    }
+    match lang {
+        "rust" => {
+            p.native = true;
+            p.occurrences = Some((256, &["identifier", "field_identifier"]));
+        }
+        "typescript" => p.synthetic_tests = true,
+        "html" | "css" => p.resources = true,
+        "dart" => p.call_sites = true,
+        _ => {}
+    }
+    p
+}
+pub fn occurrence_kinds(lang: &str, files: usize) -> Option<&'static [&'static str]> {
+    let (min, kinds) = policy(lang).occurrences?;
+    (files >= min).then_some(kinds)
+}
+pub const GENERIC_SERVERS: [&str; 3] = ["html", "css", "dart"];

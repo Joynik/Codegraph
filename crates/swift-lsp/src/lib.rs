@@ -1,5 +1,5 @@
-use crate::settings;
 use anyhow::{Context, Result, ensure};
+use codegraph_state as settings;
 use serde_json::Value;
 use std::{
     fs,
@@ -25,7 +25,7 @@ enum ModuleCache {
 #[derive(serde::Deserialize, Hash)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    pub(crate) command: Vec<String>,
+    pub command: Vec<String>,
     module_cache: ModuleCache,
     module_cache_dir: Option<PathBuf>,
     optimize_modules: bool,
@@ -65,7 +65,12 @@ pub fn validate(value: &toml::Value) -> Result<()> {
 
 impl Settings {
     // Include the effective flags in the session key so config changes start a new server.
-    pub fn server_args(&self, root: &Path, prepare: bool) -> Result<Vec<String>> {
+    pub fn server_args(
+        &self,
+        root: &Path,
+        prepare: bool,
+        log: fn(&'static str, &anyhow::Error),
+    ) -> Result<Vec<String>> {
         let mut cmd = self.command.clone();
         if cmd != ["sourcekit-lsp"]
             || std::env::var_os("SWIFTPM_MODULECACHE_OVERRIDE").is_some()
@@ -85,7 +90,7 @@ impl Settings {
                 }
                 Err(e) => {
                     if prepare {
-                        crate::logging::error("swift_module_cache", &e);
+                        log("swift_module_cache", &e);
                     }
                     if self.module_cache_dir.is_some() {
                         return Err(e.context("cannot use swift.module_cache_dir"));
@@ -146,7 +151,7 @@ fn module_cache(custom: Option<&Path>, prepare: bool) -> Result<PathBuf> {
     Ok(cache)
 }
 
-pub(crate) fn generated(root: &Path) -> Result<bool> {
+pub fn generated(root: &Path) -> Result<bool> {
     let sources = root.join("Sources");
     Ok(!root.join("Package.swift").try_exists()?
         && !root.join("buildServer.json").try_exists()?
@@ -157,7 +162,7 @@ pub(crate) fn generated(root: &Path) -> Result<bool> {
 
 // Creating .codegraph switches the cache from temporary to project-local.
 // Select that location before any language writes its first snapshot.
-pub(crate) fn prepare_state(base: &Path, roots: &[crate::workspace::Workspace]) -> Result<()> {
+pub fn prepare_state(base: &Path, roots: &[(PathBuf, String)]) -> Result<()> {
     for (root, lang) in roots {
         if lang == "swift" && root.starts_with(base) && generated(root)? {
             settings::state(base)?;
@@ -172,7 +177,7 @@ fn identifier(s: &str) -> bool {
         && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-use codegraph::graph::targets::xcodegen as targets;
+use codegraph_project::targets::xcodegen as targets;
 
 // SwiftPM can otherwise pick different deployment targets for the app
 // and XCTest, producing separate Clang module caches for the same SDK.
@@ -199,14 +204,14 @@ fn deployment_target(text: &str) -> Option<String> {
 }
 
 #[derive(Default)]
-pub(crate) struct Layout {
+pub struct Layout {
     app: String,
     macos: Option<String>,
     tests: Vec<(String, String)>,
 }
 
 impl Layout {
-    pub(crate) fn read(root: &Path) -> Result<Self> {
+    pub fn read(root: &Path) -> Result<Self> {
         let project = root.join("project.yml");
         if project.is_symlink() || project.metadata()?.len() > 1024 * 1024 {
             return Ok(Self::default());
@@ -255,7 +260,7 @@ impl Layout {
             tests,
         })
     }
-    pub(crate) fn includes(&self, path: &Path) -> bool {
+    pub fn includes(&self, path: &Path) -> bool {
         path.starts_with("Sources") || self.tests.iter().any(|(_, p)| path.starts_with(p))
     }
     fn manifest(&self) -> String {
@@ -434,5 +439,24 @@ mod tests {
         fs::write(&spec, "name: Demo").unwrap();
         prepare();
         assert_eq!(fs::read_to_string(&manifest).unwrap(), MANIFEST);
+    }
+}
+
+impl codegraph_lsp::Mapping for Package {
+    fn root(&self) -> &Path {
+        &self.dir
+    }
+    fn outgoing(&self, message: &mut Value) {
+        self.outgoing(message)
+    }
+    fn incoming(&self, message: &mut Value) {
+        self.incoming(message)
+    }
+}
+
+pub fn policy() -> codegraph_server_policy::Policy {
+    codegraph_server_policy::Policy {
+        rebase: true,
+        ..Default::default()
     }
 }

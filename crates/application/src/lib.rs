@@ -8,12 +8,13 @@ mod indexer;
 mod journal;
 mod logging;
 mod lsp;
+mod profiles;
 
 mod query;
 mod session;
 mod settings;
 mod skill;
-mod swift;
+use codegraph_swift_lsp as swift;
 mod typescript;
 mod workspace;
 use anyhow::{Context, Result, bail, ensure};
@@ -76,7 +77,10 @@ impl Config {
             return workspace::command_id(root, &self.rust);
         }
         if lang == "swift" {
-            return workspace::command_id(root, &self.swift.server_args(root, false).ok()?);
+            return workspace::command_id(
+                root,
+                &self.swift.server_args(root, false, logging::error).ok()?,
+            );
         }
         if lang == "python" {
             return workspace::command_id(root, &self.python);
@@ -108,7 +112,7 @@ impl Config {
                 .get(l)
                 .cloned()
                 .context("language server is not configured"),
-            "swift" => self.swift.server_args(root, true),
+            "swift" => self.swift.server_args(root, true, logging::error),
             _ => typescript::command(root, self.trusted_tsc(root), self.typescript),
         }
     }
