@@ -348,22 +348,18 @@ impl Project {
                 .checked_add(1)
                 .context("document version exhausted")?;
             self.server.notify("textDocument/didChange",json!({"textDocument":{"uri":uri,"version":self.version},"contentChanges":[change]}))?;
+            #[cfg(feature = "swift-lsp")]
             if crate::profiles::policy(&self.lang).rebase {
-                self.server
-                    .notify("textDocument/didSave", json!({"textDocument":{"uri":uri}}))?;
-                self.server.notify(
-                    "workspace/didChangeWatchedFiles",
-                    json!({"changes":[{"uri":uri,"type":2}]}),
-                )?;
+                codegraph_swift_lsp::changed(&mut self.server, &uri)?;
             }
             self.test_scopes.remove(&uri);
             self.line_blocks.remove(&uri);
             self.file_bytes = bytes;
             self.files.insert(uri, text);
         }
+        #[cfg(feature = "swift-lsp")]
         if crate::profiles::policy(&self.lang).rebase {
-            self.server
-                .call("workspace/synchronize", json!({"index":true}))?;
+            codegraph_swift_lsp::confirm_edits(&mut self.server)?;
         }
         self.edges.clear();
         self.cache_bytes = 0;

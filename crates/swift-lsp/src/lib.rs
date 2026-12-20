@@ -477,3 +477,20 @@ mod tests {
 }
 
 pub mod snapshot;
+
+/// An incremental session needs explicit confirmation before reusing coordinates.
+pub fn confirm_edits(server: &mut codegraph_lsp::Server) -> Result<()> {
+    server.call("workspace/synchronize", serde_json::json!({"index":true}))?;
+    Ok(())
+}
+pub fn changed(server: &mut codegraph_lsp::Server, uri: &str) -> Result<()> {
+    server.notify(
+        "textDocument/didSave",
+        serde_json::json!({"textDocument":{"uri":uri}}),
+    )?;
+    server.notify(
+        "workspace/didChangeWatchedFiles",
+        serde_json::json!({"changes":[{"uri":uri,"type":2}]}),
+    )?;
+    Ok(())
+}

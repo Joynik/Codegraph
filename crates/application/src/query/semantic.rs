@@ -19,6 +19,8 @@ use super::*;
 use codegraph::graph::{Graph, Id};
 pub(crate) use delta::Delta;
 use std::hash::{Hash, Hasher};
+#[cfg(feature = "swift-lsp")]
+pub(crate) use swift::refresh_swift;
 
 pub(crate) use codegraph_semantic_layer::Layer;
 use codegraph_semantic_layer::Point;
@@ -198,7 +200,7 @@ fn build(
     #[cfg(feature = "swift-lsp")]
     if crate::profiles::policy(lang).rebase
         && let Some(old) = &previous
-        && reuse_swift(base, root, args, index, old, key, &file)?
+        && swift::reuse_swift(base, root, args, index, old, key, &file)?
     {
         return Ok(());
     }
@@ -384,49 +386,6 @@ fn build(
         p.semantic_delta = Some(Delta::published(key, index.semantic_scope(lang)));
     }
     Ok(())
-}
-
-// The monitor checks before starting a replacement server. A stale
-// document cache must never be labelled as synchronized by this shortcut.
-#[cfg(feature = "swift-lsp")]
-pub(crate) fn refresh_swift(base: &Path, root: &Path, args: &Args) -> Result<bool> {
-    let index = Index::current(base)?;
-    let file = path(base, root, "swift")?;
-    let Ok(old) = read(&file) else {
-        return Ok(false);
-    };
-    if old.settings != settings(base, root, "swift", args, &index)? {
-        return Ok(false);
-    }
-    let key = index.semantic_key("swift");
-    if old.key == key {
-        return Ok(true);
-    }
-    reuse_swift(base, root, args, &index, &old, key, &file)
-}
-
-#[cfg(feature = "swift-lsp")]
-fn reuse_swift(
-    base: &Path,
-    root: &Path,
-    args: &Args,
-    index: &Index,
-    old: &Layer,
-    key: u64,
-    file: &Path,
-) -> Result<bool> {
-    let Some(layer) = swift::capture(index)
-        .and_then(|layout| codegraph_swift_lsp::buffers::rebase(layout, old, key))
-    else {
-        return Ok(false);
-    };
-    ensure!(
-        Index::current(base)?.semantic_key("swift") == key
-            && settings(base, root, "swift", args, index)? == old.settings,
-        "changed during Swift coordinate update"
-    );
-    publish(base, file, layer, || Ok(()))?;
-    Ok(true)
 }
 
 fn publish(
