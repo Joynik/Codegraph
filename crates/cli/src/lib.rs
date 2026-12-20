@@ -208,11 +208,7 @@ impl Args {
     pub fn server_idle(&self, lang: &str) -> u64 {
         self.idle
             .or_else(|| self.idle_timeout.get(lang).copied())
-            .unwrap_or(match lang {
-                "rust" => 1800,
-                "typescript" | "swift" | "dart" => 300,
-                _ => 30,
-            })
+            .unwrap_or_else(|| codegraph_languages::provider(lang).map_or(30, |p| p.idle_seconds))
     }
 }
 
@@ -224,7 +220,9 @@ impl Args {
         !self.safe && !self.no_index && !self.syntax_only && self.policy(lang) != Policy::Syntax
     }
     pub fn live(&self, lang: &str) -> bool {
-        if lang == "rust" && self.rust_native.is_some() {
+        if self.rust_native.is_some()
+            && codegraph_languages::provider(lang).is_some_and(|p| p.native)
+        {
             return false;
         }
         !self.safe

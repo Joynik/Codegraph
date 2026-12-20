@@ -93,6 +93,7 @@ pub(super) fn collect(
             {
                 continue;
             }
+            #[cfg(feature = "swift")]
             let target = Point::of(g, id);
             #[cfg(feature = "swift")]
             if let Some(sites) = swift_sites.as_mut().and_then(|m| m.remove(&target))

@@ -38,6 +38,7 @@ impl Discovery {
 
 impl Membership {
     pub(crate) fn load(root: &Path, lang: &str) -> Self {
+        let _ = root;
         match lang {
             #[cfg(feature = "rust")]
             "rust" => Self(codegraph_rust_project::membership::members(root).unwrap_or_default()),
