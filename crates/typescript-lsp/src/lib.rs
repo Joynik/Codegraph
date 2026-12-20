@@ -98,6 +98,21 @@ fn system(root: &Path) -> Option<String> {
     supported(version).then(|| bin.display().to_string())
 }
 
+/// Resolve the executable without running the version probe during offline queries.
+pub fn identity_command(
+    root: &Path,
+    trusted: bool,
+    configured: Option<&[String]>,
+) -> Option<Vec<String>> {
+    if let Some(cmd) = configured {
+        return Some(cmd.to_owned());
+    }
+    let binary = trusted
+        .then(|| project(root))
+        .flatten()
+        .or_else(|| system_path(root)?.into_os_string().into_string().ok())?;
+    Some(vec![binary, "--lsp".into(), "--stdio".into()])
+}
 pub fn command(
     root: &Path,
     prefer_project: bool,

@@ -102,20 +102,12 @@ impl Config {
         }
         #[cfg(feature = "typescript")]
         {
-            if let Some(cmd) = &self.typescript {
-                return workspace::command_id(root, cmd);
-            }
-            let binary = self
-                .trusted_tsc(root)
-                .then(|| typescript::project(root))
-                .flatten()
-                .or_else(|| {
-                    typescript::system_path(root)?
-                        .into_os_string()
-                        .into_string()
-                        .ok()
-                })?;
-            workspace::command_id(root, &[binary, "--lsp".into(), "--stdio".into()])
+            let cmd = typescript::identity_command(
+                root,
+                self.trusted_tsc(root),
+                self.typescript.as_deref(),
+            )?;
+            workspace::command_id(root, &cmd)
         }
     }
     fn command(self, lang: &str, root: &Path) -> Result<Vec<String>> {
