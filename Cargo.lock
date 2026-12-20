@@ -299,6 +299,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-facts"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "codegraph-frontend"
 version = "0.1.0"
 dependencies = [
@@ -359,6 +366,7 @@ name = "codegraph-model"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-facts",
  "serde",
 ]
 

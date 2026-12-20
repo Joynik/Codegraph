@@ -1,0 +1,8 @@
+[package]
+name = "codegraph-facts"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }

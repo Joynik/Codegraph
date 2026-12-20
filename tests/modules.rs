@@ -118,7 +118,7 @@ fn relinking_preserves_language_boundaries_and_reverse_edges() {
 
 #[test]
 fn graph_engine_has_no_analyzer_dependencies() {
-    for package in ["api", "model", "core"] {
+    for package in ["api", "facts", "model", "core"] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("crates")
             .join(package)
@@ -130,7 +130,8 @@ fn graph_engine_has_no_analyzer_dependencies() {
                 .and_then(toml::Value::as_str)
                 .unwrap_or(name);
             assert!(
-                matches!(name, "codegraph-api" | "codegraph-model" | "serde"),
+                matches!(name, "codegraph-api" | "codegraph-model" | "serde")
+                    || package == "model" && name == "codegraph-facts",
                 "{package} depends on {name}"
             );
         }
