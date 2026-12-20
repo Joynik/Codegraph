@@ -9,7 +9,7 @@ pub(crate) fn marker(root: &Path, lang: &str) -> bool {
     let names: &[&str] = match lang {
         "rust" => &["Cargo.toml"],
         "python" => &["pyproject.toml", "setup.py"],
-        "typescript" => &["jsconfig.json", "tsconfig.json", "package.json"],
+        "typescript" => codegraph::syntax::typescript::DEPENDENCIES,
         "dart" => &["pubspec.yaml"],
         "swift" => &["Package.swift", "project.yml"],
         _ => &[],

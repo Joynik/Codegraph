@@ -32,9 +32,9 @@ pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Reco
         Some("swift") => tree_sitter_swift::LANGUAGE,
         Some("python") => python::LANGUAGE,
         Some("typescript") if path.extension().is_some_and(|x| x == "tsx" || x == "jsx") => {
-            tree_sitter_typescript::LANGUAGE_TSX
+            typescript::LANGUAGE_TSX
         }
-        Some("typescript") => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+        Some("typescript") => typescript::LANGUAGE_TYPESCRIPT,
         _ => return Ok(None),
     };
     let input = embedded::prepare(path, text);
@@ -416,3 +416,5 @@ pub fn coordinates(text: &str, n: Node) -> (usize, usize) {
 }
 
 pub use codegraph_python as python;
+
+pub use codegraph_typescript as typescript;
