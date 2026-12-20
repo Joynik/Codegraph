@@ -494,21 +494,7 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
             }
             #[cfg(feature = "typescript")]
             {
-                crate::typescript::system_path(base).is_some()
-                    || (table
-                        .get("prefer_project_tsc")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(true)
-                        && table
-                            .get("trusted_projects")
-                            .and_then(|v| v.as_array())
-                            .is_some_and(|paths| {
-                                paths
-                                    .iter()
-                                    .filter_map(|v| v.as_str())
-                                    .any(|s| Path::new(s).canonicalize().is_ok_and(|p| p == base))
-                            })
-                        && crate::typescript::project(base).is_some())
+                crate::typescript::available(base, &table)
             }
         } else {
             executable.is_some_and(|exe| crate::workspace::executable(base, exe).is_some())
@@ -557,12 +543,11 @@ pub fn startup_options(base: &Path, explicit: Option<&Path>) -> Result<Options> 
 pub fn options(base: &Path, explicit: Option<&Path>) -> Result<Options> {
     Ok(load(base, explicit, false)?.1)
 }
-fn is_standard_tsc(command: Option<&toml::Value>) -> bool {
-    command.and_then(|v| v.as_array()).is_some_and(|args| {
-        args.iter()
-            .map(|v| v.as_str())
-            .eq(["tsc", "--lsp", "--stdio"].map(Some))
-    })
+#[cfg(feature = "typescript")]
+use crate::typescript::is_standard_tsc;
+#[cfg(not(feature = "typescript"))]
+fn is_standard_tsc(_: Option<&toml::Value>) -> bool {
+    false
 }
 impl Config {
     pub(super) fn load(base: &Path, explicit: Option<&Path>) -> Result<Self> {

@@ -141,3 +141,35 @@ pub fn policy() -> codegraph_server_policy::Policy {
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub fn is_standard_tsc(command: Option<&toml::Value>) -> bool {
+    command.and_then(|v| v.as_array()).is_some_and(|args| {
+        args.iter()
+            .map(|v| v.as_str())
+            .eq(["tsc", "--lsp", "--stdio"].map(Some))
+    })
+}
+
+pub fn available(base: &Path, table: &toml::Table) -> bool {
+    system_path(base).is_some()
+        || (table
+            .get("prefer_project_tsc")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
+            && table
+                .get("trusted_projects")
+                .and_then(|v| v.as_array())
+                .is_some_and(|paths| {
+                    paths
+                        .iter()
+                        .filter_map(|v| v.as_str())
+                        .any(|s| Path::new(s).canonicalize().is_ok_and(|p| p == base))
+                })
+            && project(base).is_some())
+}
+pub fn trusted(root: &Path, prefer: bool, paths: &[std::path::PathBuf]) -> bool {
+    prefer
+        && paths
+            .iter()
+            .any(|p| p.is_absolute() && p.canonicalize().is_ok_and(|path| path == root))
+}

@@ -68,11 +68,7 @@ struct Config {
 impl Config {
     #[cfg(feature = "typescript")]
     fn trusted_tsc(&self, root: &Path) -> bool {
-        self.prefer_project_tsc
-            && self
-                .trusted_projects
-                .iter()
-                .any(|p| p.is_absolute() && p.canonicalize().is_ok_and(|path| path == root))
+        typescript::trusted(root, self.prefer_project_tsc, &self.trusted_projects)
     }
     // Identify the server without executing a version probe on offline queries.
     fn identity(&self, lang: &str, root: &Path) -> Option<u64> {
