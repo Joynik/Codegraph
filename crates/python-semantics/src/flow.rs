@@ -1,9 +1,10 @@
 //! Translate Python types and value bindings to shared expression facts.
-use crate::graph::{inference::*, *};
-use crate::syntax::{ancestors, field, raw};
+use super::*;
+use codegraph_core::graph::{inference::*, *};
+use codegraph_syntax::{ancestors, field, raw};
 use tree_sitter::Node;
 
-pub(in crate::graph) struct PythonRules<'a> {
+pub struct PythonRules<'a> {
     pub graph: &'a Graph,
     pub paths: &'a HashMap<PathBuf, usize>,
     pub names: &'a HashMap<String, Vec<Id>>,
@@ -162,9 +163,9 @@ fn annotation(value: &str, depth: u8) -> Option<Ty> {
 }
 
 #[derive(Default)]
-pub(in crate::graph) struct Builder<'a> {
+pub struct Builder<'a> {
     pub facts: Facts,
-    pub imports: extract::LocalImports,
+    pub imports: LocalImports,
     values: HashMap<(usize, String), Option<Node<'a>>>,
     types: HashMap<(usize, String), Ty>,
     unpacked: HashMap<(usize, String), (Node<'a>, usize, usize)>,
@@ -448,7 +449,7 @@ impl<'a> Builder<'a> {
                         .child_by_field_name("object")
                         .and_then(|o| self.expr(text, o, next));
                     Expr::Invoke {
-                        site: extract::coordinates(text, id),
+                        site: codegraph_syntax::coordinates(text, id),
                         object,
                         args: vec![],
                         types: vec![],

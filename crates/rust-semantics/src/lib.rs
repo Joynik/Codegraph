@@ -4,7 +4,7 @@ use codegraph_project::language;
 use inference::Expr;
 use package::CargoLookup;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     path::{Path, PathBuf},
 };
 

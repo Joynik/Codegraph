@@ -214,8 +214,12 @@ pub(super) fn rust_operation(text: &str, n: Node, name: &str) -> Option<Box<str>
     (label != name).then(|| label.into_boxed_str())
 }
 
-impl LocalImports {
-    pub(super) fn type_path(&self, n: Node, path: &str) -> Option<String> {
+pub(super) trait RustImports {
+    fn type_path(&self, n: Node, path: &str) -> Option<String>;
+    fn rust_scope(&mut self, text: &str, scope: Node);
+}
+impl RustImports for LocalImports {
+    fn type_path(&self, n: Node, path: &str) -> Option<String> {
         let head = path.split("::").next()?;
         if let Some(binding) = self.lookup(n, head) {
             return match binding {
@@ -242,7 +246,7 @@ impl LocalImports {
         }
         None
     }
-    pub(super) fn rust_scope(&mut self, text: &str, scope: Node) {
+    fn rust_scope(&mut self, text: &str, scope: Node) {
         if let Some(block) = scope.parent().filter(|p| p.kind() == "mod_item") {
             let mut parts = ancestors(scope)
                 .filter(|a| a.kind() == "mod_item")

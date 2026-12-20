@@ -7,8 +7,9 @@ mod extract;
 
 pub mod interop;
 
-mod python;
+use codegraph_python_semantics as python;
 use codegraph_rust_semantics as rust;
+use python::PythonLookup;
 
 mod dart;
 
@@ -85,13 +86,6 @@ impl Link for Graph {
     }
 }
 pub trait Lookup: Sized {
-    fn python_file(
-        &self,
-        path: &Path,
-        source: &str,
-        paths: &HashMap<PathBuf, usize>,
-    ) -> Option<usize>;
-    fn invoked(&self, file: usize, outer: &Call, paths: &HashMap<PathBuf, usize>) -> Option<bool>;
     fn script_file(
         &self,
         path: &Path,
@@ -114,56 +108,6 @@ pub trait Lookup: Sized {
     ) -> Option<Id>;
 }
 impl Lookup for Graph {
-    fn python_file(
-        &self,
-        path: &Path,
-        source: &str,
-        paths: &HashMap<PathBuf, usize>,
-    ) -> Option<usize> {
-        let mut roots = Vec::new();
-        if source.starts_with('.') {
-            roots.push(import_path(path, source)?);
-        } else {
-            let root = path
-                .ancestors()
-                .skip(1)
-                .find(|dir| {
-                    self.configs.contains_key(&dir.join("pyproject.toml"))
-                        || paths.contains_key(&dir.join("setup.py"))
-                })
-                .unwrap_or(Path::new(""));
-            roots.push(root.join(source));
-            roots.push(root.join("src").join(source));
-        }
-        single(
-            roots
-                .into_iter()
-                .flat_map(|p| [p.with_added_extension("py"), p.join("__init__.py")])
-                .filter_map(|p| paths.get(&p).copied()),
-        )
-    }
-    fn invoked(&self, file: usize, outer: &Call, paths: &HashMap<PathBuf, usize>) -> Option<bool> {
-        let module = &self.files[file];
-        let (index, name) = match &outer.receiver {
-            Receiver::Local => match module.imports.get(&outer.name) {
-                Some((src, name)) => (self.python_file(&module.path, src, paths)?, name),
-                None => (file, &outer.name),
-            },
-            Receiver::Imported(src, name) => (self.python_file(&module.path, src, paths)?, name),
-            _ => return None,
-        };
-        let dest = &self.files[index];
-        if dest.incomplete {
-            return None;
-        }
-        single(dest.functions.iter().filter(|f| {
-            f.parent.is_none()
-                && ((f.owner.is_empty() && f.name == *name)
-                    || (f.owner == *name && matches!(f.name.as_str(), "__new__" | "__init__")))
-        }))
-        .map(|f| f.invokes_first)
-    }
-
     fn script_file(
         &self,
         path: &Path,
@@ -206,11 +150,7 @@ impl Lookup for Graph {
         name: &'a str,
         paths: &Paths,
     ) -> Option<Id> {
-        if language(&self.files[file].path) == Some("python") {
-            self.imported_by::<Py>(file, source, name, paths)
-        } else {
-            self.imported_by::<Script>(file, source, name, paths)
-        }
+        self.imported_by::<Script>(file, source, name, paths)
     }
     fn resolve(
         &self,
@@ -221,6 +161,9 @@ impl Lookup for Graph {
     ) -> Option<Id> {
         let module = &self.files[from.0];
         let lang = language(&module.path)?;
+        if lang == "python" {
+            return self.resolve_python(from, call, names, paths);
+        }
         if lang == "rust" {
             return self.resolve_rust(from, call, names, paths);
         }
@@ -242,30 +185,12 @@ impl Lookup for Graph {
             Receiver::Namespace(alias) => {
                 let (src, key) = module.imports.get(alias)?;
                 if key != "*" {
-                    if lang != "python" || src.is_empty() || key.is_empty() {
-                        return None;
-                    }
-                    // from pkg import submodule [as alias]
-                    let submodule = format!("{}/{}", src.trim_end_matches('/'), key);
-                    return self.imported(from.0, &submodule, &call.name, paths);
+                    return None;
                 }
                 self.imported(from.0, src, &call.name, paths)
             }
             Receiver::TraitMethod(..) | Receiver::Typed(_) => None,
             Receiver::This | Receiver::Super | Receiver::Named(_) => {
-                if lang == "python" {
-                    let owner = match &call.receiver {
-                        Receiver::Named(s) => s,
-                        _ => &local(from).owner,
-                    };
-                    let skip = usize::from(call.receiver == Receiver::Super);
-                    return python::PythonRules {
-                        graph: self,
-                        paths,
-                        names,
-                    }
-                    .lookup(from.0, owner, &call.name, skip);
-                }
                 let mut owner = match &call.receiver {
                     Receiver::Named(s) => s,
                     Receiver::Super => module.bases.get(&local(from).owner)?,
@@ -285,24 +210,8 @@ impl Lookup for Graph {
                 }
                 None
             }
-            Receiver::Local => {
-                if lang == "python" {
-                    self.local_binding::<Py>(from, call, names, paths)
-                } else {
-                    self.local_binding::<Script>(from, call, names, paths)
-                }
-            }
+            Receiver::Local => self.local_binding::<Script>(from, call, names, paths),
         }
-    }
-}
-struct Py;
-impl codegraph_core::graph::bindings::Bindings for Py {
-    const FOLLOW_IMPORTS: bool = true;
-    fn accepts(p: &Path) -> bool {
-        language(p) == Some("python")
-    }
-    fn source(graph: &Graph, file: usize, source: &str, paths: &Paths) -> Option<usize> {
-        graph.python_file(&graph.files[file].path, source, paths)
     }
 }
 struct Script;

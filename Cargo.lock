@@ -169,6 +169,7 @@ dependencies = [
  "codegraph-html-syntax",
  "codegraph-model",
  "codegraph-project",
+ "codegraph-python-semantics",
  "codegraph-python-syntax",
  "codegraph-rust-semantics",
  "codegraph-rust-syntax",
@@ -378,6 +379,18 @@ dependencies = [
  "codegraph-api",
  "tree-sitter",
  "tree-sitter-python",
+]
+
+[[package]]
+name = "codegraph-python-semantics"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-core",
+ "codegraph-project",
+ "codegraph-python-syntax",
+ "codegraph-syntax",
+ "tree-sitter",
 ]
 
 [[package]]

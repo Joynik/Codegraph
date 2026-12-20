@@ -427,3 +427,5 @@ pub fn emit(
         column: col + if line == 1 { origin.1 } else { 0 },
     });
 }
+
+pub mod bindings;

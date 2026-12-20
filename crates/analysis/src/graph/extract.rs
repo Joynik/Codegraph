@@ -123,152 +123,8 @@ pub(super) fn import(text: &str, n: Node) -> Option<(String, (String, String))> 
 }
 
 use codegraph_python_syntax::python_import;
-// A conditional import is usable only inside its own block after the
-// import statement. Competing bindings remain unresolved.
-#[derive(Default)]
-pub(super) struct LocalImports {
-    bindings: HashMap<usize, HashMap<String, LocalImport>>,
-    declarations: HashMap<usize, HashMap<String, String>>,
-    parent_globs: std::collections::HashSet<usize>,
-}
-struct LocalImport {
-    block: Option<usize>,
-    end: usize,
-    receiver: Receiver,
-    replaced: Option<(usize, Receiver)>,
-}
-impl LocalImports {
-    fn collect(path: &Path, text: &str, tree: Node) -> Self {
-        let mut result = Self::default();
-        if language(path) != Some("python") {
-            return result;
-        }
-        walk(tree, |item| {
-            // A for target is local throughout its function, including after the loop.
-            if item.kind() == "for_statement"
-                && let Some(left) = item.child_by_field_name("left")
-                && let Some(scope) = ancestors(item)
-                    .find(|s| matches!(s.kind(), "function_definition" | "class_definition"))
-                && scope.kind() == "function_definition"
-            {
-                let names = result.bindings.entry(scope.id()).or_default();
-                walk(left, |part| {
-                    if part.kind() == "identifier"
-                        && (part == left
-                            || ancestors(part)
-                                .take_while(|a| a.id() != item.id())
-                                .all(|a| {
-                                    matches!(
-                                        a.kind(),
-                                        "pattern_list"
-                                            | "tuple_pattern"
-                                            | "list_pattern"
-                                            | "list_splat_pattern"
-                                            | "parenthesized_expression"
-                                    )
-                                }))
-                    {
-                        names.insert(
-                            raw(text, part).into(),
-                            LocalImport {
-                                block: None,
-                                end: 0,
-                                receiver: Receiver::Unknown,
-                                replaced: None,
-                            },
-                        );
-                    }
-                });
-                return;
-            }
-            if item.kind() == "function_definition"
-                && let Some(name) = field(text, item, "name")
-                && let Some(scope) = ancestors(item)
-                    .find(|n| matches!(n.kind(), "function_definition" | "class_definition"))
-                && let Some(binding) = result
-                    .bindings
-                    .get_mut(&scope.id())
-                    .and_then(|names| names.get_mut(name))
-            {
-                let receiver = if item.parent() == scope.child_by_field_name("body") {
-                    Receiver::Local
-                } else {
-                    Receiver::Unknown
-                };
-                binding.replaced = Some((item.end_byte(), receiver));
-                return;
-            }
-            let Some(stmt) = item
-                .parent()
-                .filter(|p| matches!(p.kind(), "import_from_statement" | "import_statement"))
-            else {
-                return;
-            };
-            if !matches!(item.kind(), "aliased_import" | "dotted_name")
-                || stmt.child_by_field_name("module_name") == Some(item)
-            {
-                return;
-            }
-            let Some(scope) = ancestors(stmt)
-                .find(|n| matches!(n.kind(), "function_definition" | "class_definition"))
-            else {
-                return;
-            };
-            if scope.kind() != "function_definition" {
-                return;
-            }
-            let key = field(text, item, "alias")
-                .unwrap_or_else(|| raw(text, item).split('.').next().unwrap_or(""));
-            let receiver = {
-                python_import(text, item).map_or(Receiver::Unknown, |(_, (src, name))| {
-                    Receiver::Imported(src, name)
-                })
-            };
-            result
-                .bindings
-                .entry(scope.id())
-                .or_default()
-                .entry(key.into())
-                .and_modify(|binding| {
-                    binding.receiver = Receiver::Unknown;
-                    binding.replaced = None;
-                })
-                .or_insert(LocalImport {
-                    block: stmt.parent().map(|b| b.id()),
-                    end: stmt.end_byte(),
-                    receiver,
-                    replaced: None,
-                });
-        });
-        result
-    }
-    pub(super) fn lookup(&self, call: Node, name: &str) -> Option<Receiver> {
-        if self.bindings.is_empty() {
-            return None;
-        }
-        ancestors(call)
-            .take_while(|n| n.kind() != "mod_item")
-            .find_map(|n| {
-                let binding = self.bindings.get(&n.id())?.get(name)?;
-                Some(
-                    if let Some((end, receiver)) = &binding.replaced
-                        && *end <= call.start_byte()
-                    {
-                        receiver.clone()
-                    } else if binding.end <= call.start_byte()
-                        && binding
-                            .block
-                            .is_none_or(|b| ancestors(call).any(|a| a.id() == b))
-                    {
-                        binding.receiver.clone()
-                    } else {
-                        Receiver::Unknown
-                    },
-                )
-            })
-    }
-}
-
+use codegraph_syntax::bindings::{LocalImport, LocalImports};
+use rust::RustImports;
 fn bindings(m: &mut Module, text: &str, n: Node) {
     if let Some((binding, source)) = import(text, n) {
         if language(&m.path) == Some("python") {
@@ -715,7 +571,7 @@ pub fn extract(
     let python = (language(path) == Some("python")).then(|| python::Bindings::collect(text, tree));
     let mut rust_imports = LocalImports::default();
     if python.is_some() {
-        py_flow.imports = LocalImports::collect(path, text, tree);
+        py_flow.imports = python::collect(path, text, tree);
     }
     let file_test = crate::is_test_file(path);
     let rust = language(path) == Some("rust");
