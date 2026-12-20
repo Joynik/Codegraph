@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-dart-lsp = { path = "../dart-lsp", version = "0.1.0" }
 codegraph-css-lsp = { path = "../css-lsp", version = "0.1.0" }
 codegraph-html-lsp = { path = "../html-lsp", version = "0.1.0" }
 codegraph-python-lsp = { path = "../python-lsp", version = "0.1.0" }

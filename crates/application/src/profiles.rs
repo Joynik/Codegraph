@@ -16,12 +16,14 @@ pub fn policy(lang: &str) -> Policy {
     if lang == "css" {
         return codegraph_css_lsp::policy();
     }
+    if lang == "dart" {
+        return codegraph_dart_lsp::policy();
+    }
     match lang {
         "rust" => {
             p.native = true;
             p.occurrences = Some((256, &["identifier", "field_identifier"]));
         }
-        "dart" => p.call_sites = true,
         _ => {}
     }
     p
