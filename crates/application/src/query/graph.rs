@@ -247,7 +247,11 @@ impl Traversal<'_> {
             impact: args.mode == Mode::Impact,
             depth: args.depth,
             tests: args.tests,
-            native: args.rust_native.is_some(),
+            native: args.rust_native.is_some()
+                || args
+                    .policies
+                    .values()
+                    .any(|m| *m == analysis::Policy::Native),
             strict,
         }
         .walk(
@@ -278,6 +282,9 @@ impl codegraph_query::Policy for Traversal<'_> {
     }
     fn has_bridge(&self, path: &Path) -> bool {
         language(path).is_some_and(codegraph::bridges::backend)
+    }
+    fn uses_worker(&self, path: &Path) -> bool {
+        language(path).is_some_and(codegraph::native::active)
     }
     fn has_native(&self, path: &Path) -> bool {
         language(path).is_some_and(|l| codegraph_languages::provider(l).is_some_and(|p| p.native))

@@ -65,7 +65,19 @@ impl State {
                 && options.dynamic_fallback.get(lang) == Some(&true)
                 && !self.watches(lang)
             {
-                *mode = analysis::Policy::Dynamic;
+                *mode = if options
+                    .native
+                    .get(lang)
+                    .is_some_and(|v| v.backend == analysis::Backend::Native)
+                {
+                    if crate::native::binary(lang).is_some() {
+                        analysis::Policy::Native
+                    } else {
+                        analysis::Policy::Syntax
+                    }
+                } else {
+                    analysis::Policy::Dynamic
+                };
             }
         }
         modes
@@ -514,11 +526,13 @@ pub fn control(base: &Path, args: &Args) -> Result<bool> {
     let options = settings::options(base, args.config.as_deref()).unwrap_or_default();
     let mut status = args.clone();
     status.policies = state.effective(&options);
+    let _native = crate::native::scope(base, &status, &options);
     if args.json {
         let mut result = query::semantic::summary(base, &status)?;
         for (lang, configured) in &options.configured {
             result["analysis"][lang] = json!({"configured":configured,"effective":status.policy(lang),
                 "lsp_enabled":options.lsp_enabled.get(lang)==Some(&true),
+                "backend":if status.policy(lang)==analysis::Policy::Native{"native"}else if status.policy(lang)==analysis::Policy::Syntax{"syntax"}else{"lsp"},
                 "dynamic_fallback":options.dynamic_fallback.get(lang).copied().unwrap_or(false)});
         }
         result["running"] = json!(running);

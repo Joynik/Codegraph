@@ -1,0 +1,117 @@
+//! Register complete graph workers independently of server availability.
+use super::*;
+use analysis::{Backend, Policy};
+use std::hash::{Hash, Hasher};
+use std::os::unix::fs::MetadataExt;
+
+#[derive(Default, Clone, Copy)]
+pub struct Options {
+    pub threads: Option<u64>,
+    pub timeout: Option<u64>,
+    pub backend: Backend,
+}
+type Analyze = fn(
+    &Path,
+    &Path,
+    Vec<workspace::Workspace>,
+    u64,
+    Option<u64>,
+) -> Result<codegraph_api::NativeGraph>;
+type Members = fn(&Path) -> Option<std::collections::HashSet<PathBuf>>;
+pub fn members(lang: &str) -> Option<Members> {
+    driver(lang).and_then(|d| d.members)
+}
+struct Driver {
+    members: Option<Members>,
+    lang: &'static str,
+    version: &'static str,
+    run: Analyze,
+}
+const DRIVERS: &[Driver] = &[
+    #[cfg(feature = "rust-native")]
+    Driver {
+        members: Some(codegraph_rust_native_adapter::members),
+        lang: "rust",
+        version: codegraph_rust_native_adapter::VERSION,
+        run: codegraph_rust_native_adapter::graph,
+    },
+];
+fn driver(lang: &str) -> Option<&'static Driver> {
+    DRIVERS.iter().find(|d| d.lang == lang)
+}
+pub fn known(lang: &str) -> bool {
+    codegraph_languages::provider(lang).is_some_and(|p| p.native)
+        || (lang == "rust" && !cfg!(feature = "rust-native"))
+}
+pub fn binary(lang: &str) -> Option<PathBuf> {
+    driver(lang)?;
+    let name = format!("codegraph-native-{lang}");
+    let dir = std::env::current_exe().ok()?.parent()?.to_owned();
+    let override_path = std::env::var_os(format!("CODEGRAPH_NATIVE_{}", lang.to_ascii_uppercase()))
+        .map(PathBuf::from);
+    let candidates = if let Some(p) = override_path {
+        vec![p]
+    } else {
+        vec![dir.join(&name), dir.parent()?.join("libexec").join(name)]
+    };
+    candidates.into_iter().find(|p| {
+        p.is_absolute()
+            && p.metadata()
+                .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
+    })
+}
+pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph::native::Scope {
+    let mut plans = Vec::new();
+    if !args.safe && !args.syntax_only && !args.no_index && args.rust_native.is_none() {
+        for (lang, mode) in &args.policies {
+            let config = options.native.get(lang).copied().unwrap_or_default();
+            if *mode != Policy::Native {
+                continue;
+            }
+            let Some(d) = driver(lang) else { continue };
+            let Some(bin) = binary(lang) else { continue };
+            let Ok(meta) = bin.metadata() else { continue };
+            let mut h = xxhash_rust::xxh3::Xxh3::new();
+            (
+                d.version,
+                &bin,
+                meta.dev(),
+                meta.ino(),
+                meta.ctime(),
+                meta.ctime_nsec(),
+                config.threads,
+                workspace::dependency_stamp(base, lang),
+            )
+                .hash(&mut h);
+            workspace::hash_environment(&mut h);
+            let dynamic = options.configured.get(lang) != Some(&Policy::Native);
+            let mut request = args.clone();
+            request.lang = Some(lang.clone());
+            request.root = Some(base.to_owned());
+            plans.push(codegraph::native::Provider {
+                language: lang.clone(),
+                identity: h.finish(),
+                dynamic,
+                analyze: Box::new(move |root| {
+                    let roots = workspace::grouped(root, &request)?;
+                    (d.run)(
+                        root,
+                        &bin,
+                        roots,
+                        config.timeout.unwrap_or(request.index_timeout),
+                        config.threads,
+                    )
+                }),
+            });
+        }
+    }
+    codegraph::native::select(base, plans)
+}
+pub fn requested(options: &settings::Options, lang: &str) -> bool {
+    options.configured.get(lang) == Some(&Policy::Native)
+        || (options.configured.get(lang) == Some(&Policy::Dynamic)
+            && options
+                .native
+                .get(lang)
+                .is_some_and(|v| v.backend == Backend::Native))
+}

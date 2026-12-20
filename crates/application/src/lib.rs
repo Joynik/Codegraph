@@ -8,6 +8,7 @@ mod indexer;
 mod journal;
 mod logging;
 mod lsp;
+mod native;
 mod profiles;
 
 mod query;
@@ -569,7 +570,7 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         }
     }
     for lang in analysis::LANGUAGES {
-        if !profiles::compiled(lang) {
+        if !profiles::compiled(lang) && args.policy(lang) != analysis::Policy::Native {
             args.policies.insert(lang.into(), analysis::Policy::Syntax);
         }
     }
@@ -588,6 +589,17 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         args.policies
             .insert("rust".into(), analysis::Policy::Indexed);
     }
+    if args.syntax_only {
+        args.policies
+            .values_mut()
+            .for_each(|m| *m = analysis::Policy::Syntax);
+    }
+    for lang in &options.unavailable {
+        if native::requested(&options, lang) && !args.syntax_only {
+            eprintln!("{lang} Native unavailable. Install codegraph-native-{lang}. Using syntax.");
+        }
+    }
+    let _native = native::scope(&base, args, &options);
     args.adapters.clone_from(&options.adapters);
     args.idle_timeout.clone_from(&options.idle_timeout);
     args.hook_minutes = options.hook_timeout_minutes.unwrap_or(30);
@@ -740,7 +752,11 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
             args.progress("init.skill.completed", message, json!({}));
         }
         args.progress("init.index", "Building source index", json!({}));
-        Index::require(&base)?;
+        if codegraph::native::enabled(&base) {
+            Index::refresh_with_output(&base, false)?;
+        } else {
+            Index::require(&base)?;
+        }
         let ready = if args.index_only {
             if args.json {
                 println!("{}", json!({"ready":true,"root":base}));

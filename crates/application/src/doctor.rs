@@ -15,6 +15,15 @@ pub fn run(base: &Path, args: &Args) -> Result<bool> {
     match workspace::for_start(base, args) {
         Ok(roots) => {
             for (root, lang) in roots {
+                if crate::native::requested(&options, &lang) {
+                    let available = crate::native::binary(&lang).is_some();
+                    if !available {
+                        healthy = false;
+                        hints.push(format!("Install codegraph-native-{lang} or select syntax."));
+                    }
+                    servers.insert(lang, json!(if available { "native" } else { "missing" }));
+                    continue;
+                }
                 if !args.saved(&lang) {
                     servers.insert(lang, json!("disabled"));
                     continue;

@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(super) const VERSION: i64 = 10;
+pub(super) const VERSION: i64 = 11;
 
 pub(super) fn fresh(local: bool) -> String {
     if !local {
@@ -42,7 +42,11 @@ fn generated(line: &str) -> bool {
             .any(|v| v.trim() == line.trim())
         || matches!(
             line.trim(),
-            "# Override automatic server discovery for TypeScript and JavaScript."
+            "# indexed and dynamic use rust-analyzer. Uncomment enabled and command in [rust-lsp]."
+                | "# Use --rust-native with a Native worker to analyze Rust without an LSP server."
+                | "# Native is selected on the command line, not through mode."
+                | "# If LSP is disabled, unconfigured or unavailable, indexed and dynamic use syntax."
+                | "# Override automatic server discovery for TypeScript and JavaScript."
                 | "# Choose syntax, indexed or dynamic."
                 | "# both enabled and command in [rust-lsp]. If LSP is disabled, the command"
                 | "# Analysis defaults for each language. Use indexed or dynamic to enable LSP."
@@ -197,6 +201,8 @@ impl Overrides {
                 ("idle_timeout", lang) => (lang, "idle_timeout"),
                 ("", name)
                     if name.ends_with("-lsp")
+                        || name.ends_with("-native")
+                        || name.ends_with("-dynamic")
                         || matches!(name, "idle_timeout" | "global" | "javascript")
                         || codegraph_languages::KNOWN.contains(&name) =>
                 {

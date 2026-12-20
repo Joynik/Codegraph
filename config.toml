@@ -1,11 +1,13 @@
 # Analysis modes
 # syntax  - Build and query the graph with Tree-sitter alone.
+# native  - Build a saved graph with the language worker, without LSP (Rust only).
 # indexed - Add LSP results during indexing and watching. Queries use the saved graph.
 # dynamic - Also ask LSP when a query needs more information. Save verified links for reuse.
-# If LSP is disabled, unconfigured or unavailable, indexed and dynamic use syntax.
+# LSP modes use syntax when LSP is disabled, unconfigured or unavailable.
+# Dynamic with a native backend refreshes a missing or stale graph on demand.
 
 # Codegraph manages this version. Do not change it manually.
-config_version = 10
+config_version = 11
 
 [global]
 # Include source excerpts in compact impact, callers and callees results.
@@ -13,12 +15,13 @@ agent = true
 
 [rust]
 # syntax (default) works without Rust or a language server.
-# indexed and dynamic use rust-analyzer. Uncomment enabled and command in [rust-lsp].
+# For indexed or dynamic with LSP, uncomment enabled and command in [rust-lsp].
 # If the server is unavailable, Codegraph uses syntax.
 # For full semantic analysis, provide cargo, rustc, rust-src and project dependencies.
 # rustup may install missing rust-src automatically.
-# Use --rust-native with a Native worker to analyze Rust without an LSP server.
-# Native is selected on the command line, not through mode.
+# Native uses the bundled Rust worker. It needs no LSP. Use only trusted projects.
+# Run codegraph index or codegraph watch to update a native snapshot.
+# An unavailable worker falls back to syntax.
 mode = "syntax"
 
 # In indexed mode, use dynamic queries when the watcher is unavailable.
@@ -26,6 +29,16 @@ dynamic_fallback = false
 
 # Select the syntax parser.
 # syntax = "tree-sitter"
+
+[rust-native]
+# Optional worker thread count and total time budget in seconds.
+# threads = 3
+# timeout = 300
+
+[rust-dynamic]
+# Choose lsp (default) or native for dynamic mode and dynamic_fallback.
+# The native backend does not use [rust-lsp].
+# backend = "lsp"
 
 [rust-lsp]
 # Allow LSP with an explicit command. Set false to disable it for this project.

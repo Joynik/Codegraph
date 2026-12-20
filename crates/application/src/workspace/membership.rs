@@ -19,7 +19,9 @@ impl Discovery {
     }
     pub(super) fn resolve(&mut self, base: &Path, package: Workspace, args: &Args) -> Workspace {
         let (dir, lang) = &package;
-        if !args.saved(lang) || crate::profiles::policy(lang).workspace_members.is_none() {
+        if args.policy(lang) != crate::analysis::Policy::Native
+            && (!args.saved(lang) || crate::profiles::policy(lang).workspace_members.is_none())
+        {
             return package;
         }
         for ancestor in dir.ancestors().skip(1).take_while(|p| p.starts_with(base)) {
@@ -41,6 +43,7 @@ impl Membership {
         Self(
             crate::profiles::policy(lang)
                 .workspace_members
+                .or_else(|| crate::native::members(lang))
                 .and_then(|members| members(root))
                 .unwrap_or_default(),
         )

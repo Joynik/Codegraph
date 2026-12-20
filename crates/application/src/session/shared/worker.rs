@@ -135,6 +135,7 @@ pub fn serve() -> Result<()> {
     let mut next = Instant::now();
     let mut idle = None;
     let mut final_checks = BTreeMap::new();
+    let mut native_scope = None;
     loop {
         if !dir.is_dir() {
             break;
@@ -246,7 +247,9 @@ pub fn serve() -> Result<()> {
                 slots.retain(|(_, lang), _| args.policies.get(lang) == options.policies.get(lang));
                 failures = 0;
             }
-            args.policies = options.policies;
+            args.policies.clone_from(&options.policies);
+            drop(native_scope.take());
+            native_scope = Some(crate::native::scope(&base, &args, &options));
             wanted.retain(|lang| args.live(lang));
             wanted.sort();
             wanted.dedup();

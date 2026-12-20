@@ -925,6 +925,15 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
             if files == 0 {
                 continue;
             }
+            if args.policy(lang) == analysis::Policy::Native && codegraph::native::enabled(base) {
+                let partial = g
+                    .files
+                    .iter()
+                    .filter(|m| language(&m.path) == Some(lang) && m.links_incomplete)
+                    .count();
+                result["languages"][lang] = json!({"files":files,"state":if partial==0{"current"}else{"partial"},"backend":"native","partial_files":partial});
+                continue;
+            }
             let mut rows = Vec::new();
             for (root, _) in workspaces.iter().filter(|(_, l)| l == lang) {
                 let file = path(base, root, lang)?;

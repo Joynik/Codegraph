@@ -136,6 +136,33 @@ fn normalize(entries: &mut toml::Table) -> Result<()> {
     };
     for (section, schema) in codegraph_languages::settings() {
         let lang = schema.name;
+        for suffix in ["native", "dynamic"] {
+            let name = format!("{section}-{suffix}");
+            let Some(value) = entries.remove(&name) else {
+                continue;
+            };
+            ensure!(crate::native::known(lang), "unsupported [{name}]");
+            for (field, value) in value
+                .as_table()
+                .with_context(|| format!("Use a [{name}] section"))?
+            {
+                let key = match (suffix, field.as_str()) {
+                    ("native", "threads") => "native_threads",
+                    ("native", "timeout") => "native_timeout",
+                    ("dynamic", "backend") => "dynamic_backend",
+                    _ => anyhow::bail!("Unknown setting {name}.{field}"),
+                };
+                let target = analysis
+                    .entry(lang)
+                    .or_insert_with(|| Value::Table(toml::Table::new()))
+                    .as_table_mut()
+                    .context("Expected language settings")?;
+                ensure!(
+                    target.insert(key.into(), value.clone()).is_none(),
+                    "Duplicate {name}.{field}"
+                );
+            }
+        }
         let lsp = format!("{section}-lsp");
         let mut server = match entries.remove(&lsp) {
             Some(Value::Table(t)) => t,
@@ -359,6 +386,7 @@ struct Journal {
 #[derive(Default)]
 pub struct Options {
     pub unavailable: Vec<String>,
+    pub native: std::collections::BTreeMap<String, crate::native::Options>,
     pub configured: crate::analysis::Policies,
     pub lsp_enabled: std::collections::BTreeMap<String, bool>,
     pub policies: crate::analysis::Policies,
@@ -393,6 +421,16 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
             for (lang, cfg) in crate::analysis::parse(v)? {
                 if !crate::analysis::LANGUAGES.contains(&lang.as_str()) {
                     continue;
+                }
+                let native = options.native.entry(lang.clone()).or_default();
+                if let Some(n) = cfg.native_threads {
+                    native.threads = Some(n);
+                }
+                if let Some(n) = cfg.native_timeout {
+                    native.timeout = Some(n);
+                }
+                if let Some(v) = cfg.dynamic_backend {
+                    native.backend = v;
                 }
                 if let Some(enabled) = cfg.lsp_enabled {
                     options.lsp_enabled.insert(lang.clone(), enabled);
@@ -473,6 +511,21 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
     // command examples must never count as an explicitly selected server.
     options.configured = options.policies.clone();
     for (lang, mode) in &mut options.policies {
+        if *mode == crate::analysis::Policy::Dynamic
+            && options
+                .native
+                .get(lang)
+                .is_some_and(|o| o.backend == crate::analysis::Backend::Native)
+        {
+            *mode = crate::analysis::Policy::Native;
+        }
+        if *mode == crate::analysis::Policy::Native {
+            if crate::native::binary(lang).is_none() {
+                options.unavailable.push(lang.clone());
+                *mode = crate::analysis::Policy::Syntax;
+            }
+            continue;
+        }
         if *mode == crate::analysis::Policy::Syntax {
             continue;
         }
