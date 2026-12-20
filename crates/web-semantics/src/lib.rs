@@ -2,8 +2,8 @@
 //! A selector token match is a candidate, not proof of a computed style.
 pub mod dom;
 use codegraph_core::graph::{Module, Relation};
+use codegraph_parser::{parse, raw, walk};
 use codegraph_project::language;
-use codegraph_syntax::{parse, raw, walk};
 pub use dom::edge as dom_edge;
 use std::{
     collections::{HashMap, HashSet},
@@ -12,7 +12,7 @@ use std::{
 use tree_sitter::Node;
 use url::Url;
 
-use codegraph_syntax::emit;
+use codegraph_parser::emit;
 fn css(m: &mut Module, text: &str, root: Node, origin: (usize, usize)) {
     walk(root, |n| {
         dom::rule(m, text, n, origin);
@@ -34,7 +34,7 @@ pub fn collect(m: &mut Module, text: &str, root: Node) -> bool {
             }
             if n.kind() == "raw_text" && n.parent().is_some_and(|p| p.kind() == "style_element") {
                 let body = raw(text, n);
-                let (row, col) = codegraph_syntax::coordinates(text, n);
+                let (row, col) = codegraph_parser::coordinates(text, n);
                 match parse(Path::new("inline.css"), body) {
                     Ok(Some(tree)) => css(m, body, tree.root_node(), (row - 1, col - 1)),
                     _ => m.flag(codegraph_core::graph::AnalysisIssue::Embedded),

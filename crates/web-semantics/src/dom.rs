@@ -38,13 +38,13 @@ fn data(m: &mut Module) -> &mut Data {
     m.dom.get_or_insert_default()
 }
 fn pos(text: &str, n: Node, origin: Pos) -> Pos {
-    let (row, col) = codegraph_syntax::coordinates(text, n);
+    let (row, col) = codegraph_parser::coordinates(text, n);
     (row + origin.0, col + if row == 1 { origin.1 } else { 0 })
 }
 pub(super) fn rule(m: &mut Module, text: &str, n: Node, origin: Pos) {
     if n.parent().is_some_and(|p| p.kind() == "selectors")
         && Selector::parse(raw(text, n)).is_some()
-        && !codegraph_syntax::ancestors(n).any(|a| {
+        && !codegraph_parser::ancestors(n).any(|a| {
             a.kind() == "rule_set"
                 && a.parent().is_some_and(|p| {
                     p.kind() == "block" && p.parent().is_some_and(|q| q.kind() == "rule_set")

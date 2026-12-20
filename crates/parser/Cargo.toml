@@ -1,0 +1,12 @@
+[package]
+name = "codegraph-parser"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+codegraph-languages = { path = "../languages", version = "0.1.0" }
+codegraph-syntax = { path = "../syntax", version = "0.1.0" }
+codegraph-rust-syntax = { path = "../rust-syntax", version = "0.1.0" }
+tree-sitter = "=0.27.3"
+anyhow = "1.0.105"

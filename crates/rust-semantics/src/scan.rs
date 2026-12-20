@@ -204,7 +204,7 @@ pub fn collect(
             let test = file_test
                 || std::iter::once(n)
                     .chain(ancestors(n))
-                    .any(|item| codegraph_syntax::rust_test_item(text, item));
+                    .any(|item| codegraph_rust_syntax::rust_test_item(text, item));
             let item = function(text, id, n, owner, parent, test);
             scan.define(&mut module, n, id, item);
         }

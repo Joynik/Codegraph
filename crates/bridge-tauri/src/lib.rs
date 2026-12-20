@@ -149,7 +149,7 @@ fn independently_registered_rule_receives_the_parsed_tree() {
     ];
     let path = Path::new("demo.rs");
     let text = "fn demo() {}";
-    let tree = syntax::parse(path, text).unwrap().unwrap();
+    let tree = codegraph_parser::parse(path, text).unwrap().unwrap();
     let mut facts = vec![];
     collect(&rules, path, text, tree.root_node(), &mut facts);
     let links = resolve(&rules, &facts, &BTreeSet::new());

@@ -6,5 +6,5 @@ pub use codegraph_project::{
 pub mod graph;
 pub use bridges as tauri;
 pub use codegraph_bridge_tauri as bridges;
-pub use codegraph_syntax as syntax;
+pub use codegraph_parser as syntax;
 pub use syntax::{RustTestScopes, evidence, parse as parse_source};

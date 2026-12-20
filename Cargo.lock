@@ -166,11 +166,11 @@ dependencies = [
  "codegraph-dart-semantics",
  "codegraph-frontend",
  "codegraph-model",
+ "codegraph-parser",
  "codegraph-project",
  "codegraph-python-semantics",
  "codegraph-rust-semantics",
  "codegraph-swift-semantics",
- "codegraph-syntax",
  "codegraph-typescript-semantics",
  "codegraph-web-semantics",
  "serde",
@@ -221,6 +221,7 @@ name = "codegraph-bridge-tauri"
 version = "0.1.0"
 dependencies = [
  "codegraph-languages",
+ "codegraph-parser",
  "codegraph-syntax",
  "serde",
  "tree-sitter",
@@ -374,6 +375,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-parser"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-languages",
+ "codegraph-rust-syntax",
+ "codegraph-syntax",
+ "tree-sitter",
+]
+
+[[package]]
 name = "codegraph-project"
 version = "0.1.0"
 dependencies = [
@@ -383,7 +395,7 @@ dependencies = [
  "codegraph-core",
  "codegraph-languages",
  "codegraph-model",
- "codegraph-syntax",
+ "codegraph-parser",
  "ignore",
  "libc",
  "serde",
@@ -536,6 +548,7 @@ dependencies = [
 name = "codegraph-swift-syntax"
 version = "0.1.0"
 dependencies = [
+ "codegraph-parser",
  "codegraph-syntax",
  "tree-sitter",
  "xxhash-rust",
@@ -545,12 +558,7 @@ dependencies = [
 name = "codegraph-syntax"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "codegraph-api",
- "codegraph-dart",
- "codegraph-languages",
- "codegraph-rust",
- "codegraph-swift",
  "tree-sitter",
 ]
 
@@ -604,8 +612,8 @@ dependencies = [
  "codegraph-frontend",
  "codegraph-html-syntax",
  "codegraph-model",
+ "codegraph-parser",
  "codegraph-project",
- "codegraph-syntax",
  "codegraph-typescript-semantics",
  "tree-sitter",
  "url",

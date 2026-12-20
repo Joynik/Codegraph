@@ -113,7 +113,7 @@ pub(super) fn react(m: &mut Module, text: &str, n: Node) {
     let mut tokens = vec![];
     attributes(m, text, n, at, &mut tokens, true);
     let elements = &mut data(m).elements;
-    let parent = codegraph_syntax::ancestors(n)
+    let parent = codegraph_parser::ancestors(n)
         .filter(|p| p.kind() == "jsx_element")
         .filter_map(|p| p.named_child(0)?.named_child(0))
         .filter(|t| t.start_byte() != tag.start_byte())

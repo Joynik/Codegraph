@@ -90,7 +90,7 @@ mod tests {
     use std::path::Path;
 
     fn signature(source: &str) -> Option<u128> {
-        let tree = codegraph_syntax::parse(Path::new("Test.swift"), source)
+        let tree = codegraph_parser::parse(Path::new("Test.swift"), source)
             .unwrap()
             .unwrap();
         fingerprint(source, tree.root_node())

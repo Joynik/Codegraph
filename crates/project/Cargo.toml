@@ -9,7 +9,7 @@ codegraph-api = { path = "../api", version = "0.1.0" }
 codegraph-core = { path = "../core", version = "0.1.0" }
 codegraph-model = { path = "../model", version = "0.1.0" }
 codegraph-bridge-build = { path = "../bridge-build", version = "0.1.0" }
-codegraph-syntax = { path = "../syntax", version = "0.1.0" }
+codegraph-parser = { path = "../parser", version = "0.1.0" }
 codegraph-languages = { path = "../languages", version = "0.1.0" }
 anyhow = "1"
 serde = { version = "1.0.230", features = ["derive"] }

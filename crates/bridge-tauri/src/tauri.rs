@@ -322,7 +322,7 @@ function Preview({id}: { id:string }) {
  return <div/>;
 }"#;
         let path = Path::new("ui.tsx");
-        let tree = parse(path, source).unwrap().unwrap();
+        let tree = codegraph_parser::parse(path, source).unwrap().unwrap();
         extract(path, source, tree.root_node(), &mut facts);
         assert_eq!(facts.len(), 1);
         assert_eq!(facts[0].name, "preview");
