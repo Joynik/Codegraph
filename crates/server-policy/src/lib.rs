@@ -11,3 +11,5 @@ pub struct Policy {
     pub native: bool,
     pub occurrences: Option<(usize, &'static [&'static str])>,
 }
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

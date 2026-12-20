@@ -7,6 +7,8 @@ fn profile(base: &Path, bin: &Path, index: &Index) -> Result<u64> {
     ensure!(m.is_file(), "invalid Native worker");
     let mut h = xxhash_rust::xxh3::Xxh3::new();
     (
+        codegraph_native_client::VERSION,
+        codegraph_semantic_layer::VERSION,
         NATIVE_PROTOCOL,
         base,
         bin,

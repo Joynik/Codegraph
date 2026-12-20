@@ -109,6 +109,9 @@ pub(crate) fn versions() -> Vec<(&'static str, &'static str)> {
     for p in PROVIDERS {
         result.push((p.identity(), p.version()));
     }
+    const PACKAGES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/versions.rs"));
+    result.extend_from_slice(PACKAGES);
     result.sort_unstable();
+    result.dedup();
     result
 }

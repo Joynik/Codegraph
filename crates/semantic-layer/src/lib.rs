@@ -53,3 +53,5 @@ pub fn publish(
     tmp.persist(file)?;
     Ok(())
 }
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

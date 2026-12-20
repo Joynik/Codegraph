@@ -177,6 +177,7 @@ dependencies = [
  "codegraph-typescript-semantics",
  "codegraph-web-semantics",
  "serde",
+ "toml",
  "tree-sitter",
 ]
 

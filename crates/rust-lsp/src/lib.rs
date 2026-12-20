@@ -80,3 +80,5 @@ pub fn policy() -> codegraph_server_policy::Policy {
 }
 
 pub const ADAPTER: Adapter = Adapter::named("rust-analyzer");
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

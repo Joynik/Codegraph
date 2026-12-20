@@ -36,3 +36,6 @@ swift = ["codegraph-manifests/swift","codegraph-languages/swift", "dep:codegraph
 html = ["codegraph-languages/html", "dep:codegraph-web-semantics", "codegraph-web-semantics/html"]
 css = ["codegraph-languages/css", "dep:codegraph-web-semantics", "codegraph-web-semantics/css"]
 dart = ["codegraph-manifests/dart","codegraph-languages/dart", "dep:codegraph-dart-semantics"]
+
+[build-dependencies]
+toml="1.2.3"

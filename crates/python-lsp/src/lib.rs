@@ -147,3 +147,5 @@ pub fn policy() -> codegraph_server_policy::Policy {
         ..Default::default()
     }
 }
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -54,3 +54,5 @@ pub fn execute(
     output.rewind()?;
     Ok(serde_json::from_reader(BufReader::new(output))?)
 }
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

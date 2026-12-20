@@ -427,3 +427,5 @@ pub struct Profile {
     pub mapping: Option<Box<dyn Mapping>>,
     pub log: fn(Rpc, &anyhow::Error),
 }
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

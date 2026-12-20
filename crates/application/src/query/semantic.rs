@@ -69,7 +69,7 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) ->
     if lang == "rust" {
         "membership-v1".hash(&mut hash);
     }
-    (root, config, identity).hash(&mut hash);
+    (crate::profiles::versions(lang), root, config, identity).hash(&mut hash);
     workspace::hash_environment(&mut hash);
     #[cfg(feature = "python")]
     if crate::profiles::policy(lang).environment {
@@ -85,6 +85,7 @@ fn offline_profile(root: &Path, config: &Config) -> u64 {
     use std::os::unix::fs::MetadataExt;
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
     (
+        crate::profiles::versions("rust"),
         "rust-analyzer-membership-v1",
         root,
         &config.rust,

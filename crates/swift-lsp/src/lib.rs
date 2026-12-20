@@ -471,3 +471,5 @@ mod tests {
         assert_eq!(fs::read_to_string(&manifest).unwrap(), MANIFEST);
     }
 }
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
