@@ -629,6 +629,7 @@ dependencies = [
  "codegraph-core",
  "codegraph-native-client",
  "codegraph-project",
+ "codegraph-rust-project",
  "codegraph-semantic-layer",
  "xxhash-rust",
 ]

@@ -134,3 +134,40 @@ pub fn profile(
     environment(&mut h);
     Ok(h.finish())
 }
+
+/// Native entry point for the standalone graph protocol. Select only Cargo roots.
+pub fn graph(
+    base: &Path,
+    bin: &Path,
+    workspaces: Vec<(PathBuf, String)>,
+    timeout: u64,
+    threads: Option<u64>,
+) -> Result<codegraph_api::NativeGraph> {
+    let mut roots = vec![base.to_owned()];
+    for (path, lang) in workspaces {
+        if lang == "rust"
+            && path != base
+            && path.starts_with(base)
+            && path.join("Cargo.toml").is_file()
+        {
+            roots.push(path);
+        }
+    }
+    ensure!(
+        roots.len() > 1 || base.join("Cargo.toml").is_file(),
+        "no Cargo workspace"
+    );
+    let mut env = vec![
+        ("CODEGRAPH_NATIVE_SLICES", "1".to_owned()),
+        ("CARGO_NET_OFFLINE", "true".to_owned()),
+        (
+            "_RJEM_MALLOC_CONF",
+            "narenas:1,dirty_decay_ms:0,muzzy_decay_ms:0".to_owned(),
+        ),
+    ];
+    if let Some(n) = threads {
+        env.push(("CODEGRAPH_NATIVE_THREADS", n.to_string()));
+    }
+    codegraph_native_client::graph(bin, base, &roots, timeout, LIMIT, &env)
+}
+pub use codegraph_rust_project::membership::members;
