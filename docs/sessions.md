@@ -25,8 +25,9 @@ asleep. Successful refreshes renew matching nonterminal idle clients. Edits do n
 hook deadlines. [Rust Native](modules.md#optional-native-analysis) requires explicit indexing.
 
 Each language has its own idle timeout. Watching continues. An edit or live query can restart a
-server. Saved results remain usable. When native notifications fail, Codegraph polls every two
-seconds.
+server. Saved results remain usable. When native notifications fail, Codegraph normally polls every
+two seconds. For shorter sessions, it polls at half the shortest active nonterminal idle interval if
+that is faster. The worker checks for pending edits before closing an idle connection.
 
 An ordinary live query can reuse a server without starting a watcher. Use `--idle 0` to run once.
 `start --no-index` warms private servers only. It requires

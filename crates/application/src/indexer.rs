@@ -87,8 +87,15 @@ impl Changes {
             |e| crate::logging::error("watch_fallback", e),
         ))
     }
-    pub fn ready(&mut self, root: &Path, args: &super::Args) -> bool {
-        self.0.ready(|last| poll(root, args, last))
+    pub fn ready(
+        &mut self,
+        root: &Path,
+        args: &super::Args,
+        idle: Option<std::time::Duration>,
+        expiring: bool,
+    ) -> bool {
+        self.0
+            .ready_for_idle(idle, expiring, |last| poll(root, args, last))
     }
 }
 #[test]

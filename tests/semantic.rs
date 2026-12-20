@@ -205,6 +205,70 @@ fn unrelated_language_edits_skip_rust_but_rust_edits_refresh_references() {
 }
 
 #[test]
+fn short_idle_indexes_pending_edit_before_worker_exit() {
+    check_idle_edit(false);
+}
+
+#[test]
+fn idle_deadline_flushes_pending_edit() {
+    check_idle_edit(true);
+}
+
+fn check_idle_edit(expire_now: bool) {
+    let d = fixture();
+    let p = d.path();
+    let peer = p.join("peer.py");
+    let script = fs::read_to_string(&peer).unwrap();
+    fs::write(
+        peer,
+        script.replace(
+            "'referencesProvider':True",
+            "'referencesProvider':True,'textDocumentSync':2",
+        ),
+    )
+    .unwrap();
+    run(p, &["init", "--index-only", "--no-skill"]);
+    run(p, &["start", "--lang", "rust", "--idle", "1"]);
+    fs::write(
+        p.join("lib.rs"),
+        "struct A;\nimpl A {fn emit(&self){}}\nfn changed(a:A){a.emit()}\n",
+    )
+    .unwrap();
+    if expire_now {
+        // Move the deadline to this write, before the first fallback poll.
+        let client = fs::read_dir(p.join(".codegraph/cache"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|file| {
+                file.file_name()
+                    .unwrap()
+                    .as_encoded_bytes()
+                    .starts_with(b"client-idle-")
+            })
+            .unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(client)
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    let state = p.join(".codegraph/cache/session-state");
+    assert!(state.exists());
+    while state.exists() {
+        assert!(std::time::Instant::now() < end, "idle worker did not stop");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let log = fs::read_to_string(p.join("events")).unwrap();
+    assert_eq!(log.matches("textDocument/references").count(), 4, "{log}");
+    assert_eq!(log.matches("initialize ").count(), 1, "{log}");
+    assert!(log.ends_with("exit False\n"), "{log}");
+    assert!(run(p, &["callers", "emit"]).contains("changed"));
+    assert_eq!(fs::read_to_string(p.join("events")).unwrap(), log);
+}
+
+#[test]
 fn start_reindexes_edits_and_closes_idle_server() {
     let d = fixture();
     let p = d.path();

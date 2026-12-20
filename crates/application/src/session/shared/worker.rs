@@ -118,22 +118,36 @@ pub fn serve() -> Result<()> {
     let mut retry = None;
     let mut failures = 0;
     let mut next = Instant::now();
+    let mut idle = None;
+    let mut final_checks = BTreeMap::new();
     loop {
         if !dir.is_dir() {
             break;
         }
         let mut dirty = false;
         let mut warm = Vec::new();
+        let mut expiring = false;
         if Instant::now() >= next {
             next = Instant::now() + Duration::from_millis(100);
             let gate = gate(&base)?;
             let mut current = BTreeMap::new();
+            let checked = std::mem::take(&mut final_checks);
             for (id, lease) in clients(&dir)? {
-                if !stop.load(Ordering::Relaxed) && live(&dir, &id, &lease) {
-                    current.insert(id, lease);
-                } else {
+                if stop.load(Ordering::Relaxed) {
                     fs::remove_file(path(&dir, &id))?;
+                    continue;
                 }
+                if !live(&dir, &id, &lease) {
+                    // Give each idle registration one last scan outside the gate.
+                    // Only a matching refresh or fresh client activity renews it.
+                    if lease.kind != "idle" || checked.get(&id) == Some(&lease.token) {
+                        fs::remove_file(path(&dir, &id))?;
+                        continue;
+                    }
+                    final_checks.insert(id.clone(), lease.token);
+                    expiring = true;
+                }
+                current.insert(id, lease);
             }
             if current.is_empty() {
                 drop(slots);
@@ -155,6 +169,13 @@ pub fn serve() -> Result<()> {
             dirty |= state.clients.len() != current.len();
             if dirty {
                 // Keep a language available until every active lease permits expiry.
+                idle = current
+                    .values()
+                    .filter(|lease| lease.kind == "idle")
+                    .filter_map(|lease| lease.seconds)
+                    .filter(|seconds| *seconds > 0)
+                    .min()
+                    .map(Duration::from_secs);
                 state.idle_timeout.clear();
                 for lease in current.values() {
                     for (lang, &seconds) in &lease.idle_timeout {
@@ -166,7 +187,7 @@ pub fn serve() -> Result<()> {
             state.clients = current;
         }
         let retry_due = retry.is_some_and(|t| Instant::now() >= t);
-        let due = changes.ready(&base, &args) || retry_due;
+        let due = changes.ready(&base, &args, idle, expiring) || retry_due;
         if first || dirty || due {
             let mut wanted: Vec<_> = state
                 .clients
