@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-rust = { path = "../rust", version = "0.1.0" }
 codegraph-syntax = { path = "../syntax", version = "0.1.0" }
 codegraph-api = { path = "../api", version = "0.1.0" }
 anyhow = "1.0.105"

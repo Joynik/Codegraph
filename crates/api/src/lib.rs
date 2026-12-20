@@ -54,3 +54,7 @@ fn recognized_extensions_have_a_policy() {
     }
     assert_eq!(language(Path::new("x.txt")), None);
 }
+pub fn single<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
+    let first = iter.next()?;
+    iter.next().is_none().then_some(first)
+}

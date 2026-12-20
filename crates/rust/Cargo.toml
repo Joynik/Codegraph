@@ -1,0 +1,9 @@
+[package]
+name = "codegraph-rust"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+codegraph-api = { path = "../api", version = "0.1.0" }
+tree-sitter-rust = "=0.24.2"

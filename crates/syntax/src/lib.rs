@@ -25,7 +25,7 @@ pub fn parse(path: &Path, text: &str) -> Result<Option<Tree>> {
 
 pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Recovery>)>> {
     let grammar = match language(path) {
-        Some("rust") => tree_sitter_rust::LANGUAGE,
+        Some("rust") => codegraph_rust::LANGUAGE,
         Some("html") => tree_sitter_html::LANGUAGE,
         Some("css") => tree_sitter_css::LANGUAGE,
         Some("dart") => tree_sitter_dart::LANGUAGE,

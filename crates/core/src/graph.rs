@@ -260,10 +260,7 @@ enum Receiver {
     Unknown,
 }
 
-fn single<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
-    let first = iter.next()?;
-    iter.next().is_none().then_some(first)
-}
+use codegraph_api::single;
 // Resolve an indexed path lexically. Never consult the filesystem or
 // accept a parent component that escapes the snapshot.
 fn indexed_path(path: &Path) -> Option<PathBuf> {
