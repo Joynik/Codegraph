@@ -124,7 +124,10 @@ pub fn resolve<'a>(
                 } => {
                     let Some(ids) = inputs
                         .iter()
-                        .map(|p| paths.get(&root.join(p)).copied())
+                        .map(|p| {
+                            let input = p.strip_prefix(".").unwrap_or(p);
+                            paths.get(&root.join(input)).copied()
+                        })
                         .collect::<Option<Vec<_>>>()
                     else {
                         continue;

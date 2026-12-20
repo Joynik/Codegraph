@@ -73,3 +73,16 @@ fn command_artifacts_are_evidence_not_calls() {
         ]
     );
 }
+
+#[test]
+fn explicit_current_directory_resolves_build_inputs() {
+    let d = setup();
+    fs::write(
+        d.path().join("build.sh"),
+        "swiftc ./shared/main.swift app/main.swift -o bin\n",
+    )
+    .unwrap();
+    let (calls, relations) = inspect(d.path());
+    assert!(calls.iter().any(|call| call == "app->read"));
+    assert_eq!(relations, ["compiles", "compiles"]);
+}
