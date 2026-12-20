@@ -15,8 +15,8 @@ use std::{
 use xxhash_rust::xxh3::Xxh3;
 
 // Only full builds are compatible with the original cache header.
-fn rules_version() -> Vec<(u16, u16)> {
-    let mut versions = bridges::versions();
+fn rules_version<G: Backend>() -> Vec<(u16, u16)> {
+    let mut versions = G::bridge_versions();
     if codegraph_languages::LANGUAGES.len() != codegraph_languages::KNOWN.len() {
         for (i, lang) in codegraph_languages::KNOWN.iter().enumerate() {
             if codegraph_languages::LANGUAGES.contains(lang) {
@@ -69,8 +69,8 @@ struct Snapshot {
 }
 type Stamps = BTreeMap<PathBuf, u64>;
 impl Snapshot {
-    fn isolated(root: &Path) -> Result<Self> {
-        let (files, configs, apps) = Self::sources(root, false)?;
+    fn isolated<G: Backend>(root: &Path) -> Result<Self> {
+        let (files, configs, apps) = Self::sources::<G>(root, false)?;
         ensure!(
             files.len() + configs.len() <= 50000,
             "too many files for safe mode"
@@ -94,7 +94,7 @@ impl Snapshot {
             apps,
         })
     }
-    fn read(root: &Path) -> Result<Self> {
+    fn read<G: Backend>(root: &Path) -> Result<Self> {
         let head = root
             .ancestors()
             .any(|p| p.join(".git").exists())
@@ -109,7 +109,7 @@ impl Snapshot {
                     .map(|s| s.trim().to_owned())
             })
             .flatten();
-        let (files, configs, apps) = Self::sources(root, true)?;
+        let (files, configs, apps) = Self::sources::<G>(root, true)?;
         Ok(Self {
             root: root.to_owned(),
             head,
@@ -118,14 +118,17 @@ impl Snapshot {
             apps,
         })
     }
-    fn sources(root: &Path, configured: bool) -> Result<(Stamps, Stamps, BTreeSet<PathBuf>)> {
+    fn sources<G: Backend>(
+        root: &Path,
+        configured: bool,
+    ) -> Result<(Stamps, Stamps, BTreeSet<PathBuf>)> {
         let mut files = BTreeMap::new();
         let mut configs = Stamps::new();
         let mut collect = |p: &Path| -> Result<()> {
             let relative = p.strip_prefix(root)?;
             let dest = if language(p).is_some() {
                 &mut files
-            } else if graph::config::supported(relative) {
+            } else if G::configuration(relative) {
                 &mut configs
             } else {
                 return Ok(());
@@ -169,7 +172,7 @@ impl Snapshot {
                 };
                 if source::optional(entry.file_type()).is_some_and(|t| t.is_file())
                     && !excluded.matches(&entry.path(), false)
-                    && graph::config::supported(entry.path().strip_prefix(root)?)
+                    && G::configuration(entry.path().strip_prefix(root)?)
                 {
                     collect(&entry.path())?;
                 }
@@ -388,7 +391,7 @@ impl<G: Backend> Index<G> {
             edges,
         } = serde_json::from_slice(&body[..end])?;
         ensure!(
-            rules == rules_version()
+            rules == rules_version::<G>()
                 && version == VERSION
                 && snapshot.root == root
                 && body.len() - end - 1 > snapshot.files.len() * WIDTH,
@@ -439,7 +442,7 @@ impl<G: Backend> Index<G> {
         if index.incomplete {
             source::warn();
         }
-        let (files, configs, apps) = Snapshot::sources(root, true)?;
+        let (files, configs, apps) = Snapshot::sources::<G>(root, true)?;
         ensure!(
             index.snapshot.files == files
                 && index.snapshot.configs == configs
@@ -550,7 +553,7 @@ impl<G: Backend> Index<G> {
         Ok(())
     }
     pub fn isolated(root: &Path) -> Result<Self> {
-        let snapshot = Snapshot::isolated(root)?;
+        let snapshot = Snapshot::isolated::<G>(root)?;
         let (header, data, graph, _) = Self::build(root, snapshot, None, true)?;
         Ok(Self {
             snapshot: header.snapshot,
@@ -642,7 +645,7 @@ impl<G: Backend> Index<G> {
             }
             if let Some(Some((tree, recovery))) = tree {
                 let start = facts.len();
-                bridges::extract(path, &text, tree.root_node(), &mut facts);
+                G::collect_bridge(path, &text, tree.root_node(), &mut facts);
                 let registrations = facts[start..]
                     .iter()
                     .filter(|f| f.registration().is_some())
@@ -664,31 +667,20 @@ impl<G: Backend> Index<G> {
         }
 
         for file in snapshot.configs.keys() {
-            let info = if graph::config::is_ts(file)
-                || graph::config::build_script(file)
-                || file.ends_with("Cargo.toml")
-                || file.ends_with("pubspec.yaml")
-                || file.ends_with("project.yml")
-                || file.ends_with("project.pbxproj")
-            {
-                <graph::config::ConfigFile as graph::config::ReadConfig>::read(&root.join(file))
-                    .unwrap_or_default()
-            } else {
-                Default::default()
-            };
+            let info = G::config(root, file);
             graph.configs.insert(file.clone(), info);
         }
         let current = if isolated {
-            Snapshot::isolated(root)?
+            Snapshot::isolated::<G>(root)?
         } else {
-            Snapshot::read(root)?
+            Snapshot::read::<G>(root)?
         };
         ensure!(snapshot == current, "sources changed during indexing");
         graph.link();
-        let edges = bridges::link(&facts, &snapshot.apps);
+        let edges = G::link_bridges(&facts, &snapshot.apps);
         Ok((
             Header {
-                rules: rules_version(),
+                rules: rules_version::<G>(),
                 version: VERSION,
                 incomplete: !skipped.is_empty(),
                 skipped,
@@ -714,7 +706,7 @@ impl<G: Backend> Index<G> {
         let lock = fs::File::open(&dir)?;
         lock.lock()?;
         let old = Self::load(root).ok();
-        let snapshot = Snapshot::read(root)?;
+        let snapshot = Snapshot::read::<G>(root)?;
         if old.as_ref().is_some_and(|o| o.snapshot == snapshot) {
             if let Some(old) = &old
                 && old.incomplete
@@ -729,7 +721,7 @@ impl<G: Backend> Index<G> {
         let (header, filters, graph, updated) =
             match Self::build(root, snapshot, old.as_ref(), false) {
                 Err(e) if e.to_string() == "sources changed during indexing" => {
-                    Self::build(root, Snapshot::read(root)?, old.as_ref(), false)?
+                    Self::build(root, Snapshot::read::<G>(root)?, old.as_ref(), false)?
                 }
                 other => other?,
             };

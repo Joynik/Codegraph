@@ -1,11 +1,10 @@
 //! Persistent snapshots and incremental publication.
 use anyhow::{Context, Result, ensure};
-use codegraph_bridge_tauri as bridges;
+use codegraph_ipc as bridges;
 use codegraph_parser as syntax;
 use codegraph_project::*;
 mod graph {
     pub use codegraph_core::graph::Module;
-    pub use codegraph_manifests::config;
 }
 /// Storage depends only on the snapshot contract. The caller selects the analyzer.
 pub trait Backend:
@@ -15,6 +14,20 @@ pub trait Backend:
     + std::ops::DerefMut<Target = codegraph_core::graph::Graph>
 {
     fn link(&mut self);
+    fn bridge_versions() -> Vec<(u16, u16)>;
+    fn collect_bridge(
+        path: &Path,
+        text: &str,
+        tree: tree_sitter::Node,
+        facts: &mut Vec<bridges::Fact>,
+    );
+    fn link_bridges(
+        facts: &[bridges::Fact],
+        apps: &std::collections::BTreeSet<PathBuf>,
+    ) -> Vec<bridges::Link>;
+    fn configuration(path: &Path) -> bool;
+    fn config(root: &Path, file: &Path) -> codegraph_core::graph::config::ConfigFile;
+
     fn into_files(self) -> Vec<graph::Module>;
     fn resources(lang: &str) -> bool;
     fn extract(

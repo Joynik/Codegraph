@@ -256,10 +256,10 @@ dependencies = [
 name = "codegraph-bridge-tauri"
 version = "0.1.0"
 dependencies = [
+ "codegraph-ipc",
  "codegraph-languages",
  "codegraph-parser",
  "codegraph-syntax",
- "serde",
  "tree-sitter",
 ]
 
@@ -395,6 +395,14 @@ version = "0.1.0"
 dependencies = [
  "codegraph-api",
  "codegraph-syntax",
+ "tree-sitter",
+]
+
+[[package]]
+name = "codegraph-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
  "tree-sitter",
 ]
 
@@ -607,10 +615,9 @@ name = "codegraph-storage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "codegraph-bridge-tauri",
  "codegraph-core",
+ "codegraph-ipc",
  "codegraph-languages",
- "codegraph-manifests",
  "codegraph-parser",
  "codegraph-project",
  "libc",

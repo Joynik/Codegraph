@@ -273,3 +273,17 @@ impl Mapping for Graph {
         None
     }
 }
+
+pub fn load(root: &Path, file: &Path) -> ConfigFile {
+    if is_ts(file)
+        || build_script(file)
+        || file.ends_with("Cargo.toml")
+        || file.ends_with("pubspec.yaml")
+        || file.ends_with("project.yml")
+        || file.ends_with("project.pbxproj")
+    {
+        <ConfigFile as ReadConfig>::read(&root.join(file)).unwrap_or_default()
+    } else {
+        Default::default()
+    }
+}

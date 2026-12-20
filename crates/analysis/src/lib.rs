@@ -12,6 +12,30 @@ pub use syntax::{RustTestScopes, evidence, parse as parse_source};
 pub use codegraph_storage::Generation;
 pub type Index = codegraph_storage::Index<graph::Graph>;
 impl codegraph_storage::Backend for graph::Graph {
+    fn bridge_versions() -> Vec<(u16, u16)> {
+        bridges::versions()
+    }
+    fn collect_bridge(
+        path: &std::path::Path,
+        text: &str,
+        tree: tree_sitter::Node,
+        facts: &mut Vec<bridges::Fact>,
+    ) {
+        bridges::extract(path, text, tree, facts)
+    }
+    fn link_bridges(
+        facts: &[bridges::Fact],
+        apps: &std::collections::BTreeSet<std::path::PathBuf>,
+    ) -> Vec<bridges::Link> {
+        bridges::link(facts, apps)
+    }
+    fn configuration(path: &std::path::Path) -> bool {
+        graph::config::supported(path)
+    }
+    fn config(root: &std::path::Path, file: &std::path::Path) -> graph::config::ConfigFile {
+        graph::config::load(root, file)
+    }
+
     fn link(&mut self) {
         Self::link(self)
     }

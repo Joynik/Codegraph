@@ -66,7 +66,7 @@ impl<G: Backend> Index<G> {
         self.facts
             .retain(|f| !self.changes.contains_key(&f.file_site.file));
         self.facts.extend(delta.facts);
-        self.edges = bridges::link(&self.facts, &self.snapshot.apps);
+        self.edges = G::link_bridges(&self.facts, &self.snapshot.apps);
         Ok(())
     }
     pub(super) fn publish_changes(
