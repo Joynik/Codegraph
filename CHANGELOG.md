@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 — 2026-12-20
+
 ### Added
 
 - Select a trusted Rust Native worker for indexed direct calls with `--rust-native`.
