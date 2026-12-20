@@ -55,8 +55,10 @@ fn analyze(
         num_worker_threads: 1,
         proc_macro_processes: 1,
     };
+    let partial = std::sync::atomic::AtomicBool::new(false);
     let (db, vfs, _macros) = load_workspace_at(workspace, &cargo, &config, &|msg| {
         if msg.contains("failed") {
+            partial.store(true, std::sync::atomic::Ordering::Relaxed);
             eprintln!("{msg}")
         }
     })?;
@@ -81,9 +83,18 @@ fn analyze(
     drop(vfs);
     files.sort();
     ensure!(!files.is_empty(), "no Rust files");
+    if let Some(g) = &mut out.graph {
+        g.workspaces.push(codegraph_api::NativeWorkspace {
+            files: files.iter().map(|(p, _)| p.clone()).collect(),
+            partial: partial.into_inner(),
+            ..Default::default()
+        });
+    }
     let mut defs = HashMap::new();
     let mut work = Vec::new();
-    eprintln!("files={} load={:?}", files.len(), start.elapsed());
+    if out.graph.is_none() {
+        eprintln!("files={} load={:?}", files.len(), start.elapsed());
+    }
     let parse_start = Instant::now();
     for (i, (path, id)) in files.iter().enumerate() {
         let file_id = *id;
@@ -103,6 +114,44 @@ fn analyze(
             let Some(body) = func.body() else { continue };
             let pos = name.syntax().text_range().start();
             let caller = point(pos);
+            if let Some(g) = &mut out.graph {
+                use ra_ap_syntax::ast::HasAttrs;
+                let owner = func
+                    .syntax()
+                    .ancestors()
+                    .find_map(|n| {
+                        if let Some(item) = ast::Impl::cast(n.clone()) {
+                            let ty = item.self_ty()?.syntax().text().to_string();
+                            return Some(
+                                ty.split('<').next()?.rsplit("::").next()?.trim().to_owned(),
+                            );
+                        }
+                        ast::Trait::cast(n)?.name().map(|v| v.text().to_string())
+                    })
+                    .unwrap_or_default();
+                let test = func.attrs().any(|a| {
+                    a.path()
+                        .is_some_and(|p| p.syntax().text().to_string().ends_with("test"))
+                }) || func
+                    .syntax()
+                    .ancestors()
+                    .filter_map(ast::Module::cast)
+                    .any(|m| {
+                        m.name().is_some_and(|n| n.text() == "tests")
+                            || m.attrs().any(|a| {
+                                a.syntax().text().to_string().replace(' ', "") == "#[cfg(test)]"
+                            })
+                    });
+                g.workspaces.last_mut().unwrap().definitions.push(
+                    codegraph_api::NativeDefinition {
+                        at: caller,
+                        name: name.text().to_string(),
+                        owner,
+                        end: point(body.syntax().text_range().end()).1,
+                        test,
+                    },
+                );
+            }
             defs.insert((file_id, pos), caller);
             let mut sites = vec![];
             let mut walk = body.syntax().preorder();
@@ -172,12 +221,14 @@ fn analyze(
         end
     };
     let work = &work[boundary(part)..boundary(part + 1)];
-    eprintln!(
-        "defs={} queries={} discovery={:?}",
-        defs.len(),
-        work.len(),
-        parse_start.elapsed()
-    );
+    if out.graph.is_none() {
+        eprintln!(
+            "defs={} queries={} discovery={:?}",
+            defs.len(),
+            work.len(),
+            parse_start.elapsed()
+        );
+    }
     drop(analysis);
     let resolve_start = Instant::now();
     let mut hits = 0;
@@ -261,11 +312,13 @@ fn analyze(
             }
         }
     }
-    eprintln!(
-        "hits={hits} batches={batches} gc={collections} resolve={:?} elapsed={:?}",
-        resolve_start.elapsed(),
-        start.elapsed()
-    );
+    if out.graph.is_none() {
+        eprintln!(
+            "hits={hits} batches={batches} gc={collections} resolve={:?} elapsed={:?}",
+            resolve_start.elapsed(),
+            start.elapsed()
+        );
+    }
     Ok(())
 }
 
@@ -371,7 +424,8 @@ fn resolve_groups(
 }
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1).peekable();
-    let prepared = args.next_if(|a| a == "--prepared").is_some();
+    let graph = args.next_if(|a| a == "--graph").is_some();
+    let prepared = !graph && args.next_if(|a| a == "--prepared").is_some();
     let root = PathBuf::from(args.next().context("missing root")?).canonicalize()?;
     let mut roots = vec![root.clone()];
     for arg in args {
@@ -390,9 +444,17 @@ fn main() -> Result<()> {
         None
     };
     let mut out = Output::new(io::BufWriter::new(io::stdout().lock()), request)?;
+    if graph {
+        out.graph = Some(codegraph_api::NativeGraph {
+            version: codegraph_api::GRAPH_PROTOCOL,
+            language: "rust".into(),
+            workspaces: vec![],
+        });
+    }
     let slices = setting("CODEGRAPH_NATIVE_SLICES", 1)?;
     ensure!(
-        !prepared || (slices == 1 && std::env::var_os("CODEGRAPH_NATIVE_CHILD").is_none()),
+        !(prepared || graph)
+            || (slices == 1 && std::env::var_os("CODEGRAPH_NATIVE_CHILD").is_none()),
         "prepared mode requires a single process"
     );
     ensure!(slices <= 256, "too many slices");

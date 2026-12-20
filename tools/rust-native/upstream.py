@@ -235,7 +235,7 @@ def candidate(dest, old, version, online):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    sub.add_parser("prepare")
+    sub.add_parser("prepare").add_argument("--fetch", action="store_true")
     sub.add_parser("verify")
     stage = sub.add_parser("stage")
     stage.add_argument("version")
@@ -248,6 +248,10 @@ def main():
         require(not dest.is_relative_to(HERE), "stage outside the adapter")
         candidate(dest, pin, args.version, args.fetch)
     else:
+        if args.action == "prepare" and args.fetch:
+            with tempfile.TemporaryDirectory() as tmp:
+                hashes = resolve(pin["version"], Path(tmp), True)
+                require(hashes == pin["sha256"], "registry differs from pinned sources")
         prepare(pin, args.action == "verify")
         print("Verified", pin["mod"], pin["revision"])
 

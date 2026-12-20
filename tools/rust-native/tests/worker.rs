@@ -85,3 +85,22 @@ fn rejects_bad_version_before_analysis() {
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("incompatible native protocol"));
 }
+
+#[test]
+fn independent_graph_includes_unrequested_macro_calls() {
+    let out = worker().args(["--graph", "fixture"]).output().unwrap();
+    assert!(out.status.success());
+    let graph: codegraph_api::NativeGraph = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(graph.version, codegraph_api::GRAPH_PROTOCOL);
+    assert_eq!(graph.language, "rust");
+    let [ws] = graph.workspaces.as_slice() else {
+        panic!()
+    };
+    assert_eq!(ws.definitions.len(), 4);
+    assert_eq!(ws.sites.len(), 5);
+    assert!(
+        ws.sites
+            .iter()
+            .any(|(_, site, to)| *site == (0, 7, 21) && *to == Some((0, 2, 17)))
+    );
+}

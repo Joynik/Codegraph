@@ -9,6 +9,7 @@ use std::{
 
 pub struct Output<W> {
     writer: W,
+    pub graph: Option<codegraph_api::NativeGraph>,
     prepared: Option<Prepared>,
 }
 
@@ -40,9 +41,16 @@ impl<W: Write> Output<W> {
         } else {
             None
         };
-        Ok(Self { writer, prepared })
+        Ok(Self {
+            writer,
+            prepared,
+            graph: None,
+        })
     }
     pub fn file(&mut self, i: usize, path: &Path) -> Result<()> {
+        if self.graph.is_some() {
+            return Ok(());
+        }
         if self.prepared.is_none() {
             serde_json::to_writer(&mut self.writer, &("file", i, path))?;
             writeln!(self.writer)?;
@@ -50,6 +58,9 @@ impl<W: Write> Output<W> {
         Ok(())
     }
     pub fn definition(&mut self, d: Point) -> Result<()> {
+        if self.graph.is_some() {
+            return Ok(());
+        }
         if self.prepared.is_none() {
             serde_json::to_writer(&mut self.writer, &("def", d))?;
             writeln!(self.writer)?;
@@ -63,7 +74,13 @@ impl<W: Write> Output<W> {
         dest: Option<Point>,
         files: &[(std::path::PathBuf, ra_ap_ide::FileId)],
     ) -> Result<()> {
-        if let Some(p) = &mut self.prepared {
+        if let Some(g) = &mut self.graph {
+            g.workspaces
+                .last_mut()
+                .unwrap()
+                .sites
+                .push((caller, site, dest));
+        } else if let Some(p) = &mut self.prepared {
             let Some((target, y, x)) = dest else {
                 return Ok(());
             };
@@ -88,7 +105,9 @@ impl<W: Write> Output<W> {
         Ok(())
     }
     pub fn finish(mut self) -> Result<()> {
-        if let Some(p) = self.prepared {
+        if let Some(g) = self.graph {
+            serde_json::to_writer(&mut self.writer, &g)?;
+        } else if let Some(p) = self.prepared {
             serde_json::to_writer(
                 &mut self.writer,
                 &NativeDelta {
