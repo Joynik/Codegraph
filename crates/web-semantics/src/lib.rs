@@ -12,14 +12,8 @@ use std::{
 use tree_sitter::Node;
 use url::Url;
 
+use codegraph_css_semantics::css;
 use codegraph_parser::emit;
-fn css(m: &mut Module, text: &str, root: Node, origin: (usize, usize)) {
-    walk(root, |n| {
-        dom::rule(m, text, n, origin);
-        codegraph_css_syntax::observe(&mut m.relations, text, n, origin);
-    })
-}
-
 pub fn collect(m: &mut Module, text: &str, root: Node) -> bool {
     let mut document = dom::Document::default();
     match language(&m.path) {
