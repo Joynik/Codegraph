@@ -240,7 +240,6 @@ name = "codegraph-bridge-dom"
 version = "0.1.0"
 dependencies = [
  "codegraph-model",
- "serde",
 ]
 
 [[package]]
