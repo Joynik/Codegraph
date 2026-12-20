@@ -226,6 +226,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-python"
+version = "0.1.0"
+dependencies = [
+ "tree-sitter-python",
+]
+
+[[package]]
 name = "codegraph-query"
 version = "0.1.0"
 dependencies = [
@@ -297,12 +304,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "codegraph-api",
+ "codegraph-python",
  "codegraph-rust",
  "tree-sitter",
  "tree-sitter-css",
  "tree-sitter-dart",
  "tree-sitter-html",
- "tree-sitter-python",
  "tree-sitter-swift",
  "tree-sitter-typescript",
 ]

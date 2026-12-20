@@ -30,7 +30,7 @@ pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Reco
         Some("css") => tree_sitter_css::LANGUAGE,
         Some("dart") => tree_sitter_dart::LANGUAGE,
         Some("swift") => tree_sitter_swift::LANGUAGE,
-        Some("python") => tree_sitter_python::LANGUAGE,
+        Some("python") => python::LANGUAGE,
         Some("typescript") if path.extension().is_some_and(|x| x == "tsx" || x == "jsx") => {
             tree_sitter_typescript::LANGUAGE_TSX
         }
@@ -414,3 +414,5 @@ pub fn coordinates(text: &str, n: Node) -> (usize, usize) {
             .count(),
     )
 }
+
+pub use codegraph_python as python;
