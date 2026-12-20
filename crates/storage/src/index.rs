@@ -1,6 +1,7 @@
 //! A filter can reject a file, never establish a symbol or a relationship.
 use super::*;
 mod delta;
+mod structure;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -637,68 +638,89 @@ impl<G: Backend> Index<G> {
         let mut skipped = BTreeSet::new();
         let mut deferred = BTreeSet::new();
         let mut remaining = source::budget();
-        for (path, stamp) in &snapshot.files {
-            if let Some((_, filter)) = previous.get(path).filter(|(s, _)| *s == stamp) {
-                if old.is_some_and(|i| i.skipped.contains(path)) {
+        let provided = !batch.modules.is_empty();
+        let mut cache = provided
+            .then(|| structure::Cache::open::<G>(root))
+            .flatten();
+        let mut slots: Vec<_> = std::iter::repeat_with(|| None)
+            .take(snapshot.files.len())
+            .collect();
+        structure::dispatch::<G>(provided && slots.len() >= 24, |submit| {
+            for ((path, stamp), slot) in snapshot.files.iter().zip(&mut slots) {
+                if let Some((_, filter)) = previous.get(path).filter(|(s, _)| *s == stamp) {
+                    if old.is_some_and(|i| i.skipped.contains(path)) {
+                        skipped.insert(path.clone());
+                    }
+                    filters.extend_from_slice(*filter);
+                    continue;
+                }
+                let mut filter = [0u8; WIDTH];
+                let file = root.join(path);
+                if isolated {
+                    ensure!(
+                        file.canonicalize()? == file && file.metadata()?.len() <= 8 * 1024 * 1024,
+                        "unsafe or oversized source"
+                    );
+                }
+                let Some(text) = source::optional(source::read(root, &file).and_then(|s| {
+                    remaining = remaining.checked_sub(s.len() as u64).with_context(|| {
+                        deferred.insert(path.clone());
+                        "index input budget exceeded"
+                    })?;
+                    Ok(s)
+                })) else {
                     skipped.insert(path.clone());
+                    filters.extend_from_slice(&filter);
+                    continue;
+                };
+                let native = batch.modules.get_mut(path);
+                let has_provider = native.is_some();
+                if let Some(m) = native {
+                    native::names(m, &text).context(native::Failure)?;
+                    supplied.insert(path.clone());
                 }
-                filters.extend_from_slice(*filter);
-                continue;
-            }
-            let mut filter = [0u8; WIDTH];
-            let file = root.join(path);
-            if isolated {
-                ensure!(
-                    file.canonicalize()? == file && file.metadata()?.len() <= 8 * 1024 * 1024,
-                    "unsafe or oversized source"
-                );
-            }
-            let Some(text) = source::optional(source::read(root, &file).and_then(|s| {
-                remaining = remaining.checked_sub(s.len() as u64).with_context(|| {
-                    deferred.insert(path.clone());
-                    "index input budget exceeded"
-                })?;
-                Ok(s)
-            })) else {
-                skipped.insert(path.clone());
+                for bit in bits(text.as_bytes()) {
+                    filter[bit / 8] |= 1 << (bit % 8);
+                }
+                updated += 1;
                 filters.extend_from_slice(&filter);
-                continue;
-            };
-            let tree = source::optional(syntax::parse_report(path, &text));
-            let mut module = batch.modules.remove(path);
-            if module.is_none() && tree.is_none() {
-                skipped.insert(path.clone());
-            }
-            if let Some(Some((tree, recovery))) = tree {
-                let start = facts.len();
-                G::collect_bridge(path, &text, tree.root_node(), &mut facts);
-                if let Some(m) = module.as_mut() {
-                    G::supplement(m, &text, tree.root_node());
-                } else {
-                    let registrations = facts[start..]
-                        .iter()
-                        .filter(|f| f.registration().is_some())
-                        .map(|f| (f.file_site.line, f.file_site.column))
-                        .collect();
-                    graph.files.push(G::extract(
+                *slot = cache
+                    .as_mut()
+                    .and_then(|c| c.take(path, *stamp, has_provider));
+                if slot.is_none() {
+                    submit(structure::Job {
                         path,
-                        &text,
-                        tree.root_node(),
-                        &registrations,
-                        recovery,
-                    ));
+                        stamp: *stamp,
+                        text,
+                        supplied: has_provider,
+                        slot,
+                    });
                 }
             }
-            if let Some(mut m) = module {
-                native::names(&mut m, &text).context(native::Failure)?;
-                supplied.insert(path.clone());
+            Ok(())
+        })?;
+        if let Some(cache) = cache {
+            // This optional accelerator is independent of the atomic graph publication.
+            let _ = cache.save(&slots);
+        }
+        graph.files.reserve_exact(updated);
+        for ((path, stamp), slot) in snapshot.files.iter().zip(slots) {
+            if previous.get(path).is_some_and(|(s, _)| *s == stamp) || skipped.contains(path) {
+                continue;
+            }
+            let provider = batch.modules.remove(path);
+            if let Some(mut entry) = slot {
+                if let Some(m) = provider {
+                    entry.module.functions = m.functions;
+                    entry.module.links_incomplete |= m.links_incomplete;
+                }
+                graph.files.push(entry.module);
+                facts.extend(entry.facts);
+            } else if let Some(m) = provider {
                 graph.files.push(m);
+            } else {
+                skipped.insert(path.clone());
             }
-            for bit in bits(text.as_bytes()) {
-                filter[bit / 8] |= 1 << (bit % 8);
-            }
-            updated += 1;
-            filters.extend_from_slice(&filter);
         }
 
         for file in snapshot.configs.keys() {
