@@ -1897,3 +1897,5 @@ impl bindings::Bindings for Rust {
 }
 
 pub mod lower;
+
+pub mod observe;
