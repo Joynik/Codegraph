@@ -71,6 +71,8 @@ pub fn connect<T>(
 
 pub fn policy() -> codegraph_server_policy::Policy {
     codegraph_server_policy::Policy {
+        probe_resolved: true,
+        supplement_aliases: true,
         workspace_members: Some(codegraph_rust_project::membership::members),
         shared_owner: true,
         default_command: &["rust-analyzer"],

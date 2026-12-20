@@ -211,7 +211,7 @@ pub(super) fn collect(
         };
         for c in f.calls.iter().filter(|c| {
             names.contains(c.name.as_str())
-                || matches!(lang, "python" | "rust" | "typescript") && c.to.is_some()
+                || crate::profiles::policy(lang).probe_resolved && c.to.is_some()
         }) {
             if cursor < resume {
                 cursor += 1;
@@ -269,7 +269,7 @@ pub(super) fn collect(
             {
                 // Servers can omit calls through re-exported aliases from references.
                 // Only supplement missing sites backed by a unique definition.
-                if matches!(lang, "python" | "rust")
+                if crate::profiles::policy(lang).supplement_aliases
                     && layer.references.is_some()
                     && !current.contains_key(&site)
                 {

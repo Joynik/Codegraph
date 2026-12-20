@@ -430,12 +430,10 @@ impl Project {
         let uri = uri_of(file)?;
         if !self.opened.contains(&uri) {
             self.source(&uri)?;
-            let id = match file.extension().and_then(|x| x.to_str()) {
-                Some("jsx") => "javascriptreact",
-                Some("js" | "cjs" | "mjs") => "javascript",
-                Some("tsx") => "typescriptreact",
-                _ => self.lang.as_str(),
-            };
+            let id = crate::profiles::policy(&self.lang)
+                .document_id
+                .and_then(|id| id(file))
+                .unwrap_or(&self.lang);
             let text = &self.files[&uri];
             let params =
                 json!({"textDocument":{"uri":uri,"version":1,"languageId":id,"text":text}});
@@ -609,14 +607,14 @@ impl Project {
         loc["context"] = json!({"includeDeclaration":!definitions.is_empty()});
         let refs = self.server.call("textDocument/references", loc)?;
         let mut seen = HashSet::new();
-        let typescript = codegraph_languages::query(&self.lang).resolve_imports;
+        let resolve_imports = codegraph_languages::query(&self.lang).resolve_imports;
         refs.as_array()
             .into_iter()
             .flatten()
             .filter(|r| {
                 let uri = &r["uri"];
                 let pos = &r["range"]["start"];
-                !typescript
+                !resolve_imports
                     || (!definitions.iter().any(|(u, p)| u == uri && p == pos)
                         && seen.insert((
                             uri.as_str(),

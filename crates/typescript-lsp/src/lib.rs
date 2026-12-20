@@ -135,6 +135,8 @@ pub fn command(
 
 pub fn policy() -> codegraph_server_policy::Policy {
     codegraph_server_policy::Policy {
+        document_id: Some(document_id),
+        probe_resolved: true,
         synthetic_tests: true,
         ..Default::default()
     }
@@ -172,4 +174,13 @@ pub fn trusted(root: &Path, prefer: bool, paths: &[std::path::PathBuf]) -> bool 
         && paths
             .iter()
             .any(|p| p.is_absolute() && p.canonicalize().is_ok_and(|path| path == root))
+}
+
+fn document_id(file: &Path) -> Option<&'static str> {
+    Some(match file.extension().and_then(|x| x.to_str()) {
+        Some("jsx") => "javascriptreact",
+        Some("js" | "cjs" | "mjs") => "javascript",
+        Some("tsx") => "typescriptreact",
+        _ => return None,
+    })
 }
