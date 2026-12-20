@@ -88,7 +88,6 @@ pub fn collect(
     tree: Node,
     registrations: &Sites,
     observe: Observer,
-    record: Observer,
 ) -> Module {
     let file_test = codegraph_project::is_test_file(&module.path);
     let mut scan = Scan::default();
@@ -101,7 +100,7 @@ pub fn collect(
         observe(&mut module, text, n, "python");
         py_flow.observe(text, n, module.functions.len());
         python::observe::observe(&mut module, text, n);
-        record(&mut module, text, n, "python");
+        structural(&mut module, text, n);
         if let Some(mark) = python::landmark(text, n)
             && let Some(scope) = ancestors(n).find(|a| {
                 matches!(
@@ -248,4 +247,12 @@ pub fn collect(
     module.facts = Some(Box::new(py_flow.facts));
     scan.finish(&mut module);
     module
+}
+fn structural(m: &mut Module, text: &str, n: Node) {
+    let kind = match n.kind() {
+        "class_definition" => "class",
+        _ => "",
+    };
+    codegraph_frontend::record(m, text, n, kind, crate::observe::import(text, n), false);
+    crate::observe::relations(m, text, n);
 }

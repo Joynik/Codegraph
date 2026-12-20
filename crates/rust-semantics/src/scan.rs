@@ -126,7 +126,6 @@ pub fn collect(
     tree: Node,
     registrations: &Sites,
     observe: Observer,
-    record: Observer,
 ) -> Module {
     let file_test = codegraph_project::is_test_file(&module.path);
     let mut scan = Scan::default();
@@ -137,7 +136,7 @@ pub fn collect(
     walk(tree, |n| {
         observe(&mut module, text, n, "rust");
         crate::observe::observe(&mut module, text, n, &mut rust_imports, &mut inference);
-        record(&mut module, text, n, "rust");
+        structural(&mut module, text, n);
         if n.kind() == "match_arm"
             && let Some(pattern) = n.child_by_field_name("pattern")
             && let Some(value) = n.child_by_field_name("value")
@@ -305,4 +304,36 @@ pub fn collect(
     module.facts = Some(Box::new(inference.facts));
     scan.finish(&mut module);
     module
+}
+fn structural(m: &mut Module, text: &str, n: Node) {
+    let kind = match n.kind() {
+        "struct_item" => "struct",
+        "enum_item" => "enum",
+        "trait_item" => "trait",
+        "type_item" => "type",
+        "function_signature_item" => "signature",
+        _ => "",
+    };
+    codegraph_frontend::record(
+        m,
+        text,
+        n,
+        kind,
+        None,
+        n.kind() == "type_identifier"
+            && n.parent().is_some_and(|p| {
+                matches!(
+                    p.kind(),
+                    "field_declaration"
+                        | "parameter"
+                        | "reference_type"
+                        | "type_arguments"
+                        | "function_item"
+                        | "type"
+                        | "generic_type"
+                        | "array_type"
+                )
+            }),
+    );
+    crate::observe::relations(m, text, n);
 }

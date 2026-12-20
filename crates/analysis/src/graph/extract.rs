@@ -80,31 +80,18 @@ pub fn extract(
         return module;
     }
     match language(path) {
-        Some("rust") => rust::scan::collect(
-            module,
-            text,
-            tree,
-            registrations,
-            interop::observe,
-            relations::record,
-        ),
-        Some("python") => python::scan::collect(
-            module,
-            text,
-            tree,
-            registrations,
-            interop::observe,
-            relations::record,
-        ),
+        Some("rust") => rust::scan::collect(module, text, tree, registrations, interop::observe),
+        Some("python") => {
+            python::scan::collect(module, text, tree, registrations, interop::observe)
+        }
         Some("typescript") => typescript::scan::collect(
             module,
             text,
             tree,
             registrations,
             interop::observe,
-            |m, text, n, l| {
+            |m, text, n, _| {
                 resources::dom::script::observe(m, text, n, (0, 0));
-                relations::record(m, text, n, l)
             },
         ),
         _ => module,

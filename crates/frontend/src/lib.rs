@@ -93,3 +93,41 @@ pub fn unwrap(mut fun: Node) -> Option<Node> {
     }
     Some(fun)
 }
+
+pub type Import = (String, (String, String));
+pub fn record(
+    m: &mut Module,
+    text: &str,
+    n: Node,
+    kind: &str,
+    imported: Option<Import>,
+    uses_type: bool,
+) {
+    use codegraph_api::Relation;
+    use codegraph_syntax::field;
+    let mut add = |kind: &str, symbol: &str, detail: &str, at: Node| {
+        let (line, column) = coordinates(text, at);
+        m.relations.push(Relation {
+            kind: kind.into(),
+            symbol: symbol.into(),
+            detail: detail.into(),
+            line,
+            column,
+        });
+    };
+
+    if let Some((name, (src, original))) = imported {
+        add("import", &name, &format!("{original} from {src}"), n);
+    }
+    if !kind.is_empty()
+        && let Some(id) = n.child_by_field_name("name")
+    {
+        add(kind, raw(text, id), "", id);
+    }
+    if uses_type
+        && let Some(owner) =
+            ancestors(n).find_map(|v| field(text, v, "name").or_else(|| field(text, v, "pattern")))
+    {
+        add("uses-type", owner, raw(text, n), n);
+    }
+}

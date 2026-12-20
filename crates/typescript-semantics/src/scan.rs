@@ -104,7 +104,7 @@ pub fn collect(
     tree: Node,
     registrations: &Sites,
     observe: Observer,
-    record: Observer,
+    script: Observer,
 ) -> Module {
     let file_test = codegraph_project::is_test_file(&module.path);
     let mut scan = Scan::default();
@@ -113,7 +113,8 @@ pub fn collect(
     walk(tree, |n| {
         observe(&mut module, text, n, "typescript");
         typescript::observe::observe(&mut module, text, n);
-        record(&mut module, text, n, "typescript");
+        script(&mut module, text, n, "typescript");
+        structural(&mut module, text, n);
         let callback = n.kind() == "identifier"
             && n.parent()
                 .is_some_and(|p| matches!(p.kind(), "arguments" | "jsx_expression"));
@@ -182,4 +183,29 @@ pub fn collect(
     module.facts = Some(Box::new(js.facts));
     scan.finish(&mut module);
     module
+}
+fn structural(m: &mut Module, text: &str, n: Node) {
+    let kind = match n.kind() {
+        "enum_declaration" => "enum",
+        "interface_declaration" => "interface",
+        "type_alias_declaration" => "type",
+        "class_declaration" => "class",
+        "method_signature" => "signature",
+        _ => "",
+    };
+    codegraph_frontend::record(
+        m,
+        text,
+        n,
+        kind,
+        crate::observe::import(text, n),
+        n.kind() == "type_identifier"
+            && n.parent().is_some_and(|p| {
+                matches!(
+                    p.kind(),
+                    "type_annotation" | "type_arguments" | "type" | "generic_type" | "array_type"
+                )
+            }),
+    );
+    crate::observe::relations(m, text, n);
 }
