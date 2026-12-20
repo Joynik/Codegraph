@@ -70,13 +70,11 @@ fn address(setup: &Setup) -> Result<PathBuf> {
     if crate::profiles::policy(&setup.lang).shared_owner {
         // A Rust workspace has one queue regardless of client, terminal or idle policy.
         (&setup.root, &setup.lang, &setup.cmd).hash(&mut hash);
-        std::env::var_os("HOME").hash(&mut hash);
     } else {
         setup.hash(&mut hash);
-        if setup.lang == "swift" {
-            std::env::var_os("HOME").hash(&mut hash);
-            std::env::var_os("SWIFTPM_MODULECACHE_OVERRIDE").hash(&mut hash);
-        }
+    }
+    for key in crate::profiles::policy(&setup.lang).session_env {
+        std::env::var_os(key).hash(&mut hash);
     }
     let program = setup.cmd.first().context("empty server command")?;
     workspace::hash_search_path(&mut hash, program);

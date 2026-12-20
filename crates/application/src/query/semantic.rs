@@ -59,7 +59,7 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) ->
     let identity = config
         .identity(lang, root)
         .context("server identity unavailable")?;
-    if lang == "rust" {
+    if crate::profiles::policy(lang).offline {
         "membership-v1".hash(&mut hash);
     }
     (crate::profiles::versions(lang), root, config, identity).hash(&mut hash);
@@ -74,19 +74,19 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) ->
 }
 // Offline readers still validate the command, wrapper scripts, environment,
 // dependencies and source generation. Prefer exact tool identity when present.
-fn offline_profile(root: &Path, config: &Config) -> u64 {
+fn offline_profile(lang: &str, root: &Path, config: &Config) -> u64 {
     use std::os::unix::fs::MetadataExt;
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
     (
-        crate::profiles::versions("rust"),
-        "rust-analyzer-membership-v1",
+        crate::profiles::versions(lang),
+        "workspace-membership-v1",
         root,
-        &config.rust,
-        workspace::dependency_stamp(root, "rust"),
+        config.commands.get(lang),
+        workspace::dependency_stamp(root, lang),
     )
         .hash(&mut hash);
     workspace::hash_environment(&mut hash);
-    for arg in config.rust.iter().skip(1) {
+    for arg in config.commands.get(lang).into_iter().flatten().skip(1) {
         if let Ok(m) = root.join(arg).metadata()
             && m.is_file()
         {
@@ -99,10 +99,13 @@ impl Layer {
     fn compatible(&self, base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) -> bool {
         match settings(base, root, lang, args, index) {
             Ok(profile) => profile == self.settings,
-            Err(_) if lang == "rust" && args.policy(lang) == analysis::Policy::Indexed => {
+            Err(_)
+                if crate::profiles::policy(lang).offline
+                    && args.policy(lang) == analysis::Policy::Indexed =>
+            {
                 Config::load(base, args.config.as_deref()).is_ok_and(|config| {
                     config.identity(lang, root).is_none()
-                        && self.offline == Some(offline_profile(root, &config))
+                        && self.offline == Some(offline_profile(lang, root, &config))
                 })
             }
             Err(_) => false,
@@ -261,14 +264,19 @@ fn build(
     let _exclusive;
     let mut owned;
     let mut config = config;
-    let initial_lock = lang == "rust" && !root.join("Cargo.lock").try_exists()?;
+    let startup = crate::profiles::policy(lang)
+        .startup_file
+        .map(|name| root.join(name));
+    let initial_lock = startup.as_ref().map(|path| path.try_exists()).transpose()? == Some(false);
     let p = if let Some((p, stamp)) = existing {
         let mut current = workspace::stamp(root, &[], lang)?;
         // A new rust-analyzer can create the first lockfile while initializing.
         // Never excuse changes to an existing lockfile or any open document.
-        let lock = root.join("Cargo.lock");
-        if lang == "rust" && p.opened.is_empty() && !stamp.files.contains_key(&lock) {
-            current.files.remove(&lock);
+        if let Some(lock) = startup.as_ref()
+            && p.opened.is_empty()
+            && !stamp.files.contains_key(lock)
+        {
+            current.files.remove(lock);
         }
         ensure!(
             current == *stamp,
@@ -292,7 +300,7 @@ fn build(
         }
         owned = Project::start(root, lang, &cmd, args, None)?;
         // Cargo metadata can create the first lockfile before quiescence.
-        if initial_lock && root.join("Cargo.lock").is_file() {
+        if initial_lock && startup.is_some_and(|path| path.is_file()) {
             ensure!(
                 Config::load(base, args.config.as_deref())?.command(lang, root)? == cmd,
                 "server changed during startup"
@@ -345,12 +353,13 @@ fn build(
             && p.command_id == Config::load(base, args.config.as_deref())?.identity(lang, root),
         "changed during semantic indexing"
     );
-    if lang == "rust" {
+    if crate::profiles::policy(lang).offline {
         ensure!(
             crate::settings::options(base, args.config.as_deref())?.policies == args.policies,
             "Rust analysis policy changed during enrichment"
         );
         layer.offline = Some(offline_profile(
+            lang,
             root,
             &Config::load(base, args.config.as_deref())?,
         ));
@@ -366,7 +375,7 @@ fn build(
         );
     }
     publish(base, &file, layer, || {
-        if lang == "rust" {
+        if crate::profiles::policy(lang).offline {
             ensure!(
                 Index::current(base)?.semantic_key(lang) == key
                     && settings(base, root, lang, args, index)? == config

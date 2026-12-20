@@ -24,7 +24,3 @@ pub fn occurrence_kinds(lang: &str, files: usize) -> Option<&'static [&'static s
     let (min, kinds) = policy(lang).occurrences?;
     (files >= min).then_some(kinds)
 }
-pub fn generic(lang: &str) -> bool {
-    codegraph_languages::KNOWN.contains(&lang)
-        && !matches!(lang, "swift" | "rust" | "python" | "typescript")
-}

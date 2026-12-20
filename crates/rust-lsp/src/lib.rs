@@ -73,6 +73,10 @@ pub fn policy() -> codegraph_server_policy::Policy {
     codegraph_server_policy::Policy {
         workspace_members: true,
         shared_owner: true,
+        default_command: &["rust-analyzer"],
+        startup_file: Some("Cargo.lock"),
+        offline: true,
+        session_env: &["HOME"],
         native: true,
         occurrences: Some((256, &["identifier", "field_identifier"])),
         ..Default::default()

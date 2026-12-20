@@ -55,10 +55,8 @@ impl Destination for Args {
 #[derive(Deserialize, Hash)]
 #[serde(deny_unknown_fields)]
 struct Config {
-    rust: Vec<String>,
-    python: Vec<String>,
     #[serde(skip)]
-    generic_servers: std::collections::BTreeMap<String, Vec<String>>,
+    commands: std::collections::BTreeMap<String, Vec<String>>,
     typescript: Option<Vec<String>>,
     #[cfg(feature = "swift")]
     swift: swift::Settings,
@@ -77,9 +75,7 @@ impl Config {
     }
     // Identify the server without executing a version probe on offline queries.
     fn identity(&self, lang: &str, root: &Path) -> Option<u64> {
-        if lang == "rust" {
-            return workspace::command_id(root, &self.rust);
-        }
+        codegraph_languages::provider(lang)?;
         #[cfg(feature = "swift")]
         if lang == "swift" {
             return workspace::command_id(
@@ -87,11 +83,8 @@ impl Config {
                 &self.swift.server_args(root, false, logging::error).ok()?,
             );
         }
-        if lang == "python" {
-            return workspace::command_id(root, &self.python);
-        }
-        if profiles::generic(lang) {
-            return workspace::command_id(root, self.generic_servers.get(lang)?);
+        if let Some(command) = self.commands.get(lang) {
+            return workspace::command_id(root, command);
         }
         if lang != "typescript" {
             return None;
@@ -112,14 +105,12 @@ impl Config {
     }
     fn command(self, lang: &str, root: &Path) -> Result<Vec<String>> {
         let _ = root;
+        ensure!(
+            codegraph_languages::provider(lang).is_some(),
+            "unsupported server: {lang}"
+        );
         match lang {
-            "rust" => Ok(self.rust),
-            "python" => Ok(self.python),
-            l if profiles::generic(l) => self
-                .generic_servers
-                .get(l)
-                .cloned()
-                .context("language server is not configured"),
+            l if self.commands.contains_key(l) => Ok(self.commands[l].clone()),
             #[cfg(feature = "swift")]
             "swift" => self.swift.server_args(root, true, logging::error),
             #[cfg(feature = "typescript")]
@@ -580,7 +571,8 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
     }
     if let Some(bin) = &args.rust_native {
         ensure!(
-            bin.is_absolute()
+            codegraph_languages::provider("rust").is_some_and(|p| p.native)
+                && bin.is_absolute()
                 && matches!(
                     args.mode,
                     Mode::Index | Mode::Callees | Mode::Callers | Mode::Impact
@@ -591,10 +583,13 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         args.policies
             .insert("rust".into(), analysis::Policy::Indexed);
     }
-    args.rust_servers = options
-        .rust_servers
-        .clone()
-        .unwrap_or_else(|| vec![codegraph_api::Adapter::named("rust-analyzer")]);
+    args.rust_servers = options.rust_servers.clone().unwrap_or_else(|| {
+        codegraph_languages::provider("rust")
+            .and_then(|p| p.adapter)
+            .map(codegraph_api::Adapter::named)
+            .into_iter()
+            .collect()
+    });
     args.idle_timeout.clone_from(&options.idle_timeout);
     args.hook_minutes = options.hook_timeout_minutes.unwrap_or(30);
     if args.live("rust")

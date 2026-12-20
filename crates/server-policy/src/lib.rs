@@ -1,6 +1,10 @@
 //! Server execution policy. No process or workspace ownership.
 #[derive(Clone, Copy, Default)]
 pub struct Policy {
+    pub default_command: &'static [&'static str],
+    pub startup_file: Option<&'static str>,
+    pub session_env: &'static [&'static str],
+    pub offline: bool,
     pub shared_owner: bool,
     pub workspace_members: bool,
     pub environment: bool,

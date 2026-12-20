@@ -10,8 +10,6 @@ use std::{
 
 const TEMPLATE: &str = include_str!("../../../config.toml");
 const DEFAULTS: &str = r#"
-rust = ["rust-analyzer"]
-python = ["ty","server"]
 prefer_project_tsc = true
 "#;
 
@@ -582,19 +580,27 @@ impl Config {
         if is_standard_tsc(table.get("typescript")) {
             table.remove("typescript");
         }
-        let mut generic_servers = std::collections::BTreeMap::new();
+        let mut commands = std::collections::BTreeMap::new();
         for &lang in codegraph_languages::KNOWN {
-            if !crate::profiles::generic(lang) {
+            if matches!(lang, "swift" | "typescript") {
                 continue;
             }
             if let Some(command) = table.remove(lang) {
-                generic_servers.insert(lang.to_owned(), command.try_into()?);
+                commands.insert(lang.to_owned(), command.try_into()?);
+            } else {
+                let defaults = crate::profiles::policy(lang).default_command;
+                if !defaults.is_empty() {
+                    commands.insert(
+                        lang.to_owned(),
+                        defaults.iter().map(|s| s.to_string()).collect(),
+                    );
+                }
             }
         }
         #[cfg(not(feature = "swift"))]
         table.remove("swift");
         let mut config: Self = table.try_into()?;
-        config.generic_servers = generic_servers;
+        config.commands = commands;
         Ok(config)
     }
 }

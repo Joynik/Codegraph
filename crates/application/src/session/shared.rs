@@ -247,10 +247,11 @@ fn signature(args: &Args) -> Result<u64> {
     for program in [
         #[cfg(feature = "swift")]
         cfg.swift.command.first(),
-        cfg.rust.first(),
-        cfg.python.first(),
         cfg.typescript.as_ref().and_then(|cmd| cmd.first()),
-    ] {
+    ]
+    .into_iter()
+    .chain(cfg.commands.values().map(|cmd| cmd.first()))
+    {
         workspace::hash_search_path(&mut hash, program.map_or("tsc", String::as_str));
     }
     Ok(hash.finish())

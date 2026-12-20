@@ -51,8 +51,8 @@ impl Stamp {
     // Cargo can create a lockfile during initial server loading. Record only
     // this new input. Never mask edits to existing inputs made during startup.
     pub fn record_initial_lock(&mut self, root: &Path, lang: &str) -> Result<()> {
-        if lang == "rust" {
-            let lock = root.join("Cargo.lock");
+        if let Some(name) = crate::profiles::policy(lang).startup_file {
+            let lock = root.join(name);
             if !self.files.contains_key(&lock)
                 && let Ok(meta) = lock.metadata()
             {

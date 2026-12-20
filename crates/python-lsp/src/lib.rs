@@ -144,6 +144,7 @@ pub fn python_dependencies(root: &Path, modules: &[PathBuf]) -> u64 {
 pub fn policy() -> codegraph_server_policy::Policy {
     codegraph_server_policy::Policy {
         environment: true,
+        default_command: &["ty", "server"],
         ..Default::default()
     }
 }
