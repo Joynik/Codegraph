@@ -25,7 +25,9 @@ fn call_target<'a>(
     }
     let render = false;
     let fun = n.child_by_field_name("function")?;
-    let fun = codegraph_frontend::unwrap(fun)?;
+    let fun = codegraph_frontend::unwrap(fun, |kind| {
+        matches!(kind, "parenthesized_expression" | "await_expression")
+    })?;
     let (id, receiver) = match fun.kind() {
         "identifier" => (fun, Receiver::Local),
         "attribute" => {
@@ -241,7 +243,9 @@ pub fn collect(
             edge.effect = effect;
             scan.call(&mut module, from, id, edge);
         }
-        scan.track(text, n, registrations);
+        if matches!(n.kind(), "identifier") {
+            scan.track(text, n, registrations);
+        }
     });
     module.facts = Some(Box::new(py_flow.facts));
     scan.finish(&mut module);
@@ -252,6 +256,18 @@ fn structural(m: &mut Module, text: &str, n: Node) {
         "class_definition" => "class",
         _ => "",
     };
-    codegraph_frontend::record(m, text, n, kind, crate::observe::import(text, n), false);
+    let declaration = if kind.is_empty() {
+        None
+    } else {
+        n.child_by_field_name("name").map(|id| (kind, id))
+    };
+    codegraph_frontend::record(
+        m,
+        text,
+        n,
+        declaration,
+        crate::observe::import(text, n),
+        None,
+    );
     crate::observe::relations(m, text, n);
 }

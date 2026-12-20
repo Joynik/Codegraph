@@ -33,7 +33,9 @@ fn call_target<'a>(
     } else {
         return None;
     };
-    let fun = codegraph_frontend::unwrap(fun)?;
+    let fun = codegraph_frontend::unwrap(fun, |kind| {
+        matches!(kind, "await_expression" | "parenthesized_expression")
+    })?;
     if render && !raw(text, fun).starts_with(char::is_uppercase) {
         return None;
     }
@@ -178,7 +180,9 @@ pub fn collect(
             edge.effect = effect;
             scan.call(&mut module, from, id, edge);
         }
-        scan.track(text, n, registrations);
+        if matches!(n.kind(), "identifier" | "property_identifier") {
+            scan.track(text, n, registrations);
+        }
     });
     module.facts = Some(Box::new(js.facts));
     scan.finish(&mut module);
@@ -193,19 +197,29 @@ fn structural(m: &mut Module, text: &str, n: Node) {
         "method_signature" => "signature",
         _ => "",
     };
+    let declaration = if kind.is_empty() {
+        None
+    } else {
+        n.child_by_field_name("name").map(|id| (kind, id))
+    };
     codegraph_frontend::record(
         m,
         text,
         n,
-        kind,
+        declaration,
         crate::observe::import(text, n),
-        n.kind() == "type_identifier"
+        if n.kind() == "type_identifier"
             && n.parent().is_some_and(|p| {
                 matches!(
                     p.kind(),
                     "type_annotation" | "type_arguments" | "type" | "generic_type" | "array_type"
                 )
-            }),
+            })
+        {
+            ancestors(n).find_map(|v| field(text, v, "name").or_else(|| field(text, v, "pattern")))
+        } else {
+            None
+        },
     );
     crate::observe::relations(m, text, n);
 }

@@ -28,10 +28,7 @@ impl Scan {
         module.functions[from].calls.push(call);
     }
     pub fn track(&mut self, text: &str, n: Node, registrations: &Sites) {
-        if matches!(
-            n.kind(),
-            "identifier" | "field_identifier" | "property_identifier"
-        ) && !self.handled.contains(&n.id())
+        if !self.handled.contains(&n.id())
             && (registrations.is_empty() || !registrations.contains(&coordinates(text, n)))
         {
             self.indirect.insert(raw(text, n).to_string());
@@ -84,11 +81,8 @@ pub fn call(text: &str, id: Node, receiver: Receiver, callback: bool) -> Call {
         to: None,
     }
 }
-pub fn unwrap(mut fun: Node) -> Option<Node> {
-    while matches!(
-        fun.kind(),
-        "await_expression" | "parenthesized_expression" | "generic_function"
-    ) {
+pub fn unwrap(mut fun: Node, wrapped: impl Fn(&str) -> bool) -> Option<Node> {
+    while wrapped(fun.kind()) {
         fun = fun.named_child(0)?
     }
     Some(fun)
@@ -99,12 +93,12 @@ pub fn record(
     m: &mut Module,
     text: &str,
     n: Node,
-    kind: &str,
+    declaration: Option<(&str, Node)>,
     imported: Option<Import>,
-    uses_type: bool,
+    type_owner: Option<&str>,
 ) {
     use codegraph_api::Relation;
-    use codegraph_syntax::field;
+
     let mut add = |kind: &str, symbol: &str, detail: &str, at: Node| {
         let (line, column) = coordinates(text, at);
         m.relations.push(Relation {
@@ -119,15 +113,10 @@ pub fn record(
     if let Some((name, (src, original))) = imported {
         add("import", &name, &format!("{original} from {src}"), n);
     }
-    if !kind.is_empty()
-        && let Some(id) = n.child_by_field_name("name")
-    {
+    if let Some((kind, id)) = declaration {
         add(kind, raw(text, id), "", id);
     }
-    if uses_type
-        && let Some(owner) =
-            ancestors(n).find_map(|v| field(text, v, "name").or_else(|| field(text, v, "pattern")))
-    {
+    if let Some(owner) = type_owner {
         add("uses-type", owner, raw(text, n), n);
     }
 }
