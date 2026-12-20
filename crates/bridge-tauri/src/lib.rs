@@ -1,6 +1,7 @@
 //! Rules share the file parser. Only positioned evidence survives publication.
 pub mod tauri;
-use crate::language;
+use codegraph_api::language;
+use codegraph_syntax as syntax;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -148,7 +149,7 @@ fn independently_registered_rule_receives_the_parsed_tree() {
     ];
     let path = Path::new("demo.rs");
     let text = "fn demo() {}";
-    let tree = crate::parse_source(path, text).unwrap().unwrap();
+    let tree = syntax::parse(path, text).unwrap().unwrap();
     let mut facts = vec![];
     collect(&rules, path, text, tree.root_node(), &mut facts);
     let links = resolve(&rules, &facts, &BTreeSet::new());

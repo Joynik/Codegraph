@@ -18,10 +18,10 @@ pub fn visit(dir: &Path, f: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> 
 pub mod discovery;
 pub use discovery::{Exclusions, global_settings, visit_with_apps};
 pub mod graph;
+pub use bridges as tauri;
+pub use codegraph_bridge_tauri as bridges;
 pub use codegraph_syntax as syntax;
 pub use syntax::{RustTestScopes, evidence, parse as parse_source};
-pub mod bridges;
-pub use bridges as tauri;
 
 pub fn is_test_file(path: &Path) -> bool {
     path.iter().any(|part| {
