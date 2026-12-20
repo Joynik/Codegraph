@@ -217,7 +217,10 @@ impl Args {
         self.policies.get(lang).copied().unwrap_or_default()
     }
     pub fn saved(&self, lang: &str) -> bool {
-        !self.safe && !self.no_index && !self.syntax_only && self.policy(lang) != Policy::Syntax
+        !self.safe
+            && !self.no_index
+            && !self.syntax_only
+            && !matches!(self.policy(lang), Policy::Syntax | Policy::Native)
     }
     pub fn live(&self, lang: &str) -> bool {
         if self.rust_native.is_some()
@@ -228,7 +231,7 @@ impl Args {
         !self.safe
             && !self.syntax_only
             && match self.policy(lang) {
-                Policy::Syntax => false,
+                Policy::Syntax | Policy::Native => false,
                 Policy::Indexed => {
                     !self.no_index && matches!(self.mode, Mode::Index | Mode::Start | Mode::Init)
                 }
