@@ -187,6 +187,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "codegraph-api",
+ "codegraph-dart-syntax",
  "codegraph-python-syntax",
  "codegraph-rust",
  "codegraph-rust-syntax",
@@ -208,6 +209,15 @@ name = "codegraph-dart"
 version = "0.1.0"
 dependencies = [
  "tree-sitter-dart",
+]
+
+[[package]]
+name = "codegraph-dart-syntax"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-syntax",
+ "tree-sitter",
 ]
 
 [[package]]
