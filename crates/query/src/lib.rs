@@ -5,6 +5,9 @@ use std::{
     path::Path,
 };
 pub trait Policy {
+    fn uses_worker(&self, _path: &Path) -> bool {
+        false
+    }
     fn language(&self, path: &Path) -> Option<&'static str>;
     fn destination(&self, call: &Call) -> Option<Id>;
     fn semantic(&self, language: &str) -> bool;
@@ -153,7 +156,9 @@ impl Traversal {
                 } else {
                     format!("{relation} {}{mark}", node.label())
                 };
-                let provenance = if destination(call).is_some()
+                let provenance = if policy.uses_worker(&src.path) {
+                    "nativegraph"
+                } else if destination(call).is_some()
                     && !(call.confirmed
                         && policy
                             .language(&src.path)
