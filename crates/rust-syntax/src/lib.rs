@@ -7,6 +7,7 @@ pub mod infer;
 pub mod macros;
 use codegraph_api::{Receiver, single};
 
+pub mod related;
 mod tests_scope;
 pub use tests_scope::rust_test_item;
 

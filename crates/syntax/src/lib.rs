@@ -115,8 +115,17 @@ pub type Retry = fn(
     &mut dyn FnMut(&[u8]) -> Option<tree_sitter::Tree>,
 ) -> Option<(tree_sitter::Tree, Recovery)>;
 pub type Prepare = for<'a> fn(&std::path::Path, &'a str) -> std::borrow::Cow<'a, [u8]>;
+pub trait EvidenceContext<'a> {
+    fn enrich(&mut self, leaf: Node<'a>, text: &'a str, call: &mut String);
+}
+pub type EvidenceFactory = for<'a> fn(Node<'a>, &'a str) -> Box<dyn EvidenceContext<'a> + 'a>;
 #[derive(Default)]
 pub struct SourceRules {
+    pub context: Option<EvidenceFactory>,
+    pub test_item: Option<fn(&str, Node) -> bool>,
+    pub definitions: &'static [&'static str],
+    pub calls: &'static [&'static str],
+    pub guards: &'static [&'static str],
     pub retry: Option<Retry>,
     pub prepare: Option<Prepare>,
     pub latin1: Option<fn(&[u8]) -> bool>,

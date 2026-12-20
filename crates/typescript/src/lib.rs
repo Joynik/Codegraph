@@ -1,7 +1,20 @@
 pub use tree_sitter_typescript::{LANGUAGE_TSX, LANGUAGE_TYPESCRIPT};
 
 pub fn source_rules() -> codegraph_syntax::SourceRules {
-    Default::default()
+    codegraph_syntax::SourceRules {
+        definitions: &[
+            "function_declaration",
+            "method_definition",
+            "arrow_function",
+        ],
+        calls: &[
+            "call_expression",
+            "jsx_opening_element",
+            "jsx_self_closing_element",
+        ],
+        guards: &["if_statement"],
+        ..Default::default()
+    }
 }
 pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_api::Provider {
     name: "typescript",

@@ -2,6 +2,9 @@ pub use tree_sitter_python::LANGUAGE;
 
 pub fn source_rules() -> codegraph_syntax::SourceRules {
     codegraph_syntax::SourceRules {
+        definitions: &["function_definition"],
+        calls: &["call"],
+        guards: &["if_statement"],
         latin1: Some(latin1),
         ..Default::default()
     }

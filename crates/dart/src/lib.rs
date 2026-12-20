@@ -1,6 +1,11 @@
 pub use tree_sitter_dart::LANGUAGE;
 pub fn source_rules() -> codegraph_syntax::SourceRules {
-    Default::default()
+    codegraph_syntax::SourceRules {
+        definitions: &["function_declaration"],
+        calls: &["call_expression"],
+        guards: &["if_statement"],
+        ..Default::default()
+    }
 }
 pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_api::Provider {
     name: "dart",

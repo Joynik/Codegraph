@@ -56,6 +56,11 @@ pub fn rust_module(file: &Path, source: &str, paths: &HashMap<PathBuf, usize>) -
 
 pub fn source_rules() -> codegraph_syntax::SourceRules {
     codegraph_syntax::SourceRules {
+        context: Some(codegraph_rust_syntax::related::context),
+        test_item: Some(codegraph_rust_syntax::rust_test_item),
+        definitions: &["function_item"],
+        calls: &["call_expression", "macro_invocation"],
+        guards: &["if_expression"],
         retry: Some(retry),
         ..Default::default()
     }

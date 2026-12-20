@@ -1,13 +1,10 @@
-//! Parse using the enabled grammar registry.
-#[cfg(feature = "rust")]
-use codegraph_rust_syntax::rust_test_item;
+//! Parse with registered grammars and per-language source hooks.
 pub use codegraph_syntax::*;
 
 mod recovery;
 
-mod related;
 use anyhow::{Context, Result};
-use codegraph_languages::language;
+
 use std::path::Path;
 use tree_sitter::{Node, Parser, Tree};
 
@@ -62,21 +59,16 @@ pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Reco
     Ok(Some((tree, None)))
 }
 #[derive(Default)]
-pub struct RustTestScopes(Vec<std::ops::Range<tree_sitter::Point>>);
-impl RustTestScopes {
-    #[cfg(not(feature = "rust"))]
-    pub fn parse(_text: &str) -> Result<Self> {
-        Ok(Self::default())
-    }
-    #[cfg(feature = "rust")]
-    pub fn parse(text: &str) -> Result<Self> {
+pub struct TestScopes(Vec<std::ops::Range<tree_sitter::Point>>);
+impl TestScopes {
+    pub fn parse(path: &Path, text: &str) -> Result<Self> {
         let mut ranges = Self::default();
-        if text.contains("test")
-            && let Some(tree) = parse(Path::new("source.rs"), text)?
+        if let Some(test_item) = codegraph_languages::source_rules(path).test_item
+            && let Some(tree) = parse(path, text)?
         {
             walk(tree.root_node(), |n| {
-                if rust_test_item(text, n) {
-                    ranges.0.push(n.start_position()..n.end_position());
+                if test_item(text, n) {
+                    ranges.0.push(n.start_position()..n.end_position())
                 }
             });
         }
@@ -88,39 +80,6 @@ impl RustTestScopes {
     }
 }
 
-// Only show simple destructuring. Never copy a guard, literal or adjacent arm.
-fn dispatch(site: Node, text: &str) -> Option<String> {
-    let arm = ancestors(site)
-        .take_while(|n| !matches!(n.kind(), "function_item" | "closure_expression"))
-        .find(|n| n.kind() == "match_arm")?;
-    if site.start_byte() < arm.child_by_field_name("value")?.start_byte() {
-        return None;
-    }
-    let pattern = arm.child_by_field_name("pattern")?;
-    let item = pattern.named_child(0)?;
-    if item.kind() != "struct_pattern" || item.end_byte() - item.start_byte() > 128 {
-        return None;
-    }
-    let name = field(text, item, "type")?;
-    let fields = raw(text, item)
-        .strip_prefix(name)?
-        .trim()
-        .strip_prefix('{')?
-        .strip_suffix('}')?;
-    if !name.contains("::")
-        || !fields
-            .chars()
-            .all(|c| c.is_alphabetic() || c.is_whitespace() || "_,.".contains(c))
-    {
-        return None;
-    }
-    let fields = fields.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(format!(
-        "{name} {{ {fields} }}@{}",
-        item.start_position().row + 1
-    ))
-}
-
 /// Extract bounded evidence for one-based Unicode positions, parsing each source once.
 pub fn evidence(
     path: &Path,
@@ -128,10 +87,10 @@ pub fn evidence(
     sites: &[(usize, usize, bool)],
 ) -> Result<Vec<Option<String>>> {
     let tree = parse(path, text)?;
+    let rules = codegraph_languages::source_rules(path);
     let mut related = tree
         .as_ref()
-        .filter(|_| language(path) == Some("rust"))
-        .map(|t| related::Related::collect(t.root_node(), text));
+        .and_then(|tree| rules.context.map(|build| build(tree.root_node(), text)));
     let lines: Vec<_> = text.split('\n').collect();
     Ok(sites
         .iter()
@@ -145,43 +104,16 @@ pub fn evidence(
                 .named_descendant_for_point_range(p, p)?;
             let chain = || std::iter::once(leaf).chain(ancestors(leaf));
             let (piece, end) = if definition {
-                let node = chain().find(|n| {
-                    matches!(
-                        n.kind(),
-                        "function_item"
-                            | "function_definition"
-                            | "function_declaration"
-                            | "method_definition"
-                            | "arrow_function"
-                    )
-                })?;
+                let node = chain().find(|n| rules.definitions.contains(&n.kind()))?;
                 (node, node.child_by_field_name("body")?.start_byte())
             } else {
-                let node = chain().find(|n| {
-                    matches!(
-                        n.kind(),
-                        "call_expression"
-                            | "call"
-                            | "macro_invocation"
-                            | "jsx_opening_element"
-                            | "jsx_self_closing_element"
-                    )
-                })?;
+                let node = chain().find(|n| rules.calls.contains(&n.kind()))?;
                 (node, node.end_byte())
             };
             let guard = chain()
-                .take_while(|n| {
-                    !matches!(
-                        n.kind(),
-                        "function_item"
-                            | "function_definition"
-                            | "function_declaration"
-                            | "method_definition"
-                            | "arrow_function"
-                    )
-                })
+                .take_while(|n| !rules.definitions.contains(&n.kind()))
                 .find_map(|n| {
-                    if !matches!(n.kind(), "if_expression" | "if_statement") {
+                    if !rules.guards.contains(&n.kind()) {
                         return None;
                     }
                     let branch = n.child_by_field_name("consequence")?;
@@ -215,14 +147,8 @@ pub fn evidence(
                 out
             };
             let mut call = clip(piece, end, 180);
-            if !definition
-                && related.is_some()
-                && let Some(arm) = dispatch(leaf, text)
-            {
-                call = format!("{arm} ⇒ {call}");
-            }
-            if !definition && let Some(hint) = related.as_mut().and_then(|r| r.hints(leaf, text)) {
-                call.push_str(&format!(" [before: {hint}]"));
+            if !definition && let Some(r) = related.as_mut() {
+                r.enrich(leaf, text, &mut call);
             }
             Some(if let Some(condition) = guard {
                 format!("if {} ⇒ {call}", clip(condition, condition.end_byte(), 80))

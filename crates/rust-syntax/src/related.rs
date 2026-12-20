@@ -1,6 +1,7 @@
 //! Bounded context for Rust statements that must succeed before a reported site.
-use super::*;
+use codegraph_syntax::*;
 use std::collections::{HashMap, HashSet};
+use tree_sitter::Node;
 
 #[derive(Default)]
 pub(super) struct Related<'a> {
@@ -171,4 +172,50 @@ fn lookup(text: &str, store: Node, site: Node) -> Option<String> {
         "{name}.get({id}{suffix})@{}",
         call.start_position().row + 1
     ))
+}
+// Only show simple destructuring. Never copy a guard, literal or adjacent arm.
+fn dispatch(site: Node, text: &str) -> Option<String> {
+    let arm = ancestors(site)
+        .take_while(|n| !matches!(n.kind(), "function_item" | "closure_expression"))
+        .find(|n| n.kind() == "match_arm")?;
+    if site.start_byte() < arm.child_by_field_name("value")?.start_byte() {
+        return None;
+    }
+    let pattern = arm.child_by_field_name("pattern")?;
+    let item = pattern.named_child(0)?;
+    if item.kind() != "struct_pattern" || item.end_byte() - item.start_byte() > 128 {
+        return None;
+    }
+    let name = field(text, item, "type")?;
+    let fields = raw(text, item)
+        .strip_prefix(name)?
+        .trim()
+        .strip_prefix('{')?
+        .strip_suffix('}')?;
+    if !name.contains("::")
+        || !fields
+            .chars()
+            .all(|c| c.is_alphabetic() || c.is_whitespace() || "_,.".contains(c))
+    {
+        return None;
+    }
+    let fields = fields.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(format!(
+        "{name} {{ {fields} }}@{}",
+        item.start_position().row + 1
+    ))
+}
+
+pub fn context<'a>(root: Node<'a>, text: &'a str) -> Box<dyn EvidenceContext<'a> + 'a> {
+    Box::new(Related::collect(root, text))
+}
+impl<'a> EvidenceContext<'a> for Related<'a> {
+    fn enrich(&mut self, leaf: Node<'a>, text: &'a str, call: &mut String) {
+        if let Some(arm) = dispatch(leaf, text) {
+            *call = format!("{arm} ⇒ {call}");
+        }
+        if let Some(hint) = self.hints(leaf, text) {
+            call.push_str(&format!(" [before: {hint}]"));
+        }
+    }
 }

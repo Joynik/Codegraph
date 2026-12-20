@@ -530,7 +530,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "codegraph-languages",
- "codegraph-rust-syntax",
  "codegraph-syntax",
  "tree-sitter",
 ]
@@ -603,6 +602,7 @@ name = "codegraph-rust"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-rust-syntax",
  "codegraph-syntax",
  "tree-sitter",
  "tree-sitter-rust",

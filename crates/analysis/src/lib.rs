@@ -7,7 +7,7 @@ pub mod graph;
 pub use bridges as tauri;
 pub use codegraph_bridge_tauri as bridges;
 pub use codegraph_parser as syntax;
-pub use syntax::{RustTestScopes, evidence, parse as parse_source};
+pub use syntax::{TestScopes, evidence, parse as parse_source};
 
 pub use codegraph_storage::Generation;
 pub type Index = codegraph_storage::Index<graph::Graph>;

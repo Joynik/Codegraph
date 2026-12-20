@@ -153,7 +153,7 @@ struct Project {
     file_order: std::collections::VecDeque<String>,
     file_bytes: usize,
     line_blocks: HashMap<String, Vec<usize>>,
-    test_scopes: HashMap<String, codegraph::RustTestScopes>,
+    test_scopes: HashMap<String, codegraph::TestScopes>,
 }
 impl Project {
     fn start(

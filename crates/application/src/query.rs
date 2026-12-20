@@ -470,11 +470,11 @@ impl Project {
         let prefix = String::from_utf16(&line.encode_utf16().take(ch).collect::<Vec<_>>())?;
         let col = prefix.chars().count() + 1;
         let mut test = codegraph::is_test_file(Path::new(&path));
-        if !test && language(&file) == Some("rust") {
+        if !test && codegraph_languages::source_rules(&file).test_item.is_some() {
             if !self.test_scopes.contains_key(uri) {
                 self.test_scopes.insert(
                     uri.into(),
-                    codegraph::RustTestScopes::parse(&self.files[uri])?,
+                    codegraph::TestScopes::parse(&file, &self.files[uri])?,
                 );
             }
             test = self.test_scopes[uri].contains(row, prefix.len());

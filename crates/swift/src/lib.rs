@@ -1,6 +1,9 @@
 pub use tree_sitter_swift::LANGUAGE;
 pub fn source_rules() -> codegraph_syntax::SourceRules {
     codegraph_syntax::SourceRules {
+        definitions: &["function_declaration"],
+        calls: &["call_expression"],
+        guards: &["if_statement"],
         retry: Some(retry),
         ..Default::default()
     }
