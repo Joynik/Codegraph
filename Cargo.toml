@@ -15,18 +15,11 @@ codegraph-core = { path = "crates/core", version = "0.1.0" }
 
 [dev-dependencies]
 anyhow = "1.0.105"
-clap = { version = "4.6.10", features = ["derive"] }
-ignore = "=0.4.34"
 libc = "0.2.191"
-notify = "9.0.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-signal-hook = "0.4.6"
 tempfile = "3.27.0"
 toml = "1.2.3"
-tree-sitter = "=0.27.3"
-url = "2.5.9"
-xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }
 
 [workspace]
 exclude = ["tools/ra-native"]

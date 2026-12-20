@@ -244,12 +244,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-bridge-build"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-languages",
+ "serde",
+]
+
+[[package]]
+name = "codegraph-bridge-dom"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "codegraph-bridge-ffi"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-bridge-build",
+ "codegraph-languages",
+ "codegraph-syntax",
+ "serde",
+ "tree-sitter",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "codegraph-bridge-tauri"
+version = "0.1.0"
+dependencies = [
+ "codegraph-languages",
+ "codegraph-syntax",
+ "serde",
+ "tree-sitter",
+]
+
+[[package]]
 name = "codegraph-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
  "codegraph-api",
  "codegraph-core",
+ "codegraph-languages",
  "codegraph-rust-lsp",
  "serde",
  "serde_json",
@@ -262,9 +302,20 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "codegraph-api",
+ "codegraph-bridge-build",
+ "codegraph-bridge-dom",
+ "codegraph-bridge-ffi",
+ "codegraph-bridge-tauri",
+ "codegraph-css-syntax",
+ "codegraph-dart-syntax",
+ "codegraph-html-syntax",
+ "codegraph-languages",
+ "codegraph-python-syntax",
  "codegraph-rust",
  "codegraph-rust-syntax",
+ "codegraph-swift-syntax",
  "codegraph-syntax",
+ "codegraph-typescript-syntax",
  "ignore",
  "libc",
  "serde",
@@ -273,6 +324,75 @@ dependencies = [
  "tree-sitter",
  "url",
  "xxhash-rust",
+]
+
+[[package]]
+name = "codegraph-css"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "tree-sitter",
+ "tree-sitter-css",
+]
+
+[[package]]
+name = "codegraph-css-syntax"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-syntax",
+ "tree-sitter",
+]
+
+[[package]]
+name = "codegraph-dart"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "tree-sitter",
+ "tree-sitter-dart",
+]
+
+[[package]]
+name = "codegraph-dart-syntax"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-syntax",
+ "tree-sitter",
+]
+
+[[package]]
+name = "codegraph-html"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "tree-sitter",
+ "tree-sitter-html",
+]
+
+[[package]]
+name = "codegraph-html-syntax"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-syntax",
+ "tree-sitter",
+]
+
+[[package]]
+name = "codegraph-languages"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-css",
+ "codegraph-dart",
+ "codegraph-html",
+ "codegraph-python",
+ "codegraph-rust",
+ "codegraph-swift",
+ "codegraph-typescript",
+ "tree-sitter",
 ]
 
 [[package]]
@@ -294,10 +414,28 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "codegraph-api",
  "codegraph-cli",
+ "codegraph-languages",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "codegraph-python"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "tree-sitter",
+ "tree-sitter-python",
+]
+
+[[package]]
+name = "codegraph-python-syntax"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-syntax",
+ "tree-sitter",
 ]
 
 [[package]]
@@ -308,12 +446,13 @@ dependencies = [
  "clap",
  "codegraph-api",
  "codegraph-cli",
+ "codegraph-languages",
  "codegraph-lsp",
  "codegraph-output",
  "codegraph-rust-lsp",
  "codegraph-storage",
+ "codegraph-watch",
  "libc",
- "notify 9.0.0",
  "serde",
  "serde_json",
  "signal-hook",
@@ -344,6 +483,7 @@ name = "codegraph-rust"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "tree-sitter",
  "tree-sitter-rust",
 ]
 
@@ -382,19 +522,61 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-swift"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "tree-sitter",
+ "tree-sitter-swift",
+]
+
+[[package]]
+name = "codegraph-swift-syntax"
+version = "0.1.0"
+dependencies = [
+ "codegraph-syntax",
+ "tree-sitter",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "codegraph-syntax"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "codegraph-api",
+ "codegraph-dart",
+ "codegraph-languages",
  "codegraph-rust",
+ "codegraph-swift",
  "tree-sitter",
- "tree-sitter-css",
- "tree-sitter-dart",
- "tree-sitter-html",
- "tree-sitter-python",
- "tree-sitter-swift",
+]
+
+[[package]]
+name = "codegraph-typescript"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "tree-sitter",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "codegraph-typescript-syntax"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-syntax",
+ "tree-sitter",
+]
+
+[[package]]
+name = "codegraph-watch"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-storage",
+ "notify 9.0.0",
 ]
 
 [[package]]

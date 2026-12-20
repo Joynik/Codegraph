@@ -17,6 +17,8 @@ mod swift;
 mod typescript;
 mod workspace;
 use anyhow::{Context, Result, bail, ensure};
+#[cfg(test)]
+use clap::Parser;
 use clap::ValueEnum;
 use serde::Deserialize;
 use serde_json::{Value, json};
