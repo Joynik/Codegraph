@@ -10,6 +10,7 @@ pub use codegraph_parser as syntax;
 pub use syntax::{TestScopes, evidence, parse as parse_source};
 
 pub use codegraph_storage::Generation;
+pub use codegraph_storage::native;
 pub type Index = codegraph_storage::Index<graph::Graph>;
 impl codegraph_storage::Backend for graph::Graph {
     fn analyzer_versions() -> Vec<(&'static str, &'static str)> {
@@ -47,6 +48,9 @@ impl codegraph_storage::Backend for graph::Graph {
     }
     fn resources(lang: &str) -> bool {
         graph::resources::supports(lang)
+    }
+    fn supplement(module: &mut graph::Module, text: &str, tree: tree_sitter::Node) {
+        graph::supplement(module, text, tree);
     }
     fn extract(
         path: &std::path::Path,

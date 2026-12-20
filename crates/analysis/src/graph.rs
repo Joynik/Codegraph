@@ -125,3 +125,9 @@ pub fn ambiguous(
 pub fn flow(lang: &str) -> Option<codegraph_frontend::FlowReporter> {
     registry::by_language(lang)?.flow()
 }
+
+pub(crate) fn supplement(module: &mut Module, text: &str, tree: tree_sitter::Node) {
+    if let Some(analyzer) = language(&module.path).and_then(registry::by_language) {
+        analyzer.supplement(module, text, tree, interop::observe);
+    }
+}
