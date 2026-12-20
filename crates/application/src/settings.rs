@@ -134,16 +134,8 @@ fn normalize(entries: &mut toml::Table) -> Result<()> {
         Some(_) => anyhow::bail!("Use idle_timeout in a language section"),
         None => toml::Table::new(),
     };
-    for section in codegraph_languages::KNOWN
-        .iter()
-        .copied()
-        .chain(["javascript"])
-    {
-        let lang = if section == "javascript" {
-            "typescript"
-        } else {
-            section
-        };
+    for (section, schema) in codegraph_languages::settings() {
+        let lang = schema.name;
         let lsp = format!("{section}-lsp");
         let mut server = match entries.remove(&lsp) {
             Some(Value::Table(t)) => t,
@@ -169,7 +161,7 @@ fn normalize(entries: &mut toml::Table) -> Result<()> {
         }
         let fields = match entries.remove(section) {
             Some(Value::Table(t)) => t,
-            Some(v) if v.is_array() && section != "javascript" => {
+            Some(v) if v.is_array() && section == lang => {
                 toml::Table::from_iter([("command".into(), v)])
             }
             Some(_) => anyhow::bail!("Use a [{section}] section"),
@@ -202,7 +194,7 @@ fn normalize(entries: &mut toml::Table) -> Result<()> {
             );
             idle.insert(lang.into(), timeout);
         }
-        if lang == "swift" {
+        if schema.nested {
             if !fields.is_empty() {
                 entries.insert(lang.into(), Value::Table(fields));
             }
@@ -211,7 +203,7 @@ fn normalize(entries: &mut toml::Table) -> Result<()> {
         for (key, v) in fields {
             let target = match key.as_str() {
                 "command" => lang,
-                "prefer_project_tsc" | "trusted_projects" if lang == "typescript" => &key,
+                option if schema.options.contains(&option) => &key,
                 _ => anyhow::bail!("Unknown setting '{key}' in [{section}]"),
             };
             ensure!(

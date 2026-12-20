@@ -106,3 +106,31 @@ pub fn retry(
 pub fn query(lang: &str) -> codegraph_api::QueryRules {
     provider(lang).map(|p| (p.query)()).unwrap_or_default()
 }
+
+/// Configuration names must remain readable even in a reduced build.
+pub struct SettingsSchema {
+    pub name: &'static str,
+    pub nested: bool,
+    pub options: &'static [&'static str],
+}
+pub fn settings() -> impl Iterator<Item = (&'static str, SettingsSchema)> {
+    KNOWN.iter().copied().chain(["javascript"]).map(|section| {
+        let name = if section == "javascript" {
+            "typescript"
+        } else {
+            section
+        };
+        let options: &[&str] = match name {
+            "typescript" => &["prefer_project_tsc", "trusted_projects"],
+            _ => &[],
+        };
+        (
+            section,
+            SettingsSchema {
+                name,
+                nested: name == "swift",
+                options,
+            },
+        )
+    })
+}
