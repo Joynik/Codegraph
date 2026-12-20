@@ -76,18 +76,26 @@ def usage():
         return None
 
 
-def check_budget(before, minutes):
-    if before is None:
-        raise RuntimeError("Cannot check GitHub usage. Check user access.")
-    compute = storage = 0
-    for item in before["items"]:
+def billing_totals(snapshot):
+    compute = storage = net = 0.0
+    for item in snapshot["items"]:
         sku = item["sku"].lower()
+        net += float(item.get("netAmount", 0))
         quantity = float(item.get("grossQuantity", item.get("quantity", 0)))
-        cores = re.search(r"(\d+)[ -]*core", sku)
+        cores = re.search(r"compute_d(\d+)$", sku) or re.search(r"(\d+)[ -]*core", sku)
         if cores:
             compute += quantity * int(cores[1])
         elif "storage" in sku:
             storage += quantity
+        elif "compute" in sku and quantity:
+            raise ValueError("Unknown compute SKU: " + sku)
+    return compute, storage, net
+
+
+def check_budget(before, minutes):
+    if before is None:
+        raise RuntimeError("Cannot check GitHub usage. Check user access.")
+    compute, storage, _ = billing_totals(before)
     if compute + 4 * minutes / 60 > 120 or storage + 35 * minutes / (60 * 28 * 24) > 15:
         raise ValueError("Insufficient free allowance")
 
@@ -624,6 +632,15 @@ def report(directory):
         "quota": f"Estimated {hours:.3f} core-hours ({hours / 120:.2%} of 120 free core-hours). Includes setup and shutdown. Full disk capacity over the session would consume {storage:.4f} GB-month. Billing data may lag.",
         "billing": {k: data.get(k) for k in ["before", "after", "deleted"]},
     }
+    before, after = data.get("before"), data.get("after")
+    if before and after and before["period"] == after["period"] and after["items"]:
+        compute, disk, net = [
+            y - x
+            for x, y in zip(billing_totals(before), billing_totals(after), strict=True)
+        ]
+        result["quota"] += (
+            f" GitHub account change at download: {compute:.4f} core-hours, {disk:.6f} GB-month, USD {net:.4f} net."
+        )
     for i, j in enumerate(jobs, 1):
         for row in j["rows"]:
             result["rows"].append(

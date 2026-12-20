@@ -96,6 +96,21 @@ class ControllerTests(unittest.TestCase):
         (out / "run.log").write_text("corrupted")
         self.assertFalse(cloud.verified(self.root))
 
+    def test_billing_machine_hours(self):
+        totals = cloud.billing_totals(
+            {
+                "items": [
+                    {
+                        "sku": "codespaces_compute_d4",
+                        "grossQuantity": 0.5,
+                        "netAmount": 0,
+                    },
+                    {"sku": "codespaces_storage", "grossQuantity": 0.01},
+                ]
+            }
+        )
+        self.assertEqual(totals, (2, 0.01, 0))
+
     def test_quota(self):
         cloud.check_budget({"items": []}, 60)
         for sku, quantity in (("Compute 8 core", 15), ("Storage", 15)):
