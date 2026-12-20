@@ -1,5 +1,8 @@
 //! Build targets are data only. No manifest or build tool is executed.
-use super::*;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 #[derive(Default)]
 pub struct Target<'a> {
     pub name: &'a str,
@@ -68,7 +71,7 @@ pub fn xcodegen(text: &str) -> Vec<Target<'_>> {
 }
 
 pub use codegraph_model::swift::Build;
-pub(super) fn read(path: &Path, text: &str) -> Vec<Build> {
+pub fn read(path: &Path, text: &str) -> Vec<Build> {
     if path.ends_with("project.pbxproj") {
         return pbx(text);
     }

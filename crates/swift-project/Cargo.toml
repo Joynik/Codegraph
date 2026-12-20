@@ -1,0 +1,8 @@
+[package]
+name = "codegraph-swift-project"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+codegraph-model = { path = "../model", version = "0.1.0" }
