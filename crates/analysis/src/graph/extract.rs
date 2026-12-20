@@ -270,6 +270,16 @@ pub fn extract(
             relations::record,
         );
     }
+    if language(path) == Some("python") {
+        return python::scan::collect(
+            module,
+            text,
+            tree,
+            registrations,
+            interop::observe,
+            relations::record,
+        );
+    }
     let script = language(path) == Some("typescript");
     let mut js = typescript::Builder::default();
     let mut py_flow = python::Builder::default();
