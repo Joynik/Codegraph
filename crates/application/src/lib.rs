@@ -200,7 +200,7 @@ impl Project {
         };
         // A generated package needs its first build before the shorter per-query deadline.
         if prepare_index {
-            server.sync_swift_index()?;
+            codegraph_swift_lsp::sync_swift_index(&mut server)?;
         }
         Ok(Self {
             swift_buffers: Default::default(),

@@ -5,4 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-project = { path = "../project", version = "0.1.0" }
+codegraph-core = { path = "../core", version = "0.1.0" }
 codegraph-server-policy = { path = "../server-policy", version = "0.1.0" }
+anyhow="1"
+tempfile="3.27.0"
+xxhash-rust={version="=0.8.21",features=["xxh3"]}

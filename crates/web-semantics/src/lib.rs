@@ -12,7 +12,6 @@ use std::{
 use tree_sitter::Node;
 use url::Url;
 
-use codegraph_css_semantics::css;
 pub fn collect(m: &mut Module, text: &str, root: Node) -> bool {
     match language(&m.path) {
         #[cfg(feature = "css")]

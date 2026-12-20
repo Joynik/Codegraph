@@ -15,6 +15,9 @@ pub fn profile(
         adapter.options()
     };
     codegraph_lsp::Profile {
+        setup: crate::profiles::policy(lang)
+            .environment
+            .then_some(codegraph_python_lsp::setup),
         options,
         wait: adapter.waits_for_status(),
         mapping: package.map(|p| Box::new(p) as Box<dyn codegraph_lsp::Mapping>),

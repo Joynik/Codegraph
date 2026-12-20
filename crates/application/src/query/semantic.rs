@@ -71,7 +71,7 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) ->
     }
     (root, config, identity).hash(&mut hash);
     workspace::hash_environment(&mut hash);
-    if lang == "python" {
+    if crate::profiles::policy(lang).environment {
         workspace::python_dependencies(root, &workspace::python_modules(index.graph()?))
             .hash(&mut hash);
     }
@@ -204,7 +204,7 @@ pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) ->
             Some((project, stamp)),
             &Index::require(base)?,
         )?;
-        if project.lang == "swift" {
+        if crate::profiles::policy(&project.lang).rebase {
             project.swift_buffers = Buffers::capture(&project.root, stamp);
         }
     }
@@ -226,14 +226,14 @@ fn build(
     if previous.as_ref().is_some_and(|l| l.key == key) {
         return Ok(());
     }
-    if lang == "swift"
+    if crate::profiles::policy(lang).rebase
         && let Some(old) = &previous
         && reuse_swift(base, root, args, index, old, key, &file)?
     {
         return Ok(());
     }
     let g = index.graph()?;
-    let generated = lang == "swift" && crate::swift::generated(root)?;
+    let generated = crate::profiles::policy(lang).rebase && crate::swift::generated(root)?;
     let layout = generated
         .then(|| crate::swift::Layout::read(root))
         .transpose()?;
@@ -316,8 +316,8 @@ fn build(
         &mut owned
     };
     p.excluded = codegraph::Exclusions::load(base)?;
-    if lang == "swift" && !generated {
-        p.server.sync_swift_index()?;
+    if crate::profiles::policy(lang).rebase && !generated {
+        codegraph_swift_lsp::sync_swift_index(&mut p.server)?;
     }
     let caps = &p.server.caps["definitionProvider"];
     let links = &p.server.caps["documentLinkProvider"];
@@ -332,7 +332,7 @@ fn build(
     p.server.request_limit = Some(std::time::Duration::from_secs(args.rpc_timeout));
     let mut layer = Layer {
         key,
-        swift: if lang == "swift" {
+        swift: if crate::profiles::policy(lang).rebase {
             swift::Layout::capture(index)
         } else {
             None
@@ -490,7 +490,7 @@ pub fn load(
     (root, lang): &workspace::Workspace,
     args: &Args,
 ) -> Option<Layer> {
-    if !args.saved(lang) || lang == "rust" && args.rust_native.is_some() {
+    if !args.saved(lang) || crate::profiles::policy(lang).native && args.rust_native.is_some() {
         return None;
     }
     let valid = |l: &Layer| {
@@ -983,7 +983,9 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
             for (root, _) in workspaces.iter().filter(|(_, l)| l == lang) {
                 let file = path(base, root, lang)?;
                 let mut row = json!({"files":files,"state":"missing"});
-                if !args.saved(lang) || lang == "rust" && args.rust_native.is_some() {
+                if !args.saved(lang)
+                    || crate::profiles::policy(lang).native && args.rust_native.is_some()
+                {
                     row["state"] = json!("disabled");
                 } else if file.try_exists()? {
                     match read(&file) {

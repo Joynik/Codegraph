@@ -46,7 +46,7 @@ impl std::fmt::Display for Failure {
 }
 impl std::error::Error for Failure {}
 #[derive(Debug)]
-pub struct RpcError(Option<i64>);
+pub struct RpcError(pub Option<i64>);
 impl RpcError {
     pub fn kind(&self) -> &'static str {
         match self.0 {
@@ -74,7 +74,7 @@ pub struct Server {
     pub client: Option<std::fs::File>,
     child: Child,
     profile: Profile,
-    _ty_cache: Option<tempfile::TempDir>,
+    _cache_dir: Option<tempfile::TempDir>,
     pub reusable: bool,
     input: SyncSender<Value>,
     output: Receiver<Result<Value>>,
@@ -112,7 +112,7 @@ impl Server {
                 .as_ref()
                 .map_err(|e| anyhow::anyhow!("install signal handlers: {e}"))?,
         );
-        let (mut child, ty_cache) = process::spawn(cmd, root, language)?;
+        let (mut child, cache_dir) = process::spawn(cmd, root, profile.setup)?;
         let (input, rx) = mpsc::sync_channel::<Value>(4);
         let (tx, output) = mpsc::sync_channel(1);
         let mut stdin = child.stdin.take().context("stdin")?;
@@ -122,7 +122,7 @@ impl Server {
             language,
             client,
             child,
-            _ty_cache: ty_cache,
+            _cache_dir: cache_dir,
             reusable: false,
             input,
             output,
@@ -303,16 +303,6 @@ impl Server {
             e,
         );
     }
-    pub fn sync_swift_index(&mut self) -> Result<()> {
-        // Older servers can still return partial results without this extension.
-        match self.call("workspace/synchronize", json!({"index": true})) {
-            Ok(_) => Ok(()),
-            Err(e) if matches!(e.downcast_ref::<RpcError>(), Some(RpcError(Some(-32601)))) => {
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
-    }
     pub fn call(&mut self, m: &'static str, p: Value) -> Result<Value> {
         let start = Instant::now();
         let overall = self.deadline;
@@ -429,7 +419,9 @@ pub trait Mapping: Send + Sync {
     fn outgoing(&self, message: &mut Value);
     fn incoming(&self, message: &mut Value);
 }
+pub type Setup = fn(&str, &mut Command) -> Result<Option<tempfile::TempDir>>;
 pub struct Profile {
+    pub setup: Option<Setup>,
     pub wait: bool,
     pub options: Value,
     pub mapping: Option<Box<dyn Mapping>>,

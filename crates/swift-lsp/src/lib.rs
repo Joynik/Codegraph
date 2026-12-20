@@ -460,3 +460,13 @@ pub fn policy() -> codegraph_server_policy::Policy {
         ..Default::default()
     }
 }
+
+use codegraph_lsp::RpcError;
+pub fn sync_swift_index(server: &mut codegraph_lsp::Server) -> Result<()> {
+    // Older servers can still return partial results without this extension.
+    match server.call("workspace/synchronize", serde_json::json!({"index": true})) {
+        Ok(_) => Ok(()),
+        Err(e) if matches!(e.downcast_ref::<RpcError>(), Some(RpcError(Some(-32601)))) => Ok(()),
+        Err(e) => Err(e),
+    }
+}

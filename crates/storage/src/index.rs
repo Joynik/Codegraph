@@ -246,6 +246,7 @@ impl<G: Backend> Index<G> {
     pub fn semantic_scope(&self, lang: &str) -> u64 {
         let mut hash = Xxh3::new();
         VERSION.hash(&mut hash);
+        G::analyzer_versions().hash(&mut hash);
         for path in self.sources().filter(|path| language(path) == Some(lang)) {
             path.hash(&mut hash);
         }
@@ -273,6 +274,7 @@ impl<G: Backend> Index<G> {
         }
         digest((
             VERSION,
+            G::analyzer_versions(),
             &self.snapshot.root,
             hash.finish(),
             &self.snapshot.configs,

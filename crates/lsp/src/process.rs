@@ -28,27 +28,14 @@ impl Drop for Server {
 pub(super) fn spawn(
     cmd: &[String],
     root: &Path,
-    language: &str,
+    setup: Option<Setup>,
 ) -> Result<(Child, Option<tempfile::TempDir>)> {
     let program = cmd.first().context("empty server command")?;
     let mut command = Command::new(program);
-    // ty extracts vendored stubs to its cache. Sandboxes may allow reads
-    // but silently lose external definitions when extraction fails.
-    let mut ty_cache = None;
-    if language == "python" && Path::new(program).file_name().is_some_and(|s| s == "ty") {
-        let normal = std::env::var_os("XDG_CACHE_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache")));
-        if normal.is_none_or(|dir| {
-            let path = dir.join("ty/vendored");
-            let parent = path.ancestors().find(|p| p.is_dir()).unwrap_or(&dir);
-            tempfile::tempfile_in(parent).is_err()
-        }) {
-            let tmp = tempfile::Builder::new().prefix("codegraph-ty-").tempdir()?;
-            command.env("XDG_CACHE_HOME", tmp.path());
-            ty_cache = Some(tmp);
-        }
-    }
+    let cache = setup
+        .map(|f| f(program, &mut command))
+        .transpose()?
+        .flatten();
     let child = command
         .args(&cmd[1..])
         .current_dir(root)
@@ -58,5 +45,5 @@ pub(super) fn spawn(
         .stderr(Stdio::null())
         .spawn()
         .with_context(|| format!("start {program}"))?;
-    Ok((child, ty_cache))
+    Ok((child, cache))
 }
