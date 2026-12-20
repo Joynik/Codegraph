@@ -284,15 +284,9 @@ pub fn serve() -> Result<()> {
                 for slot in slots.values_mut() {
                     slot.used = Instant::now();
                 }
-                for (id, lease) in &state.clients {
-                    if lease.seconds.is_some() {
-                        let _ = File::options()
-                            .write(true)
-                            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                            .open(path(&dir, id))
-                            .and_then(|f| f.set_modified(SystemTime::now()));
-                    }
-                }
+            }
+            if first || changed.is_some() || refreshed {
+                renew_clients(&dir, &state, first);
             }
             let mut degraded: Vec<_> = slots
                 .iter()
@@ -366,4 +360,40 @@ pub fn serve() -> Result<()> {
         thread::sleep(Duration::from_millis(25));
     }
     Ok(())
+}
+
+fn renew_clients(dir: &Path, state: &State, first: bool) {
+    for (id, lease) in &state.clients {
+        if lease.seconds.is_some() && (first || lease.kind == "idle") {
+            touch_client(dir, id);
+        }
+    }
+}
+
+#[test]
+fn indexing_activity_renews_idle_clients_only() {
+    let d = tempfile::tempdir().unwrap();
+    let mut state = State::default();
+    for kind in ["idle", "hook"] {
+        let client = Lease {
+            kind: kind.into(),
+            pid: None,
+            seconds: Some(3),
+            languages: vec![],
+            idle_timeout: Default::default(),
+            token: 1,
+        };
+        let file = path(d.path(), kind);
+        save(d.path(), &file, &client).unwrap();
+        File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        state.clients.insert(kind.into(), client);
+    }
+    renew_clients(d.path(), &state, false);
+    assert!(live(d.path(), "idle", &state.clients["idle"]));
+    assert!(!live(d.path(), "hook", &state.clients["hook"]));
 }

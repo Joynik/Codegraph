@@ -2427,3 +2427,34 @@ fn recovered_source_replaces_empty_semantic_layer() {
     index();
     assert_eq!(references(), 2);
 }
+
+#[test]
+fn foreign_edit_keeps_idle_server_asleep() {
+    let d = fixture();
+    let p = d.path();
+    fs::write(p.join("other.py"), "x=1").unwrap();
+    run(p, &["init", "--index-only", "--no-skill"]);
+    run(p, &["start", "--lang", "rust", "--idle", "1", "--detach"]);
+    let file = codegraph::Index::session_dir(&p.canonicalize().unwrap())
+        .unwrap()
+        .join("session-state");
+    let wait = |ready: &dyn Fn(&serde_json::Value) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            if let Ok(bytes) = fs::read(&file) {
+                let s: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                if ready(&s) {
+                    return s["revision"].as_u64().unwrap();
+                }
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let revision = wait(&|s| s["servers"]["rust"] == "idle");
+    fs::write(p.join("other.py"), "x=2").unwrap();
+    wait(&|s| s["revision"].as_u64().unwrap() > revision && s["updated"] == 1);
+    run(p, &["stop", "--all"]);
+    let events = fs::read_to_string(p.join("events")).unwrap();
+    assert_eq!(events.matches("initialize ").count(), 1, "{events}");
+}

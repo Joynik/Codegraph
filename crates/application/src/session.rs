@@ -488,6 +488,16 @@ impl Monitor {
         if self.generation == Some(current) && self.dependency_key == dependency_key {
             return Ok(false);
         }
+        // The project generation also advances for edits in unrelated languages.
+        if self.generation.is_some()
+            && self.dependency_key == dependency_key
+            && self.args.saved(&setup.lang)
+            && query::semantic::saved_current(base, &setup.root, &setup.lang, &self.args)
+                .unwrap_or(false)
+        {
+            self.generation = Some(current);
+            return Ok(false);
+        }
         logging::new_operation();
         let stamp = workspace::stamp(&setup.root, &[], &setup.lang)?;
         let identity =

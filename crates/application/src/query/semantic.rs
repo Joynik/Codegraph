@@ -181,6 +181,13 @@ pub fn try_warm(project: &mut Project, stamp: &workspace::Stamp, args: &Args) ->
     }
     Ok(())
 }
+pub(crate) fn saved_current(base: &Path, root: &Path, lang: &str, args: &Args) -> Result<bool> {
+    let index = Index::current(base)?;
+    let key = index.semantic_key(lang);
+    let profile = settings(base, root, lang, args, &index)?;
+    Ok(read(&path(base, root, lang)?).is_ok_and(|l| l.key == key && l.settings == profile))
+}
+
 fn build(
     base: &Path,
     root: &Path,

@@ -142,19 +142,23 @@ fn local_id() -> String {
         |id| format!("terminal-{id}"),
     )
 }
+fn touch_client(dir: &Path, id: &str) {
+    if let Ok(file) = fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path(dir, id))
+        && file.metadata().is_ok_and(|m| m.is_file() && m.nlink() == 1)
+    {
+        let _ = file.set_modified(SystemTime::now());
+    }
+}
+
 pub fn touch(base: &Path) {
     if let Ok(Some(_)) = Index::existing_cache_dir(base)
         && let Ok(dir) = Index::session_dir(base)
     {
         for id in [hook_id(), local_id()] {
-            if let Ok(file) = fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(path(&dir, &id))
-                && file.metadata().is_ok_and(|m| m.is_file() && m.nlink() == 1)
-            {
-                let _ = file.set_modified(SystemTime::now());
-            }
+            touch_client(&dir, &id);
         }
     }
 }
