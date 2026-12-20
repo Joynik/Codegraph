@@ -144,6 +144,22 @@ fn lower_layers_do_not_depend_on_hosts() {
         ("syntax", &["codegraph-api"][..]),
         ("query", &["codegraph-core"][..]),
         ("watch", &[][..]),
+        ("lsp", &[][..]),
+        ("ipc", &[][..]),
+        ("server-policy", &[][..]),
+        ("output", &["codegraph-cli"][..]),
+        ("project", &["codegraph-languages"][..]),
+        (
+            "dom",
+            &[
+                "codegraph-core",
+                "codegraph-project",
+                "codegraph-model",
+                "codegraph-parser",
+                "codegraph-bridge-dom",
+                "codegraph-script-bindings",
+            ][..],
+        ),
         ("facts", &[][..]),
         (
             "frontend",
@@ -177,6 +193,64 @@ fn lower_layers_do_not_depend_on_hosts() {
                 !name.starts_with("tree-sitter-"),
                 "{package} links a concrete grammar"
             );
+        }
+    }
+}
+
+#[test]
+fn reusable_layers_cannot_reach_hosts_or_semantic_engines() {
+    use std::collections::{BTreeMap, BTreeSet};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
+    let mut graph = BTreeMap::new();
+    for entry in fs::read_dir(root).unwrap() {
+        let file = entry.unwrap().path().join("Cargo.toml");
+        if !file.is_file() {
+            continue;
+        }
+        let manifest: toml::Table = toml::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+        let mut edges = Vec::new();
+        for section in ["dependencies", "build-dependencies"] {
+            if let Some(table) = manifest.get(section).and_then(toml::Value::as_table) {
+                for (key, dep) in table {
+                    let name = dep
+                        .get("package")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or(key);
+                    if let Some(local) = name.strip_prefix("codegraph-") {
+                        edges.push(local.to_owned());
+                    }
+                }
+            }
+        }
+        graph.insert(
+            manifest["package"]["name"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("codegraph-")
+                .unwrap()
+                .to_owned(),
+            edges,
+        );
+    }
+    for layer in [
+        "storage", "parser", "frontend", "core", "project", "query", "output", "lsp", "watch",
+        "dom",
+    ] {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![layer];
+        while let Some(package) = stack.pop() {
+            if !seen.insert(package) {
+                continue;
+            }
+            assert!(
+                !matches!(
+                    package,
+                    "analysis" | "application" | "bridge-tauri" | "manifests"
+                ) && !package.ends_with("-semantics")
+                    && !package.ends_with("-lsp"),
+                "{layer} reaches {package}"
+            );
+            stack.extend(graph[package].iter().map(String::as_str));
         }
     }
 }

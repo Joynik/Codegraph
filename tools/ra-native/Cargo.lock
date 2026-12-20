@@ -148,6 +148,7 @@ dependencies = [
  "codegraph-core",
  "codegraph-frontend",
  "codegraph-languages",
+ "codegraph-manifests",
  "codegraph-model",
  "codegraph-parser",
  "codegraph-project",
@@ -192,9 +193,10 @@ dependencies = [
 name = "codegraph-bridge-tauri"
 version = "0.1.0"
 dependencies = [
+ "codegraph-ipc",
  "codegraph-languages",
+ "codegraph-script-bindings",
  "codegraph-syntax",
- "serde",
  "tree-sitter",
 ]
 
@@ -205,6 +207,14 @@ dependencies = [
  "codegraph-api",
  "codegraph-model",
  "serde",
+]
+
+[[package]]
+name = "codegraph-dart-project"
+version = "0.1.0"
+dependencies = [
+ "codegraph-model",
+ "codegraph-project",
 ]
 
 [[package]]
@@ -225,11 +235,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tree-sitter",
+]
+
+[[package]]
 name = "codegraph-languages"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
  "codegraph-rust",
+ "codegraph-syntax",
+ "tree-sitter",
+]
+
+[[package]]
+name = "codegraph-manifests"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-bridge-build",
+ "codegraph-core",
+ "codegraph-dart-project",
+ "codegraph-parser",
+ "codegraph-project",
+ "codegraph-rust-project",
+ "codegraph-swift-project",
+ "serde_json",
  "tree-sitter",
 ]
 
@@ -258,18 +293,11 @@ name = "codegraph-project"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "codegraph-api",
- "codegraph-bridge-build",
- "codegraph-core",
  "codegraph-languages",
- "codegraph-model",
- "codegraph-parser",
  "ignore",
  "libc",
  "serde",
- "serde_json",
  "toml",
- "tree-sitter",
 ]
 
 [[package]]
@@ -292,8 +320,18 @@ name = "codegraph-rust"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-syntax",
  "tree-sitter",
  "tree-sitter-rust",
+]
+
+[[package]]
+name = "codegraph-rust-project"
+version = "0.1.0"
+dependencies = [
+ "codegraph-model",
+ "codegraph-project",
+ "toml",
 ]
 
 [[package]]
@@ -304,6 +342,7 @@ dependencies = [
  "codegraph-bridge-build",
  "codegraph-core",
  "codegraph-frontend",
+ "codegraph-manifests",
  "codegraph-model",
  "codegraph-project",
  "codegraph-rust",
@@ -323,13 +362,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-script-bindings"
+version = "0.1.0"
+dependencies = [
+ "codegraph-syntax",
+ "tree-sitter",
+]
+
+[[package]]
 name = "codegraph-storage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "codegraph-bridge-tauri",
  "codegraph-core",
- "codegraph-languages",
+ "codegraph-ipc",
  "codegraph-parser",
  "codegraph-project",
  "libc",
@@ -338,6 +384,13 @@ dependencies = [
  "tempfile",
  "tree-sitter",
  "xxhash-rust",
+]
+
+[[package]]
+name = "codegraph-swift-project"
+version = "0.1.0"
+dependencies = [
+ "codegraph-model",
 ]
 
 [[package]]

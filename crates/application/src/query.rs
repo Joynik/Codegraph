@@ -961,17 +961,6 @@ impl Project {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn unicode_columns_are_one_based_and_bounded() {
-        assert_eq!(utf16("α😀x", 3).unwrap(), 3);
-        assert!(utf16("abc", 0).is_err());
-        assert!(utf16("abc", 5).is_err());
-    }
-}
-
 trait EffectPriority {
     fn effect_priority(&self) -> u8;
 }
@@ -1002,5 +991,16 @@ impl EffectPriority for Row {
             _ if self.kind.contains('?') => 12,
             _ => 11,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unicode_columns_are_one_based_and_bounded() {
+        assert_eq!(utf16("α😀x", 3).unwrap(), 3);
+        assert!(utf16("abc", 0).is_err());
+        assert!(utf16("abc", 5).is_err());
     }
 }

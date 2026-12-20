@@ -396,6 +396,35 @@ fn translate(value: &mut Value, from: &str, to: &str) {
     }
 }
 
+impl codegraph_lsp::Mapping for Package {
+    fn root(&self) -> &Path {
+        &self.dir
+    }
+    fn outgoing(&self, message: &mut Value) {
+        self.outgoing(message)
+    }
+    fn incoming(&self, message: &mut Value) {
+        self.incoming(message)
+    }
+}
+
+pub fn policy() -> codegraph_server_policy::Policy {
+    codegraph_server_policy::Policy {
+        rebase: true,
+        ..Default::default()
+    }
+}
+
+use codegraph_lsp::RpcError;
+pub fn sync_swift_index(server: &mut codegraph_lsp::Server) -> Result<()> {
+    // Older servers can still return partial results without this extension.
+    match server.call("workspace/synchronize", serde_json::json!({"index": true})) {
+        Ok(_) => Ok(()),
+        Err(e) if matches!(e.downcast_ref::<RpcError>(), Some(RpcError(Some(-32601)))) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,34 +468,5 @@ mod tests {
         fs::write(&spec, "name: Demo").unwrap();
         prepare();
         assert_eq!(fs::read_to_string(&manifest).unwrap(), MANIFEST);
-    }
-}
-
-impl codegraph_lsp::Mapping for Package {
-    fn root(&self) -> &Path {
-        &self.dir
-    }
-    fn outgoing(&self, message: &mut Value) {
-        self.outgoing(message)
-    }
-    fn incoming(&self, message: &mut Value) {
-        self.incoming(message)
-    }
-}
-
-pub fn policy() -> codegraph_server_policy::Policy {
-    codegraph_server_policy::Policy {
-        rebase: true,
-        ..Default::default()
-    }
-}
-
-use codegraph_lsp::RpcError;
-pub fn sync_swift_index(server: &mut codegraph_lsp::Server) -> Result<()> {
-    // Older servers can still return partial results without this extension.
-    match server.call("workspace/synchronize", serde_json::json!({"index": true})) {
-        Ok(_) => Ok(()),
-        Err(e) if matches!(e.downcast_ref::<RpcError>(), Some(RpcError(Some(-32601)))) => Ok(()),
-        Err(e) => Err(e),
     }
 }

@@ -37,3 +37,55 @@ fn discovery_and_index_agree_with_the_compiled_languages() {
         .collect::<BTreeSet<_>>();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn published_snapshot_identifies_the_active_grammars() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(root.join(".codegraph"))
+        .unwrap();
+    for name in [
+        "test.rs",
+        "test.py",
+        "test.swift",
+        "test.ts",
+        "test.css",
+        "test.html",
+        "test.dart",
+    ] {
+        fs::write(root.join(name), "\n").unwrap();
+    }
+    codegraph::Index::refresh_with_output(&root, false).unwrap();
+    codegraph::Index::current(&root).unwrap();
+    let data = fs::read(root.join(".codegraph/cache/sources")).unwrap();
+    let header: serde_json::Value =
+        serde_json::from_slice(data[8..].split(|&c| c == b'\n').next().unwrap()).unwrap();
+    let versions: Vec<(String, String)> =
+        serde_json::from_value(header["analyzers"].clone()).unwrap();
+    assert!(versions.is_sorted());
+    let names = versions
+        .iter()
+        .map(|(name, version)| {
+            assert!(!version.is_empty());
+            name.as_str()
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(names.len(), versions.len());
+    for name in ["core", "analysis", "parser"] {
+        assert!(names.contains(name));
+    }
+    for (name, enabled) in [
+        ("rust", cfg!(feature = "rust")),
+        ("python", cfg!(feature = "python")),
+        ("swift", cfg!(feature = "swift")),
+        ("typescript", cfg!(feature = "typescript")),
+        ("css", cfg!(feature = "css")),
+        ("html", cfg!(feature = "html")),
+        ("dart", cfg!(feature = "dart")),
+    ] {
+        assert_eq!(names.contains(name), enabled, "{name}");
+    }
+}

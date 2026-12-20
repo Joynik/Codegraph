@@ -15,7 +15,10 @@ use url::Url;
 pub fn collect(m: &mut Module, text: &str, root: Node) -> bool {
     match language(&m.path) {
         #[cfg(feature = "css")]
-        Some("css") => codegraph_css_semantics::css(m, text, root, (0, 0)),
+        Some("css") => {
+            codegraph_css_semantics::css(m, text, root, (0, 0));
+            true
+        }
         #[cfg(feature = "html")]
         Some("html") => {
             codegraph_html_semantics::collect(m, text, root, cfg!(feature = "typescript"), {
@@ -27,14 +30,14 @@ pub fn collect(m: &mut Module, text: &str, root: Node) -> bool {
                 {
                     None
                 }
-            })
+            });
+            true
         }
         _ => {
             let _ = (text, root);
-            return false;
+            false
         }
     }
-    true
 }
 pub const LANGUAGES: [&str; cfg!(feature = "html") as usize + cfg!(feature = "css") as usize] = [
     #[cfg(feature = "html")]
