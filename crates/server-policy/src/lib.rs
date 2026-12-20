@@ -9,6 +9,8 @@ pub struct Policy {
     pub workspace_members:
         Option<fn(&std::path::Path) -> Option<std::collections::HashSet<std::path::PathBuf>>>,
     pub environment: bool,
+    pub poll_ms: Option<u64>,
+    pub dependency_key: Option<fn(&std::path::Path, &[std::path::PathBuf]) -> u64>,
     pub call_sites: bool,
     pub synchronize: Option<fn(&mut codegraph_lsp::Server) -> anyhow::Result<()>>,
     pub rebase: bool,

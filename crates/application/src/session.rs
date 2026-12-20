@@ -464,17 +464,17 @@ impl Monitor {
         if Instant::now() < self.next {
             return Ok(false);
         }
-        self.next =
-            Instant::now() + Duration::from_millis(if setup.lang == "python" { 750 } else { 200 });
+        self.next = Instant::now()
+            + Duration::from_millis(crate::profiles::policy(&setup.lang).poll_ms.unwrap_or(200));
         let base = self.args.root.as_deref().context("missing index root")?;
         let current = Index::generation(base)?;
-        let dependency_key = match setup.lang.as_str() {
+        let dependency_key = match crate::profiles::policy(&setup.lang).dependency_key {
             #[cfg(feature = "python")]
-            "python" => {
+            Some(key) => {
                 if self.dependency_key.is_none() || self.generation != Some(current) {
                     self.modules = workspace::python_modules(Index::current(base)?.graph()?);
                 }
-                Some(workspace::python_dependencies(&setup.root, &self.modules))
+                Some(key(&setup.root, &self.modules))
             }
             _ => Some(workspace::dependency_stamp(&setup.root, &setup.lang)),
         };
