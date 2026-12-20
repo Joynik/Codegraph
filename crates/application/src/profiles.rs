@@ -13,8 +13,10 @@ pub fn policy(lang: &str) -> Policy {
     if lang == "html" {
         return codegraph_html_lsp::policy();
     }
+    if lang == "css" {
+        return codegraph_css_lsp::policy();
+    }
     match lang {
-        "css" => p.resources = true,
         "rust" => {
             p.native = true;
             p.occurrences = Some((256, &["identifier", "field_identifier"]));
