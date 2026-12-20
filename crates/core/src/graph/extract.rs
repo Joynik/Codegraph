@@ -54,7 +54,7 @@ fn definition<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<Node<'a>> {
         "variable_declarator" => {
             let value = n.child_by_field_name("value")?;
             let fun = field(text, value, "function")?;
-            let original = typescript::react(m, fun)?;
+            let original = typescript::react(&m.imports, fun)?;
             let callback = value.child_by_field_name("arguments")?.named_child(0)?;
             if (original == "useCallback"
                 || original == "useMemo"
@@ -842,7 +842,7 @@ pub fn extract(
             && n.prev_sibling()
                 .is_some_and(|p| matches!(p.kind(), "." | "::"));
         let test_title = if script {
-            typescript::test_title(&module, text, n, file_test)
+            typescript::test_title(&module.imports, text, n, file_test)
         } else {
             None
         };

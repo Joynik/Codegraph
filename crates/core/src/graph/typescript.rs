@@ -5,82 +5,10 @@ use crate::syntax::{ancestors, field, js_binds, raw};
 use tree_sitter::Node;
 type Scopes = HashMap<usize, usize>;
 
-fn children(n: Node) -> impl Iterator<Item = Node> {
-    (0..n.named_child_count())
-        .filter_map(move |i| n.named_child(i as _))
-        .filter(|n| !n.is_extra())
-}
-fn body(n: Node) -> Option<Node> {
-    let mut b = n.child_by_field_name("body")?;
-    while b.kind() == "parenthesized_expression" {
-        b = b.named_child(0)?;
-    }
-    Some(b)
-}
-fn arg(n: Node) -> Option<Node> {
-    n.child_by_field_name("arguments")?.named_child(0)
-}
-pub(super) fn react<'a>(m: &'a Module, fun: &'a str) -> Option<&'a str> {
-    let (key, member) = fun.split_once('.').unwrap_or((fun, ""));
-    let (source, original) = m.imports.get(key)?;
-    if source != "react" {
-        return None;
-    }
-    if member.is_empty() {
-        Some(original)
-    } else if matches!(original.as_str(), "default" | "*") {
-        Some(member)
-    } else {
-        None
-    }
-}
-pub(super) fn test_title<'a>(
-    m: &Module,
-    text: &str,
-    n: Node<'a>,
-    file_test: bool,
-) -> Option<Node<'a>> {
-    if !matches!(n.kind(), "arrow_function" | "function_expression") {
-        return None;
-    }
-    let args = n.parent().filter(|v| v.kind() == "arguments")?;
-    if args.named_child(1) != Some(n) {
-        return None;
-    }
-    let fun = field(text, args.parent()?, "function")?;
-    let base = fun
-        .strip_suffix(".only")
-        .or_else(|| fun.strip_suffix(".skip"))
-        .unwrap_or(fun);
-    let original = match m.imports.get(base) {
-        Some((src, name))
-            if matches!(
-                src.as_str(),
-                "vitest" | "@jest/globals" | "@playwright/test"
-            ) || file_test && src.starts_with('.') =>
-        {
-            name
-        }
-        None if file_test => base,
-        _ => return None,
-    };
-    if !matches!(original, "test" | "it") {
-        return None;
-    }
-    let title = args.named_child(0)?;
-    (matches!(title.kind(), "string" | "template_string")
-        && title.end_byte() - title.start_byte() <= 512)
-        .then_some(title)
-}
-fn dynamic(text: &str, n: Node) -> Option<String> {
-    if field(text, n, "function")? != "import" {
-        return None;
-    }
-    let path = arg(n)?;
-    (path.kind() == "string").then(|| raw(text, path).trim_matches(['\'', '"']).into())
-}
+use codegraph_typescript_syntax::{arg, body, children, dynamic, ty, ungroup};
+pub(super) use codegraph_typescript_syntax::{react, test_title};
 fn lazy(m: &Module, text: &str, n: Node) -> Option<(String, String)> {
-    if react(m, field(text, n, "function")?)? != "lazy" {
+    if react(&m.imports, field(text, n, "function")?)? != "lazy" {
         return None;
     }
     let load = body(arg(n)?)?;
@@ -530,7 +458,7 @@ impl<'a> Builder<'a> {
             ),
             "call_expression" => {
                 let fun = n.child_by_field_name("function")?;
-                if react(m, raw(text, fun)) == Some("useMemo") {
+                if react(&m.imports, raw(text, fun)) == Some("useMemo") {
                     return self.expr(m, text, body(arg(n)?)?, d);
                 }
                 let id = fun.child_by_field_name("property").unwrap_or(fun);
@@ -554,27 +482,6 @@ impl<'a> Builder<'a> {
         };
         self.facts.push(expr)
     }
-}
-fn ungroup(mut n: Node) -> Node {
-    while n.kind() == "parenthesized_expression" {
-        let Some(v) = n.named_child(0) else { break };
-        n = v;
-    }
-    n
-}
-fn ty(s: &str, d: u8) -> Option<Ty> {
-    if d > 12 {
-        return None;
-    }
-    let s = s.trim_start_matches(':').trim();
-    if let Some(inner) = s.strip_suffix("[]") {
-        return Some(Ty("Array".into(), vec![ty(inner, d + 1)?], 0));
-    }
-    if let Some((name, inner)) = s.strip_suffix('>').and_then(|a| a.split_once('<')) {
-        return Some(Ty(name.into(), vec![ty(inner, d + 1)?], 0));
-    }
-    (!s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "_$".contains(c)))
-        .then(|| Ty::named(s))
 }
 pub(super) struct ScriptRules<'a> {
     pub graph: &'a Graph,

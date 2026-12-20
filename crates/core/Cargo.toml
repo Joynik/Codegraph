@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-typescript-syntax = { path = "../typescript-syntax", version = "0.1.0" }
 codegraph-python-syntax = { path = "../python-syntax", version = "0.1.0" }
 codegraph-rust-syntax = { path = "../rust-syntax", version = "0.1.0" }
 codegraph-rust = { path = "../rust", version = "0.1.0" }

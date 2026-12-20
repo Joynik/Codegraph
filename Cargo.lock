@@ -191,6 +191,7 @@ dependencies = [
  "codegraph-rust",
  "codegraph-rust-syntax",
  "codegraph-syntax",
+ "codegraph-typescript-syntax",
  "ignore",
  "libc",
  "serde",
@@ -329,6 +330,15 @@ name = "codegraph-typescript"
 version = "0.1.0"
 dependencies = [
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "codegraph-typescript-syntax"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-syntax",
+ "tree-sitter",
 ]
 
 [[package]]
