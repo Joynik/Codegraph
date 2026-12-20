@@ -1,39 +1,14 @@
 //! Explicit, disposable Native call evidence. The worker never writes the shared index.
 use super::*;
-use codegraph_api::NATIVE_PROTOCOL;
-use std::os::unix::fs::MetadataExt;
 fn profile(base: &Path, bin: &Path, index: &Index) -> Result<u64> {
-    let m = bin.metadata()?;
-    ensure!(m.is_file(), "invalid Native worker");
-    let mut h = xxhash_rust::xxh3::Xxh3::new();
-    (
-        codegraph_rust_native_adapter::VERSION,
-        codegraph_native_client::VERSION,
-        codegraph_semantic_layer::VERSION,
-        NATIVE_PROTOCOL,
+    codegraph_rust_native_adapter::profile(
         base,
         bin,
-        m.dev(),
-        m.ino(),
-        m.ctime(),
-        m.ctime_nsec(),
-        workspace::dependency_stamp(base, "rust"),
+        index.graph()?,
+        workspace::dependency_stamp,
+        workspace::hash_environment,
     )
-        .hash(&mut h);
-    for path in index
-        .graph()?
-        .configs
-        .keys()
-        .filter(|p| p.ends_with("Cargo.toml"))
-    {
-        if let Some(parent) = path.parent() {
-            workspace::dependency_stamp(&base.join(parent), "rust").hash(&mut h);
-        }
-    }
-    workspace::hash_environment(&mut h);
-    Ok(h.finish())
 }
-
 pub(crate) fn apply(base: &Path, index: &mut Index, bin: &Path) {
     let Ok(settings) = profile(base, bin, index) else {
         return;

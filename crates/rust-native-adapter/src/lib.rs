@@ -100,3 +100,37 @@ pub fn analyze(
         .sort_unstable_by(|a, b| (&a.0.0, a.0.1, a.0.2).cmp(&(&b.0.0, b.0.1, b.0.2)));
     Ok(layer)
 }
+use std::hash::{Hash, Hasher};
+use std::os::unix::fs::MetadataExt;
+pub fn profile(
+    base: &Path,
+    bin: &Path,
+    graph: &Graph,
+    stamp: impl Fn(&Path, &str) -> u64,
+    environment: impl FnOnce(&mut xxhash_rust::xxh3::Xxh3),
+) -> Result<u64> {
+    let m = bin.metadata()?;
+    ensure!(m.is_file(), "invalid Native worker");
+    let mut h = xxhash_rust::xxh3::Xxh3::new();
+    (
+        VERSION,
+        codegraph_native_client::VERSION,
+        codegraph_semantic_layer::VERSION,
+        NATIVE_PROTOCOL,
+        base,
+        bin,
+        m.dev(),
+        m.ino(),
+        m.ctime(),
+        m.ctime_nsec(),
+        stamp(base, "rust"),
+    )
+        .hash(&mut h);
+    for path in graph.configs.keys().filter(|p| p.ends_with("Cargo.toml")) {
+        if let Some(parent) = path.parent() {
+            stamp(&base.join(parent), "rust").hash(&mut h);
+        }
+    }
+    environment(&mut h);
+    Ok(h.finish())
+}

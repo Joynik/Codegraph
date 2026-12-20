@@ -11,3 +11,4 @@ codegraph-api = { path = "../api", version = "0.1.0" }
 codegraph-semantic-layer = { path = "../semantic-layer", version = "0.1.0" }
 codegraph-project = { path = "../project", version = "0.1.0" }
 anyhow="1"
+xxhash-rust={version="=0.8.21",features=["xxh3"]}
