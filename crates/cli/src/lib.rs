@@ -253,26 +253,7 @@ impl Args {
             )
     }
 }
-#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
-pub enum Adapter {
-    #[serde(rename = "rust-analyzer")]
-    RustAnalyzer,
-    #[serde(skip)]
-    Generic,
-}
-impl Adapter {
-    pub fn waits_for_status(self) -> bool {
-        self == Self::RustAnalyzer
-    }
-    pub fn options(self) -> Value {
-        if self == Self::RustAnalyzer {
-            json!({"checkOnSave":false,"cargo":{"buildScripts":{"enable":false}},"procMacro":{"enable":false}})
-        } else {
-            Value::Null
-        }
-    }
-}
-
+pub use codegraph_rust_lsp::Adapter;
 impl Args {
     pub fn progress(&self, event: &'static str, message: &str, mut fields: Value) {
         if self.json || self.detach || !matches!(self.mode, Mode::Start | Mode::Index | Mode::Init)

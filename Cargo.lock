@@ -175,6 +175,7 @@ dependencies = [
  "clap",
  "codegraph-api",
  "codegraph-core",
+ "codegraph-rust-lsp",
  "serde",
  "serde_json",
  "toml",
@@ -234,6 +235,7 @@ dependencies = [
  "codegraph-cli",
  "codegraph-lsp",
  "codegraph-output",
+ "codegraph-rust-lsp",
  "codegraph-storage",
  "libc",
  "notify",
@@ -253,6 +255,18 @@ version = "0.1.0"
 dependencies = [
  "codegraph-api",
  "tree-sitter-rust",
+]
+
+[[package]]
+name = "codegraph-rust-lsp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "xxhash-rust",
 ]
 
 [[package]]
