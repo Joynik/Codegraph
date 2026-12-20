@@ -365,3 +365,13 @@ fn structural(m: &mut Module, text: &str, n: Node) {
 }
 
 use codegraph_rust_syntax::block_bindings;
+
+/// Share only declaration, import and bridge observations with Native.
+/// Function discovery, call targets and type inference belong to the worker.
+pub fn supplement(module: &mut Module, text: &str, tree: Node, observe: Observer) {
+    walk(tree, |n| {
+        observe(module, text, n, "rust");
+        crate::observe::structure(module, text, n);
+        structural(module, text, n);
+    });
+}
