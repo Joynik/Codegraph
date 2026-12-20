@@ -115,3 +115,17 @@ pub fn ambiguous(
     let _ = (g, base, root, lang, tests, target);
     false
 }
+
+pub fn flow(
+    g: &Graph,
+    agent: bool,
+    depth: u64,
+    emit: &mut dyn FnMut(&str, &str, String, String),
+    flows: Vec<(Id, u64)>,
+    seen: &std::collections::HashSet<Id>,
+) {
+    #[cfg(feature = "python")]
+    codegraph_python_semantics::effects::flow(g, agent, depth, emit, flows, seen);
+    #[cfg(not(feature = "python"))]
+    let _ = (g, agent, depth, emit, flows, seen);
+}
