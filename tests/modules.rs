@@ -148,6 +148,11 @@ fn lower_layers_do_not_depend_on_hosts() {
         ("lsp", &[][..]),
         ("ipc", &[][..]),
         ("server-policy", &[][..]),
+        (
+            "semantic-layer",
+            &["codegraph-core", "codegraph-project"][..],
+        ),
+        ("native-client", &["codegraph-api"][..]),
         ("output", &["codegraph-cli"][..]),
         ("project", &["codegraph-languages"][..]),
         (

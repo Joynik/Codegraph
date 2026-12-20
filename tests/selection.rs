@@ -87,5 +87,21 @@ fn published_snapshot_identifies_the_active_grammars() {
         ("dart", cfg!(feature = "dart")),
     ] {
         assert_eq!(names.contains(name), enabled, "{name}");
+        for suffix in ["", "-syntax", "-semantics", "-project"] {
+            let package = format!("{name}{suffix}");
+            if std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("crates")
+                .join(&package)
+                .join("Cargo.toml")
+                .is_file()
+            {
+                assert_eq!(
+                    names.contains(format!("codegraph-{package}").as_str()),
+                    enabled,
+                    "{package} missing or unselected"
+                );
+            }
+        }
+        assert!(!names.contains(format!("codegraph-{name}-lsp").as_str()));
     }
 }
