@@ -14,10 +14,10 @@ use python::PythonLookup;
 use codegraph_dart_semantics as dart;
 
 mod relations;
-pub mod resources;
 use crate::language;
 use codegraph_swift_semantics as swift;
 use codegraph_typescript_semantics as typescript;
+pub use codegraph_web_semantics as resources;
 pub use extract::extract;
 pub use relations::Relation;
 pub use swift::targets;

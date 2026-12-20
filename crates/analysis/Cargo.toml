@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-web-semantics = { path = "../web-semantics", version = "0.1.0" }
 codegraph-dart-semantics = { path = "../dart-semantics", version = "0.1.0" }
 codegraph-swift-semantics = { path = "../swift-semantics", version = "0.1.0" }
 codegraph-typescript-semantics = { path = "../typescript-semantics", version = "0.1.0" }
@@ -12,17 +13,12 @@ codegraph-python-semantics = { path = "../python-semantics", version = "0.1.0" }
 codegraph-rust-semantics = { path = "../rust-semantics", version = "0.1.0" }
 codegraph-project = { path = "../project", version = "0.1.0" }
 codegraph-core = { path = "../core", version = "0.1.0" }
-codegraph-model = { path = "../model", version = "0.1.0" }
-codegraph-bridge-dom = { path = "../bridge-dom", version = "0.1.0" }
 codegraph-bridge-ffi = { path = "../bridge-ffi", version = "0.1.0" }
 codegraph-bridge-build = { path = "../bridge-build", version = "0.1.0" }
 codegraph-bridge-tauri = { path = "../bridge-tauri", version = "0.1.0" }
-codegraph-css-syntax = { path = "../css-syntax", version = "0.1.0" }
-codegraph-html-syntax = { path = "../html-syntax", version = "0.1.0" }
 codegraph-python-syntax = { path = "../python-syntax", version = "0.1.0" }
 codegraph-rust-syntax = { path = "../rust-syntax", version = "0.1.0" }
 codegraph-syntax = { path = "../syntax", version = "0.1.0" }
 codegraph-api = { path = "../api", version = "0.1.0" }
 serde_json = "1.0.157"
-url = "2.5.9"
 tree-sitter = "=0.27.3"

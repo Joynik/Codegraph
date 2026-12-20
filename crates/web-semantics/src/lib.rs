@@ -1,8 +1,9 @@
 //! Resource producers share path resolution and scoped symbol matching.
 //! A selector token match is a candidate, not proof of a computed style.
-pub(super) mod dom;
-use super::{Module, Relation, language};
-use crate::syntax::{parse, raw, walk};
+pub mod dom;
+use codegraph_core::graph::{Module, Relation};
+use codegraph_project::language;
+use codegraph_syntax::{parse, raw, walk};
 pub use dom::edge as dom_edge;
 use std::{
     collections::{HashMap, HashSet},
@@ -19,7 +20,7 @@ fn css(m: &mut Module, text: &str, root: Node, origin: (usize, usize)) {
     })
 }
 
-pub(super) fn collect(m: &mut Module, text: &str, root: Node) -> bool {
+pub fn collect(m: &mut Module, text: &str, root: Node) -> bool {
     let mut document = dom::Document::default();
     match language(&m.path) {
         Some("css") => css(m, text, root, (0, 0)),
@@ -33,10 +34,10 @@ pub(super) fn collect(m: &mut Module, text: &str, root: Node) -> bool {
             }
             if n.kind() == "raw_text" && n.parent().is_some_and(|p| p.kind() == "style_element") {
                 let body = raw(text, n);
-                let (row, col) = super::extract::coordinates(text, n);
+                let (row, col) = codegraph_syntax::coordinates(text, n);
                 match parse(Path::new("inline.css"), body) {
                     Ok(Some(tree)) => css(m, body, tree.root_node(), (row - 1, col - 1)),
-                    _ => m.flag(crate::graph::AnalysisIssue::Embedded),
+                    _ => m.flag(codegraph_core::graph::AnalysisIssue::Embedded),
                 }
             }
             let begin = m.relations.len();
@@ -60,7 +61,7 @@ pub fn resource(kind: &str) -> bool {
     matches!(kind, "stylesheet" | "script" | "css-import" | "hyperlink")
 }
 
-pub(super) fn link(files: &mut [Module], paths: &HashMap<PathBuf, usize>) {
+pub fn link(files: &mut [Module], paths: &HashMap<PathBuf, usize>) {
     for m in files
         .iter_mut()
         .filter(|m| language(&m.path).is_some_and(supports))

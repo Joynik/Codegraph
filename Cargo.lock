@@ -160,14 +160,10 @@ version = "0.1.0"
 dependencies = [
  "codegraph-api",
  "codegraph-bridge-build",
- "codegraph-bridge-dom",
  "codegraph-bridge-ffi",
  "codegraph-bridge-tauri",
  "codegraph-core",
- "codegraph-css-syntax",
  "codegraph-dart-semantics",
- "codegraph-html-syntax",
- "codegraph-model",
  "codegraph-project",
  "codegraph-python-semantics",
  "codegraph-python-syntax",
@@ -176,9 +172,9 @@ dependencies = [
  "codegraph-swift-semantics",
  "codegraph-syntax",
  "codegraph-typescript-semantics",
+ "codegraph-web-semantics",
  "serde_json",
  "tree-sitter",
- "url",
 ]
 
 [[package]]
@@ -574,6 +570,22 @@ dependencies = [
  "anyhow",
  "codegraph-storage",
  "notify",
+]
+
+[[package]]
+name = "codegraph-web-semantics"
+version = "0.1.0"
+dependencies = [
+ "codegraph-bridge-dom",
+ "codegraph-core",
+ "codegraph-css-syntax",
+ "codegraph-html-syntax",
+ "codegraph-model",
+ "codegraph-project",
+ "codegraph-syntax",
+ "codegraph-typescript-semantics",
+ "tree-sitter",
+ "url",
 ]
 
 [[package]]

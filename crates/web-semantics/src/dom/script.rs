@@ -1,6 +1,6 @@
 //! JavaScript and TypeScript feed the same document queries, including inline scripts.
 use super::*;
-use crate::syntax::{ancestors, field, js_binds};
+use codegraph_syntax::{ancestors, field, js_binds};
 
 fn literal<'a>(text: &'a str, n: Node) -> Option<&'a str> {
     if !matches!(n.kind(), "string" | "template_string") || n.has_error() {
@@ -13,7 +13,7 @@ fn literal<'a>(text: &'a str, n: Node) -> Option<&'a str> {
 
 fn binding<'a>(text: &str, site: Node<'a>, name: &str) -> Option<Node<'a>> {
     for scope in ancestors(site) {
-        if crate::syntax::loop_binding(text, scope, name)
+        if codegraph_syntax::loop_binding(text, scope, name)
             || scope
                 .child_by_field_name("parameters")
                 .or_else(|| scope.child_by_field_name("parameter"))
@@ -89,7 +89,7 @@ fn simple(s: &str) -> bool {
             .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
 }
 
-pub(in crate::graph) fn observe(m: &mut Module, text: &str, n: Node, origin: Pos) {
+pub fn observe(m: &mut Module, text: &str, n: Node, origin: Pos) {
     if n.kind() == "import_statement" {
         if !raw(text, n).starts_with("import type ")
             && let Some(source) = n

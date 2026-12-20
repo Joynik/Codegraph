@@ -4,7 +4,7 @@ use super::*;
 pub use codegraph_model::dom::Creation;
 pub(super) fn create(m: &mut Module, at: Pos, tag: String) {
     if data(m).creations.len() >= 512 {
-        m.flag(crate::graph::AnalysisIssue::FragmentLimit);
+        m.flag(codegraph_core::graph::AnalysisIssue::FragmentLimit);
         return;
     }
     data(m).creations.push(Creation {
@@ -24,7 +24,7 @@ pub(super) fn capture(m: &mut Module, at: Pos, body: &str) {
         return;
     }
     if body.len() > 65536 {
-        m.flag(crate::graph::AnalysisIssue::FragmentLimit);
+        m.flag(codegraph_core::graph::AnalysisIssue::FragmentLimit);
         return;
     }
     let decoded;
@@ -60,7 +60,7 @@ pub(super) fn fragment(m: &mut Module, at: Pos, host: String, markup: &str) {
         return;
     }
     let Ok(Some(tree)) = parse(Path::new("fragment.html"), markup) else {
-        m.flag(crate::graph::AnalysisIssue::Embedded);
+        m.flag(codegraph_core::graph::AnalysisIssue::Embedded);
         return;
     };
     let mut stack: Vec<(usize, usize)> = vec![];

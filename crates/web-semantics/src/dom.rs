@@ -2,7 +2,7 @@
 //! Persist source facts so changing one stylesheet can relink unchanged scripts.
 mod generated;
 mod markup;
-pub(in crate::graph) mod script;
+pub mod script;
 
 use super::*;
 use codegraph_bridge_dom::Selector;
@@ -38,13 +38,13 @@ fn data(m: &mut Module) -> &mut Data {
     m.dom.get_or_insert_default()
 }
 fn pos(text: &str, n: Node, origin: Pos) -> Pos {
-    let (row, col) = crate::graph::extract::coordinates(text, n);
+    let (row, col) = codegraph_syntax::coordinates(text, n);
     (row + origin.0, col + if row == 1 { origin.1 } else { 0 })
 }
 pub(super) fn rule(m: &mut Module, text: &str, n: Node, origin: Pos) {
     if n.parent().is_some_and(|p| p.kind() == "selectors")
         && Selector::parse(raw(text, n)).is_some()
-        && !crate::syntax::ancestors(n).any(|a| {
+        && !codegraph_syntax::ancestors(n).any(|a| {
             a.kind() == "rule_set"
                 && a.parent().is_some_and(|p| {
                     p.kind() == "block" && p.parent().is_some_and(|q| q.kind() == "rule_set")
@@ -132,11 +132,11 @@ pub(super) fn inline(m: &mut Module, text: &str, n: Node) {
         Ok(Some(tree)) => walk(tree.root_node(), |s| {
             script::observe(m, body, s, (row - 1, col - 1))
         }),
-        _ => m.flag(crate::graph::AnalysisIssue::Embedded),
+        _ => m.flag(codegraph_core::graph::AnalysisIssue::Embedded),
     }
 }
 
-pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBuf, usize>) {
+pub fn link(g: &mut codegraph_core::graph::Graph, paths: &HashMap<PathBuf, usize>) {
     for m in &mut g.files {
         m.relations.retain(|r| !edge(&r.kind));
     }
@@ -168,7 +168,7 @@ pub(in crate::graph) fn link(g: &mut crate::graph::Graph, paths: &HashMap<PathBu
                     scripts.insert(j);
                 }
                 for source in &facts.imports {
-                    if let Some(path) = crate::graph::import_path(&m.path, source)
+                    if let Some(path) = codegraph_core::graph::import_path(&m.path, source)
                         && language(&path) == Some("css")
                         && let Some(&k) = paths.get(&path)
                     {
