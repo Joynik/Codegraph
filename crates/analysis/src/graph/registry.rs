@@ -139,6 +139,7 @@ pub(crate) fn versions() -> Vec<(&'static str, &'static str)> {
         ("analysis", env!("CARGO_PKG_VERSION")),
         ("core", codegraph_core::VERSION),
         ("parser", codegraph_parser::VERSION),
+        ("build-rules", compilation::RULE_VERSION),
     ];
     result.extend(
         codegraph_languages::PROVIDERS
