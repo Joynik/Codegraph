@@ -87,3 +87,22 @@ pub enum Adapter {
     #[serde(skip)]
     Generic,
 }
+
+/// Snapshot-local file and definition offsets. Never retain across publications.
+pub type Id = (usize, usize);
+
+/// Read-only access for passes that should not own a snapshot.
+pub trait GraphRead {
+    type Definition;
+    fn definition(&self, id: Id) -> &Self::Definition;
+    fn definitions(&self) -> impl Iterator<Item = (Id, &Self::Definition)>;
+}
+
+/// One pending write per site, in the same order as the snapshot.
+pub struct SiteResolution {
+    pub target: Option<Id>,
+    pub immediate: bool,
+}
+pub trait Publish {
+    fn publish(&mut self, result: SiteResolution);
+}

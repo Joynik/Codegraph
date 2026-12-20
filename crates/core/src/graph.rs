@@ -27,7 +27,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub type Id = (usize, usize);
+pub use codegraph_api::Id;
+use codegraph_api::{GraphRead, Publish, SiteResolution};
+impl GraphRead for Graph {
+    type Definition = Function;
+    fn definition(&self, id: Id) -> &Function {
+        self.function(id)
+    }
+    fn definitions(&self) -> impl Iterator<Item = (Id, &Function)> {
+        Graph::definitions(self)
+    }
+}
+impl Publish for Call {
+    fn publish(&mut self, result: SiteResolution) {
+        self.to = result.target;
+        self.immediate = result.immediate;
+    }
+}
 #[derive(Serialize, Deserialize, Default)]
 pub struct Graph {
     pub files: Vec<Module>,
@@ -387,18 +403,20 @@ impl Graph {
                     .and_then(|v| f.calls.get(v as usize))
                     .and_then(|outer| self.invoked(id.0, outer, &paths))
                     .unwrap_or(false);
-                resolutions.push((self.resolve(id, call, &names, &paths), immediate))
+                resolutions.push(SiteResolution {
+                    target: self.resolve(id, call, &names, &paths),
+                    immediate,
+                })
             }
         }
-        for (call, (to, immediate)) in self
+        for (call, result) in self
             .files
             .iter_mut()
             .flat_map(|m| &mut m.functions)
             .flat_map(|f| &mut f.calls)
             .zip(resolutions)
         {
-            call.immediate = immediate;
-            call.to = to
+            call.publish(result);
         }
         // Interpret local expression facts after all ordinary calls have been
         // linked. Recompute against current declarations even in unchanged files.
