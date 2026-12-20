@@ -1,7 +1,7 @@
 use super::*;
 pub use codegraph_core::graph::targets::Map;
 pub use codegraph_project::targets::{Build, Target, xcodegen};
-pub(super) fn link(g: &Graph) -> Map {
+pub fn link(g: &Graph) -> Map {
     let mut result = Map::default();
     let mut projects = BTreeMap::new();
     for (path, config) in &g.configs {

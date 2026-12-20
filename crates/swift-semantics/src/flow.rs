@@ -513,7 +513,7 @@ fn view(t: &str) -> bool {
             | "Spacer"
     )
 }
-pub(in crate::graph) struct SwiftRules<'a> {
+pub struct SwiftRules<'a> {
     pub graph: &'a Graph,
     pub names: &'a HashMap<String, Vec<Id>>,
 }

@@ -1,5 +1,5 @@
 //! Swift syntax facts. Resolve only unique targets in a compatible source scope.
-pub(super) mod flow;
+pub mod flow;
 use codegraph_swift_syntax::trivia;
 use signature::{Arguments, Parameter, Score};
 
@@ -115,9 +115,16 @@ fn arguments(text: &str, n: Node, bindings: &Bindings) -> Arguments {
     result
 }
 
-use super::extract::coordinates;
-use super::*;
-use crate::syntax::{ancestors, field, raw, walk};
+use codegraph_api::{Frontend, Receiver, single};
+use codegraph_core::graph::*;
+use codegraph_syntax::coordinates;
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
+mod signature;
+pub mod targets;
+use codegraph_syntax::{ancestors, field, raw, walk};
 use tree_sitter::Node;
 
 use codegraph_swift_syntax::{constructor, named_type, owner, property};
@@ -177,7 +184,12 @@ fn callee<'t>(text: &str, n: Node<'t>, bindings: &Bindings) -> Option<(Node<'t>,
     }
 }
 
-pub(super) fn collect(module: &mut Module, text: &str, tree: Node) {
+pub fn collect(
+    module: &mut Module,
+    text: &str,
+    tree: Node,
+    mut observe: impl FnMut(&mut Module, &str, Node, &str),
+) {
     module.swift_hashes = Some((
         xxhash_rust::xxh3::xxh3_128(text.as_bytes()),
         trivia::fingerprint(text, tree),
@@ -186,9 +198,9 @@ pub(super) fn collect(module: &mut Module, text: &str, tree: Node) {
     let mut flow = flow::Builder::default();
     let mut scopes = HashMap::new();
     let mut bindings = Bindings::new();
-    let test = crate::is_test_file(&module.path);
+    let test = codegraph_project::is_test_file(&module.path);
     walk(tree, |n| {
-        interop::observe(module, text, n, "swift");
+        observe(module, text, n, "swift");
         if n.kind() == "import_declaration"
             && let Some(id) = children(n).find(|v| v.kind() == "identifier")
         {
@@ -340,7 +352,7 @@ fn scope(path: &Path) -> &Path {
     path.parent().unwrap_or(path)
 }
 
-pub(super) fn resolve(graph: &Graph, from: Id, call: &Call, candidates: &[Id]) -> Option<Id> {
+pub fn resolve(graph: &Graph, from: Id, call: &Call, candidates: &[Id]) -> Option<Id> {
     let mut current = from;
     let mut owner = graph.function(current).owner.as_str();
     if call.receiver == Receiver::Local {

@@ -562,7 +562,7 @@ pub fn extract(
         return module;
     }
     if language(path) == Some("swift") {
-        swift::collect(&mut module, text, tree);
+        swift::collect(&mut module, text, tree, interop::observe);
         return module;
     }
     let script = language(path) == Some("typescript");

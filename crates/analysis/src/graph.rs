@@ -15,13 +15,12 @@ mod dart;
 
 mod relations;
 pub mod resources;
-mod signature;
-mod swift;
-pub mod targets;
 use crate::language;
+use codegraph_swift_semantics as swift;
 use codegraph_typescript_semantics as typescript;
 pub use extract::extract;
 pub use relations::Relation;
+pub use swift::targets;
 use typescript::ScriptLookup;
 
 use codegraph_api::{Frontend, Receiver, single};
