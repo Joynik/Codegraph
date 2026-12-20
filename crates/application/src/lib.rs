@@ -255,7 +255,7 @@ impl Project {
             && (args.snapshot.is_some() || !crate::profiles::policy(&self.lang).rebase)
             && !args.targets.is_empty()
             && (args.snapshot.is_some()
-                || self.lang == "rust"
+                || crate::profiles::policy(&self.lang).offline
                 || args.targets.iter().any(|t| position(t).is_none()))
         {
             args.root
@@ -268,7 +268,7 @@ impl Project {
                     {
                         return Some(index);
                     }
-                    if self.lang == "rust" && base.join("src-tauri").is_dir() {
+                    if codegraph::bridges::requires_index(base, &self.lang) {
                         Index::require(base).ok()
                     } else {
                         Index::current(base).ok()
@@ -469,7 +469,7 @@ fn query_group(
     }
     let mut result = query::Report::default();
     if !request.targets.is_empty() {
-        if deferred && (ws.1 != "rust" || !base.join("src-tauri").is_dir()) {
+        if deferred && !codegraph::bridges::requires_index(base, &ws.1) {
             drop(Index::automatic(base));
         }
         request.snapshot = query::semantic::dynamic::snapshot(base, ws, args);

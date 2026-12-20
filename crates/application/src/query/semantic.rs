@@ -652,7 +652,7 @@ impl LayerQuery for Layer {
                 def.line(base)?.trim().chars().take(140).collect(),
             ),
             Mode::Refs => {
-                if ws.1 == "rust" {
+                if codegraph::bridges::backend(&ws.1) {
                     let mut request = args.clone();
                     request.root = Some(base.to_owned());
                     out.incoming_ipc(

@@ -278,7 +278,7 @@ impl codegraph_query::Policy for Traversal<'_> {
         language(path).is_some_and(|l| crate::profiles::policy(l).rebase)
     }
     fn has_bridge(&self, path: &Path) -> bool {
-        language(path) == Some("rust")
+        language(path).is_some_and(codegraph::bridges::backend)
     }
     fn has_native(&self, path: &Path) -> bool {
         language(path).is_some_and(|l| crate::profiles::policy(l).native)

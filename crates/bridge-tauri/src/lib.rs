@@ -48,3 +48,10 @@ fn independently_registered_rule_receives_the_parsed_tree() {
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].mechanism, 2);
 }
+
+pub fn backend(lang: &str) -> bool {
+    lang == "rust"
+}
+pub fn requires_index(base: &std::path::Path, lang: &str) -> bool {
+    backend(lang) && base.join("src-tauri").is_dir()
+}

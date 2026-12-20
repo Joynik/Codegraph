@@ -34,3 +34,14 @@ fn unique_rule_ids() {
         RULES.len()
     );
 }
+
+#[cfg(all(feature = "rust", feature = "typescript"))]
+pub use codegraph_bridge_tauri::{backend, requires_index};
+#[cfg(not(all(feature = "rust", feature = "typescript")))]
+pub fn backend(_: &str) -> bool {
+    false
+}
+#[cfg(not(all(feature = "rust", feature = "typescript")))]
+pub fn requires_index(_: &Path, _: &str) -> bool {
+    false
+}
