@@ -300,7 +300,7 @@ pub(crate) fn link(facts: &[&Fact], scopes: &std::collections::BTreeSet<PathBuf>
     edges
 }
 
-pub(super) const RULE: Rule = Rule {
+pub const RULE: Rule = Rule {
     id: 1,
     version: 1,
     languages: &["rust", "typescript"],

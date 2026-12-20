@@ -68,3 +68,42 @@ impl std::ops::Deref for Link {
         &self.edge
     }
 }
+
+use std::collections::BTreeSet;
+/// A bridge selects its own languages, source extensions and linking algorithm.
+pub struct Rule {
+    pub id: u16,
+    pub version: u16,
+    pub languages: &'static [&'static str],
+    pub extensions: &'static [&'static str],
+    pub extract: fn(&Path, &str, Node, &mut Vec<Fact>),
+    pub link: fn(&[&Fact], &BTreeSet<PathBuf>) -> Vec<Edge>,
+}
+pub fn collect(
+    lang: &str,
+    rules: &[Rule],
+    path: &Path,
+    text: &str,
+    root: Node,
+    out: &mut Vec<Fact>,
+) {
+    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+        return;
+    };
+    for rule in rules {
+        if rule.languages.contains(&lang) && rule.extensions.contains(&ext) {
+            (rule.extract)(path, text, root, out)
+        }
+    }
+}
+pub fn resolve(rules: &[Rule], facts: &[Fact], apps: &BTreeSet<PathBuf>) -> Vec<Link> {
+    let mut links = Vec::new();
+    for rule in rules {
+        let input: Vec<_> = facts.iter().filter(|f| f.mechanism == rule.id).collect();
+        links.extend((rule.link)(&input, apps).into_iter().map(|edge| Link {
+            mechanism: rule.id,
+            edge,
+        }));
+    }
+    links
+}

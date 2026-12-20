@@ -5,7 +5,7 @@ pub use codegraph_project::{
 };
 pub mod graph;
 pub use bridges as tauri;
-pub use codegraph_bridge_tauri as bridges;
+pub mod bridges;
 pub use codegraph_parser as syntax;
 pub use syntax::{TestScopes, evidence, parse as parse_source};
 
@@ -61,8 +61,5 @@ impl codegraph_storage::Backend for graph::Graph {
 
 /// Include other languages only when a bridge can consume both endpoints.
 pub fn affects(lang: &str, other: &str) -> bool {
-    lang == other
-        || [bridges::INPUTS, codegraph_bridge_ffi::INPUTS]
-            .iter()
-            .any(|set| set.contains(&lang) && set.contains(&other))
+    lang == other || bridges::inputs().any(|set| set.contains(&lang) && set.contains(&other))
 }

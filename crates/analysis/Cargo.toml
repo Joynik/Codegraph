@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-ipc = { path = "../ipc", version = "0.1.0" }
 codegraph-manifests = { default-features=false,path = "../manifests", version = "0.1.0" }
 codegraph-languages = { default-features = false, path = "../languages", version = "0.1.0" }
 codegraph-storage = { path = "../storage", version = "0.1.0" }
@@ -20,7 +21,7 @@ codegraph-project = { path = "../project", version = "0.1.0" }
 codegraph-core = { path = "../core", version = "0.1.0" }
 codegraph-bridge-ffi = { path = "../bridge-ffi", version = "0.1.0" }
 codegraph-bridge-build = { path = "../bridge-build", version = "0.1.0" }
-codegraph-bridge-tauri = { path = "../bridge-tauri", version = "0.1.0" }
+codegraph-bridge-tauri = { optional=true,path = "../bridge-tauri", version = "0.1.0" }
 codegraph-parser = { path = "../parser", version = "0.1.0" }
 codegraph-api = { path = "../api", version = "0.1.0" }
 tree-sitter = "=0.27.3"
@@ -30,7 +31,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 default = ["rust", "python", "typescript", "swift", "html", "css", "dart"]
 rust = ["codegraph-manifests/rust","codegraph-languages/rust", "dep:codegraph-rust-semantics"]
 python = ["codegraph-languages/python", "dep:codegraph-python-semantics"]
-typescript = ["codegraph-manifests/typescript","codegraph-languages/typescript", "dep:codegraph-typescript-semantics", "dep:codegraph-web-semantics", "codegraph-web-semantics/typescript"]
+typescript = ["dep:codegraph-bridge-tauri","codegraph-manifests/typescript","codegraph-languages/typescript", "dep:codegraph-typescript-semantics", "dep:codegraph-web-semantics", "codegraph-web-semantics/typescript"]
 swift = ["codegraph-manifests/swift","codegraph-languages/swift", "dep:codegraph-swift-semantics"]
 html = ["codegraph-languages/html", "dep:codegraph-web-semantics", "codegraph-web-semantics/html"]
 css = ["codegraph-languages/css", "dep:codegraph-web-semantics", "codegraph-web-semantics/css"]

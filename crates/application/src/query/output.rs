@@ -265,7 +265,7 @@ fn largest_prefix(mut high: usize, fits: impl Fn(usize) -> Result<bool>) -> Resu
 pub(super) use codegraph_output::flow_row;
 #[test]
 fn saved_ipc_rows_render_independently_of_initial_format() {
-    use codegraph::tauri::{Edge, Site};
+    use codegraph::bridges::{Edge, Site};
     let site = |s: &str| Site {
         file: s.into(),
         line: 1,

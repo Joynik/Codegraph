@@ -1,8 +1,8 @@
 //! IPC sites are relative to the search root, even for a nested Rust workspace.
 use super::*;
 use codegraph::{
+    bridges::Edge,
     graph::{Graph, Id},
-    tauri::Edge,
 };
 
 pub fn ipc(base: &Path, args: &Args) -> Result<Report> {
