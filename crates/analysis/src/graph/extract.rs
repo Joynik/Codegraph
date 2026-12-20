@@ -1,6 +1,7 @@
-mod rust;
 use super::*;
 use crate::syntax::{ancestors, field, js_binds, raw, walk};
+use codegraph_rust_semantics::lower as rust;
+use rust::{macro_call, variants};
 use rust::{rust_operation, rust_receiver, rust_use};
 use std::collections::BTreeSet;
 use tree_sitter::Node;
@@ -123,7 +124,7 @@ pub(super) fn import(text: &str, n: Node) -> Option<(String, (String, String))> 
 }
 
 use codegraph_python_syntax::python_import;
-use codegraph_syntax::bindings::{LocalImport, LocalImports};
+use codegraph_syntax::bindings::LocalImports;
 use rust::RustImports;
 fn bindings(m: &mut Module, text: &str, n: Node) {
     if let Some((binding, source)) = import(text, n) {
@@ -371,33 +372,6 @@ fn call_target<'a>(
 }
 
 use crate::syntax::{BlockBindings, block_bindings, parameter_binds};
-// Rust macro arguments are token trees. Collect candidate calls inside
-// standard expression macros only. Opaque token streams remain LSP candidates.
-fn macro_call(m: &Module, text: &str, id: Node) -> bool {
-    if id.kind() != "identifier"
-        || !id.parent().is_some_and(|p| p.kind() == "token_tree")
-        || !id
-            .next_sibling()
-            .is_some_and(|next| next.kind() == "token_tree" && raw(text, next).starts_with('('))
-        || id.prev_sibling().is_some_and(|prev| prev.kind() == "!")
-    {
-        return false;
-    }
-    for node in ancestors(id) {
-        if node.kind() == "macro_invocation" {
-            return rust::macros::expression(&m.imports, text, node, id);
-        }
-        if node.kind() != "token_tree"
-            || node.prev_sibling().is_some_and(|p| {
-                p.kind() == "!" && node.parent().is_some_and(|v| v.kind() == "token_tree")
-            })
-        {
-            return false;
-        }
-    }
-    false
-}
-
 fn shadowed<'tree>(
     m: &Module,
     text: &str,
@@ -451,39 +425,6 @@ fn shadowed<'tree>(
     })
 }
 
-// Match only top-level qualified patterns. Guards and nested patterns are
-// not dispatchers for the outer enum.
-fn variants(text: &str, pattern: Node, output: &mut Vec<String>) {
-    let mut pending = vec![pattern];
-    while let Some(pattern) = pending.pop() {
-        match pattern.kind() {
-            "match_pattern" => {
-                if let Some(inner) = pattern.named_child(0) {
-                    pending.push(inner);
-                }
-            }
-            "or_pattern" => {
-                let mut cursor = pattern.walk();
-                let start = pending.len();
-                pending.extend(pattern.named_children(&mut cursor));
-                pending[start..].reverse();
-            }
-            "struct_pattern" | "tuple_struct_pattern" => {
-                if let Some(ty) = pattern.child_by_field_name("type") {
-                    pending.push(ty);
-                }
-            }
-            "scoped_identifier" | "scoped_type_identifier" => {
-                if let Some((owner, name)) = raw(text, pattern).split_once("::")
-                    && !name.contains("::")
-                {
-                    output.push(format!("{owner}.{name}"));
-                }
-            }
-            _ => {}
-        }
-    }
-}
 pub fn extract(
     path: &Path,
     text: &str,

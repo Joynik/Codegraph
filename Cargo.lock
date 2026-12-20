@@ -168,12 +168,10 @@ dependencies = [
  "codegraph-python-semantics",
  "codegraph-python-syntax",
  "codegraph-rust-semantics",
- "codegraph-rust-syntax",
  "codegraph-swift-semantics",
  "codegraph-syntax",
  "codegraph-typescript-semantics",
  "codegraph-web-semantics",
- "serde_json",
  "tree-sitter",
 ]
 
@@ -461,9 +459,14 @@ name = "codegraph-rust-semantics"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-bridge-build",
  "codegraph-core",
  "codegraph-project",
  "codegraph-rust",
+ "codegraph-rust-syntax",
+ "codegraph-syntax",
+ "serde_json",
+ "tree-sitter",
 ]
 
 [[package]]

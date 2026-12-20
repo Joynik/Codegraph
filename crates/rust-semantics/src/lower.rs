@@ -1,7 +1,15 @@
-pub(super) mod commands;
-use super::*;
-pub(super) use codegraph_rust_syntax::{conditions, infer, macros};
-pub(super) fn module_declaration(m: &mut Module, text: &str, node: Node, name: &str) {
+pub mod commands;
+use codegraph_api::{Receiver, Relation};
+use codegraph_core::graph::Module;
+pub use codegraph_rust_syntax::{conditions, infer, macros};
+use codegraph_syntax::{
+    BlockBindings, ancestors,
+    bindings::{LocalImport, LocalImports},
+    block_bindings, coordinates, field, parameter_binds, raw,
+};
+use std::collections::BTreeMap;
+use tree_sitter::Node;
+pub fn module_declaration(m: &mut Module, text: &str, node: Node, name: &str) {
     for attr in std::iter::successors(node.prev_named_sibling(), |v| v.prev_named_sibling())
         .take_while(|v| v.kind() == "attribute_item")
     {
@@ -27,7 +35,7 @@ pub(super) fn module_declaration(m: &mut Module, text: &str, node: Node, name: &
     m.children.push(name.into());
 }
 type Imports = BTreeMap<String, (String, String)>;
-pub(super) fn namespace_imports(text: &str, body: Node) -> (Imports, Vec<String>) {
+pub fn namespace_imports(text: &str, body: Node) -> (Imports, Vec<String>) {
     let mut imports = Imports::new();
     let mut globs = Vec::new();
     let mut cursor = body.walk();
@@ -61,7 +69,7 @@ pub(super) fn namespace_imports(text: &str, body: Node) -> (Imports, Vec<String>
     }
     (imports, globs)
 }
-pub(super) fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
+pub fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
     rust_paths(text, node, |part, full| {
         if part.kind() == "use_wildcard" {
             m.globs.push(full);
@@ -88,7 +96,7 @@ pub(super) fn rust_use(m: &mut Module, text: &str, node: Node, public: bool) {
         }
     });
 }
-pub(super) fn rust_paths(text: &str, node: Node, mut visit: impl FnMut(Node, String)) {
+pub fn rust_paths(text: &str, node: Node, mut visit: impl FnMut(Node, String)) {
     // Reuse the path buffer across nested lists. Restore the parent prefix for siblings.
     let mut prefix = String::new();
     let mut pending = vec![(node, 0)];
@@ -133,7 +141,7 @@ pub(super) fn rust_paths(text: &str, node: Node, mut visit: impl FnMut(Node, Str
         }
     }
 }
-pub(super) fn rust_receiver(mut qualifier: &str, call: Node) -> Receiver {
+pub fn rust_receiver(mut qualifier: &str, call: Node) -> Receiver {
     if qualifier == "Self" {
         return Receiver::This;
     }
@@ -155,7 +163,7 @@ pub(super) fn rust_receiver(mut qualifier: &str, call: Node) -> Receiver {
 }
 
 // Only keep syntax that clarifies a branch or fallible step. Never copy argument text.
-pub(super) fn rust_operation(text: &str, n: Node, name: &str) -> Option<Box<str>> {
+pub fn rust_operation(text: &str, n: Node, name: &str) -> Option<Box<str>> {
     let parent = n.parent()?;
     let propagate = parent.kind() == "try_expression";
     let returns = parent.kind() == "return_expression";
@@ -214,7 +222,7 @@ pub(super) fn rust_operation(text: &str, n: Node, name: &str) -> Option<Box<str>
     (label != name).then(|| label.into_boxed_str())
 }
 
-pub(super) trait RustImports {
+pub trait RustImports {
     fn type_path(&self, n: Node, path: &str) -> Option<String>;
     fn rust_scope(&mut self, text: &str, scope: Node);
 }
@@ -315,7 +323,7 @@ impl RustImports for LocalImports {
 
 // Keep only explicit, simple path types. Stop at the closest binding, even
 // when it has no type. A shadowed parameter cannot establish a receiver.
-pub(super) fn typed_receiver<'a>(
+pub fn typed_receiver<'a>(
     text: &str,
     call: Node<'a>,
     name: &str,
@@ -386,7 +394,7 @@ pub(super) fn typed_receiver<'a>(
 
 // Macro arguments are token trees. Only accept a complete path with a
 // syntactic boundary, never a suffix of a field access or turbofish.
-pub(super) fn macro_path(text: &str, id: Node) -> Option<Receiver> {
+pub fn macro_path(text: &str, id: Node) -> Option<Receiver> {
     let mut current = id;
     while let Some(sep) = current.prev_sibling().filter(|s| s.kind() == "::") {
         current = sep
@@ -402,4 +410,64 @@ pub(super) fn macro_path(text: &str, id: Node) -> Option<Receiver> {
     }
     let path = text[current.start_byte()..id.prev_sibling()?.start_byte()].trim();
     Some(rust_receiver(path, id))
+}
+// Rust macro arguments are token trees. Collect candidate calls inside
+// standard expression macros only. Opaque token streams remain LSP candidates.
+pub fn macro_call(m: &Module, text: &str, id: Node) -> bool {
+    if id.kind() != "identifier"
+        || !id.parent().is_some_and(|p| p.kind() == "token_tree")
+        || !id
+            .next_sibling()
+            .is_some_and(|next| next.kind() == "token_tree" && raw(text, next).starts_with('('))
+        || id.prev_sibling().is_some_and(|prev| prev.kind() == "!")
+    {
+        return false;
+    }
+    for node in ancestors(id) {
+        if node.kind() == "macro_invocation" {
+            return macros::expression(&m.imports, text, node, id);
+        }
+        if node.kind() != "token_tree"
+            || node.prev_sibling().is_some_and(|p| {
+                p.kind() == "!" && node.parent().is_some_and(|v| v.kind() == "token_tree")
+            })
+        {
+            return false;
+        }
+    }
+    false
+}
+
+// Match only top-level qualified patterns. Guards and nested patterns are
+// not dispatchers for the outer enum.
+pub fn variants(text: &str, pattern: Node, output: &mut Vec<String>) {
+    let mut pending = vec![pattern];
+    while let Some(pattern) = pending.pop() {
+        match pattern.kind() {
+            "match_pattern" => {
+                if let Some(inner) = pattern.named_child(0) {
+                    pending.push(inner);
+                }
+            }
+            "or_pattern" => {
+                let mut cursor = pattern.walk();
+                let start = pending.len();
+                pending.extend(pattern.named_children(&mut cursor));
+                pending[start..].reverse();
+            }
+            "struct_pattern" | "tuple_struct_pattern" => {
+                if let Some(ty) = pattern.child_by_field_name("type") {
+                    pending.push(ty);
+                }
+            }
+            "scoped_identifier" | "scoped_type_identifier" => {
+                if let Some((owner, name)) = raw(text, pattern).split_once("::")
+                    && !name.contains("::")
+                {
+                    output.push(format!("{owner}.{name}"));
+                }
+            }
+            _ => {}
+        }
+    }
 }

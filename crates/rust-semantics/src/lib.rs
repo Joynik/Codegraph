@@ -1906,3 +1906,5 @@ impl bindings::Bindings for Rust {
         g.rust_binding(file, None, name, paths)
     }
 }
+
+pub mod lower;

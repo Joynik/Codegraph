@@ -1,6 +1,6 @@
 //! Lower direct Command builder chains. Store only normalized source and artifact paths.
 use super::*;
-use crate::graph::compilation::{Action, Fact, Scope, command, safe};
+use codegraph_bridge_build::{Action, Fact, Scope, command, safe};
 
 fn literal(s: &str) -> Option<&str> {
     s.strip_prefix('"')?
@@ -121,7 +121,7 @@ fn parse(text: &str, n: Node) -> Option<(Action, Scope)> {
     None
 }
 
-pub(in crate::graph::extract) fn observe(m: &mut Module, text: &str, n: Node) {
+pub fn observe(m: &mut Module, text: &str, n: Node) {
     if m.builds.len() < 256
         && let Some((action, scope)) = parse(text, n)
     {
