@@ -9,6 +9,7 @@ pub enum Policy {
     Legacy,
     #[serde(alias = "off")]
     Syntax,
+    Native,
     #[serde(alias = "index")]
     Indexed,
     #[serde(alias = "auto", alias = "adaptive")]
@@ -131,4 +132,29 @@ pub struct SiteResolution {
 }
 pub trait Publish {
     fn publish(&mut self, result: SiteResolution);
+}
+
+/// A complete provider graph. Unlike the legacy overlay, positions need no host parser.
+/// Each workspace uses file indices local to its own files array.
+pub const GRAPH_PROTOCOL: u32 = 2;
+#[derive(Serialize, Deserialize)]
+pub struct NativeGraph {
+    pub version: u32,
+    pub language: String,
+    pub workspaces: Vec<NativeWorkspace>,
+}
+#[derive(Default, Serialize, Deserialize)]
+pub struct NativeWorkspace {
+    pub files: Vec<std::path::PathBuf>,
+    pub definitions: Vec<NativeDefinition>,
+    pub sites: Vec<(Point, Point, Option<Point>)>,
+    pub partial: bool,
+}
+#[derive(Serialize, Deserialize)]
+pub struct NativeDefinition {
+    pub at: Point,
+    pub name: String,
+    pub owner: String,
+    pub end: usize,
+    pub test: bool,
 }
