@@ -14,9 +14,9 @@ codegraph-server-policy = { path = "../server-policy", version = "0.1.0" }
 codegraph-state = { path = "../state", version = "0.1.0" }
 codegraph-lsp = { path = "../lsp", version = "0.1.0" }
 serde = { version = "1.0.230", features = ["derive"] }
-anyhow="1"
-serde_json="1"
-url="2"
+anyhow = "1.0.105"
+serde_json = "1.0.157"
+url = "2.5.9"
 toml="1.2.3"
 xxhash-rust={version="=0.8.21",features=["xxh3"]}
 tempfile="3.27.0"
