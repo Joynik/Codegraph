@@ -31,6 +31,24 @@ use std::{
 use url::Url;
 
 use codegraph_cli::{Args, Mode};
+trait Destination {
+    fn destination(&self, call: &codegraph::graph::Call) -> Option<codegraph::graph::Id>;
+}
+impl Destination for Args {
+    // Preserve the pre-policy contract for inferred methods and --safe.
+    fn destination(&self, call: &codegraph::graph::Call) -> Option<codegraph::graph::Id> {
+        if call
+            .legacy_receiver_language()
+            .is_some_and(|lang| self.policy(lang) == analysis::Policy::Legacy)
+            && !call.confirmed
+        {
+            None
+        } else {
+            call.to
+        }
+    }
+}
+
 #[derive(Deserialize, Hash)]
 #[serde(deny_unknown_fields)]
 struct Config {

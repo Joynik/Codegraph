@@ -1,4 +1,5 @@
 use super::*;
+use codegraph_rust_lsp::Initialization;
 
 pub(crate) mod adapter;
 pub use codegraph_lsp::{Failure, RpcError, Server};

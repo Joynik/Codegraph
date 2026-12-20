@@ -220,21 +220,6 @@ impl Args {
     pub fn policy(&self, lang: &str) -> Policy {
         self.policies.get(lang).copied().unwrap_or_default()
     }
-    // Preserve the pre-policy contract for inferred methods and --safe.
-    pub fn destination(
-        &self,
-        call: &codegraph_core::graph::Call,
-    ) -> Option<codegraph_core::graph::Id> {
-        if call
-            .legacy_receiver_language()
-            .is_some_and(|lang| self.policy(lang) == Policy::Legacy)
-            && !call.confirmed
-        {
-            None
-        } else {
-            call.to
-        }
-    }
     pub fn saved(&self, lang: &str) -> bool {
         !self.safe && !self.no_index && !self.syntax_only && self.policy(lang) != Policy::Syntax
     }
@@ -260,7 +245,7 @@ impl Args {
             )
     }
 }
-pub use codegraph_rust_lsp::Adapter;
+pub use codegraph_api::Adapter;
 impl Args {
     pub fn progress(&self, event: &'static str, message: &str, mut fields: Value) {
         if self.json || self.detach || !matches!(self.mode, Mode::Start | Mode::Index | Mode::Init)

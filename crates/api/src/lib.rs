@@ -80,3 +80,10 @@ pub struct Relation {
     pub line: usize,
     pub column: usize,
 }
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+pub enum Adapter {
+    #[serde(rename = "rust-analyzer")]
+    RustAnalyzer,
+    #[serde(skip)]
+    Generic,
+}

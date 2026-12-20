@@ -1,18 +1,16 @@
 use anyhow::{Result, bail};
+use codegraph_api::Adapter;
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
-#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
-pub enum Adapter {
-    #[serde(rename = "rust-analyzer")]
-    RustAnalyzer,
-    #[serde(skip)]
-    Generic,
+pub trait Initialization {
+    fn waits_for_status(self) -> bool;
+    fn options(self) -> Value;
 }
-impl Adapter {
-    pub fn waits_for_status(self) -> bool {
+impl Initialization for Adapter {
+    fn waits_for_status(self) -> bool {
         self == Self::RustAnalyzer
     }
-    pub fn options(self) -> Value {
+    fn options(self) -> Value {
         if self == Self::RustAnalyzer {
             json!({"checkOnSave":false,"cargo":{"buildScripts":{"enable":false}},"procMacro":{"enable":false}})
         } else {

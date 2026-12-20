@@ -100,7 +100,8 @@ By default, `init` installs the [agent skill](skills/codegraph/SKILL.md) in
 Manager links. Keep `codegraph` on PATH.
 
 Run `codegraph` for the menu, `codegraph -h` for help or `codegraph -V` for the version. See the
-[command reference](docs/commands.md) and [user guide](docs/README.md).
+[command reference](docs/commands.md) and [user guide](docs/README.md). See the
+[module map](docs/modules.md) for development.
 
 ## Dependencies
 

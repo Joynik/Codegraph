@@ -1,4 +1,5 @@
 //! Private diagnostics. Keep the parser separate from the public command list.
+use crate::Destination;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, ValueEnum};
 use codegraph::{Index, graph::is_configuration, language};

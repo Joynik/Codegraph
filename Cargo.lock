@@ -206,9 +206,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "codegraph-api",
- "codegraph-core",
  "codegraph-languages",
- "codegraph-rust-lsp",
  "serde",
  "serde_json",
  "toml",
@@ -395,8 +393,8 @@ name = "codegraph-rust-lsp"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "codegraph-api",
  "libc",
- "serde",
  "serde_json",
  "tempfile",
  "xxhash-rust",
