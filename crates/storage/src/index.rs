@@ -263,6 +263,7 @@ impl<G: Backend> Index<G> {
             if language(path) == Some(lang) || G::resources(lang) && language(path).is_some() {
                 (
                     path,
+                    self.skipped.contains(path),
                     if language(path) == Some(lang) {
                         Some(stamp)
                     } else {

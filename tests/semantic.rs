@@ -2388,3 +2388,42 @@ fn occurrence_index_resumes_without_replaying_finished_sites() {
         rust["occurrences"]["lookups"].as_u64().unwrap() + 1
     );
 }
+
+#[test]
+fn recovered_source_replaces_empty_semantic_layer() {
+    let d = fixture();
+    let p = d.path();
+    let index = || {
+        let result = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(p)
+            .env("HOME", p)
+            .env("TMPDIR", p)
+            .env("CODEGRAPH_INDEX_INPUT_MIB", "1")
+            .args(["--config", "server.toml", "index"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    };
+    let lib = p.join("lib.rs");
+    fs::write(
+        &lib,
+        format!(
+            "{}//{}",
+            fs::read_to_string(&lib).unwrap(),
+            "x".repeat(610000)
+        ),
+    )
+    .unwrap();
+    fs::write(p.join("a.py"), format!("#{}", "x".repeat(610000))).unwrap();
+    index();
+    let references = || {
+        fs::read_to_string(p.join("events"))
+            .unwrap_or_default()
+            .matches("textDocument/references")
+            .count()
+    };
+    assert_eq!(references(), 0);
+    fs::remove_file(p.join("a.py")).unwrap();
+    index();
+    assert_eq!(references(), 2);
+}
