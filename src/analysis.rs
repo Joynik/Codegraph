@@ -1,20 +1,8 @@
 //! Execution policy is separate from the syntax graph and server processes.
 use crate::{Args, Mode, lsp::adapter::Adapter};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-#[derive(Default, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, Debug)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Policy {
-    #[default]
-    #[serde(rename = "legacy")]
-    Legacy,
-    #[serde(alias = "off")]
-    Syntax,
-    #[serde(alias = "index")]
-    Indexed,
-    #[serde(alias = "auto", alias = "adaptive")]
-    Dynamic,
-}
+pub(crate) use codegraph_api::Policy;
 pub(crate) type Policies = std::collections::BTreeMap<String, Policy>;
 // Servers that scan the entire workspace per references request use definition
 // probes at syntax call sites. Dynamic queries can still request full references.
@@ -27,16 +15,7 @@ pub(crate) fn occurrence_kinds(lang: &str, files: usize) -> Option<&'static [&'s
     }
 }
 pub(crate) const GENERIC_SERVERS: [&str; 3] = ["html", "css", "dart"];
-pub(crate) const LANGUAGES: [&str; 7] = [
-    "rust",
-    "python",
-    "typescript",
-    "swift",
-    "html",
-    "css",
-    "dart",
-];
-
+pub(crate) use codegraph_api::LANGUAGES;
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Language {

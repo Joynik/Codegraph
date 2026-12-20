@@ -145,6 +145,7 @@ version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
+ "codegraph-api",
  "ignore",
  "libc",
  "notify",
@@ -163,6 +164,13 @@ dependencies = [
  "tree-sitter-typescript",
  "url",
  "xxhash-rust",
+]
+
+[[package]]
+name = "codegraph-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

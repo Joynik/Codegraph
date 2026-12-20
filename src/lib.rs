@@ -6,19 +6,8 @@ use std::{
 };
 mod index;
 pub mod source;
+pub use codegraph_api::language;
 pub use index::{Generation, Index};
-pub fn language(file: &Path) -> Option<&'static str> {
-    match file.extension()?.to_str()? {
-        "rs" => Some("rust"),
-        "py" | "pyi" => Some("python"),
-        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => Some("typescript"),
-        "swift" => Some("swift"),
-        "dart" => Some("dart"),
-        "html" | "htm" | "vue" | "svelte" => Some("html"),
-        "css" => Some("css"),
-        _ => None,
-    }
-}
 pub fn skip(name: &str) -> bool {
     name.starts_with('.') || discovery::generated(name)
 }

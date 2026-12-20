@@ -9,6 +9,7 @@ default-run = "codegraph"
 ignored = []
 
 [dependencies]
+codegraph-api = { path = "crates/api", version = "0.1.0" }
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 ignore = "=0.4.34"
@@ -29,3 +30,7 @@ tree-sitter-swift = "=0.7.4"
 tree-sitter-typescript = "=0.23.2"
 url = "2.5.9"
 xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }
+
+[workspace]
+members = ["crates/*"]
+resolver = "3"

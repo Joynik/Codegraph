@@ -1,0 +1,56 @@
+//! Contracts shared by the application, graph and language providers.
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+#[derive(Default, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Policy {
+    #[default]
+    #[serde(rename = "legacy")]
+    Legacy,
+    #[serde(alias = "off")]
+    Syntax,
+    #[serde(alias = "index")]
+    Indexed,
+    #[serde(alias = "auto", alias = "adaptive")]
+    Dynamic,
+}
+pub const LANGUAGES: [&str; 7] = [
+    "rust",
+    "python",
+    "typescript",
+    "swift",
+    "html",
+    "css",
+    "dart",
+];
+
+pub fn language(file: &Path) -> Option<&'static str> {
+    match file.extension()?.to_str()? {
+        "rs" => Some("rust"),
+        "py" | "pyi" => Some("python"),
+        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => Some("typescript"),
+        "swift" => Some("swift"),
+        "dart" => Some("dart"),
+        "html" | "htm" | "vue" | "svelte" => Some("html"),
+        "css" => Some("css"),
+        _ => None,
+    }
+}
+
+/// A position is one-based and counts Unicode scalar values.
+pub type Point = (usize, usize, usize);
+#[derive(Default, Serialize, Deserialize)]
+pub struct Source {
+    pub path: std::path::PathBuf,
+    pub defs: Vec<(usize, usize)>,
+    pub calls: std::collections::BTreeMap<(usize, usize), Option<Point>>,
+}
+#[test]
+fn recognized_extensions_have_a_policy() {
+    for ext in [
+        "rs", "py", "pyi", "jsx", "tsx", "swift", "dart", "html", "css", "vue", "svelte",
+    ] {
+        assert!(LANGUAGES.contains(&language(Path::new(&format!("x.{ext}"))).unwrap()));
+    }
+    assert_eq!(language(Path::new("x.txt")), None);
+}
