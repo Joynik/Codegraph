@@ -28,7 +28,9 @@ pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Reco
     };
     let grammar = (provider.grammar)(path);
     let input = codegraph_languages::prepare(path, text);
-    let mut parser = Parser::new();
+    // A worker owns at most one parser. Take it out before calling any language hook.
+    thread_local! { static IDLE: std::cell::Cell<Option<Parser>> = const {std::cell::Cell::new(None)}; }
+    let mut parser = IDLE.with(|slot| slot.take()).unwrap_or_default();
     parser.set_language(&grammar)?;
     let timeout = std::time::Duration::from_millis(timeout_ms());
     let started = std::time::Instant::now();
@@ -51,12 +53,17 @@ pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Reco
         )
     };
     let tree = parse(&input).context("source parse interrupted")?;
-    if tree.root_node().has_error()
-        && let Some((better, note)) = recovery::retry(path, text, &tree, parse)
-    {
-        return Ok(Some((better, Some(note))));
-    }
-    Ok(Some((tree, None)))
+    let recovered = tree
+        .root_node()
+        .has_error()
+        .then(|| recovery::retry(path, text, &tree, parse))
+        .flatten();
+    // A cancelled recovery may otherwise resume on the next file.
+    parser.reset();
+    IDLE.with(|slot| slot.set(Some(parser)));
+    Ok(Some(recovered.map_or((tree, None), |(better, note)| {
+        (better, Some(note))
+    })))
 }
 #[derive(Default)]
 pub struct TestScopes(Vec<std::ops::Range<tree_sitter::Point>>);
