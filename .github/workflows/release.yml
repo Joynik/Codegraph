@@ -52,6 +52,13 @@ jobs:
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked --workspace
           cargo build --locked --release --bin codegraph
+      - name: Build and test the independent Rust worker
+        run: |
+          rustup component add rust-src
+          python3 tools/rust-native/upstream.py prepare --fetch
+          cargo build --locked --release --manifest-path tools/rust-native/Cargo.toml
+          cargo test --locked --release --manifest-path tools/rust-native/Cargo.toml
+          cp target/release/codegraph-native target/release/codegraph-native-rust
       - name: Package and test the standalone executable
         run: |
           binary=target/release/codegraph
@@ -59,14 +66,20 @@ jobs:
             test "$(lipo -archs "$binary")" = arm64
             codesign --force --sign - "$binary"
             codesign --verify --strict "$binary"
+            codesign --force --sign - target/release/codegraph-native-rust
+            codesign --verify --strict target/release/codegraph-native-rust
           fi
           archive="codegraph-$VERSION-$PLATFORM.tar.gz"
           ln -s codegraph target/release/cg
-          tar -czf "$archive" -C target/release codegraph cg -C "$GITHUB_WORKSPACE" LICENSE README.md
+          tar -czf "$archive" -C target/release codegraph cg codegraph-native-rust -C "$GITHUB_WORKSPACE" LICENSE README.md
           staging=$(mktemp -d)
           tar -xzf "$archive" -C "$staging"
           test "$("$staging/codegraph" -V)" = "codegraph $VERSION"
           test "$("$staging/cg" -V)" = "codegraph $VERSION"
+          cp -R tools/rust-native/fixture "$staging/probe"
+          printf '[rust]\nmode="native"\n' > "$staging/native.toml"
+          "$staging/codegraph" index --config "$staging/native.toml" --root "$staging/probe"
+          "$staging/codegraph" callees check --json --config "$staging/native.toml" --root "$staging/probe" | jq -e 'any(.rows[]; .kind | contains("nativegraph"))'
           mkdir "$staging/example"
           echo 'fn example() {}' > "$staging/example/lib.rs"
           HOME="$staging" "$staging/codegraph" init --index-only --root "$staging/example"

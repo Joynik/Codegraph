@@ -103,6 +103,7 @@ Start with the built-in Tree-sitter parsers. You can
 | Mode | When to use it |
 | --- | --- |
 | `syntax` · Default | Explore a project immediately, with no language server setup. |
+| `native` | Use a saved worker graph. Rust supports this without an LSP server. |
 | `indexed` | Use saved language server results. Refresh them with `codegraph index` or the watcher. |
 | `dynamic` | Let queries ask a language server for additional evidence and save supported results. |
 
@@ -113,9 +114,18 @@ when the watcher cannot maintain that language. The default is `false`.
 
 ### Rust Native · optional
 
-For direct Rust calls, the [separate worker](tools/ra-native/README.md) uses rust-analyzer
-libraries. **Use only trusted projects and binaries.** Cargo can run build scripts and procedural
-macros. Pass the same absolute worker path when indexing and querying.
+Set `mode = "native"` in `[rust]`. Run `cg index` or `cg watch`. The bundled
+[worker](tools/rust-native/README.md) uses Cargo, rustc, rust-src and cached dependencies. It exits
+after each build. Build scripts and the procedural macro server stay off. Use trusted projects.
+Check `cg index --status --json` for partial coverage.
+
+For on-demand updates, set `mode = "dynamic"` and select `backend = "native"` in `[rust-dynamic]`.
+An unchanged graph is reused. The default backend remains `"lsp"`. See
+[worker setup and cache behavior](docs/modules.md#optional-native-analysis).
+
+The legacy [separate worker](tools/ra-native/README.md) uses rust-analyzer libraries.
+**Use only trusted projects and binaries.** Cargo can run build scripts and procedural macros. Pass
+the same absolute worker path when indexing and querying.
 
 ```sh
 cg index --rust-native /absolute/path/to/codegraph-ra
@@ -124,7 +134,7 @@ cg callers exampleFunction --rust-native /absolute/path/to/codegraph-ra
 
 The saved results also support `callees` and `impact`. Run the index command again after edits. For
 this command, `--rust-native` selects `indexed` for Rust and bypasses the Rust language server. The
-watcher does not refresh Native results.
+watcher does not refresh this legacy overlay.
 
 ### Keep the graph current
 

@@ -96,8 +96,8 @@ supplies policy and renders results through [Output](../crates/output/src/lib.rs
 - `syntax` uses local rules. `indexed` can add current saved evidence without live requests.
 - `dynamic` can verify missing sites with a server and save supported answers. An opt-in
   [watcher fallback](servers.md#analysis-modes) can select this mode for an indexed language.
-- [Rust Native](#optional-native-analysis) uses a separate direct-call overlay. The host checks
-  worker coordinates against declarations before using them.
+- [Rust Native](#optional-native-analysis) publishes an independent graph. The host checks worker
+  coordinates and maps workspace-local IDs before publishing.
 
 ### Linking and extension points
 
@@ -214,15 +214,43 @@ Library callers import `codegraph::graph::MatchesTarget` for qualified method lo
 
 ## Optional Native analysis
 
-The [Rust Native package](../tools/ra-native/README.md) has a separate lockfile and release build.
-It provides the `codegraph_rust_native` library and the `codegraph-ra` worker. The default build
-excludes the rust-analyzer dependency tree.
+```text
+Application -> provider registry -> Native client -> language worker
+      |                                  |                |
+      +-> Storage <- validated graph <---+----------------+
+              |-> Core and bridges -> Query
+```
+
+The [Rust worker](../tools/rust-native/README.md) supplies definitions, resolved targets and
+unresolved sites. Tree-sitter supplements structural facts for bridges, imports and types. Static
+references cover calls and IPC. The worker exits after publishing its response. Native uses a
+separate snapshot keyed by provider and environment. A changed snapshot requires a full rebuild.
+Concurrent writers serialize on that snapshot. A static query warns on stale data and uses Syntax if
+no snapshot exists. Dynamic Native refreshes on demand. Missing or invalid workers fall back to
+Syntax. A partial Cargo workspace is reported separately.
+
+Release archives include `codegraph-native-rust`. For source builds use Python 3.12+ and run these
+commands from the repository root with the default Cargo target directories.
+
+```sh
+cargo build --release --locked
+python3 tools/rust-native/upstream.py prepare --fetch
+cargo build --release --locked --manifest-path tools/rust-native/Cargo.toml
+cp tools/rust-native/target/release/codegraph-native target/release/codegraph-native-rust
+```
+
+The host checks the executable directory and the installation prefix’s `libexec` directory. Set
+`CODEGRAPH_NATIVE_RUST` to an absolute trusted executable path to override discovery.
+
+The legacy [Rust Native package](../tools/ra-native/README.md) has a separate lockfile and release
+build. It provides the `codegraph_rust_native` library and the `codegraph-ra` worker. The default
+build excludes the rust-analyzer dependency tree.
 
 Use an absolute worker path with `--rust-native` on trusted projects. Indexing may execute Cargo
 build scripts and procedural macros. The host sends direct Rust call sites and declaration
 coordinates in one request, validates the returned destinations and rechecks the source generation.
 Callers, callees and impact can read the saved overlay with the same option. A cache miss preserves
-Syntax. Native has no dynamic queries, watcher updates or reference index.
+Syntax. The legacy overlay has no dynamic queries, watcher updates or reference index.
 
 After changing shared dependencies, check both lockfiles. Run the worker test separately.
 

@@ -75,6 +75,7 @@ jobs:
 
             def install
               bin.install "codegraph"
+              libexec.install "codegraph-native-rust"
               bin.install_symlink "codegraph" => "cg"
             end
 

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Build a Rust call graph with the bundled Native worker during indexing or watching. Select Native
+  for dynamic Rust queries to refresh missing or stale snapshots on demand.
 - Resolve qualified Rust trait calls from the type of the first argument.
 - Build and verify Linux x86_64 and arm64 release archives alongside macOS arm64.
 

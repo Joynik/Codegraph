@@ -112,10 +112,14 @@ A synchronized server reuses unaffected references after trailing blank lines or
 function addition or removal at the end of a file. Changes to imports, shared names and settings
 trigger a full language pass.
 
-For [Rust Native](modules.md#optional-native-analysis), pass the same absolute worker path to
-`index` and to `callers`, `callees` or `impact`. This selects indexed Rust analysis for that
-invocation and bypasses Rust LSP. Use the worker only with trusted code. It can run Cargo build
-scripts and procedural macros. Reindex after edits. The watcher does not refresh Native results.
+For [Rust Native](modules.md#optional-native-analysis), set `mode = "native"` under `[rust]`. Run
+`index` or `watch` to refresh it. Select `dynamic` and `[rust-dynamic]` with `backend = "native"` to
+refresh on demand.
+
+For the legacy `--rust-native` overlay, pass the same absolute worker path to `index` and to
+`callers`, `callees` or `impact`. This selects indexed Rust analysis for that invocation and
+bypasses Rust LSP. Use the worker only with trusted code. It can run Cargo build scripts and
+procedural macros. Reindex after edits. The watcher does not refresh the legacy overlay.
 
 ### start
 

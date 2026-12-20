@@ -45,9 +45,9 @@ language defaults to `syntax` with `dynamic_fallback = false`. An explicit mode 
 settings takes precedence. To enable LSP, set both `enabled = true` and a command in the language's
 `-lsp` section. Either setting can be inherited. Set `enabled = false` locally to override a global
 opt-in. Without both settings or an available server, Codegraph uses the syntax graph even when the
-configured mode is `indexed` or `dynamic`. A server failure can leave partial results. The watcher
-continues updating the syntax graph. With `--no-index`, no graph is available for recovery. This
-example configures two languages.
+configured mode is `indexed` or `dynamic` with the LSP backend. A server failure can leave partial
+results. The watcher continues updating the syntax graph. With `--no-index`, no graph is available
+for recovery. This example configures two languages.
 
 ```toml
 [rust]
@@ -94,6 +94,12 @@ for `indexed` and `auto` or `adaptive` for `dynamic`.
 Use `[rust-lsp].command` for the executable and arguments. The Rust LSP adapter targets
 `rust-analyzer`. Changing the executable name does not change the adapter. Global and local keys
 merge separately. Explicit configuration replaces both.
+
+Rust supports `mode = "native"` for a saved worker graph. The optional `[rust-native]` section
+accepts `threads` (1–64) and `timeout` in seconds (1–86400). Set `backend = "native"` under
+`[rust-dynamic]` for on-demand refresh with `mode = "dynamic"`. This backend also applies when an
+indexed language switches to dynamic through watcher fallback. Indexed itself requires an enabled
+server. Defaults remain `syntax`, fallback off and `backend = "lsp"`.
 
 The optional [Rust Native worker](modules.md#optional-native-analysis) runs separately from LSP. Do
 not put `codegraph-ra` in `[rust-lsp].command`. The `--rust-native` flag selects saved direct calls
