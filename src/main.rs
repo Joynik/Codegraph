@@ -1,3 +1,3 @@
 fn main() -> std::process::ExitCode {
-    codegraph_query::run_cli()
+    codegraph_application::run_cli()
 }

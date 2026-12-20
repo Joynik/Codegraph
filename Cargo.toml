@@ -9,7 +9,7 @@ default-run = "codegraph"
 ignored = []
 
 [dependencies]
-codegraph-query = { path = "crates/query", version = "0.1.0" }
+codegraph-application = { path = "crates/application", version = "0.1.0" }
 codegraph-analysis = { path = "crates/analysis", version = "0.1.0" }
 
 [dev-dependencies]

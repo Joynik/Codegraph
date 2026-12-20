@@ -242,181 +242,103 @@ impl Traversal<'_> {
     fn walk(
         &self,
         out: &mut Report,
-        mut seeds: Vec<(Id, u64)>,
+        seeds: Vec<(Id, u64)>,
         strict: bool,
         mut project: Option<&mut Project>,
     ) -> Option<()> {
-        let g = self.graph;
-        let destination = |call: &Call| self.args.destination(call);
-        let mut remaining = 12usize;
-        let mut resolve = |from: Id, call: &Call| {
-            if let Some(to) = destination(call) {
-                return Some(to);
-            }
-            remaining = remaining.checked_sub(1)?;
-            project
-                .as_deref_mut()?
-                .probe(g, self.args.root.as_deref()?, from, call)
-        };
-        let outgoing = self.args.mode == Mode::Callees;
-        seeds.sort_by_key(|(_, depth)| *depth);
-        let mut seen = HashSet::new();
-        let mut queue = VecDeque::new();
-        seeds.retain(|(id, _)| seen.insert(*id));
-        seeds.reverse();
-        while !queue.is_empty() || !seeds.is_empty() {
-            let (id, d) = if seeds
-                .last()
-                .is_some_and(|(_, d)| queue.front().is_none_or(|(_, depth)| d <= depth))
-            {
-                seeds.pop()?
-            } else {
-                queue.pop_front()?
-            };
-            let node = g.function(id);
-            let module = &g.files[id.0];
-            if module.incomplete && !strict {
-                if out.errors.is_empty() {
-                    out.errors
-                        .push(format!("{}: incomplete graph traversal", self.target));
-                }
-                // Incoming Swift sites belong to the caller. A parse error elsewhere
-                // in the destination file does not invalidate those caller locations.
-                if outgoing || language(&module.path) != Some("swift") {
-                    continue;
-                }
-            } else if module.incomplete {
-                return None;
-            }
-            if !outgoing && (strict || language(&module.path) == Some("rust")) {
-                let bridge = out.bridge_step(self.index, g, id, self.target, self.args, d + 1);
-                if strict {
-                    bridge?;
-                }
-                if strict
-                    && self.args.mode == Mode::Impact
-                    && self.index.unresolved_registration(&node.name)
-                {
-                    return None;
-                }
-            }
-            let mut edges = Vec::new();
-            if outgoing {
-                // A verified invocation replaces the unresolved frontend API
-                // call. Follow the destination separately without probing it
-                // through the caller language server.
-                let mut bridged = Vec::new();
-                for edge in &self.index.edges {
-                    if edge.frontend.file == module.path
-                        && edge.caller == node.name
-                        && g.containing(&module.path, &edge.caller, edge.frontend.line) == Some(id)
-                    {
-                        out.edge(self.args, self.target, &format!("{}→ipc", d + 1), edge);
-                        bridged.push((edge.frontend.line, edge.frontend.column));
-                    }
-                }
-                for call in node.calls.iter().filter(|c| !c.callback) {
-                    if bridged.contains(&(call.line, call.col)) {
-                        continue;
-                    }
-                    if let Some(to) = resolve(id, call) {
-                        edges.push((to, call));
-                    } else if strict {
-                        return None;
-                    }
-                }
-            } else {
-                let lang = language(&module.path);
-                if strict
-                    && g.indirect_files(&node.name).any(|m| {
-                        language(&m.path) == lang
-                            && (m.incomplete || self.args.mode == Mode::Impact)
-                    })
-                {
-                    return None;
-                }
-                for (from, call) in g.candidates(id) {
-                    let candidate = strict
-                        && destination(call).is_none()
-                        && language(&g.files[from.0].path) == lang;
-                    if destination(call) == Some(id) || (candidate && resolve(from, call)? == id) {
-                        edges.push((from, call));
-                    }
-                }
-            }
-            for (next, call) in edges {
-                let child = g.function(next);
-                let source = if outgoing { id } else { next };
-                let src = &g.files[source.0];
-                if src.incomplete && !strict {
-                    if out.errors.is_empty() {
-                        out.errors
-                            .push(format!("{}: incomplete graph traversal", self.target));
-                    }
-                    continue;
-                }
-                if src.incomplete {
-                    return None;
-                }
-                let site = format!(
-                    "{}{}:{}:{}",
-                    if g.function(source).test {
-                        "[test] "
-                    } else {
-                        ""
-                    },
-                    src.path.display(),
-                    call.line,
-                    call.col
-                );
-                let fresh = seen.insert(next);
-                let mark = if next == id {
-                    " recursive"
-                } else if !fresh {
-                    " shared"
-                } else if d + 1 == self.args.depth {
-                    " depth-limit"
-                } else {
-                    ""
-                };
-                let relation = if call.render { "renders" } else { "calls" };
-                let detail = if outgoing {
-                    format!("from {}{mark}", node.label())
-                } else {
-                    format!("{relation} {}{mark}", node.label())
-                };
-                let provenance = if destination(call).is_some()
-                    && !(call.confirmed
-                        && language(&src.path)
-                            .is_some_and(|l| self.args.policy(l) != analysis::Policy::Legacy))
-                {
-                    "graph"
-                } else if self.args.rust_native.is_some() && language(&src.path) == Some("rust") {
-                    "nativegraph"
-                } else {
-                    "lspgraph"
-                };
-                let kind = format!("{}{}{provenance}", d + 1, if outgoing { "→" } else { "←" });
-                if !out
-                    .rows
-                    .iter()
-                    .any(|r| r.site == site && r.kind == kind && r.detail == detail)
-                {
-                    out.add(self.args, self.target, &kind, &child.label(), site, detail);
-                }
-                if out.omitted > 0 {
-                    return Some(());
-                }
-                if fresh && d + 1 < self.args.depth && (!child.test || self.args.tests || outgoing)
-                {
-                    queue.push_back((next, d + 1));
-                }
-            }
+        let args = self.args;
+        codegraph_query::Traversal {
+            outgoing: args.mode == Mode::Callees,
+            impact: args.mode == Mode::Impact,
+            depth: args.depth,
+            tests: args.tests,
+            native: args.rust_native.is_some(),
+            strict,
         }
-        Some(())
+        .walk(
+            self.graph,
+            seeds,
+            self,
+            &mut Sink { view: self, out },
+            |from, call| {
+                project
+                    .as_deref_mut()?
+                    .probe(self.graph, args.root.as_deref()?, from, call)
+            },
+        )
     }
 }
-
+impl codegraph_query::Policy for Traversal<'_> {
+    fn language(&self, path: &Path) -> Option<&'static str> {
+        language(path)
+    }
+    fn destination(&self, call: &Call) -> Option<Id> {
+        self.args.destination(call)
+    }
+    fn semantic(&self, l: &str) -> bool {
+        self.args.policy(l) != analysis::Policy::Legacy
+    }
+    fn allow_incomplete_incoming(&self, path: &Path) -> bool {
+        language(path) == Some("swift")
+    }
+    fn has_bridge(&self, path: &Path) -> bool {
+        language(path) == Some("rust")
+    }
+    fn has_native(&self, path: &Path) -> bool {
+        language(path) == Some("rust")
+    }
+}
+struct Sink<'a, 'b> {
+    view: &'a Traversal<'b>,
+    out: &'a mut Report,
+}
+impl codegraph_query::Output for Sink<'_, '_> {
+    fn incomplete(&mut self) {
+        let out = &mut self.out;
+        if out.errors.is_empty() {
+            out.errors
+                .push(format!("{}: incomplete graph traversal", self.view.target));
+        }
+    }
+    fn unresolved(&self, name: &str) -> bool {
+        self.view.index.unresolved_registration(name)
+    }
+    fn incoming(&mut self, id: Id, depth: u64) -> Option<()> {
+        let v = self.view;
+        self.out
+            .bridge_step(v.index, v.graph, id, v.target, v.args, depth)
+    }
+    fn outgoing(&mut self, id: Id, depth: u64) -> Vec<(usize, usize)> {
+        let v = self.view;
+        let g = v.graph;
+        let module = &g.files[id.0];
+        let node = g.function(id);
+        let out = &mut self.out;
+        let mut bridged = Vec::new();
+        for edge in &v.index.edges {
+            if edge.frontend.file == module.path
+                && edge.caller == node.name
+                && g.containing(&module.path, &edge.caller, edge.frontend.line) == Some(id)
+            {
+                out.edge(v.args, v.target, &format!("{}→ipc", depth), edge);
+                bridged.push((edge.frontend.line, edge.frontend.column));
+            }
+        }
+        bridged
+    }
+    fn emit(&mut self, kind: &str, label: &str, site: String, detail: String) -> bool {
+        let out = &mut self.out;
+        let v = self.view;
+        if !out
+            .rows
+            .iter()
+            .any(|r| r.site == site && r.kind == kind && r.detail == detail)
+        {
+            out.add(v.args, v.target, kind, label, site, detail);
+        }
+        out.omitted == 0
+    }
+}
 impl Project {
     // Match a unique definition by file and exact Unicode position. Never infer
     // dispatch from a shared method name or from an enclosing source range.
