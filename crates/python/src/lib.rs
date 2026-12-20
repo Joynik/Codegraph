@@ -1,5 +1,11 @@
 pub use tree_sitter_python::LANGUAGE;
 
+pub fn source_rules() -> codegraph_syntax::SourceRules {
+    codegraph_syntax::SourceRules {
+        latin1: Some(latin1),
+        ..Default::default()
+    }
+}
 pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_api::Provider {
     name: "python",
     version: env!("CARGO_PKG_VERSION"),

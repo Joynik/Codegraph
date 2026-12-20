@@ -1,5 +1,8 @@
 pub use tree_sitter_typescript::{LANGUAGE_TSX, LANGUAGE_TYPESCRIPT};
 
+pub fn source_rules() -> codegraph_syntax::SourceRules {
+    Default::default()
+}
 pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_api::Provider {
     name: "typescript",
     version: env!("CARGO_PKG_VERSION"),

@@ -1,4 +1,10 @@
 pub use tree_sitter_swift::LANGUAGE;
+pub fn source_rules() -> codegraph_syntax::SourceRules {
+    codegraph_syntax::SourceRules {
+        retry: Some(retry),
+        ..Default::default()
+    }
+}
 pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_api::Provider {
     name: "swift",
     version: env!("CARGO_PKG_VERSION"),

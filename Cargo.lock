@@ -290,6 +290,7 @@ name = "codegraph-css"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-syntax",
  "tree-sitter",
  "tree-sitter-css",
 ]
@@ -326,6 +327,7 @@ name = "codegraph-dart"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-syntax",
  "tree-sitter",
  "tree-sitter-dart",
 ]
@@ -403,6 +405,7 @@ name = "codegraph-html"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-syntax",
  "tree-sitter",
  "tree-sitter-html",
 ]
@@ -535,6 +538,7 @@ name = "codegraph-python"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-syntax",
  "tree-sitter",
  "tree-sitter-python",
 ]
@@ -751,6 +755,7 @@ name = "codegraph-typescript"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-syntax",
  "tree-sitter",
  "tree-sitter-typescript",
 ]

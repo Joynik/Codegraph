@@ -108,3 +108,16 @@ impl Recovery {
 }
 
 // Include anonymous missing tokens. Stop at the outer error to avoid double counting.
+
+/// Optional source hooks shared by discovery and parsing.
+pub type Retry = fn(
+    &str,
+    &mut dyn FnMut(&[u8]) -> Option<tree_sitter::Tree>,
+) -> Option<(tree_sitter::Tree, Recovery)>;
+pub type Prepare = for<'a> fn(&std::path::Path, &'a str) -> std::borrow::Cow<'a, [u8]>;
+#[derive(Default)]
+pub struct SourceRules {
+    pub retry: Option<Retry>,
+    pub prepare: Option<Prepare>,
+    pub latin1: Option<fn(&[u8]) -> bool>,
+}

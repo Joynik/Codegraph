@@ -1,5 +1,20 @@
 pub use tree_sitter_html::LANGUAGE;
 
+pub fn source_rules() -> codegraph_syntax::SourceRules {
+    codegraph_syntax::SourceRules {
+        prepare: Some(|path, text| {
+            if matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("htm" | "html")
+            ) {
+                prepare(text)
+            } else {
+                std::borrow::Cow::Borrowed(text.as_bytes())
+            }
+        }),
+        ..Default::default()
+    }
+}
 pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_api::Provider {
     name: "html",
     version: env!("CARGO_PKG_VERSION"),

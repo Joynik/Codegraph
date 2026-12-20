@@ -1,5 +1,11 @@
 pub use tree_sitter_css::LANGUAGE;
 
+pub fn source_rules() -> codegraph_syntax::SourceRules {
+    codegraph_syntax::SourceRules {
+        prepare: Some(|_, text| prepare(text)),
+        ..Default::default()
+    }
+}
 pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_api::Provider {
     name: "css",
     version: env!("CARGO_PKG_VERSION"),

@@ -19,7 +19,10 @@ macro_rules! catalog {
 }
 macro_rules! registry {
     ($(($feature:literal, $module:ident, $server:ident $(, $analysis:ident)?)),+) => {
-        pub const KNOWN: &[&str] = &[$($feature),+];
+        pub fn source_rules(path:&Path)->codegraph_syntax::SourceRules{
+ match language(path) {$(#[cfg(feature=$feature)] Some($feature)=>$module::source_rules(),)+ _=>Default::default()}
+}
+pub const KNOWN: &[&str] = &[$($feature),+];
         pub const PROVIDERS: &[Language] = &[$(#[cfg(feature=$feature)] $module::PROVIDER),+];
         pub const LANGUAGES: [&str; PROVIDERS.len()] = [$(#[cfg(feature=$feature)] $module::PROVIDER.name),+];
     };

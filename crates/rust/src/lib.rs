@@ -54,6 +54,12 @@ pub fn rust_module(file: &Path, source: &str, paths: &HashMap<PathBuf, usize>) -
     )
 }
 
+pub fn source_rules() -> codegraph_syntax::SourceRules {
+    codegraph_syntax::SourceRules {
+        retry: Some(retry),
+        ..Default::default()
+    }
+}
 pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_api::Provider {
     name: "rust",
     version: env!("CARGO_PKG_VERSION"),

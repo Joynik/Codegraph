@@ -1,4 +1,7 @@
 pub use tree_sitter_dart::LANGUAGE;
+pub fn source_rules() -> codegraph_syntax::SourceRules {
+    Default::default()
+}
 pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_api::Provider {
     name: "dart",
     version: env!("CARGO_PKG_VERSION"),
