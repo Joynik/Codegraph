@@ -59,4 +59,5 @@ target/
 # Rules in the kitflow block are replaced automatically during updates.
 /benchmarks/results/
 /test-projects/
+/GIT-STRUCTURE.md
 # </user>
