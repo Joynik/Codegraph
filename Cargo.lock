@@ -232,7 +232,6 @@ dependencies = [
  "codegraph-api",
  "codegraph-languages",
  "codegraph-model",
- "serde",
 ]
 
 [[package]]
