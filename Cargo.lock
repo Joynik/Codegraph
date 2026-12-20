@@ -164,6 +164,7 @@ dependencies = [
  "codegraph-bridge-tauri",
  "codegraph-core",
  "codegraph-dart-semantics",
+ "codegraph-frontend",
  "codegraph-model",
  "codegraph-project",
  "codegraph-python-semantics",

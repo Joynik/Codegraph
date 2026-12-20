@@ -68,32 +68,5 @@ pub fn extract(
             column: col,
         });
     }
-    if resources::collect(&mut module, text, tree) {
-        return module;
-    }
-    if language(path) == Some("dart") {
-        dart::collect(&mut module, text, tree, interop::observe);
-        return module;
-    }
-    if language(path) == Some("swift") {
-        swift::collect(&mut module, text, tree, interop::observe);
-        return module;
-    }
-    match language(path) {
-        Some("rust") => rust::scan::collect(module, text, tree, registrations, interop::observe),
-        Some("python") => {
-            python::scan::collect(module, text, tree, registrations, interop::observe)
-        }
-        Some("typescript") => typescript::scan::collect(
-            module,
-            text,
-            tree,
-            registrations,
-            interop::observe,
-            |m, text, n, _| {
-                resources::dom::script::observe(m, text, n, (0, 0));
-            },
-        ),
-        _ => module,
-    }
+    registry::collect(module, text, tree, registrations)
 }

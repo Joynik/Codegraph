@@ -9,7 +9,6 @@ pub mod interop;
 
 use codegraph_python_semantics as python;
 use codegraph_rust_semantics as rust;
-use python::PythonLookup;
 
 use codegraph_dart_semantics as dart;
 
@@ -20,14 +19,11 @@ use codegraph_typescript_semantics as typescript;
 pub use codegraph_web_semantics as resources;
 pub use extract::extract;
 pub use swift::targets;
-use typescript::ScriptLookup;
 
 pub use codegraph_core::graph::{
     AnalysisIssue, Call, Effect, Function, Id, Landmark, Module, Names, Paths, Pipeline, dispatch,
     forwarding, import_path, indexed_path, inference, modules,
 };
-
-use rust::RustLookup;
 
 use std::{
     collections::{BTreeMap, HashMap},
