@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 codegraph-script-bindings = { path = "../script-bindings", version = "0.1.0" }
-codegraph-manifests = { path = "../manifests", version = "0.1.0" }
+codegraph-typescript-project = { path = "../typescript-project", version = "0.1.0" }
 codegraph-frontend = { path = "../frontend", version = "0.1.0" }
 codegraph-api = { path = "../api", version = "0.1.0" }
 codegraph-core = { path = "../core", version = "0.1.0" }

@@ -5,13 +5,17 @@ edition = "2024"
 publish = false
 
 [dependencies]
-codegraph-dart-project = { path = "../dart-project", version = "0.1.0" }
-codegraph-swift-project = { path = "../swift-project", version = "0.1.0" }
-codegraph-rust-project = { path = "../rust-project", version = "0.1.0" }
-codegraph-project = { path = "../project", version = "0.1.0" }
+codegraph-rust-project = { optional=true,path = "../rust-project", version = "0.1.0" }
+codegraph-dart-project = { optional=true,path = "../dart-project", version = "0.1.0" }
+codegraph-swift-project = { optional=true,path = "../swift-project", version = "0.1.0" }
+codegraph-typescript-project = { optional=true,path = "../typescript-project", version = "0.1.0" }
 codegraph-core = { path = "../core", version = "0.1.0" }
-codegraph-api = { path = "../api", version = "0.1.0" }
 codegraph-bridge-build = { path = "../bridge-build", version = "0.1.0" }
-codegraph-parser = { path = "../parser", version = "0.1.0" }
-tree-sitter = "=0.27.3"
-serde_json="1"
+codegraph-project = { path = "../project", version = "0.1.0" }
+
+[features]
+default=["rust","swift","typescript","dart"]
+rust=["dep:codegraph-rust-project"]
+dart=["dep:codegraph-dart-project"]
+swift=["dep:codegraph-swift-project"]
+typescript=["dep:codegraph-typescript-project"]

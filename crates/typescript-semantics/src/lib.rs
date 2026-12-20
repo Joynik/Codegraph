@@ -2,9 +2,9 @@
 //! into ordinary imports, named scopes, expression facts and argument slots.
 use codegraph_api::{Frontend, Receiver, single};
 use codegraph_core::graph::{inference::*, *};
-use codegraph_manifests::config::Mapping;
 use codegraph_project::language;
 use codegraph_script_bindings::js_binds;
+use codegraph_typescript_project::Mapping;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},

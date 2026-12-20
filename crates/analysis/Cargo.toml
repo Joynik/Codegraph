@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-codegraph-manifests = { path = "../manifests", version = "0.1.0" }
+codegraph-manifests = { default-features=false,path = "../manifests", version = "0.1.0" }
 codegraph-languages = { default-features = false, path = "../languages", version = "0.1.0" }
 codegraph-storage = { path = "../storage", version = "0.1.0" }
 codegraph-frontend = { path = "../frontend", version = "0.1.0" }
@@ -28,10 +28,10 @@ serde = { version = "1.0.230", features = ["derive"] }
 
 [features]
 default = ["rust", "python", "typescript", "swift", "html", "css", "dart"]
-rust = ["codegraph-languages/rust", "dep:codegraph-rust-semantics"]
+rust = ["codegraph-manifests/rust","codegraph-languages/rust", "dep:codegraph-rust-semantics"]
 python = ["codegraph-languages/python", "dep:codegraph-python-semantics"]
-typescript = ["codegraph-languages/typescript", "dep:codegraph-typescript-semantics", "dep:codegraph-web-semantics", "codegraph-web-semantics/typescript"]
-swift = ["codegraph-languages/swift", "dep:codegraph-swift-semantics"]
+typescript = ["codegraph-manifests/typescript","codegraph-languages/typescript", "dep:codegraph-typescript-semantics", "dep:codegraph-web-semantics", "codegraph-web-semantics/typescript"]
+swift = ["codegraph-manifests/swift","codegraph-languages/swift", "dep:codegraph-swift-semantics"]
 html = ["codegraph-languages/html", "dep:codegraph-web-semantics", "codegraph-web-semantics/html"]
 css = ["codegraph-languages/css", "dep:codegraph-web-semantics", "codegraph-web-semantics/css"]
-dart = ["codegraph-languages/dart", "dep:codegraph-dart-semantics"]
+dart = ["codegraph-manifests/dart","codegraph-languages/dart", "dep:codegraph-dart-semantics"]

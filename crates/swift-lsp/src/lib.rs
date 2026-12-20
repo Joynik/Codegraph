@@ -178,7 +178,7 @@ fn identifier(s: &str) -> bool {
         && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-use codegraph_manifests::targets::xcodegen as targets;
+use codegraph_swift_project::xcodegen as targets;
 
 // SwiftPM can otherwise pick different deployment targets for the app
 // and XCTest, producing separate Clang module caches for the same SDK.

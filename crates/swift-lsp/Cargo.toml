@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 codegraph-parser = { path = "../parser", version = "0.1.0" }
-codegraph-manifests = { path = "../manifests", version = "0.1.0" }
+codegraph-swift-project = { path = "../swift-project", version = "0.1.0" }
 codegraph-server-policy = { path = "../server-policy", version = "0.1.0" }
 codegraph-state = { path = "../state", version = "0.1.0" }
 codegraph-lsp = { path = "../lsp", version = "0.1.0" }

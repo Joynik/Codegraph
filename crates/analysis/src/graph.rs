@@ -9,8 +9,6 @@ pub mod interop;
 
 use crate::language;
 pub use codegraph_api::Relation;
-#[cfg(not(feature = "swift"))]
-pub use codegraph_manifests::targets;
 #[cfg(feature = "swift")]
 pub use codegraph_swift_semantics::targets;
 #[cfg(any(feature = "typescript", feature = "html", feature = "css"))]

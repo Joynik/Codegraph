@@ -481,16 +481,13 @@ dependencies = [
 name = "codegraph-manifests"
 version = "0.1.0"
 dependencies = [
- "codegraph-api",
  "codegraph-bridge-build",
  "codegraph-core",
  "codegraph-dart-project",
- "codegraph-parser",
  "codegraph-project",
  "codegraph-rust-project",
  "codegraph-swift-project",
- "serde_json",
- "tree-sitter",
+ "codegraph-typescript-project",
 ]
 
 [[package]]
@@ -639,10 +636,10 @@ dependencies = [
  "codegraph-bridge-build",
  "codegraph-core",
  "codegraph-frontend",
- "codegraph-manifests",
  "codegraph-model",
  "codegraph-project",
  "codegraph-rust",
+ "codegraph-rust-project",
  "codegraph-rust-syntax",
  "codegraph-syntax",
  "serde_json",
@@ -724,10 +721,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "codegraph-lsp",
- "codegraph-manifests",
  "codegraph-parser",
  "codegraph-server-policy",
  "codegraph-state",
+ "codegraph-swift-project",
  "serde",
  "serde_json",
  "tempfile",
@@ -751,9 +748,9 @@ dependencies = [
  "codegraph-api",
  "codegraph-core",
  "codegraph-frontend",
- "codegraph-manifests",
  "codegraph-model",
  "codegraph-project",
+ "codegraph-swift-project",
  "codegraph-swift-syntax",
  "codegraph-syntax",
  "tree-sitter",
@@ -801,16 +798,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-typescript-project"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-core",
+ "codegraph-parser",
+ "codegraph-project",
+ "serde_json",
+ "tree-sitter",
+]
+
+[[package]]
 name = "codegraph-typescript-semantics"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
  "codegraph-core",
  "codegraph-frontend",
- "codegraph-manifests",
  "codegraph-project",
  "codegraph-script-bindings",
  "codegraph-syntax",
+ "codegraph-typescript-project",
  "codegraph-typescript-syntax",
  "tree-sitter",
 ]
