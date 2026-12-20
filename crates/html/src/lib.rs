@@ -22,6 +22,7 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     idle_seconds: 30,
     native: false,
     adapter: None,
+    legacy_receiver: |_| false,
     test_path: |_| false,
     app_dirs: &[],
     markers: &[],

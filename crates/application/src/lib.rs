@@ -1321,16 +1321,9 @@ trait LegacyLanguage {
 }
 impl LegacyLanguage for codegraph::graph::Call {
     fn legacy_receiver_language(&self) -> Option<&'static str> {
-        use codegraph_api::Receiver;
-        match &self.receiver {
-            Receiver::TraitMethod(_, _) | Receiver::Typed(_) => Some("rust"),
-            Receiver::Inferred(_, id) => match id.name() {
-                "Rust" => Some("rust"),
-                "Python" => Some("python"),
-                "TypeScript" => Some("typescript"),
-                _ => None,
-            },
-            _ => None,
-        }
+        codegraph_languages::PROVIDERS
+            .iter()
+            .find(|p| (p.legacy_receiver)(&self.receiver))
+            .map(|p| p.name)
     }
 }

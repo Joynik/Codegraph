@@ -22,6 +22,7 @@ pub struct Provider<G> {
     pub idle_seconds: u64,
     pub native: bool,
     pub adapter: Option<&'static str>,
+    pub legacy_receiver: fn(&Receiver) -> bool,
     pub test_path: fn(&str) -> bool,
     pub app_dirs: &'static [&'static str],
     pub markers: &'static [&'static str],

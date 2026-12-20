@@ -15,6 +15,7 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     idle_seconds: 300,
     native: false,
     adapter: None,
+    legacy_receiver: |_| false,
     test_path: |s| s.ends_with("Tests.swift"),
     app_dirs: &[],
     markers: &["Package.swift", "project.yml"],

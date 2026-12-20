@@ -73,6 +73,13 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     idle_seconds: 1800,
     native: true,
     adapter: Some("rust-analyzer"),
+    legacy_receiver: |r| {
+        matches!(r,codegraph_api::Receiver::Inferred(_,id) if id.name()=="Rust")
+            || matches!(
+                r,
+                codegraph_api::Receiver::TraitMethod(..) | codegraph_api::Receiver::Typed(_)
+            )
+    },
     test_path: |s| s == "tests.rs",
     app_dirs: &["src-tauri"],
     markers: &["Cargo.toml"],

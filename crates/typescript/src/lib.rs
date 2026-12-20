@@ -23,6 +23,7 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     idle_seconds: 300,
     native: false,
     adapter: None,
+    legacy_receiver: |r| matches!(r,codegraph_api::Receiver::Inferred(_,id) if id.name()=="TypeScript"),
     test_path: |s| s == "__tests__" || s.contains(".test.") || s.contains(".spec."),
     app_dirs: &[],
     markers: &["jsconfig.json", "tsconfig.json", "package.json"],

@@ -17,6 +17,7 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     idle_seconds: 30,
     native: false,
     adapter: None,
+    legacy_receiver: |r| matches!(r,codegraph_api::Receiver::Inferred(_,id) if id.name()=="Python"),
     test_path: |s| s.starts_with("test_"),
     app_dirs: &[],
     markers: &["pyproject.toml", "setup.py"],
