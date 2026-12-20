@@ -167,7 +167,6 @@ dependencies = [
  "codegraph-model",
  "codegraph-project",
  "codegraph-python-semantics",
- "codegraph-python-syntax",
  "codegraph-rust-semantics",
  "codegraph-swift-semantics",
  "codegraph-syntax",

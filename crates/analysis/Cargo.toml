@@ -17,7 +17,6 @@ codegraph-core = { path = "../core", version = "0.1.0" }
 codegraph-bridge-ffi = { path = "../bridge-ffi", version = "0.1.0" }
 codegraph-bridge-build = { path = "../bridge-build", version = "0.1.0" }
 codegraph-bridge-tauri = { path = "../bridge-tauri", version = "0.1.0" }
-codegraph-python-syntax = { path = "../python-syntax", version = "0.1.0" }
 codegraph-syntax = { path = "../syntax", version = "0.1.0" }
 codegraph-api = { path = "../api", version = "0.1.0" }
 tree-sitter = "=0.27.3"

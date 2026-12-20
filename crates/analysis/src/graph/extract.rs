@@ -2,7 +2,7 @@ use super::*;
 use crate::syntax::{ancestors, field, js_binds, raw, walk};
 use codegraph_rust_semantics::lower as rust;
 use rust::{macro_call, variants};
-use rust::{rust_operation, rust_receiver, rust_use};
+use rust::{rust_operation, rust_receiver};
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -14,62 +14,8 @@ fn definition<'a>(m: &Module, text: &str, n: Node<'a>) -> Option<Node<'a>> {
         | "function_definition"
         | "method_definition"
         | "generator_function_declaration" => n.child_by_field_name("name"),
-        "function_expression" | "arrow_function" | "generator_function" => {
-            let parent = n.parent()?;
-            let (assignment, key) = match parent.kind() {
-                "assignment_expression" => (parent, None),
-                "pair" if parent.child_by_field_name("value") == Some(n) => {
-                    let object = parent.parent()?;
-                    (object.parent()?, Some(parent.child_by_field_name("key")?))
-                }
-                _ => return None,
-            };
-            if assignment.kind() != "assignment_expression" {
-                return None;
-            }
-            let left = assignment.child_by_field_name("left")?;
-            let property = left.child_by_field_name("property")?;
-            match (field(text, left, "object")?, raw(text, property), key) {
-                ("module", "exports", Some(k)) if k.kind() == "property_identifier" => Some(k),
-                ("module", "exports", None) => n.child_by_field_name("name").or(Some(property)),
-                ("exports" | "module.exports", _, None) => Some(property),
-                _ => None,
-            }
-        }
-        "lambda"
-            if n.parent().is_some_and(|a| {
-                a.kind() == "assignment" && a.child_by_field_name("right") == Some(n)
-            }) =>
-        {
-            n.parent()?
-                .child_by_field_name("left")
-                .filter(|id| id.kind() == "identifier")
-        }
-        "variable_declarator" | "public_field_definition" | "field_definition"
-            if n.child_by_field_name("value")
-                .is_some_and(|v| matches!(v.kind(), "arrow_function" | "function_expression")) =>
-        {
-            n.child_by_field_name("name")
-                .or_else(|| n.child_by_field_name("property"))
-        }
-        "variable_declarator" => {
-            let value = n.child_by_field_name("value")?;
-            let fun = field(text, value, "function")?;
-            let original = typescript::react(&m.imports, fun)?;
-            let callback = value.child_by_field_name("arguments")?.named_child(0)?;
-            if (original == "useCallback"
-                || original == "useMemo"
-                    && callback
-                        .child_by_field_name("body")
-                        .is_some_and(|b| b.kind() == "arrow_function"))
-                && matches!(callback.kind(), "arrow_function" | "function_expression")
-            {
-                n.child_by_field_name("name")
-            } else {
-                None
-            }
-        }
-        _ => None,
+        "lambda" => python::observe::definition(n),
+        _ => typescript::observe::definition(m, text, n),
     }
 }
 fn class<'a>(text: &'a str, n: Node) -> Option<&'a str> {
@@ -80,210 +26,18 @@ fn class<'a>(text: &'a str, n: Node) -> Option<&'a str> {
         _ => None,
     })
 }
-pub(super) fn import(text: &str, n: Node) -> Option<(String, (String, String))> {
-    match n.kind() {
-        "import_specifier" => {
-            let stmt = ancestors(n).find(|a| a.kind() == "import_statement")?;
-            let src = field(text, stmt, "source")?.trim_matches(['\'', '"']);
-            let name = field(text, n, "name")?;
-            Some((
-                field(text, n, "alias").unwrap_or(name).into(),
-                (src.into(), name.into()),
-            ))
-        }
-        "namespace_import" | "import_clause" => {
-            let stmt = ancestors(n).find(|a| a.kind() == "import_statement")?;
-            let src = field(text, stmt, "source")?.trim_matches(['\'', '"']);
-            let id = n.named_child(0)?;
-            if id.kind() != "identifier" {
-                return None;
-            }
-            let name = if n.kind() == "namespace_import" {
-                "*"
-            } else {
-                "default"
-            };
-            Some((raw(text, id).into(), (src.into(), name.into())))
-        }
-        "aliased_import" | "dotted_name"
-            if matches!(
-                n.parent()?.kind(),
-                "import_from_statement" | "import_statement"
-            ) =>
-        {
-            let statement = n.parent()?;
-            if statement.parent()?.kind() != "module"
-                || statement.child_by_field_name("module_name") == Some(n)
-            {
-                return None;
-            }
-            python_import(text, n)
-        }
+
+use codegraph_syntax::bindings::LocalImports;
+use rust::RustImports;
+fn effect(module: &Module, text: &str, node: Node) -> Option<Effect> {
+    let callee = field(text, node, "function")?;
+    match language(&module.path)? {
+        "python" => python::observe::effect(module, text, node, callee),
+        "rust" => codegraph_rust_semantics::observe::effect(callee),
+        "typescript" => typescript::observe::effect(callee),
         _ => None,
     }
 }
-
-use codegraph_python_syntax::python_import;
-use codegraph_syntax::bindings::LocalImports;
-use rust::RustImports;
-fn bindings(m: &mut Module, text: &str, n: Node) {
-    if let Some((binding, source)) = import(text, n) {
-        if language(&m.path) == Some("python") {
-            // Repeated bindings with competing sources require server resolution.
-            m.imports
-                .entry(binding)
-                .and_modify(|old| {
-                    if *old != source {
-                        *old = (String::new(), String::new());
-                    }
-                })
-                .or_insert(source);
-        } else {
-            m.imports.insert(binding, source);
-        }
-    }
-    match n.kind() {
-        "mod_item"
-            if let Some(body) = n.child_by_field_name("body")
-                && let Some(name) = field(text, n, "name") =>
-        {
-            let (line, col) = coordinates(text, body);
-            let end = body.end_position();
-            let end_col = text[body.end_byte() - end.column..body.end_byte()]
-                .chars()
-                .count()
-                + 1;
-            let (imports, globs) = rust::namespace_imports(text, body);
-            m.inline.push(modules::Namespace {
-                imports,
-                globs,
-                name: name.into(),
-                start: (line, col),
-                end: (end.row + 1, end_col),
-            });
-        }
-        "mod_item"
-            if n.parent().is_some_and(|p| p.kind() == "source_file")
-                && n.child_by_field_name("body").is_none() =>
-        {
-            if let Some(name) = field(text, n, "name") {
-                rust::module_declaration(m, text, n, name);
-            }
-        }
-        "use_declaration" if n.parent().is_some_and(|p| p.kind() == "source_file") => {
-            if let Some(item) = n.child_by_field_name("argument") {
-                rust_use(m, text, item, raw(text, n).starts_with("pub"));
-            }
-        }
-        "export_specifier" => {
-            if let Some(stmt) = ancestors(n).find(|a| a.kind() == "export_statement")
-                && let Some(name) = field(text, n, "name")
-            {
-                let source = field(text, stmt, "source")
-                    .unwrap_or("")
-                    .trim_matches(['\'', '"']);
-                m.exports.insert(
-                    field(text, n, "alias").unwrap_or(name).into(),
-                    (source.into(), name.into()),
-                );
-            }
-        }
-        "export_statement" if raw(text, n).starts_with("export default ") => {
-            if let Some(name) = n
-                .child_by_field_name("declaration")
-                .and_then(|d| field(text, d, "name"))
-                .or_else(|| field(text, n, "value"))
-            {
-                m.exports
-                    .insert("default".into(), (String::new(), name.into()));
-            }
-        }
-        "class_definition" => {
-            if let Some(owner) = field(text, n, "name")
-                && let Some(bases) = n.child_by_field_name("superclasses")
-                && bases.named_child_count() == 1
-                && let Some(base) = bases.named_child(0).filter(|b| b.kind() == "identifier")
-            {
-                m.bases.insert(owner.into(), raw(text, base).into());
-            }
-        }
-        "extends_clause" => {
-            if let Some(owner) = ancestors(n)
-                .find(|a| a.kind() == "class_declaration")
-                .and_then(|c| field(text, c, "name"))
-                && let Some(base) = n.named_child(0).filter(|c| c.kind() == "identifier")
-            {
-                m.bases.insert(owner.into(), raw(text, base).into());
-            }
-        }
-        _ => {}
-    }
-}
-
-// super first exits any modules declared inside this source file.
-// Spellings are hints only. Never store argument text or infer a runtime operation.
-fn effect(module: &Module, text: &str, node: Node) -> Option<Effect> {
-    use Effect::*;
-    let callee = field(text, node, "function")?;
-    let lang = language(&module.path)?;
-    if lang == "python"
-        && let Some(e) = python::effect(module, text, node, callee)
-    {
-        return Some(e);
-    }
-    Some(match (lang, callee) {
-        ("rust", name) if name.ends_with(".write_all") || name.ends_with(".persist") => Write,
-        ("rust", "std::fs::write" | "fs::write" | "std::fs::File::create" | "File::create")
-        | ("typescript", "fs.writeFile" | "fs.writeFileSync" | "fs.promises.writeFile") => Write,
-        (
-            "rust",
-            "std::fs::read" | "std::fs::read_to_string" | "fs::read" | "fs::read_to_string",
-        )
-        | ("typescript", "fs.readFile" | "fs.readFileSync" | "fs.promises.readFile") => Read,
-        ("rust", "fs::remove_file" | "std::fs::remove_file")
-        | ("typescript", "fs.unlink" | "fs.unlinkSync") => Delete,
-        ("typescript", "child_process.exec" | "child_process.spawn")
-        | ("rust", "Command::new" | "std::process::Command::new") => Process,
-        ("typescript", "fetch" | "window.fetch" | "axios.get" | "axios.post")
-        | ("rust", "reqwest::get") => Network,
-        ("typescript", "emit" | "window.dispatchEvent") | ("rust", "app.emit" | "window.emit") => {
-            Event
-        }
-        (
-            "typescript",
-            "localStorage.setItem" | "localStorage.removeItem" | "sessionStorage.setItem",
-        ) => State,
-        (
-            "typescript" | "rust",
-            "db.execute" | "cursor.execute" | "connection.execute" | "db.query",
-        ) => Database,
-        ("python", "open" | "io.open") => {
-            let args = node.child_by_field_name("arguments")?;
-            let mut cursor = args.walk();
-            let mut arguments = args.named_children(&mut cursor);
-            arguments.next()?;
-            let mut mode = "r";
-            for arg in arguments {
-                if arg.kind() == "keyword_argument" && field(text, arg, "name") != Some("mode") {
-                    continue;
-                }
-                let value = arg.child_by_field_name("value").unwrap_or(arg);
-                if value.kind() != "string" {
-                    return None;
-                }
-                mode = raw(text, value);
-                break;
-            }
-            if mode.contains(['w', 'a', 'x', '+']) {
-                Write
-            } else {
-                Read
-            }
-        }
-        _ => return None,
-    })
-}
-
 fn call_target<'a>(
     m: &Module,
     text: &str,
@@ -524,52 +278,25 @@ pub fn extract(
     let frontend = language(path).unwrap_or_default();
     walk(tree, |n| {
         interop::observe(&mut module, text, n, frontend);
-        if rust
-            && (n.kind() == "block"
-                || n.kind() == "declaration_list"
-                    && n.parent().is_some_and(|p| p.kind() == "mod_item"))
-        {
-            rust_imports.rust_scope(text, n);
-        }
-        if rust
-            && matches!(
-                n.kind(),
-                "function_item" | "struct_item" | "enum_item" | "type_item" | "impl_item"
-            )
-        {
-            let index = module.functions.len();
-            inference.declaration(text, n, index);
-            if n.kind() == "function_item"
-                && let Some(sig) = inference.facts.returns.get_mut(&index)
-            {
-                sig.output.qualify(&|name| rust_imports.type_path(n, name));
-                if !module.inline.is_empty() {
-                    for parameter in &mut sig.parameters {
-                        parameter.qualify(&|name| rust_imports.type_path(n, name));
-                    }
-                }
+        match frontend {
+            "rust" => codegraph_rust_semantics::observe::observe(
+                &mut module,
+                text,
+                n,
+                &mut rust_imports,
+                &mut inference,
+            ),
+            "python" => {
+                py_flow.observe(text, n, module.functions.len());
+                python::observe::observe(&mut module, text, n);
             }
-            if n.kind() == "struct_item"
-                && !module.inline.is_empty()
-                && let Some(key) = field(text, n, "name")
-                && let Some((_, fields)) = inference.facts.fields.get_mut(key)
-            {
-                for ty in fields.values_mut() {
-                    ty.qualify(&|name| rust_imports.type_path(n, name));
-                }
-            }
+            "typescript" => typescript::observe::observe(&mut module, text, n),
+            _ => {}
         }
-        if python.is_some() {
-            py_flow.observe(text, n, module.functions.len());
-        }
-        if rust && matches!(n.kind(), "call_expression" | "macro_invocation") {
-            rust::commands::observe(&mut module, text, n);
-        }
-        bindings(&mut module, text, n);
         if script {
             resources::dom::script::observe(&mut module, text, n, (0, 0));
         }
-        relations::record(&mut module, text, n);
+        relations::record(&mut module, text, n, frontend);
         if n.kind() == "match_arm"
             && let Some(pattern) = n.child_by_field_name("pattern")
             && let Some(value) = n.child_by_field_name("value")
