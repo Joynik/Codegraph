@@ -21,7 +21,7 @@ use std::{
     os::unix::fs::OpenOptionsExt,
 };
 
-const LIMIT: u64 = 48 * 1024 * 1024;
+use codegraph_semantic_layer::{LIMIT, decode};
 #[derive(Serialize, Deserialize, Clone, Debug, Hash, PartialEq, Eq)]
 struct Point(PathBuf, usize, usize);
 impl Point {
@@ -120,25 +120,6 @@ impl Layer {
 }
 fn read(file: &Path) -> Result<Layer> {
     decode(file)
-}
-fn decode<T: serde::de::DeserializeOwned>(file: &Path) -> Result<T> {
-    let f = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(file)?;
-    ensure!(f.metadata()?.is_file(), "invalid semantic file");
-    let mut bytes = Vec::new();
-    f.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    ensure!(
-        (8..=LIMIT as usize).contains(&bytes.len()),
-        "invalid layer size"
-    );
-    let (check, data) = bytes.split_at(8);
-    ensure!(
-        xxhash_rust::xxh3::xxh3_64(data).to_le_bytes() == check,
-        "invalid semantic checksum"
-    );
-    Ok(serde_json::from_slice(data)?)
 }
 pub fn refresh(base: &Path, args: &Args, groups: Result<Vec<workspace::Workspace>>) -> bool {
     let roots = match groups {
@@ -464,25 +445,13 @@ fn publish(
     if bytes.len() + 8 > LIMIT as usize && layer.swift.take().is_some() {
         bytes = serde_json::to_vec(&layer)?;
     }
-    ensure!(
-        bytes.len() + 8 <= LIMIT as usize,
-        "semantic layer too large"
-    );
-    let mut tmp = tempfile::NamedTempFile::new_in(Index::cache_dir(base)?)?;
-    tmp.write_all(&xxhash_rust::xxh3::xxh3_64(&bytes).to_le_bytes())?;
-    tmp.write_all(&bytes)?;
-    // Serialization can be slow. Revalidate under the same short publication
-    // lock as the syntax writer, without holding it during LSP work.
-    let _guard = if layer.offline.is_some() {
-        let dir = fs::File::open(Index::cache_dir(base)?)?;
-        dir.lock()?;
-        Some(dir)
-    } else {
-        None
-    };
-    validate()?;
-    tmp.persist(file)?;
-    Ok(())
+    codegraph_semantic_layer::publish(
+        &Index::cache_dir(base)?,
+        file,
+        &bytes,
+        layer.offline.is_some(),
+        validate,
+    )
 }
 pub fn available(base: &Path, args: &Args) -> bool {
     !args.safe

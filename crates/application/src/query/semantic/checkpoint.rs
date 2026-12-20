@@ -39,11 +39,13 @@ impl Checkpoint {
             bytes.len() + 8 <= LIMIT as usize,
             "checkpoint exceeds memory budget"
         );
-        let mut tmp =
-            tempfile::NamedTempFile::new_in(self.file.parent().context("missing cache")?)?;
-        tmp.write_all(&xxhash_rust::xxh3::xxh3_64(&bytes).to_le_bytes())?;
-        tmp.write_all(&bytes)?;
-        tmp.persist(&self.file)?;
+        codegraph_semantic_layer::publish(
+            self.file.parent().context("missing cache")?,
+            &self.file,
+            &bytes,
+            false,
+            || Ok(()),
+        )?;
         self.next = Instant::now() + Duration::from_secs(15);
         Ok(())
     }

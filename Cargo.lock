@@ -206,6 +206,7 @@ dependencies = [
  "codegraph-query",
  "codegraph-rust-lsp",
  "codegraph-rust-project",
+ "codegraph-semantic-layer",
  "codegraph-server-policy",
  "codegraph-state",
  "codegraph-swift-lsp",
@@ -663,6 +664,18 @@ version = "0.1.0"
 dependencies = [
  "codegraph-syntax",
  "tree-sitter",
+]
+
+[[package]]
+name = "codegraph-semantic-layer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "xxhash-rust",
 ]
 
 [[package]]
