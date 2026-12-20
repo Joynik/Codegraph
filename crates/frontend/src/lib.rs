@@ -137,6 +137,7 @@ pub type FlowReporter = fn(
     &std::collections::HashSet<Id>,
 );
 pub trait Analyzer: Sync {
+    fn supplement(&self, _module: &mut Module, _text: &str, _tree: Node, _observe: Observer) {}
     fn contract(&self, _g: &Graph, _target: &str) -> Option<(std::path::PathBuf, usize, usize)> {
         None
     }
