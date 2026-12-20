@@ -5,5 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-notify = "9.0.0"
+notify = "9.0.1"
 anyhow = "1.0.105"
