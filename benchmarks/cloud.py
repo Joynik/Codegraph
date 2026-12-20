@@ -38,8 +38,18 @@ def run(*args, **kw):
     return sp.check_output(args, timeout=kw.pop("timeout", 120), **kw).decode().strip()
 
 
+def retry_read(operation, *args):
+    for delay in (1, 3, 0):
+        try:
+            return operation(*args)
+        except (sp.SubprocessError, OSError):
+            if not delay:
+                raise
+            time.sleep(delay)
+
+
 def api(path, *args):
-    data = run("gh", "api", path, *args)
+    data = run("gh", "api", path, *args) if args else retry_read(run, "gh", "api", path)
     return json.loads(data) if data else {}
 
 
@@ -523,7 +533,8 @@ def finish(s):
         raise RuntimeError("Not stopped")
     api("user/codespaces/" + s["name"], "-X", "DELETE")
     for _ in range(45):
-        names = run(
+        names = retry_read(
+            run,
             "gh",
             "api",
             "--paginate",
@@ -556,7 +567,8 @@ def finish(s):
 
 def watch(s, job):
     while elapsed(s) < s["limit"]:
-        result = remote(
+        result = retry_read(
+            remote,
             s,
             f"cd {job}; tail -2 output/run.log; if test -f output/done; then echo COMPLETE; elif ! kill -0 $(cat pid) 2>/dev/null; then echo FAILED; fi",
         )

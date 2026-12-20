@@ -270,6 +270,18 @@ def config_file(path, project, mode):
     path.chmod(0o600)
 
 
+def publication(cache):
+    # Small edits publish an overlay. Larger edits replace the base index.
+    stamps = []
+    for name in ("sources", "changes"):
+        try:
+            info = (cache / name).stat()
+            stamps.append((info.st_ino, info.st_mtime_ns))
+        except FileNotFoundError:
+            stamps.append(None)
+    return tuple(stamps)
+
+
 def query_check(binary, repo, env, args, project, mode):
     edit = repo / project.get("edit", "")
     if not edit.resolve().is_relative_to(repo.resolve()):
@@ -290,11 +302,13 @@ def query_check(binary, repo, env, args, project, mode):
                 if proc.poll() is not None or time.monotonic() > deadline:
                     raise RuntimeError("Watch startup")
                 time.sleep(0.1)
-            stamp = (cache / "sources").stat().st_mtime_ns
+            stamp = publication(cache)
             start = time.monotonic()
             with edit.open("a") as f:
                 f.write("\n")
-            while (cache / "sources").stat().st_mtime_ns == stamp:
+            while publication(cache) == stamp:
+                if proc.poll() is not None:
+                    raise RuntimeError("Watcher stopped during edit")
                 if time.monotonic() - start > 60:
                     raise TimeoutError("Edit not indexed")
                 time.sleep(0.05)
@@ -321,6 +335,8 @@ def query_check(binary, repo, env, args, project, mode):
                 "seconds": round(time.monotonic() - start, 3),
                 "exit": r.returncode,
                 "status": data.get("status"),
+                "errors": data.get("errors", [])[:5],
+                "diagnostics": r.stderr.decode(errors="replace")[:500],
                 "rows": len(data.get("rows", [])),
                 "digest": hashlib.sha256(
                     json.dumps(data.get("rows", []), sort_keys=True).encode()

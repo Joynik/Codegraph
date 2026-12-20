@@ -25,6 +25,18 @@ class ControllerTests(unittest.TestCase):
             "jobs": ["job-001"],
         }
 
+    def test_retry_only_reads(self):
+        with (
+            patch.object(
+                cloud, "run", side_effect=[OSError(), '{"state":"Shutdown"}', OSError()]
+            ) as run,
+            patch.object(cloud.time, "sleep"),
+        ):
+            self.assertEqual(cloud.api("user/codespaces/sample")["state"], "Shutdown")
+            with self.assertRaises(OSError):
+                cloud.api("user/codespaces/sample", "-X", "DELETE")
+            self.assertEqual(run.call_count, 3)
+
     def test_identity(self):
         info = {
             "id": 6,
@@ -62,6 +74,18 @@ class ControllerTests(unittest.TestCase):
                 cloud.finish(self.state)
             stop.assert_not_called()
             api.assert_not_called()
+
+    def test_publication_includes_incremental_overlay(self):
+        (self.root / "sources").write_bytes(b"initial")
+        base = campaign.publication(self.root)
+        (self.root / "changes").write_bytes(b"edit")
+        edited = campaign.publication(self.root)
+        self.assertNotEqual(base, edited)
+        (self.root / "session-state").touch()
+        self.assertEqual(edited, campaign.publication(self.root))
+        (self.root / "replacement").write_bytes(b"rebuilt")
+        (self.root / "replacement").replace(self.root / "sources")
+        self.assertNotEqual(edited, campaign.publication(self.root))
 
     def test_checksum(self):
         out = self.root / "output"
