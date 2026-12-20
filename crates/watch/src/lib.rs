@@ -32,11 +32,9 @@ impl Changes {
 
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if res.map_or(true, |e| {
-                e.need_rescan()
-                    || e.paths.is_empty()
-                    || e.paths.iter().any(|p| {
-                        cache.as_ref().is_none_or(|dir| !p.starts_with(dir)) && relevant(&base, p)
-                    })
+                requires_refresh(&e, |p| {
+                    cache.as_ref().is_none_or(|dir| !p.starts_with(dir)) && relevant(&base, p)
+                })
             }) {
                 let _ = tx.try_send(());
             }
@@ -83,4 +81,33 @@ impl Changes {
         }
         false
     }
+}
+
+fn requires_refresh(e: &notify::Event, relevant: impl Fn(&Path) -> bool) -> bool {
+    use notify::event::{AccessKind, AccessMode, EventKind};
+    // Directory walks can emit open events for the watcher itself.
+    e.need_rescan()
+        || (!matches!(
+            e.kind,
+            EventKind::Access(
+                AccessKind::Open(_) | AccessKind::Read | AccessKind::Close(AccessMode::Read)
+            )
+        ) && (e.paths.is_empty() || e.paths.iter().any(|p| relevant(p))))
+}
+
+#[test]
+fn directory_reads_do_not_trigger_refresh_but_writes_and_rescans_do() {
+    use notify::{
+        Event, EventKind,
+        event::{AccessKind::*, AccessMode, Flag},
+    };
+    let event = |kind| Event::new(EventKind::Access(kind)).add_path("src".into());
+    for kind in [Open(AccessMode::Any), Read, Close(AccessMode::Read)] {
+        assert!(!requires_refresh(&event(kind), |_| true));
+    }
+    assert!(requires_refresh(&event(Close(AccessMode::Write)), |_| true));
+    assert!(requires_refresh(
+        &event(Read).set_flag(Flag::Rescan),
+        |_| false
+    ));
 }
