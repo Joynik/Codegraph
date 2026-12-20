@@ -44,6 +44,7 @@ fn generated(line: &str) -> bool {
             line.trim(),
             "# Override automatic server discovery for TypeScript and JavaScript."
                 | "# Choose syntax, indexed or dynamic."
+                | "# both enabled and command in [rust-lsp]. If LSP is disabled, the command"
                 | "# Analysis defaults for each language. Use indexed or dynamic to enable LSP."
                 | "# Project only. Re-include selected files skipped by normal discovery."
                 | "# Codegraph settings. Uncomment only the values you want to change."
