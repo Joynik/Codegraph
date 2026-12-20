@@ -41,7 +41,7 @@ pub(crate) fn parse(
                     .is_some_and(|id| ids.as_slice() == [Adapter::named(id)])
                     || (codegraph_languages::provider(lang).is_none()
                         && codegraph_languages::KNOWN.contains(&lang.as_str())),
-                "only analysis.rust.servers supports the rust-analyzer adapter"
+                "unsupported adapters for analysis.{lang}.servers"
             );
         }
     }

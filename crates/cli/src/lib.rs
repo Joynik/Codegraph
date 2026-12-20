@@ -59,7 +59,7 @@ pub struct Args {
     pub snapshot: Option<(u64, u64)>,
     #[arg(skip)]
     #[serde(default)]
-    pub rust_servers: Vec<Adapter>,
+    pub adapters: std::collections::BTreeMap<String, Vec<Adapter>>,
     #[arg(skip)]
     #[serde(default)]
     pub expand_batch: bool,

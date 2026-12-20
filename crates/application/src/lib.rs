@@ -176,11 +176,12 @@ impl Project {
         let server = match lang {
             #[cfg(feature = "rust")]
             "rust" => {
-                let ids = if args.rust_servers.is_empty() {
-                    &[codegraph_rust_lsp::ADAPTER][..]
-                } else {
-                    &args.rust_servers
-                };
+                let default = [codegraph_rust_lsp::ADAPTER];
+                let ids = args
+                    .adapters
+                    .get(lang)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&default);
                 lsp::adapter::connect(args, root, command_id, || {
                     lsp::adapter::select(ids, |id| {
                         ensure!(Instant::now() < deadline, "server selection timed out");
@@ -584,13 +585,7 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         args.policies
             .insert("rust".into(), analysis::Policy::Indexed);
     }
-    args.rust_servers = options.rust_servers.clone().unwrap_or_else(|| {
-        codegraph_languages::provider("rust")
-            .and_then(|p| p.adapter)
-            .map(codegraph_api::Adapter::named)
-            .into_iter()
-            .collect()
-    });
+    args.adapters.clone_from(&options.adapters);
     args.idle_timeout.clone_from(&options.idle_timeout);
     args.hook_minutes = options.hook_timeout_minutes.unwrap_or(30);
     if args.live("rust")

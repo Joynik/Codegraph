@@ -363,7 +363,7 @@ pub struct Options {
     pub lsp_enabled: std::collections::BTreeMap<String, bool>,
     pub policies: crate::analysis::Policies,
     pub dynamic_fallback: std::collections::BTreeMap<String, bool>,
-    pub rust_servers: Option<Vec<crate::lsp::adapter::Adapter>>,
+    pub adapters: std::collections::BTreeMap<String, Vec<crate::lsp::adapter::Adapter>>,
     pub agent: bool,
     pub idle_timeout: std::collections::BTreeMap<String, u64>,
     pub hook_timeout_minutes: Option<u64>,
@@ -401,10 +401,10 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
                     options.dynamic_fallback.insert(lang.clone(), enabled);
                 }
                 if let Some(mode) = cfg.mode {
-                    options.policies.insert(lang, mode);
+                    options.policies.insert(lang.clone(), mode);
                 }
-                if cfg.servers.is_some() {
-                    options.rust_servers = cfg.servers;
+                if let Some(ids) = cfg.servers {
+                    options.adapters.insert(lang, ids);
                 }
             }
         }
