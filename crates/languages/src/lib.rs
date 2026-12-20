@@ -1,4 +1,20 @@
 //! Register each provider once. The parser and workspace use the same descriptor.
+// The catalog macro resolves these crates at its invocation site.
+#[cfg(feature = "css")]
+use ::codegraph_css;
+#[cfg(feature = "dart")]
+use ::codegraph_dart;
+#[cfg(feature = "html")]
+use ::codegraph_html;
+#[cfg(feature = "python")]
+use ::codegraph_python;
+#[cfg(feature = "rust")]
+use ::codegraph_rust;
+#[cfg(feature = "swift")]
+use ::codegraph_swift;
+#[cfg(feature = "typescript")]
+use ::codegraph_typescript;
+
 use std::path::Path;
 pub type Language = codegraph_api::Provider<tree_sitter::Language>;
 /// One catalog supplies grammar, semantic adapter and server policy to each host.
