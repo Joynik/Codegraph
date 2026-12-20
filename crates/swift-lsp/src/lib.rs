@@ -426,6 +426,7 @@ pub fn sync_swift_index(server: &mut codegraph_lsp::Server) -> Result<()> {
     }
 }
 
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,5 +472,3 @@ mod tests {
         assert_eq!(fs::read_to_string(&manifest).unwrap(), MANIFEST);
     }
 }
-
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");

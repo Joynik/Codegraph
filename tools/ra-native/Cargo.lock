@@ -144,9 +144,9 @@ dependencies = [
  "codegraph-api",
  "codegraph-bridge-build",
  "codegraph-bridge-ffi",
- "codegraph-bridge-tauri",
  "codegraph-core",
  "codegraph-frontend",
+ "codegraph-ipc",
  "codegraph-languages",
  "codegraph-manifests",
  "codegraph-model",
@@ -155,6 +155,7 @@ dependencies = [
  "codegraph-rust-semantics",
  "codegraph-storage",
  "serde",
+ "toml",
  "tree-sitter",
 ]
 
@@ -190,31 +191,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "codegraph-bridge-tauri"
-version = "0.1.0"
-dependencies = [
- "codegraph-ipc",
- "codegraph-languages",
- "codegraph-script-bindings",
- "codegraph-syntax",
- "tree-sitter",
-]
-
-[[package]]
 name = "codegraph-core"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
  "codegraph-model",
  "serde",
-]
-
-[[package]]
-name = "codegraph-dart-project"
-version = "0.1.0"
-dependencies = [
- "codegraph-model",
- "codegraph-project",
 ]
 
 [[package]]
@@ -256,16 +238,10 @@ dependencies = [
 name = "codegraph-manifests"
 version = "0.1.0"
 dependencies = [
- "codegraph-api",
  "codegraph-bridge-build",
  "codegraph-core",
- "codegraph-dart-project",
- "codegraph-parser",
  "codegraph-project",
  "codegraph-rust-project",
- "codegraph-swift-project",
- "serde_json",
- "tree-sitter",
 ]
 
 [[package]]
@@ -283,7 +259,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "codegraph-languages",
- "codegraph-rust-syntax",
  "codegraph-syntax",
  "tree-sitter",
 ]
@@ -320,6 +295,7 @@ name = "codegraph-rust"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-rust-syntax",
  "codegraph-syntax",
  "tree-sitter",
  "tree-sitter-rust",
@@ -331,6 +307,7 @@ version = "0.1.0"
 dependencies = [
  "codegraph-model",
  "codegraph-project",
+ "serde_json",
  "toml",
 ]
 
@@ -342,10 +319,10 @@ dependencies = [
  "codegraph-bridge-build",
  "codegraph-core",
  "codegraph-frontend",
- "codegraph-manifests",
  "codegraph-model",
  "codegraph-project",
  "codegraph-rust",
+ "codegraph-rust-project",
  "codegraph-rust-syntax",
  "codegraph-syntax",
  "serde_json",
@@ -357,14 +334,6 @@ name = "codegraph-rust-syntax"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
- "codegraph-syntax",
- "tree-sitter",
-]
-
-[[package]]
-name = "codegraph-script-bindings"
-version = "0.1.0"
-dependencies = [
  "codegraph-syntax",
  "tree-sitter",
 ]
@@ -384,13 +353,6 @@ dependencies = [
  "tempfile",
  "tree-sitter",
  "xxhash-rust",
-]
-
-[[package]]
-name = "codegraph-swift-project"
-version = "0.1.0"
-dependencies = [
- "codegraph-model",
 ]
 
 [[package]]
