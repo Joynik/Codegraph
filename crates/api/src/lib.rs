@@ -37,13 +37,17 @@ pub fn single<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
 }
 pub mod conditions;
 pub mod inference;
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
-pub enum Frontend {
-    Rust,
-    Python,
-    TypeScript,
-    Swift,
-    Dart,
+/// Stable provider-defined name. Built-in names retain their original wire spelling.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(transparent)]
+pub struct Frontend(pub std::borrow::Cow<'static, str>);
+impl Frontend {
+    pub const fn named(name: &'static str) -> Self {
+        Self(std::borrow::Cow::Borrowed(name))
+    }
+    pub fn name(&self) -> &str {
+        &self.0
+    }
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub enum Receiver {
@@ -80,14 +84,14 @@ pub struct Relation {
     pub line: usize,
     pub column: usize,
 }
-#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
-pub enum Adapter {
-    #[serde(rename = "rust-analyzer")]
-    RustAnalyzer,
-    #[serde(skip)]
-    Generic,
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct Adapter(pub std::borrow::Cow<'static, str>);
+impl Adapter {
+    pub const fn named(name: &'static str) -> Self {
+        Self(std::borrow::Cow::Borrowed(name))
+    }
 }
-
 /// Snapshot-local file and definition offsets. Never retain across publications.
 pub type Id = (usize, usize);
 

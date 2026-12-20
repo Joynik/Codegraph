@@ -257,7 +257,7 @@ pub fn collect(
                 && receiver == Receiver::Unknown
                 && let Some(key) = inference.receiver(text, n, &mut block_bindings)
             {
-                receiver = Receiver::Inferred(key, Frontend::Rust);
+                receiver = Receiver::Inferred(key, Frontend::named("Rust"));
             }
             let (line, col) = coordinates(text, id);
             if !callback

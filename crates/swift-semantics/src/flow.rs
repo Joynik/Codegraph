@@ -425,7 +425,7 @@ impl Builder {
                             .child_by_field_name("target")
                             .and_then(|v| self.expr(text, v, 20))
                             .map_or(Receiver::Unknown, |k| {
-                                Receiver::Inferred(k, Frontend::Swift)
+                                Receiver::Inferred(k, Frontend::named("Swift"))
                             });
                     }
                     "value_argument" | "call_expression" => break,
@@ -445,7 +445,7 @@ impl Builder {
             if r == Receiver::Unknown || matches!(&r,Receiver::Named(s) if s.contains('<')) {
                 return self
                     .expr(text, v, 20)
-                    .map_or(r, |k| Receiver::Inferred(k, Frontend::Swift));
+                    .map_or(r, |k| Receiver::Inferred(k, Frontend::named("Swift")));
             }
         }
         r

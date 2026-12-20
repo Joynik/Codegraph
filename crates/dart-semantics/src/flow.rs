@@ -322,7 +322,9 @@ impl<'a> Scope<'a> {
             return old;
         }
         self.expr(text, o, facts, 20)
-            .map_or(Receiver::Unknown, |k| Receiver::Inferred(k, Frontend::Dart))
+            .map_or(Receiver::Unknown, |k| {
+                Receiver::Inferred(k, Frontend::named("Dart"))
+            })
     }
 }
 

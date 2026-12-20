@@ -3,15 +3,15 @@ use codegraph_api::Adapter;
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 pub trait Initialization {
-    fn waits_for_status(self) -> bool;
-    fn options(self) -> Value;
+    fn waits_for_status(&self) -> bool;
+    fn options(&self) -> Value;
 }
 impl Initialization for Adapter {
-    fn waits_for_status(self) -> bool {
-        self == Self::RustAnalyzer
+    fn waits_for_status(&self) -> bool {
+        *self == ADAPTER
     }
-    fn options(self) -> Value {
-        if self == Self::RustAnalyzer {
+    fn options(&self) -> Value {
+        if *self == ADAPTER {
             json!({"checkOnSave":false,"cargo":{"buildScripts":{"enable":false}},"procMacro":{"enable":false}})
         } else {
             Value::Null
@@ -76,3 +76,5 @@ pub fn policy() -> codegraph_server_policy::Policy {
         ..Default::default()
     }
 }
+
+pub const ADAPTER: Adapter = Adapter::named("rust-analyzer");

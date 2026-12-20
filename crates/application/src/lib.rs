@@ -166,7 +166,7 @@ impl Project {
         let deadline = Instant::now() + std::time::Duration::from_secs(args.timeout);
         let mut server = if lang == "rust" {
             let ids = if args.rust_servers.is_empty() {
-                &[lsp::adapter::Adapter::RustAnalyzer][..]
+                &[codegraph_rust_lsp::ADAPTER][..]
             } else {
                 &args.rust_servers
             };
@@ -178,7 +178,7 @@ impl Project {
                         root,
                         lang,
                         deadline,
-                        lsp::profile(lang, *id, None),
+                        lsp::profile(lang, id.clone(), None),
                         client.as_ref().map(fs::File::try_clone).transpose()?,
                     )?;
                     if args.mode == Mode::Index {
@@ -194,7 +194,7 @@ impl Project {
                 root,
                 lang,
                 deadline,
-                lsp::profile(lang, lsp::adapter::Adapter::Generic, package),
+                lsp::profile(lang, lsp::adapter::Adapter::named("generic"), package),
                 client,
             )?
         };
@@ -568,7 +568,7 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
     args.rust_servers = options
         .rust_servers
         .clone()
-        .unwrap_or_else(|| vec![lsp::adapter::Adapter::RustAnalyzer]);
+        .unwrap_or_else(|| vec![codegraph_rust_lsp::ADAPTER]);
     args.idle_timeout.clone_from(&options.idle_timeout);
     args.hook_minutes = options.hook_timeout_minutes.unwrap_or(30);
     if args.live("rust")
@@ -1298,13 +1298,15 @@ trait LegacyLanguage {
 }
 impl LegacyLanguage for codegraph::graph::Call {
     fn legacy_receiver_language(&self) -> Option<&'static str> {
-        use codegraph_api::{Frontend, Receiver};
-        match self.receiver {
-            Receiver::TraitMethod(_, _)
-            | Receiver::Typed(_)
-            | Receiver::Inferred(_, Frontend::Rust) => Some("rust"),
-            Receiver::Inferred(_, Frontend::Python) => Some("python"),
-            Receiver::Inferred(_, Frontend::TypeScript) => Some("typescript"),
+        use codegraph_api::Receiver;
+        match &self.receiver {
+            Receiver::TraitMethod(_, _) | Receiver::Typed(_) => Some("rust"),
+            Receiver::Inferred(_, id) => match id.name() {
+                "Rust" => Some("rust"),
+                "Python" => Some("python"),
+                "TypeScript" => Some("typescript"),
+                _ => None,
+            },
             _ => None,
         }
     }

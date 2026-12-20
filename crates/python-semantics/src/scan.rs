@@ -194,7 +194,7 @@ pub fn collect(
                 && receiver == Receiver::Unknown
                 && let Some(key) = py_flow.receiver(text, n)
             {
-                receiver = Receiver::Inferred(key, Frontend::Python);
+                receiver = Receiver::Inferred(key, Frontend::named("Python"));
             }
             let effect = if callback {
                 None
