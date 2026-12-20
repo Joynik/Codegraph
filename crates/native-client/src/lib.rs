@@ -16,15 +16,52 @@ pub fn execute(
     timeout: u64,
     limit: u64,
 ) -> Result<NativeDelta> {
+    let output = launch(bin, base, roots, Some(request), timeout, limit, &[])?;
+    Ok(serde_json::from_reader(BufReader::new(output))?)
+}
+
+pub fn graph(
+    bin: &Path,
+    base: &Path,
+    roots: &[PathBuf],
+    timeout: u64,
+    limit: u64,
+    env: &[(&str, String)],
+) -> Result<codegraph_api::NativeGraph> {
+    let output = launch(bin, base, roots, None, timeout, limit, env)?;
+    Ok(serde_json::from_reader(BufReader::new(output))?)
+}
+
+fn launch(
+    bin: &Path,
+    base: &Path,
+    roots: &[PathBuf],
+    request: Option<&NativeInput>,
+    timeout: u64,
+    limit: u64,
+    env: &[(&str, String)],
+) -> Result<std::fs::File> {
     let mut input = BufWriter::new(tempfile::tempfile()?);
-    serde_json::to_writer(&mut input, request)?;
+    if let Some(request) = request {
+        serde_json::to_writer(&mut input, request)?;
+    }
     let mut input = input.into_inner()?;
     input.rewind()?;
     let mut output = tempfile::tempfile()?;
-    let mut child = Command::new(bin)
+    let mut command = Command::new(bin);
+    if request.is_none() {
+        command
+            .env_remove("CODEGRAPH_NATIVE_CHILD")
+            .envs(env.iter().map(|(k, v)| (*k, v)));
+    }
+    let mut child = command
         .current_dir(base)
         .process_group(0)
-        .arg("--prepared")
+        .arg(if request.is_some() {
+            "--prepared"
+        } else {
+            "--graph"
+        })
         .arg(
             roots
                 .first()
@@ -52,7 +89,7 @@ pub fn execute(
     }
     ensure!(output.metadata()?.len() <= limit, "Native result too large");
     output.rewind()?;
-    Ok(serde_json::from_reader(BufReader::new(output))?)
+    Ok(output)
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
