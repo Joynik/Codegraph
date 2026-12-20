@@ -2,9 +2,9 @@
 #[cfg(feature = "rust")]
 use codegraph_rust_syntax::rust_test_item;
 pub use codegraph_syntax::*;
-mod embedded;
+
 mod recovery;
-pub use recovery::Recovery;
+
 mod related;
 use anyhow::{Context, Result};
 use codegraph_languages::language;
@@ -30,7 +30,7 @@ pub fn parse_report(path: &Path, text: &str) -> Result<Option<(Tree, Option<Reco
         return Ok(None);
     };
     let grammar = (provider.grammar)(path);
-    let input = embedded::prepare(path, text);
+    let input = codegraph_languages::prepare(path, text);
     let mut parser = Parser::new();
     parser.set_language(&grammar)?;
     let timeout = std::time::Duration::from_millis(timeout_ms());

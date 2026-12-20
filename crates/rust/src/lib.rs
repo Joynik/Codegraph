@@ -68,3 +68,114 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     ],
     grammar: |_| LANGUAGE.into(),
 };
+
+use codegraph_syntax::Recovery;
+use tree_sitter::Tree;
+pub fn retry(text: &str, parse: &mut dyn FnMut(&[u8]) -> Option<Tree>) -> Option<(Tree, Recovery)> {
+    rust::patterns(text, parse).or_else(|| {
+        let offset = text.find("str![")?;
+        let view = text.replace("str![", "mac![");
+        let tree = parse(view.as_bytes())?;
+        (!tree.root_node().has_error()).then(|| {
+            (
+                tree,
+                Recovery::at(text, offset, "Rust primitive macro name"),
+            )
+        })
+    })
+}
+mod rust {
+    use super::*;
+    use std::ops::Range;
+    use tree_sitter::Node;
+
+    // An ERROR may swallow a whole match, including later attributes. Probe the
+    // possible spans first, then restore every span outside a field pattern.
+    fn field(root: Node, range: &Range<usize>) -> bool {
+        let Some(pattern) = root.descendant_for_byte_range(range.start, range.end) else {
+            return false;
+        };
+        if pattern.kind() != "struct_pattern" || pattern.has_error() {
+            return false;
+        }
+        let mut cursor = pattern.walk();
+        pattern
+            .children(&mut cursor)
+            .find(|child| child.start_byte() >= range.end && !child.is_extra())
+            .is_some_and(|next| next.kind() == "field_pattern")
+    }
+
+    fn mask(text: &str, ranges: &[Range<usize>]) -> Vec<u8> {
+        let mut view = text.as_bytes().to_vec();
+        for r in ranges {
+            for b in &mut view[r.clone()] {
+                if !matches!(*b, b'\r' | b'\n') {
+                    *b = b' ';
+                }
+            }
+        }
+        view
+    }
+
+    pub(super) fn patterns(
+        text: &str,
+        parse: &mut dyn FnMut(&[u8]) -> Option<Tree>,
+    ) -> Option<(Tree, Recovery)> {
+        let mut spans = Vec::new();
+        let mut end = 0;
+        for (start, _) in text.match_indices("#[cfg") {
+            if start < end {
+                continue;
+            }
+            let tail = &text[start..text.floor_char_boundary((start + 4096).min(text.len()))];
+            let Some((attr, _)) = tail.split_once(']') else {
+                continue;
+            };
+            let args = attr[5..].trim();
+            if !args.starts_with('(') || !args.ends_with(')') {
+                continue;
+            }
+            if spans.len() == 256 {
+                return None;
+            }
+            end = start + attr.len() + 1;
+            spans.push(start..end);
+        }
+        if spans.is_empty() {
+            return None;
+        }
+        let mut candidate = parse(&mask(text, &spans))?;
+        let count = spans.len();
+        spans.retain(|r| field(candidate.root_node(), r));
+        let first = spans.first()?.start;
+        if count != spans.len() {
+            drop(candidate);
+            candidate = parse(&mask(text, &spans))?;
+            if !spans.iter().all(|r| field(candidate.root_node(), r)) {
+                return None;
+            }
+        }
+        // Reject malformed token trees instead of making broken attributes disappear.
+        let mut check = String::new();
+        for span in &spans {
+            check.push_str(&text[span.clone()]);
+            check.push('\n');
+        }
+        check.push_str("struct Check;");
+        let attrs = parse(check.as_bytes())?;
+        let root = attrs.root_node();
+        if root.has_error()
+            || root.named_child_count() != spans.len() + 1
+            || !(0..spans.len()).all(|i| {
+                root.named_child(i as u32)
+                    .is_some_and(|n| n.kind() == "attribute_item")
+            })
+        {
+            return None;
+        }
+        Some((
+            candidate,
+            Recovery::at(text, first, "Rust #[cfg] on a pattern field"),
+        ))
+    }
+}

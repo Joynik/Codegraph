@@ -12,3 +12,18 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     ],
     grammar: |_| LANGUAGE.into(),
 };
+
+use codegraph_syntax::Recovery;
+use tree_sitter::Tree;
+pub fn retry(text: &str, parse: &mut dyn FnMut(&[u8]) -> Option<Tree>) -> Option<(Tree, Recovery)> {
+    let view = text.replace("\"/*", "\"/x").replace("prefix +", "prefiX +");
+    let offset = view.bytes().zip(text.bytes()).position(|(a, b)| a != b)?;
+    let candidate = parse(view.as_bytes())?;
+    if candidate.root_node().has_error() {
+        return None;
+    }
+    Some((
+        candidate,
+        Recovery::at(text, offset, "Swift contextual token"),
+    ))
+}

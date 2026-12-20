@@ -128,3 +128,29 @@ pub fn emit(
 }
 
 pub mod bindings;
+
+#[derive(Clone, Copy)]
+pub struct Recovery {
+    pub line: usize,
+    pub column: usize,
+    pub construct: &'static str,
+}
+
+impl Recovery {
+    pub fn at(text: &str, offset: usize, construct: &'static str) -> Self {
+        let prefix = &text[..offset];
+        Self {
+            line: prefix.bytes().filter(|b| *b == b'\n').count() + 1,
+            column: prefix
+                .rsplit('\n')
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .count()
+                + 1,
+            construct,
+        }
+    }
+}
+
+// Include anonymous missing tokens. Stop at the outer error to avoid double counting.

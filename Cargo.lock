@@ -417,6 +417,7 @@ dependencies = [
  "codegraph-python",
  "codegraph-rust",
  "codegraph-swift",
+ "codegraph-syntax",
  "codegraph-typescript",
  "tree-sitter",
 ]
@@ -544,6 +545,7 @@ name = "codegraph-rust"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-syntax",
  "tree-sitter",
  "tree-sitter-rust",
 ]
@@ -632,6 +634,7 @@ name = "codegraph-swift"
 version = "0.1.0"
 dependencies = [
  "codegraph-api",
+ "codegraph-syntax",
  "tree-sitter",
  "tree-sitter-swift",
 ]

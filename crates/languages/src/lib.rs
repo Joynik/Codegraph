@@ -80,3 +80,29 @@ pub fn latin1(path: &Path, data: &[u8]) -> bool {
     let _ = (path, data);
     false
 }
+
+pub fn prepare<'a>(path: &Path, text: &'a str) -> std::borrow::Cow<'a, [u8]> {
+    match path.extension().and_then(|v| v.to_str()) {
+        #[cfg(feature = "html")]
+        Some("html" | "htm") => codegraph_html::prepare(text),
+        #[cfg(feature = "css")]
+        Some("css") => codegraph_css::prepare(text),
+        _ => std::borrow::Cow::Borrowed(text.as_bytes()),
+    }
+}
+pub fn retry(
+    path: &Path,
+    text: &str,
+    parse: &mut dyn FnMut(&[u8]) -> Option<tree_sitter::Tree>,
+) -> Option<(tree_sitter::Tree, codegraph_syntax::Recovery)> {
+    match language(path)? {
+        #[cfg(feature = "rust")]
+        "rust" => codegraph_rust::retry(text, parse),
+        #[cfg(feature = "swift")]
+        "swift" => codegraph_swift::retry(text, parse),
+        _ => {
+            let _ = (text, parse);
+            None
+        }
+    }
+}
