@@ -6,7 +6,8 @@ publish = false
 
 [dependencies]
 codegraph-semantic-layer = { path = "../semantic-layer", version = "0.1.0" }
-codegraph-native-client = { path = "../native-client", version = "0.1.0" }
+codegraph-rust-native-adapter = { optional=true,path = "../rust-native-adapter", version = "0.1.0" }
+codegraph-native-client = { optional=true,path = "../native-client", version = "0.1.0" }
 codegraph-rust-project = { optional=true,path = "../rust-project", version = "0.1.0" }
 
 codegraph-dart-lsp = { optional = true, path = "../dart-lsp", version = "0.1.0" }
@@ -40,7 +41,7 @@ xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }
 
 [features]
 default = ["rust", "python", "typescript", "swift", "html", "css", "dart"]
-rust = ["dep:codegraph-rust-project","dep:codegraph-rust-lsp","codegraph-analysis/rust"]
+rust = ["dep:codegraph-rust-native-adapter","dep:codegraph-native-client","dep:codegraph-rust-project","dep:codegraph-rust-lsp","codegraph-analysis/rust"]
 python = ["dep:codegraph-python-lsp","codegraph-analysis/python"]
 typescript = ["dep:codegraph-typescript-lsp","codegraph-analysis/typescript"]
 swift = ["dep:codegraph-swift-lsp","codegraph-analysis/swift"]

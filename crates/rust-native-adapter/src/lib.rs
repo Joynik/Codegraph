@@ -1,0 +1,102 @@
+//! Prepare Rust workspace evidence and reject unknown or duplicate worker sites.
+use anyhow::{Context, Result, ensure};
+use codegraph_api::{NATIVE_PROTOCOL, NativeInput, Source};
+use codegraph_core::graph::Graph;
+use codegraph_project::language;
+use codegraph_semantic_layer::{LIMIT, Layer, Point};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub fn prepare(
+    base: &Path,
+    workspaces: Vec<(PathBuf, String)>,
+    graph: &Graph,
+) -> Result<Option<(Vec<PathBuf>, NativeInput)>> {
+    let mut roots = vec![base.to_owned()];
+    for (root, lang) in workspaces {
+        if lang == "rust"
+            && root != base
+            && root.starts_with(base)
+            && root.join("Cargo.toml").is_file()
+        {
+            roots.push(root)
+        }
+    }
+    let mut sources = Vec::new();
+    for m in &graph.files {
+        if language(&m.path) != Some("rust") {
+            continue;
+        }
+        let mut source = Source {
+            path: m.path.clone(),
+            ..Default::default()
+        };
+        for f in &m.functions {
+            source.defs.push((f.line, f.col));
+            source.calls.extend(
+                f.calls
+                    .iter()
+                    .filter(|c| !c.callback)
+                    .map(|c| (c.line, c.col)),
+            );
+        }
+        source.defs.sort_unstable();
+        sources.push(source);
+    }
+    if sources.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((
+        roots,
+        NativeInput {
+            version: NATIVE_PROTOCOL,
+            sources,
+        },
+    )))
+}
+pub fn analyze(
+    bin: &Path,
+    base: &Path,
+    roots: &[PathBuf],
+    request: NativeInput,
+    timeout: u64,
+    key: u64,
+    settings: u64,
+) -> Result<Layer> {
+    let delta = codegraph_native_client::execute(bin, base, roots, &request, timeout, LIMIT)?;
+    ensure!(
+        delta.version == NATIVE_PROTOCOL,
+        "incompatible Native protocol"
+    );
+    let mut layer = Layer {
+        key,
+        settings,
+        partial: Some(vec![]),
+        offline: Some(settings),
+        ..Default::default()
+    };
+    let mut seen = HashSet::new();
+    for (site, (j, y, x)) in delta.calls {
+        let (i, l, c) = site;
+        let from = request.sources.get(i).context("invalid Native source")?;
+        let to = request
+            .sources
+            .get(j)
+            .context("invalid Native destination")?;
+        ensure!(
+            seen.insert(site)
+                && from.calls.contains(&(l, c))
+                && to.defs.binary_search(&(y, x)).is_ok(),
+            "invalid Native evidence"
+        );
+        layer
+            .calls
+            .push((Point(from.path.clone(), l, c), Point(to.path.clone(), y, x)));
+    }
+    layer
+        .calls
+        .sort_unstable_by(|a, b| (&a.0.0, a.0.1, a.0.2).cmp(&(&b.0.0, b.0.1, b.0.2)));
+    Ok(layer)
+}

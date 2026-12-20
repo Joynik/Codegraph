@@ -3,6 +3,7 @@
 #[cfg(all(feature = "swift", test))]
 mod body;
 mod checkpoint;
+#[cfg(feature = "rust")]
 pub(crate) mod native;
 mod references;
 pub(super) mod resources;

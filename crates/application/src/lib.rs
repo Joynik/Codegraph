@@ -844,6 +844,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
     } else {
         None
     };
+    #[cfg(feature = "rust")]
     if let (Some(bin), Some(index)) = (&args.rust_native, index.as_mut()) {
         query::semantic::native::apply(&base, index, bin);
     }

@@ -56,6 +56,9 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     let changed = Index::refresh_count(root, !options.events)?;
     let complete =
         grouped.is_none_or(|groups| super::query::semantic::refresh(root, options, groups));
+    #[cfg(not(feature = "rust"))]
+    let native = options.rust_native.is_none();
+    #[cfg(feature = "rust")]
     let native = options.rust_native.as_ref().is_none_or(|bin| {
         super::query::semantic::native::index(root, options, bin)
             .inspect_err(|e| {

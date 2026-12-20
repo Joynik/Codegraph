@@ -207,6 +207,7 @@ dependencies = [
  "codegraph-python-lsp",
  "codegraph-query",
  "codegraph-rust-lsp",
+ "codegraph-rust-native-adapter",
  "codegraph-rust-project",
  "codegraph-semantic-layer",
  "codegraph-server-policy",
@@ -618,6 +619,18 @@ dependencies = [
  "serde_json",
  "tempfile",
  "xxhash-rust",
+]
+
+[[package]]
+name = "codegraph-rust-native-adapter"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-api",
+ "codegraph-core",
+ "codegraph-native-client",
+ "codegraph-project",
+ "codegraph-semantic-layer",
 ]
 
 [[package]]
