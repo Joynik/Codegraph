@@ -1,0 +1,43 @@
+use codegraph_core::graph::{Call, Id, Names, inference::Rules};
+use codegraph_core::graph::{Graph, Module, Paths};
+use codegraph_frontend::{Analyzer, Observers, Sites};
+use tree_sitter::Node;
+pub struct Provider;
+impl Analyzer for Provider {
+    fn languages(&self) -> &'static [&'static str] {
+        &["swift"]
+    }
+    fn collect(
+        &self,
+        module: Module,
+        text: &str,
+        tree: Node,
+        _sites: &Sites,
+        hooks: Observers,
+    ) -> Module {
+        let mut module = module;
+        crate::collect(&mut module, text, tree, hooks.interop);
+        module
+    }
+    fn prepare(&self, graph: &mut Graph, _paths: &Paths) {
+        graph.targets = crate::targets::link(graph);
+    }
+    fn resolve(
+        &self,
+        graph: &Graph,
+        from: Id,
+        call: &Call,
+        names: &Names,
+        _paths: &Paths,
+    ) -> Option<Id> {
+        crate::resolve(graph, from, call, names.get(&call.name)?)
+    }
+    fn rules<'a>(
+        &self,
+        graph: &'a Graph,
+        _paths: &'a Paths,
+        names: &'a Names,
+    ) -> Option<Box<dyn Rules + 'a>> {
+        Some(Box::new(crate::flow::SwiftRules { graph, names }))
+    }
+}

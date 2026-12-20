@@ -424,3 +424,6 @@ fn method(g: &Graph, from: Id, call: &Call, candidates: &[Id], expected: &str) -
         Some((id, owner * 100 + args.score(params)?))
     }))
 }
+
+mod provider;
+pub use provider::Provider;

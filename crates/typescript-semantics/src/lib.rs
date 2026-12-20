@@ -671,3 +671,6 @@ impl codegraph_core::graph::bindings::Bindings for Script {
 pub mod observe;
 
 pub mod scan;
+
+mod provider;
+pub use provider::Provider;

@@ -147,3 +147,6 @@ pub fn link(files: &mut [Module], paths: &HashMap<PathBuf, usize>) {
         files[i].relations.extend(extra);
     }
 }
+
+mod provider;
+pub use provider::Provider;

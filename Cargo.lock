@@ -280,6 +280,7 @@ dependencies = [
  "codegraph-api",
  "codegraph-core",
  "codegraph-dart-syntax",
+ "codegraph-frontend",
  "codegraph-model",
  "codegraph-project",
  "codegraph-syntax",
@@ -521,6 +522,7 @@ version = "0.1.0"
 dependencies = [
  "codegraph-api",
  "codegraph-core",
+ "codegraph-frontend",
  "codegraph-model",
  "codegraph-project",
  "codegraph-swift-syntax",
@@ -598,6 +600,7 @@ dependencies = [
  "codegraph-bridge-dom",
  "codegraph-core",
  "codegraph-css-syntax",
+ "codegraph-frontend",
  "codegraph-html-syntax",
  "codegraph-model",
  "codegraph-project",

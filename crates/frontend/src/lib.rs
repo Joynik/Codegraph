@@ -131,3 +131,44 @@ pub fn record(
         add("uses-type", owner, raw(text, n), n);
     }
 }
+
+use codegraph_core::graph::{Graph, Id, Names, Paths, inference::Rules};
+/// Assembly supplies bridge observers. Providers never load each other.
+#[derive(Clone, Copy)]
+pub struct Observers {
+    pub interop: Observer,
+    pub script: Observer,
+}
+pub trait Analyzer: Sync {
+    fn languages(&self) -> &'static [&'static str];
+    fn collect(
+        &self,
+        module: Module,
+        text: &str,
+        tree: Node,
+        sites: &Sites,
+        hooks: Observers,
+    ) -> Module;
+    fn prepare(&self, _graph: &mut Graph, _paths: &Paths) {}
+    fn invoked(&self, _graph: &Graph, _file: usize, _outer: &Call, _paths: &Paths) -> Option<bool> {
+        None
+    }
+    fn resolve(
+        &self,
+        _graph: &Graph,
+        _from: Id,
+        _call: &Call,
+        _names: &Names,
+        _paths: &Paths,
+    ) -> Option<Id> {
+        None
+    }
+    fn rules<'a>(
+        &self,
+        _graph: &'a Graph,
+        _paths: &'a Paths,
+        _names: &'a Names,
+    ) -> Option<Box<dyn Rules + 'a>> {
+        None
+    }
+}

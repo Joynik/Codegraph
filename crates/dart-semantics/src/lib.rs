@@ -382,3 +382,6 @@ pub fn resolve(
     }
     found
 }
+
+mod provider;
+pub use provider::Provider;
