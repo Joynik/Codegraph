@@ -2,7 +2,7 @@
 //! module. No resolved file ID survives a new graph publication.
 use super::*;
 
-pub(super) use codegraph_api::inference::*;
+pub use codegraph_api::inference::*;
 trait Compatible {
     fn accepts(&self, expected: &Self, rules: &dyn Rules) -> bool;
 }
@@ -82,7 +82,7 @@ impl<'a> Engine<'a> {
         }
     }
 }
-pub(super) struct Engine<'a> {
+pub struct Engine<'a> {
     pub graph: &'a Graph,
     rules: Box<dyn Rules + 'a>,
     cache: std::cell::RefCell<ExpressionCache>,
@@ -596,7 +596,7 @@ impl Engine<'_> {
         expand_alias(self.graph, self.rules.as_ref(), value)
     }
 }
-pub(super) fn expand_alias(graph: &Graph, rules: &dyn Rules, value: Ty) -> Option<Ty> {
+pub fn expand_alias(graph: &Graph, rules: &dyn Rules, value: Ty) -> Option<Ty> {
     let mut ty = value;
     let mut room = 64;
     for _ in 0..12 {
@@ -623,7 +623,7 @@ pub(super) fn expand_alias(graph: &Graph, rules: &dyn Rules, value: Ty) -> Optio
 }
 /// C3 for frontends with ordered multiple inheritance. A missing external
 /// parent remains an opaque entry. Never search through it for a method.
-pub(super) fn linearize<T: Clone + Eq + std::hash::Hash>(
+pub fn linearize<T: Clone + Eq + std::hash::Hash>(
     root: T,
     parents: impl Fn(&T) -> Option<Vec<T>>,
 ) -> Option<Vec<T>> {
@@ -667,7 +667,7 @@ pub(super) fn linearize<T: Clone + Eq + std::hash::Hash>(
 
 /// A preorder traversal needs only the active scopes to associate mutations
 /// with declarations. Keep historical bindings for deferred expression queries.
-pub(super) struct ScopeIndex<'a, T> {
+pub struct ScopeIndex<'a, T> {
     active: Vec<(T, usize, Option<T>)>,
     declarations: HashMap<usize, HashMap<&'a str, T>>,
     cache: HashMap<&'a str, Option<T>>,

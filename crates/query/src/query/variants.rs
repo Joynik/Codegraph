@@ -104,3 +104,5 @@ pub fn variant(index: &Index, args: &Args, target: &str) -> Option<Report> {
     }
     Some(out)
 }
+
+use codegraph::graph::TargetMatch;

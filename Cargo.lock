@@ -144,7 +144,7 @@ name = "codegraph"
 version = "0.5.0"
 dependencies = [
  "anyhow",
- "codegraph-core",
+ "codegraph-analysis",
  "codegraph-query",
  "codegraph-storage",
  "libc",
@@ -152,6 +152,38 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "codegraph-analysis"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-api",
+ "codegraph-bridge-build",
+ "codegraph-bridge-dom",
+ "codegraph-bridge-ffi",
+ "codegraph-bridge-tauri",
+ "codegraph-core",
+ "codegraph-css-syntax",
+ "codegraph-dart-syntax",
+ "codegraph-html-syntax",
+ "codegraph-languages",
+ "codegraph-model",
+ "codegraph-python-syntax",
+ "codegraph-rust",
+ "codegraph-rust-syntax",
+ "codegraph-swift-syntax",
+ "codegraph-syntax",
+ "codegraph-typescript-syntax",
+ "ignore",
+ "libc",
+ "serde",
+ "serde_json",
+ "toml",
+ "tree-sitter",
+ "url",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -219,31 +251,9 @@ dependencies = [
 name = "codegraph-core"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "codegraph-api",
- "codegraph-bridge-build",
- "codegraph-bridge-dom",
- "codegraph-bridge-ffi",
- "codegraph-bridge-tauri",
- "codegraph-css-syntax",
- "codegraph-dart-syntax",
- "codegraph-html-syntax",
- "codegraph-languages",
  "codegraph-model",
- "codegraph-python-syntax",
- "codegraph-rust",
- "codegraph-rust-syntax",
- "codegraph-swift-syntax",
- "codegraph-syntax",
- "codegraph-typescript-syntax",
- "ignore",
- "libc",
  "serde",
- "serde_json",
- "toml",
- "tree-sitter",
- "url",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -425,7 +435,7 @@ name = "codegraph-storage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "codegraph-core",
+ "codegraph-analysis",
  "libc",
  "serde",
  "serde_json",

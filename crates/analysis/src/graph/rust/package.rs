@@ -301,16 +301,17 @@ pub(in crate::graph) fn register(g: &Graph, paths: &HashMap<PathBuf, usize>, tab
             }
         }
     }
-    table.imports(g, "rust", module_path);
+    table.imports(g, |p| language(p) == Some("rust"), module_path);
 }
 
-impl Graph {
+pub trait CargoLookup: Sized {
+    fn active_rust_definition(&self, ids: impl Iterator<Item = Id>) -> Option<Id>;
+    fn scoped_module(&self, file: usize, path: &str) -> Option<usize>;
+}
+impl CargoLookup for Graph {
     // Only choose between competing definitions. Retain the complete graph for
     // single definitions behind optional features, including inactive targets.
-    pub(in crate::graph) fn active_rust_definition(
-        &self,
-        ids: impl Iterator<Item = Id>,
-    ) -> Option<Id> {
+    fn active_rust_definition(&self, ids: impl Iterator<Item = Id>) -> Option<Id> {
         let mut selected = None;
         for id in ids {
             let module = &self.files[id.0];
@@ -334,7 +335,7 @@ impl Graph {
         selected
     }
 
-    pub(in crate::graph) fn scoped_module(&self, file: usize, path: &str) -> Option<usize> {
+    fn scoped_module(&self, file: usize, path: &str) -> Option<usize> {
         module_path(&self.modules, file, path)
     }
 }

@@ -10,7 +10,9 @@ impl Pipeline for Registry {
         }
         resources::link(&mut graph.files, paths);
         resources::dom::link(graph, paths);
-        graph.modules = modules::link(graph, paths);
+        let mut table = modules::Modules::default();
+        rust::package::register(graph, paths, &mut table);
+        graph.modules = table;
         graph.dispatch = rust::dispatch(graph, paths);
         graph.targets = targets::link(graph);
         let (units, artifacts) = compilation::link(graph, paths);

@@ -3,7 +3,7 @@ use super::*;
 
 type Methods = HashMap<String, Option<Id>>;
 #[derive(Default)]
-pub(super) struct Dispatch(
+pub struct Dispatch(
     HashMap<usize, HashMap<String, Methods>>,
     HashMap<(usize, String, String), Vec<Id>>,
 );

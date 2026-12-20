@@ -412,7 +412,7 @@ impl Index {
         }
         let mut g = self.modules()?;
         if !self.changes.is_empty() {
-            g.link();
+            graph::Link::link(&mut g);
         }
         Ok(self.graph.get_or_init(|| g))
     }
@@ -660,7 +660,8 @@ impl Index {
                 || file.ends_with("project.yml")
                 || file.ends_with("project.pbxproj")
             {
-                graph::config::ConfigFile::read(&root.join(file)).unwrap_or_default()
+                <graph::config::ConfigFile as graph::config::ReadConfig>::read(&root.join(file))
+                    .unwrap_or_default()
             } else {
                 Default::default()
             };
@@ -672,7 +673,7 @@ impl Index {
             Snapshot::read(root)?
         };
         ensure!(snapshot == current, "sources changed during indexing");
-        graph.link();
+        graph::Link::link(&mut graph);
         let edges = bridges::link(&facts, &snapshot.apps);
         Ok((
             Header {

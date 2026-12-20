@@ -2,7 +2,7 @@
 //! call indexes only. Targets are snapshot-specific, never persisted as facts.
 use super::*;
 
-pub(super) use codegraph_api::inference::Pass;
+pub use codegraph_api::inference::Pass;
 type Slot = (Id, String);
 enum Source {
     Target(Id),
@@ -24,7 +24,7 @@ fn target(slot: &Slot, inputs: &HashMap<Slot, Vec<Source>>, budget: &mut usize) 
     }
     result
 }
-pub(super) fn link(g: &mut Graph) {
+pub fn link(g: &mut Graph) {
     let mut inputs = HashMap::<Slot, Vec<Source>>::new();
     let mut uses = vec![];
     for (file, m) in g.files.iter().enumerate() {

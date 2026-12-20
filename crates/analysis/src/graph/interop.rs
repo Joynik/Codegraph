@@ -4,21 +4,22 @@ use codegraph_bridge_ffi::{Edge, Inputs};
 pub(super) fn observe(m: &mut Module, text: &str, n: tree_sitter::Node, lang: &str) {
     codegraph_bridge_ffi::observe(&mut m.endpoints, text, n, lang)
 }
-impl Inputs for Graph {
+struct View<'a>(&'a Graph);
+impl Inputs for View<'_> {
     fn count(&self) -> usize {
-        self.files.len()
+        self.0.files.len()
     }
     fn path(&self, file: usize) -> &Path {
-        &self.files[file].path
+        &self.0.files[file].path
     }
     fn endpoints(&self, file: usize) -> &[Endpoint] {
-        &self.files[file].endpoints
+        &self.0.files[file].endpoints
     }
     fn config(&self, path: &Path) -> bool {
-        self.configs.contains_key(path)
+        self.0.configs.contains_key(path)
     }
     fn installed(&self, i: usize, line: usize, sites: &[(usize, usize)], artifact: usize) -> bool {
-        self.files[i]
+        self.0.files[i]
             .functions
             .iter()
             .find(|f| f.line <= line && line <= f.end)
@@ -27,7 +28,7 @@ impl Inputs for Graph {
                     sites.contains(&(c.line, c.col))
                         && c.to.is_some_and(|id| {
                             id.0 == i && {
-                                let installer = self.function(id);
+                                let installer = self.0.function(id);
                                 installer.line <= artifact && artifact <= installer.end
                             }
                         })
@@ -36,7 +37,7 @@ impl Inputs for Graph {
     }
 }
 pub(super) fn link(g: &mut Graph, paths: &HashMap<PathBuf, usize>, artifacts: &[Artifact]) {
-    let edges = codegraph_bridge_ffi::link(g, paths, artifacts);
+    let edges = codegraph_bridge_ffi::link(&View(g), paths, artifacts);
     for (i, n) in edges.counts {
         if n > LIMIT * 4 {
             g.files[i].links_incomplete = true;

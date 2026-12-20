@@ -1,0 +1,33 @@
+[package]
+name = "codegraph-analysis"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+codegraph-core = { path = "../core", version = "0.1.0" }
+codegraph-model = { path = "../model", version = "0.1.0" }
+codegraph-languages = { path = "../languages", version = "0.1.0" }
+codegraph-bridge-dom = { path = "../bridge-dom", version = "0.1.0" }
+codegraph-bridge-ffi = { path = "../bridge-ffi", version = "0.1.0" }
+codegraph-bridge-build = { path = "../bridge-build", version = "0.1.0" }
+codegraph-bridge-tauri = { path = "../bridge-tauri", version = "0.1.0" }
+codegraph-css-syntax = { path = "../css-syntax", version = "0.1.0" }
+codegraph-html-syntax = { path = "../html-syntax", version = "0.1.0" }
+codegraph-dart-syntax = { path = "../dart-syntax", version = "0.1.0" }
+codegraph-swift-syntax = { path = "../swift-syntax", version = "0.1.0" }
+codegraph-typescript-syntax = { path = "../typescript-syntax", version = "0.1.0" }
+codegraph-python-syntax = { path = "../python-syntax", version = "0.1.0" }
+codegraph-rust-syntax = { path = "../rust-syntax", version = "0.1.0" }
+codegraph-rust = { path = "../rust", version = "0.1.0" }
+codegraph-syntax = { path = "../syntax", version = "0.1.0" }
+codegraph-api = { path = "../api", version = "0.1.0" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+ignore = "=0.4.34"
+libc = "0.2.191"
+toml = "1.2.3"
+url = "2.5.9"
+xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }
+tree-sitter = "=0.27.3"

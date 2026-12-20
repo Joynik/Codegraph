@@ -5,6 +5,7 @@ mod markup;
 pub(in crate::graph) mod script;
 
 use super::*;
+use crate::graph::Lookup;
 use codegraph_bridge_dom::Selector;
 
 use std::collections::BTreeSet;

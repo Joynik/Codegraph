@@ -2,8 +2,36 @@ use super::inference::Expr;
 use super::*;
 pub(super) mod package;
 use codegraph_rust::rust_module;
-impl Graph {
-    pub(super) fn rust_source(
+pub trait RustLookup: Sized {
+    fn rust_source(
+        &self,
+        file: usize,
+        source: &str,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<usize>;
+    fn rust_method(
+        &self,
+        file: usize,
+        owner: &str,
+        name: &str,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<Id>;
+    fn rust_binding(
+        &self,
+        file: usize,
+        qualifier: Option<&str>,
+        name: &str,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<Id>;
+    fn rust_type<'a>(
+        &'a self,
+        file: usize,
+        name: &'a str,
+        paths: &HashMap<PathBuf, usize>,
+    ) -> Option<(usize, &'a str)>;
+}
+impl RustLookup for Graph {
+    fn rust_source(
         &self,
         file: usize,
         source: &str,
@@ -32,15 +60,7 @@ impl Graph {
             rust_module(&module.path, source, paths)
         }
     }
-    pub(super) fn method_owner(&self, id: Id) -> &str {
-        self.files[id.0]
-            .facts
-            .as_ref()
-            .and_then(|facts| facts.generic_owners.get(&id.1))
-            .map(String::as_str)
-            .unwrap_or(&self.function(id).owner)
-    }
-    pub(super) fn rust_method(
+    fn rust_method(
         &self,
         file: usize,
         owner: &str,
@@ -52,7 +72,7 @@ impl Graph {
         rules.method(&ty, name)
     }
 
-    pub(super) fn rust_binding(
+    fn rust_binding(
         &self,
         mut file: usize,
         qualifier: Option<&str>,
@@ -115,7 +135,7 @@ impl Graph {
 
     // Multiple impl blocks can share a type through an import or a parent
     // glob. Require both sides to reach the same declaration across files.
-    pub(super) fn rust_type<'a>(
+    fn rust_type<'a>(
         &'a self,
         mut file: usize,
         mut name: &'a str,

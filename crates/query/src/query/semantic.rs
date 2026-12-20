@@ -1206,3 +1206,5 @@ mod saved_answers {
         assert_eq!(report.errors.len(), 2);
     }
 }
+
+use codegraph::graph::TargetMatch;

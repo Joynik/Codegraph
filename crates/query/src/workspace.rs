@@ -675,3 +675,5 @@ pub fn dependency_stamp(root: &Path, lang: &str) -> u64 {
     }
     hash.finish()
 }
+
+use codegraph::graph::TargetMatch;

@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Symbol {
+pub enum Symbol {
     Module(usize),
     Function(Id),
     Type(usize, usize),
@@ -12,7 +12,7 @@ pub(super) enum Symbol {
 }
 
 #[derive(Default)]
-pub(super) struct Scope {
+pub struct Scope {
     inline: Option<(usize, usize)>,
     pub root: Option<usize>,
     // A shared file can have a stable namespace without a unique crate root.
@@ -44,7 +44,7 @@ impl Scope {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-pub(super) struct Namespace {
+pub struct Namespace {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub imports: BTreeMap<String, (String, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -59,14 +59,7 @@ impl Namespace {
     }
 }
 #[derive(Default)]
-pub(super) struct Modules(Vec<Scope>);
-// Build only for languages with a registered project model. The table is
-// released after linking. A module ID is meaningful only in this snapshot.
-pub(super) fn link(g: &Graph, paths: &HashMap<PathBuf, usize>) -> Modules {
-    let mut modules = Modules::default();
-    rust::package::register(g, paths, &mut modules);
-    modules
-}
+pub struct Modules(Vec<Scope>);
 impl Modules {
     pub fn nested(&mut self, file: usize, items: &[Namespace]) -> Vec<usize> {
         let mut scopes = Vec::new();
@@ -137,7 +130,7 @@ impl Modules {
     pub fn imports(
         &mut self,
         g: &Graph,
-        lang: &str,
+        accepts: impl Fn(&Path) -> bool,
         resolve: fn(&Self, usize, &str) -> Option<usize>,
     ) {
         let locals: Vec<_> = self
@@ -163,7 +156,7 @@ impl Modules {
                     (&m.imports, &m.globs)
                 } else {
                     let m = g.files.get(i)?;
-                    if language(&m.path) != Some(lang) {
+                    if !accepts(&m.path) {
                         return None;
                     }
                     (&m.imports, &m.globs)
