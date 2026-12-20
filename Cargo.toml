@@ -29,5 +29,6 @@ url = "2.5.9"
 xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }
 
 [workspace]
+exclude = ["tools/ra-native"]
 members = ["crates/*"]
 resolver = "3"

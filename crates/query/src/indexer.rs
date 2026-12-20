@@ -57,7 +57,19 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     let changed = Index::refresh_count(root, !options.events)?;
     let complete =
         grouped.is_none_or(|groups| super::query::semantic::refresh(root, options, groups));
-    options.indexed(false, Some(changed.unwrap_or_default()), !complete);
+    let native = options.rust_native.as_ref().is_none_or(|bin| {
+        super::query::semantic::native::index(root, options, bin)
+            .inspect_err(|e| {
+                crate::logging::error("semantic_index", e);
+                eprintln!("Rust Native unavailable, retaining Syntax: {e:#}");
+            })
+            .is_ok()
+    });
+    options.indexed(
+        false,
+        Some(changed.unwrap_or_default()),
+        !complete || !native,
+    );
     Ok(())
 }
 

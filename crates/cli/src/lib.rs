@@ -77,6 +77,10 @@ pub struct Args {
     /// Build only syntax and IPC facts without launching language servers.
     #[arg(long)]
     pub syntax_only: bool,
+    /// Use a trusted Native worker for Rust calls (index builds, queries only read).
+    #[arg(long,value_name="ABSOLUTE_PATH", conflicts_with_all=["safe","syntax_only","no_index","status"])]
+    #[serde(default)]
+    pub rust_native: Option<PathBuf>,
     /// Inspect freshness and coverage without building an index (index).
     #[arg(long,conflicts_with_all=["syntax_only","foreground"])]
     pub status: bool,
@@ -235,6 +239,9 @@ impl Args {
         !self.safe && !self.no_index && !self.syntax_only && self.policy(lang) != Policy::Syntax
     }
     pub fn live(&self, lang: &str) -> bool {
+        if lang == "rust" && self.rust_native.is_some() {
+            return false;
+        }
         !self.safe
             && !self.syntax_only
             && match self.policy(lang) {

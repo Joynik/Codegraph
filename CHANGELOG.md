@@ -4,6 +4,7 @@
 
 ### Added
 
+- Select a trusted Rust Native worker for indexed direct calls with `--rust-native`.
 - Retry calls when their dependencies resolve. Infer Rust generic defaults, selected iterator
   extensions and conversion targets from later arguments. Recognize explicit bitflags declarations.
 - Track borrowed Rust receivers, nested patterns and iterator adapters. Use visible traits and

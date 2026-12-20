@@ -2,6 +2,7 @@
 //! coordinates cross the process boundary. Never persist opaque server objects.
 mod body;
 mod checkpoint;
+pub(crate) mod native;
 mod references;
 pub(super) mod resources;
 mod sites;
@@ -489,7 +490,7 @@ pub fn load(
     (root, lang): &workspace::Workspace,
     args: &Args,
 ) -> Option<Layer> {
-    if !args.saved(lang) {
+    if !args.saved(lang) || lang == "rust" && args.rust_native.is_some() {
         return None;
     }
     let valid = |l: &Layer| {
@@ -541,6 +542,10 @@ pub fn load(
         (Some(all), _) => all,
         (None, extra) => extra?,
     };
+    overlay(index, lang, &layer, false)?;
+    Some(layer)
+}
+fn overlay(index: &mut Index, lang: &str, layer: &Layer, direct_only: bool) -> Option<()> {
     let graph = index.graph_mut().ok()?;
     let ids: HashMap<_, _> = graph
         .definitions()
@@ -560,6 +565,9 @@ pub fn load(
         let mut site = Point(m.path.clone(), 0, 0);
         for f in &mut m.functions {
             for c in &mut f.calls {
+                if direct_only && c.callback {
+                    continue;
+                }
                 site.1 = c.line;
                 site.2 = c.col;
                 if let Some(id) = calls.get(&site) {
@@ -570,7 +578,7 @@ pub fn load(
             }
         }
     }
-    Some(layer)
+    Some(())
 }
 impl Point {
     fn site(&self) -> String {
@@ -975,7 +983,7 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
             for (root, _) in workspaces.iter().filter(|(_, l)| l == lang) {
                 let file = path(base, root, lang)?;
                 let mut row = json!({"files":files,"state":"missing"});
-                if !args.saved(lang) {
+                if !args.saved(lang) || lang == "rust" && args.rust_native.is_some() {
                     row["state"] = json!("disabled");
                 } else if file.try_exists()? {
                     match read(&file) {

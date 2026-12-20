@@ -43,7 +43,7 @@ pub type Point = (usize, usize, usize);
 pub struct Source {
     pub path: std::path::PathBuf,
     pub defs: Vec<(usize, usize)>,
-    pub calls: std::collections::BTreeMap<(usize, usize), Option<Point>>,
+    pub calls: std::collections::BTreeSet<(usize, usize)>,
 }
 #[test]
 fn recognized_extensions_have_a_policy() {
@@ -82,4 +82,16 @@ pub enum Receiver {
     Inferred(inference::Key, Frontend),
     Forwarded,
     Unknown,
+}
+
+pub const NATIVE_PROTOCOL: u32 = 1;
+#[derive(Serialize, Deserialize)]
+pub struct NativeInput {
+    pub version: u32,
+    pub sources: Vec<Source>,
+}
+#[derive(Serialize, Deserialize)]
+pub struct NativeDelta {
+    pub version: u32,
+    pub calls: Vec<(Point, Point)>,
 }

@@ -525,6 +525,19 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
             args.policies.insert(lang.clone(), options.configured[lang]);
         }
     }
+    if let Some(bin) = &args.rust_native {
+        ensure!(
+            bin.is_absolute()
+                && matches!(
+                    args.mode,
+                    Mode::Index | Mode::Callees | Mode::Callers | Mode::Impact
+                )
+                && args.lang.as_deref().is_none_or(|l| l == "rust"),
+            "Native requires an absolute executable path and index, callees, callers or impact"
+        );
+        args.policies
+            .insert("rust".into(), analysis::Policy::Indexed);
+    }
     args.rust_servers = options
         .rust_servers
         .clone()
@@ -782,6 +795,9 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
     } else {
         None
     };
+    if let (Some(bin), Some(index)) = (&args.rust_native, index.as_mut()) {
+        query::semantic::native::apply(&base, index, bin);
+    }
     let mut layers = HashMap::new();
     if let Some(e) = entry.as_deref_mut() {
         e.phase("index_us", clock);
