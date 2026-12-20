@@ -15,11 +15,7 @@ mod swift;
 use super::*;
 use codegraph::graph::{Graph, Id};
 pub(crate) use delta::Delta;
-use std::{
-    hash::{Hash, Hasher},
-    io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
-};
+use std::hash::{Hash, Hasher};
 
 use codegraph_semantic_layer::{LIMIT, decode};
 #[derive(Serialize, Deserialize, Clone, Debug, Hash, PartialEq, Eq)]

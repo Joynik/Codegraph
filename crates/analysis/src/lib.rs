@@ -58,3 +58,11 @@ impl codegraph_storage::Backend for graph::Graph {
         graph::extract(path, text, tree, sites, recovery)
     }
 }
+
+/// Include other languages only when a bridge can consume both endpoints.
+pub fn affects(lang: &str, other: &str) -> bool {
+    lang == other
+        || [bridges::INPUTS, codegraph_bridge_ffi::INPUTS]
+            .iter()
+            .any(|set| set.contains(&lang) && set.contains(&other))
+}

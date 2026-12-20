@@ -90,3 +90,6 @@ fn independently_registered_rule_receives_the_parsed_tree() {
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].mechanism, 2);
 }
+
+/// Languages whose edits may invalidate this bridge.
+pub const INPUTS: &[&str] = &["rust", "typescript"];

@@ -30,18 +30,12 @@ fn revision(
         let mut stamp = workspace::stamp(dir, explicit, lang).ok()?;
         stamp.files.retain(|p, _| match language(p) {
             None => true,
-            Some(other) => {
-                other == lang
-                    || matches!(
-                        (lang, other),
-                        ("rust", "typescript") | ("typescript", "rust")
-                    )
-            }
+            Some(other) => codegraph::affects(lang, other),
         });
         stamp.hash(&mut hash);
     }
     #[cfg(feature = "python")]
-    if lang == "python"
+    if crate::profiles::policy(lang).environment
         && let Ok(index) = Index::current(base)
     {
         workspace::python_dependencies(root, &workspace::python_modules(index.graph().ok()?))

@@ -47,3 +47,6 @@ pub trait Inputs {
     ) -> bool;
 }
 pub use link::{Edge, Edges};
+
+/// Languages whose edits may invalidate this bridge.
+pub const INPUTS: &[&str] = &["rust", "swift", "python", "typescript"];
