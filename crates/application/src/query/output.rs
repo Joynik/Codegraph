@@ -9,6 +9,7 @@ pub(super) fn zero(n: &usize) -> bool {
 impl Report {
     fn render(&self, args: &Args) -> Result<String> {
         codegraph_output::View {
+            effect_detail: |path| language(Path::new(path)) == Some("python"),
             rows: &self.rows,
             errors: &self.errors,
             corrections: &self.corrections,
@@ -120,7 +121,7 @@ impl Report {
             && !args.compact
             && !args.json
             && cap != usize::MAX
-            && self.rows.iter().any(|r| r.tauri.is_some())
+            && self.rows.iter().any(|r| r.ipc.is_some())
             && self.render(args)?.len() > cap
         {
             for row in &mut self.rows {

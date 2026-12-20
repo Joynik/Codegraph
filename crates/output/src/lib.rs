@@ -2,12 +2,11 @@
 use anyhow::Result;
 use clap::ValueEnum;
 use codegraph_cli::Args;
-use codegraph_languages::language;
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt::Write,
-    path::Path,
 };
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
 pub struct IpcDestination {
@@ -23,37 +22,10 @@ pub struct Row {
     pub site: String,
     pub detail: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tauri: Option<IpcDestination>,
+    #[serde(rename = "tauri")]
+    pub ipc: Option<IpcDestination>,
 }
 impl Row {
-    // Keep rows intact and in source order. Rank only when a limit forces selection.
-    pub fn effect_priority(&self) -> u8 {
-        match self.kind.as_str() {
-            "guard?effectgraph" => 4,
-            "shared?effectgraph" => 5,
-            "flow?effectgraph" | "peer-flow?effectgraph" => {
-                if self.detail.contains("if→") {
-                    6
-                } else if self.detail.contains("(0o") {
-                    7
-                } else if self.detail.contains("except@") || self.detail.contains("finally@") {
-                    9
-                } else {
-                    10
-                }
-            }
-            "write?effectgraph"
-            | "delete?effectgraph"
-            | "state?effectgraph"
-            | "database?effectgraph"
-            | "event?effectgraph"
-            | "network?effectgraph"
-            | "process?effectgraph" => 8,
-            _ if self.kind.contains('?') => 12,
-            _ => 11,
-        }
-    }
-
     pub fn focused(&self, args: &Args) -> bool {
         args.focus.as_deref().is_none_or(|name| {
             self.symbol == name || (self.symbol.is_empty() && self.target == name)
@@ -68,6 +40,7 @@ pub fn split_site(site: &str) -> Option<(&str, &str)> {
 }
 
 pub struct View<'a> {
+    pub effect_detail: fn(&str) -> bool,
     pub rows: &'a [Row],
     pub errors: &'a [String],
     pub corrections: &'a BTreeMap<String, String>,
@@ -137,7 +110,13 @@ impl View<'_> {
             }
         }
         if args.compact {
-            compact(&mut text, self.rows, &aliases, args.agent)?;
+            compact(
+                &mut text,
+                self.rows,
+                &aliases,
+                args.agent,
+                self.effect_detail,
+            )?;
         } else {
             let mut rows = self.rows.iter().peekable();
             let mut last = "";
@@ -178,7 +157,7 @@ impl View<'_> {
                 {
                     sites.replace_range(..path.len(), alias);
                 }
-                let detail = if let Some(ipc) = &r.tauri {
+                let detail = if let Some(ipc) = &r.ipc {
                     format!(
                         "→ {} {} via {}",
                         ipc.command, ipc.definition, ipc.registration
@@ -263,7 +242,7 @@ fn edge_key(r: &Row) -> (&str, &str, &str, &str, Option<&IpcDestination>) {
     } else {
         edge_detail(r).0
     };
-    (kind, &r.site, &r.symbol, detail, r.tauri.as_ref())
+    (kind, &r.site, &r.symbol, detail, r.ipc.as_ref())
 }
 
 // Preserve each coordinate and its traversal marker. Group by actual source
@@ -273,6 +252,7 @@ fn compact(
     rows: &[Row],
     aliases: &HashMap<&str, String>,
     agent: bool,
+    effect_detail: fn(&str) -> bool,
 ) -> std::fmt::Result {
     let mut shared = HashMap::new();
     if agent && rows.first().map(|r| &r.target) != rows.last().map(|r| &r.target) {
@@ -350,7 +330,7 @@ fn compact(
             if kind.ends_with(['←', '→']) {
                 kind.push('l');
             }
-            if let Some(ipc) = &r.tauri {
+            if let Some(ipc) = &r.ipc {
                 let command = if ipc.command == *target {
                     String::new()
                 } else {
@@ -399,7 +379,7 @@ fn compact(
                 let header = if *id == 0 {
                     *id = next_id;
                     next_id += 1;
-                    let parent = r.tauri.as_ref().map_or(relation, |t| &t.command);
+                    let parent = r.ipc.as_ref().map_or(relation, |t| &t.command);
                     format!("{kind} #{id} {parent} {file} {} {coords}{mark}", r.symbol)
                 } else if r.kind.ends_with("?effectgraph") {
                     format!("{kind} {relation} #{id}")
@@ -412,7 +392,7 @@ fn compact(
             if r.kind.ends_with("ipc") {
                 let k = format!(
                     "{kind} {}",
-                    r.tauri.as_ref().map_or(&r.detail, |t| &t.command)
+                    r.ipc.as_ref().map_or(&r.detail, |t| &t.command)
                 );
                 groups.push((
                     k,
@@ -438,7 +418,7 @@ fn compact(
             let (header, entry) = if agent
                 && r.detail.starts_with("depth=")
                 && let Some(op) = r.kind.strip_suffix("?effectgraph")
-                && language(Path::new(path)) == Some("python")
+                && effect_detail(path)
             {
                 (
                     format!("{} {file} {}", r.detail, r.symbol),

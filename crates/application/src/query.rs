@@ -166,7 +166,7 @@ impl Report {
             symbol: symbol.into(),
             site,
             detail,
-            tauri: None,
+            ipc: None,
         })
     }
 }
@@ -969,5 +969,38 @@ mod tests {
         assert_eq!(utf16("α😀x", 3).unwrap(), 3);
         assert!(utf16("abc", 0).is_err());
         assert!(utf16("abc", 5).is_err());
+    }
+}
+
+trait EffectPriority {
+    fn effect_priority(&self) -> u8;
+}
+impl EffectPriority for Row {
+    // Keep rows intact and in source order. Rank only when a limit forces selection.
+    fn effect_priority(&self) -> u8 {
+        match self.kind.as_str() {
+            "guard?effectgraph" => 4,
+            "shared?effectgraph" => 5,
+            "flow?effectgraph" | "peer-flow?effectgraph" => {
+                if self.detail.contains("if→") {
+                    6
+                } else if self.detail.contains("(0o") {
+                    7
+                } else if self.detail.contains("except@") || self.detail.contains("finally@") {
+                    9
+                } else {
+                    10
+                }
+            }
+            "write?effectgraph"
+            | "delete?effectgraph"
+            | "state?effectgraph"
+            | "database?effectgraph"
+            | "event?effectgraph"
+            | "network?effectgraph"
+            | "process?effectgraph" => 8,
+            _ if self.kind.contains('?') => 12,
+            _ => 11,
+        }
     }
 }

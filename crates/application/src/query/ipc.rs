@@ -48,7 +48,7 @@ impl Report {
             String::new(),
         );
         if let Some(row) = self.rows.get_mut(before) {
-            row.tauri = Some(IpcDestination {
+            row.ipc = Some(IpcDestination {
                 command: edge.command.clone(),
                 definition: edge.backend.location(),
                 registration: edge.registration.location(),

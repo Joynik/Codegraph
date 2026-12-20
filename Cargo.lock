@@ -503,7 +503,6 @@ dependencies = [
  "anyhow",
  "clap",
  "codegraph-cli",
- "codegraph-languages",
  "serde",
  "serde_json",
 ]
