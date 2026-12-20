@@ -11,7 +11,7 @@ pub(crate) fn marker(root: &Path, lang: &str) -> bool {
         "python" => &["pyproject.toml", "setup.py"],
         "typescript" => codegraph::syntax::typescript::DEPENDENCIES,
         "dart" => &["pubspec.yaml"],
-        "swift" => &["Package.swift", "project.yml"],
+        "swift" => codegraph::syntax::swift::DEPENDENCIES,
         _ => &[],
     };
     names.iter().any(|m| root.join(m).is_file())

@@ -310,6 +310,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-swift"
+version = "0.1.0"
+dependencies = [
+ "tree-sitter-swift",
+]
+
+[[package]]
 name = "codegraph-syntax"
 version = "0.1.0"
 dependencies = [
@@ -317,12 +324,12 @@ dependencies = [
  "codegraph-api",
  "codegraph-python",
  "codegraph-rust",
+ "codegraph-swift",
  "codegraph-typescript",
  "tree-sitter",
  "tree-sitter-css",
  "tree-sitter-dart",
  "tree-sitter-html",
- "tree-sitter-swift",
 ]
 
 [[package]]

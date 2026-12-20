@@ -1,0 +1,8 @@
+[package]
+name = "codegraph-swift"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tree-sitter-swift = "=0.7.4"

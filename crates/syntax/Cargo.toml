@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-swift = { path = "../swift", version = "0.1.0" }
 codegraph-typescript = { path = "../typescript", version = "0.1.0" }
 codegraph-python = { path = "../python", version = "0.1.0" }
 codegraph-rust = { path = "../rust", version = "0.1.0" }
@@ -14,4 +15,3 @@ tree-sitter = "=0.27.3"
 tree-sitter-css = "=0.25.0"
 tree-sitter-dart = "=0.3.0"
 tree-sitter-html = "=0.23.2"
-tree-sitter-swift = "=0.7.4"
