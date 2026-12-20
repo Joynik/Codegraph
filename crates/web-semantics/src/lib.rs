@@ -1,7 +1,7 @@
 //! Resource producers share path resolution and scoped symbol matching.
 //! A selector token match is a candidate, not proof of a computed style.
-pub mod dom;
 use codegraph_core::graph::{Module, Relation};
+pub use codegraph_dom as dom;
 use codegraph_parser::{parse, raw, walk};
 use codegraph_project::language;
 pub use dom::edge as dom_edge;

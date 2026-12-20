@@ -4,10 +4,16 @@ mod generated;
 mod markup;
 pub mod script;
 
-use super::*;
+use codegraph_core::graph::{Module, Relation};
+use codegraph_parser::{parse, raw, walk};
+use codegraph_project::language;
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+};
+use tree_sitter::Node;
+
 use codegraph_bridge_dom::Selector;
-#[cfg(feature = "typescript")]
-use codegraph_typescript_semantics::ScriptLookup;
 
 use std::collections::BTreeSet;
 
@@ -42,7 +48,7 @@ fn pos(text: &str, n: Node, origin: Pos) -> Pos {
     let (row, col) = codegraph_parser::coordinates(text, n);
     (row + origin.0, col + if row == 1 { origin.1 } else { 0 })
 }
-pub(super) fn rule(m: &mut Module, text: &str, n: Node, origin: Pos) {
+pub fn rule(m: &mut Module, text: &str, n: Node, origin: Pos) {
     if n.parent().is_some_and(|p| p.kind() == "selectors")
         && Selector::parse(raw(text, n)).is_some()
         && !codegraph_parser::ancestors(n).any(|a| {
@@ -58,22 +64,15 @@ pub(super) fn rule(m: &mut Module, text: &str, n: Node, origin: Pos) {
     }
 }
 #[derive(Default)]
-pub(super) struct Document {
+pub struct Document {
     stack: Vec<(usize, usize)>,
     inert_until: usize,
 }
 impl Document {
-    pub(super) fn active(&self, n: Node) -> bool {
+    pub fn active(&self, n: Node) -> bool {
         n.start_byte() >= self.inert_until
     }
-    pub(super) fn element(
-        &mut self,
-        m: &mut Module,
-        text: &str,
-        n: Node,
-        begin: usize,
-        executable: bool,
-    ) {
+    pub fn element(&mut self, m: &mut Module, text: &str, n: Node, begin: usize, executable: bool) {
         let Some(tag) = n.named_child(0) else { return };
         let name = raw(text, tag).to_ascii_lowercase();
         let end = n.parent().map_or(n.end_byte(), |p| p.end_byte());
@@ -118,7 +117,7 @@ impl Document {
         });
     }
 }
-pub(super) fn inline(m: &mut Module, text: &str, n: Node) {
+pub fn inline(m: &mut Module, text: &str, n: Node) {
     let body = raw(text, n);
     if !markup::component(&m.path)
         && !body.contains("document")
@@ -137,7 +136,16 @@ pub(super) fn inline(m: &mut Module, text: &str, n: Node) {
     }
 }
 
-pub fn link(g: &mut codegraph_core::graph::Graph, paths: &HashMap<PathBuf, usize>) {
+pub fn link(
+    g: &mut codegraph_core::graph::Graph,
+    paths: &HashMap<PathBuf, usize>,
+    script_file: impl Fn(
+        &codegraph_core::graph::Graph,
+        &Path,
+        &str,
+        &HashMap<PathBuf, usize>,
+    ) -> Option<usize>,
+) {
     for m in &mut g.files {
         m.relations.retain(|r| !edge(&r.kind));
     }
@@ -176,8 +184,8 @@ pub fn link(g: &mut codegraph_core::graph::Graph, paths: &HashMap<PathBuf, usize
                         todo.push(k);
                         continue;
                     }
-                    #[cfg(feature = "typescript")]
-                    if let Some(k) = g.script_file(&m.path, source, paths)
+
+                    if let Some(k) = script_file(g, &m.path, source, paths)
                         && language(&g.files[k].path) == Some("typescript")
                     {
                         todo.push(k)

@@ -358,6 +358,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-dom"
+version = "0.1.0"
+dependencies = [
+ "codegraph-bridge-dom",
+ "codegraph-core",
+ "codegraph-model",
+ "codegraph-parser",
+ "codegraph-project",
+ "codegraph-script-bindings",
+ "tree-sitter",
+]
+
+[[package]]
 name = "codegraph-facts"
 version = "0.1.0"
 dependencies = [
@@ -763,15 +776,13 @@ dependencies = [
 name = "codegraph-web-semantics"
 version = "0.1.0"
 dependencies = [
- "codegraph-bridge-dom",
  "codegraph-core",
  "codegraph-css-syntax",
+ "codegraph-dom",
  "codegraph-frontend",
  "codegraph-html-syntax",
- "codegraph-model",
  "codegraph-parser",
  "codegraph-project",
- "codegraph-script-bindings",
  "codegraph-typescript-semantics",
  "tree-sitter",
  "url",

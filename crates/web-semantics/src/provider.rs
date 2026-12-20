@@ -26,6 +26,17 @@ impl Analyzer for Provider {
     }
     fn prepare(&self, graph: &mut Graph, paths: &Paths) {
         crate::link(&mut graph.files, paths);
-        crate::dom::link(graph, paths);
+        crate::dom::link(graph, paths, |g, file, source, paths| {
+            #[cfg(feature = "typescript")]
+            {
+                use codegraph_typescript_semantics::ScriptLookup;
+                g.script_file(file, source, paths)
+            }
+            #[cfg(not(feature = "typescript"))]
+            {
+                let _ = (g, file, source, paths);
+                None
+            }
+        });
     }
 }
