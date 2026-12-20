@@ -72,7 +72,7 @@ impl Trees {
             || args.context > 0
             || args.include_possible
             || !matches!(args.mode, Mode::Impact | Mode::Callers | Mode::Callees)
-            || ws.1 == "swift"
+            || crate::profiles::policy(&ws.1).rebase
             || !ws.0.starts_with(base)
         {
             return None;

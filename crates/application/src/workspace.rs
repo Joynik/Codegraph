@@ -305,7 +305,7 @@ pub fn grouped(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
             && args.lang.as_deref().is_none_or(|l| l == lang)
         {
             let ws = resolve(p.parent().unwrap_or(base), base, lang, args.root.is_some());
-            if lang != "swift"
+            if !crate::profiles::policy(lang).rebase
                 || args.mode == Mode::Doctor
                 || args.lang.is_some()
                 || marker(&ws.0, lang)

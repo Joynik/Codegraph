@@ -301,12 +301,12 @@ impl Project {
             ensure!(
                 language(path) == Some(self.lang.as_str())
                     && !path.ends_with("build.rs")
-                    && (self.opened.contains(&uri) || self.lang == "swift"),
+                    && (self.opened.contains(&uri) || crate::profiles::policy(&self.lang).rebase),
                 "workspace input changed"
             );
             let text = codegraph::source::read(&self.root, path)?;
             #[cfg(feature = "swift")]
-            if self.lang == "swift" {
+            if crate::profiles::policy(&self.lang).rebase {
                 // A closed document needs didOpen with the prior version
                 // before the first didChange. Bound outstanding diagnostics.
                 ensure!(
@@ -346,7 +346,7 @@ impl Project {
                 .checked_add(1)
                 .context("document version exhausted")?;
             self.server.notify("textDocument/didChange",json!({"textDocument":{"uri":uri,"version":self.version},"contentChanges":[change]}))?;
-            if self.lang == "swift" {
+            if crate::profiles::policy(&self.lang).rebase {
                 self.server
                     .notify("textDocument/didSave", json!({"textDocument":{"uri":uri}}))?;
                 self.server.notify(
@@ -359,7 +359,7 @@ impl Project {
             self.file_bytes = bytes;
             self.files.insert(uri, text);
         }
-        if self.lang == "swift" {
+        if crate::profiles::policy(&self.lang).rebase {
             self.server
                 .call("workspace/synchronize", json!({"index":true}))?;
         }
@@ -737,7 +737,7 @@ impl Project {
             _ => self.walk(target, args, out, loc, index)?,
         }
         ensure!(!self.server.indexing(), "indexing incomplete");
-        if self.lang == "swift" && args.mode != Mode::Def {
+        if crate::profiles::policy(&self.lang).rebase && args.mode != Mode::Def {
             return Ok(());
         }
         if out.rows.len() == before && out.omitted == 0 && !out.tests.contains_key(target) {

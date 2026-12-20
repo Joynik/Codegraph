@@ -475,3 +475,5 @@ mod tests {
         assert_eq!(fs::read_to_string(&manifest).unwrap(), MANIFEST);
     }
 }
+
+pub mod snapshot;

@@ -78,7 +78,7 @@ impl Config {
     fn identity(&self, lang: &str, root: &Path) -> Option<u64> {
         codegraph_languages::provider(lang)?;
         #[cfg(feature = "swift")]
-        if lang == "swift" {
+        if crate::profiles::policy(lang).rebase {
             return workspace::command_id(
                 root,
                 &self.swift.server_args(root, false, logging::error).ok()?,
@@ -163,7 +163,7 @@ impl Project {
         #[cfg(not(feature = "swift"))]
         let package = None;
         #[cfg(feature = "swift")]
-        let package = if lang == "swift" {
+        let package = if crate::profiles::policy(lang).rebase {
             swift::Package::prepare(args.root.as_deref().unwrap_or(root), root)
                 .map(|p| p.map(|v| Box::new(v) as Box<dyn codegraph_lsp::Mapping>))
                 .inspect_err(|e| logging::error("swift_package", e))?
@@ -256,7 +256,7 @@ impl Project {
         };
         self.server.request_limit = Some(std::time::Duration::from_secs(args.rpc_timeout));
         let index = if !args.no_index
-            && (args.snapshot.is_some() || self.lang != "swift")
+            && (args.snapshot.is_some() || !crate::profiles::policy(&self.lang).rebase)
             && !args.targets.is_empty()
             && (args.snapshot.is_some()
                 || self.lang == "rust"
@@ -309,7 +309,7 @@ impl Project {
             logging::error("dynamic_graph", &e);
         }
         // Even a successful SourceKit response has unverified workspace coverage.
-        if self.lang == "swift" && args.mode != Mode::Def {
+        if crate::profiles::policy(&self.lang).rebase && args.mode != Mode::Def {
             for target in &args.targets {
                 if !report
                     .errors
@@ -944,7 +944,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
                     && let Some(i) = index.as_ref()
                     && layer.applicable(i, &base, target, args)
                 {
-                    if (ws.1 == "swift" && args.live(&ws.1)
+                    if (crate::profiles::policy(&ws.1).rebase && args.live(&ws.1)
                         || args.policy(&ws.1) == analysis::Policy::Dynamic)
                         && !layer.covers(i, &base, target)
                     {

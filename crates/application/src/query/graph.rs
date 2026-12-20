@@ -92,7 +92,11 @@ pub(super) fn route(
     }
     let graph = index.graph().ok()?;
     let (root, lang) = workspace;
-    if strict && lang == "swift" && !args.safe && args.policy(lang) == analysis::Policy::Legacy {
+    if strict
+        && crate::profiles::policy(lang).rebase
+        && !args.safe
+        && args.policy(lang) == analysis::Policy::Legacy
+    {
         return None;
     }
     let mut ids = graph.definitions().filter(|(id, f)| {
@@ -197,7 +201,7 @@ pub(super) fn route(
     if strict && report.rows.len() == before && report.omitted == 0 && report.tests.is_empty() {
         return None;
     }
-    if strict && lang == "swift" && !args.safe {
+    if strict && crate::profiles::policy(lang).rebase && !args.safe {
         report.errors.push(format!(
             "{target}: Swift index coverage unverified; results may be incomplete"
         ));

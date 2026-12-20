@@ -779,7 +779,7 @@ impl LayerQuery for Layer {
                 ));
             }
         }
-        if ws.1 == "swift" && args.mode != Mode::Def {
+        if crate::profiles::policy(&ws.1).rebase && args.mode != Mode::Def {
             out.errors.push(format!(
                 "{target}: Swift index coverage unverified; results may be incomplete"
             ));
