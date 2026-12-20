@@ -1,15 +1,21 @@
 use anyhow::{Context, Result, ensure};
-use codegraph::Index;
-use codegraph_api::{NATIVE_PROTOCOL, NativeDelta, NativeInput, Point, Source};
+
+use codegraph_api::{NATIVE_PROTOCOL, NativeDelta, NativeInput};
 use std::{
-    collections::HashMap,
     env,
     io::{self, Write},
-    path::{Path, PathBuf},
-    time::Instant,
+    path::PathBuf,
 };
 
+#[cfg(feature = "standalone")]
+use {
+    codegraph::Index,
+    codegraph_api::{Point, Source},
+    std::{collections::HashMap, path::Path, time::Instant},
+};
+#[cfg(feature = "standalone")]
 type Baseline = HashMap<Point, Point>;
+#[cfg(feature = "standalone")]
 fn collect(root: &Path) -> Result<(Vec<Source>, Baseline)> {
     let mut fallback = HashMap::new();
     Index::refresh_with_output(root, false)?;
@@ -43,6 +49,7 @@ fn collect(root: &Path) -> Result<(Vec<Source>, Baseline)> {
 }
 
 fn main() -> Result<()> {
+    #[cfg(feature = "standalone")]
     let start = Instant::now();
     let mut args = env::args_os().skip(1).peekable();
     let prepared = args.next_if(|a| a == "--prepared").is_some();
@@ -79,22 +86,27 @@ fn main() -> Result<()> {
         out.flush()?;
         return Ok(());
     }
-    let (sources, fallback) = collect(&root)?;
-    let resolved = codegraph_rust_native::resolve(&root, &roots, &sources)?;
-    let mut out = io::BufWriter::new(io::stdout().lock());
-    let point = |(i, l, c): Point| (&sources[i].path, l, c);
-    for (i, source) in sources.iter().enumerate() {
-        for &(l, c) in &source.calls {
-            let syntax = fallback.get(&(i, l, c)).copied();
-            let site = (i, l, c);
-            let native = resolved.get(&site).copied();
-            if let Some(dest) = native.or(syntax) {
-                serde_json::to_writer(&mut out, &(point(site), point(dest), native.is_some()))?;
-                writeln!(out)?;
+    #[cfg(not(feature = "standalone"))]
+    anyhow::bail!("this worker requires --prepared");
+    #[cfg(feature = "standalone")]
+    {
+        let (sources, fallback) = collect(&root)?;
+        let resolved = codegraph_rust_native::resolve(&root, &roots, &sources)?;
+        let mut out = io::BufWriter::new(io::stdout().lock());
+        let point = |(i, l, c): Point| (&sources[i].path, l, c);
+        for (i, source) in sources.iter().enumerate() {
+            for &(l, c) in &source.calls {
+                let syntax = fallback.get(&(i, l, c)).copied();
+                let site = (i, l, c);
+                let native = resolved.get(&site).copied();
+                if let Some(dest) = native.or(syntax) {
+                    serde_json::to_writer(&mut out, &(point(site), point(dest), native.is_some()))?;
+                    writeln!(out)?;
+                }
             }
         }
+        out.flush()?;
+        eprintln!("total={:?}", start.elapsed());
+        Ok(())
     }
-    out.flush()?;
-    eprintln!("total={:?}", start.elapsed());
-    Ok(())
 }
