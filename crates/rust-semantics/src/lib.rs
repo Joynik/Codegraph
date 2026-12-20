@@ -9,6 +9,7 @@ use std::{
 };
 
 pub mod package;
+mod qualified;
 use codegraph_rust::rust_module;
 pub trait RustLookup: Sized {
     fn resolve_rust(&self, from: Id, call: &Call, names: &Names, paths: &Paths) -> Option<Id>;
@@ -824,6 +825,9 @@ impl Rules for RustRules<'_> {
         };
         let (file, name) = self.graph.rust_type(file, name, self.paths)?;
         Some((file, name.to_owned()))
+    }
+    fn qualified(&self, from: Id, label: &str, call: &Call, argument: &Ty) -> Option<Id> {
+        self.qualified_method(from, label, &call.name, argument)
     }
     fn overloads(&self, ty: &Ty, name: &str) -> &[Id] {
         let Some((file, owner)) = self.declaration(ty) else {

@@ -266,6 +266,14 @@ pub fn collect(
             {
                 inference.conversion(text, n, (line, col), &receiver, &mut block_bindings);
             }
+            if !callback
+                && matches!(receiver, Receiver::Named(_))
+                && n.kind() == "call_expression"
+                && !matches!(name, "new" | "from" | "try_from" | "default")
+                && name.starts_with(char::is_lowercase)
+            {
+                inference.qualified_argument(text, n, (line, col), &mut block_bindings);
+            }
             if !module.inline.is_empty() {
                 for expr in &mut inference.facts.expressions[first..] {
                     if let inference::Expr::Known(ty) = expr {

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Resolve qualified Rust trait calls from the type of the first argument.
 - Build and verify Linux x86_64 and arm64 release archives alongside macOS arm64.
 
 ## 0.6.1 — 2026-12-20
