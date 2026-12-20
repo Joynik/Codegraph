@@ -626,7 +626,7 @@ impl LayerQuery for Layer {
         let g = i.graph()?;
         let contract = codegraph::graph::contract(g, &ws.1, target).map(|(p, l, c)| Point(p, l, c));
         let body = self.resolve(g, base, target);
-        if (codegraph::graph::resources::supports(&ws.1) || ws.1 == "typescript")
+        if codegraph::graph::resources::query_language(&ws.1)
             && (body.is_none() || args.mode == Mode::Refs)
             && let Some(report) = resources::lookup(g, base, target, args)
         {
@@ -804,7 +804,7 @@ pub fn static_lookup(
     }
     let graph = index.graph()?;
     let resource = || {
-        (codegraph::graph::resources::supports(&ws.1) || ws.1 == "typescript")
+        codegraph::graph::resources::query_language(&ws.1)
             .then(|| resources::lookup(graph, base, target, args))
             .flatten()
     };

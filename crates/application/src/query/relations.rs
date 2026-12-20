@@ -21,25 +21,13 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
                 let path = file.to_string_lossy();
                 let filter = codegraph::graph::interop::kind(&name)
                     || name == "interop"
-                    || codegraph::graph::resources::dom_edge(&name)
+                    || codegraph::graph::resources::relation(&name)
                     || matches!(
                         name.as_str(),
                         "config"
                             | "compiles"
                             | "embeds"
                             | "launches"
-                            | "stylesheet"
-                            | "script"
-                            | "hyperlink"
-                            | "css-import"
-                            | "css-variant"
-                            | "selector"
-                            | "selector-candidate"
-                            | "dom-id"
-                            | "dom-class"
-                            | "custom-property"
-                            | "property-use"
-                            | "property-candidate"
                             | "lsp-link"
                             | "lsp-property"
                             | "paths"

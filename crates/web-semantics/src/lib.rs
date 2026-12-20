@@ -141,3 +141,21 @@ pub fn link(files: &mut [Module], paths: &HashMap<PathBuf, usize>) {
 
 mod provider;
 pub use provider::Provider;
+
+pub fn relation(name: &str) -> bool {
+    dom_edge(name)
+        || matches!(name, |"stylesheet"| "script"
+            | "hyperlink"
+            | "css-import"
+            | "css-variant"
+            | "selector"
+            | "selector-candidate"
+            | "dom-id"
+            | "dom-class"
+            | "custom-property"
+            | "property-use"
+            | "property-candidate")
+}
+pub fn query_language(lang: &str) -> bool {
+    supports(lang) || cfg!(feature = "typescript") && lang == "typescript"
+}

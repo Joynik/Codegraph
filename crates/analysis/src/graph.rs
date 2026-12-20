@@ -23,6 +23,12 @@ pub mod resources {
     pub fn resource(_: &str) -> bool {
         false
     }
+    pub fn query_language(_: &str) -> bool {
+        false
+    }
+    pub fn relation(_: &str) -> bool {
+        false
+    }
     pub fn dom_edge(_: &str) -> bool {
         false
     }
