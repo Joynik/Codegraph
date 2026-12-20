@@ -12,6 +12,9 @@ pub use syntax::{RustTestScopes, evidence, parse as parse_source};
 pub use codegraph_storage::Generation;
 pub type Index = codegraph_storage::Index<graph::Graph>;
 impl codegraph_storage::Backend for graph::Graph {
+    fn analyzer_versions() -> Vec<(&'static str, &'static str)> {
+        graph::registry::versions()
+    }
     fn bridge_versions() -> Vec<(u16, u16)> {
         bridges::versions()
     }

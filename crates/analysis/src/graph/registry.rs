@@ -98,3 +98,21 @@ fn enabled_grammars_have_exactly_one_analyzer() {
         }
     }
 }
+
+pub(crate) fn versions() -> Vec<(&'static str, &'static str)> {
+    let mut result = vec![
+        ("analysis", env!("CARGO_PKG_VERSION")),
+        ("core", codegraph_core::VERSION),
+        ("parser", codegraph_parser::VERSION),
+    ];
+    result.extend(
+        codegraph_languages::PROVIDERS
+            .iter()
+            .map(|p| (p.name, p.version)),
+    );
+    for p in PROVIDERS {
+        result.push((p.identity(), p.version()));
+    }
+    result.sort_unstable();
+    result
+}

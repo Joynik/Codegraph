@@ -156,7 +156,6 @@ fn lower_layers_do_not_depend_on_hosts() {
                 "codegraph-parser",
                 "codegraph-project",
                 "codegraph-ipc",
-                "codegraph-languages",
             ][..],
         ),
     ] {

@@ -617,7 +617,6 @@ dependencies = [
  "anyhow",
  "codegraph-core",
  "codegraph-ipc",
- "codegraph-languages",
  "codegraph-parser",
  "codegraph-project",
  "libc",

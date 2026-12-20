@@ -140,6 +140,8 @@ pub struct Observers {
     pub script: Observer,
 }
 pub trait Analyzer: Sync {
+    fn identity(&self) -> &'static str;
+    fn version(&self) -> &'static str;
     fn languages(&self) -> &'static [&'static str];
     fn collect(
         &self,

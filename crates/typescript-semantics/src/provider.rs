@@ -5,6 +5,12 @@ use codegraph_frontend::{Analyzer, Observers, Sites};
 use tree_sitter::Node;
 pub struct Provider;
 impl Analyzer for Provider {
+    fn identity(&self) -> &'static str {
+        env!("CARGO_PKG_NAME")
+    }
+    fn version(&self) -> &'static str {
+        env!("CARGO_PKG_VERSION")
+    }
     fn languages(&self) -> &'static [&'static str] {
         &["typescript"]
     }

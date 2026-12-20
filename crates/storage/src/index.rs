@@ -14,19 +14,6 @@ use std::{
 };
 use xxhash_rust::xxh3::Xxh3;
 
-// Only full builds are compatible with the original cache header.
-fn rules_version<G: Backend>() -> Vec<(u16, u16)> {
-    let mut versions = G::bridge_versions();
-    if codegraph_languages::LANGUAGES.len() != codegraph_languages::KNOWN.len() {
-        for (i, lang) in codegraph_languages::KNOWN.iter().enumerate() {
-            if codegraph_languages::LANGUAGES.contains(lang) {
-                versions.push((u16::MAX, i as u16));
-            }
-        }
-        versions.push((u16::MAX, u16::MAX));
-    }
-    versions
-}
 const WIDTH: usize = 2048;
 const VERSION: u32 = 77;
 
@@ -183,6 +170,7 @@ impl Snapshot {
 }
 #[derive(Serialize, Deserialize)]
 struct Header {
+    analyzers: Vec<(String, String)>,
     rules: Vec<(u16, u16)>,
     version: u32,
     incomplete: bool,
@@ -381,6 +369,7 @@ impl<G: Backend> Index<G> {
             .position(|&x| x == b'\n')
             .context("missing header")?;
         let Header {
+            analyzers,
             rules,
             incomplete,
             skipped,
@@ -391,7 +380,11 @@ impl<G: Backend> Index<G> {
             edges,
         } = serde_json::from_slice(&body[..end])?;
         ensure!(
-            rules == rules_version::<G>()
+            analyzers
+                .iter()
+                .map(|(name, version)| (name.as_str(), version.as_str()))
+                .eq(G::analyzer_versions())
+                && rules == G::bridge_versions()
                 && version == VERSION
                 && snapshot.root == root
                 && body.len() - end - 1 > snapshot.files.len() * WIDTH,
@@ -680,7 +673,11 @@ impl<G: Backend> Index<G> {
         let edges = G::link_bridges(&facts, &snapshot.apps);
         Ok((
             Header {
-                rules: rules_version::<G>(),
+                analyzers: G::analyzer_versions()
+                    .into_iter()
+                    .map(|(n, v)| (n.into(), v.into()))
+                    .collect(),
+                rules: G::bridge_versions(),
                 version: VERSION,
                 incomplete: !skipped.is_empty(),
                 skipped,
