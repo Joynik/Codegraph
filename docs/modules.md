@@ -13,7 +13,16 @@ requirement. A build uses the checked-out sources and the workspace lockfile.
 | `rust`, `python`, `typescript`, `swift`, `dart`, `html`, `css` | Grammar selection, extensions, workspace markers and dependency files |
 | `syntax` | Parsing, recovery, coordinates and common lexical operations |
 | Each `*-syntax` | Language-specific lowering and extraction from a shared tree |
-| `core` | Graph, discovery, linking, cross-file inference and language rules that need graph internals |
+| `model` | Persisted records, positions, display names and serialization |
+| `core` | Graph, scoped lookup, reverse traversal, inference rounds and ordered publication |
+| `project` | Source discovery, exclusions, test paths and manifest readers |
+| `analysis` | Default pipeline, registration, shared syntax traversal and public graph facade |
+| `rust-semantics` | Cargo scopes, macros, traits, dispatch, type inference and build commands |
+| `python-semantics` | Local imports, effects, class hierarchy, flow and calls |
+| `typescript-semantics` | JS and TS file lookup, JSX expressions, callback flow and calls |
+| `swift-semantics` | Visibility, target membership, signatures, overloads and flow |
+| `dart-semantics` | Libraries, Flutter callbacks, provider types and flow |
+| `web-semantics` | Embedded HTML, CSS and script facts joined through DOM evidence |
 | `storage` | Filters, index generations, validation, atomic writes and incremental updates |
 | `bridge-tauri`, `bridge-ffi`, `bridge-build`, `bridge-dom` | IPC, endpoint matching, artifacts and document selector matching |
 | `lsp` | Process ownership, transport, timeouts, cancellation and workspace mapping |
@@ -22,6 +31,27 @@ requirement. A build uses the checked-out sources and the workspace lockfile.
 | `cli` | Command parsing, analysis policy and progress events |
 | `query` | Application entry point, sessions, workspace selection, analyzers, graph traversal and result budgets |
 | `output` | Render borrowed rows for standard, compact, agent and JSON output |
+
+## Analysis pipeline
+
+```text
+Storage -> Analysis -> Project and language passes -> Core -> Model -> API
+                |                                      |
+                +-> Bridges                            +-> API
+```
+
+Core accepts a static `Pipeline`. It sorts files, assigns local IDs, builds lookup tables, collects
+destinations against a borrowed snapshot and publishes each round in order. The default registry
+prepares language and bridge indices, selects a resolver and constructs borrowed type rules. It
+completes interop links after the last round. Syntax mode uses these local semantic rules without
+starting a server. The application keeps `graph.link()`.
+
+Add a language in its provider, syntax and semantics packages. Register it in `languages` and
+`analysis/src/graph/registry.rs`. Wire extraction into the shared traversal and teach `project`
+about any new manifests. Shared traversal still handles declarations, callback sites and structural
+relations across grammars. Add stored data to `model` only when existing records cannot express the
+evidence. Keep Core independent of parsers, providers and bridges. Verify with
+`cargo tree --locked -p codegraph-core` and `cargo test --test modules`.
 
 The shared LSP client serves all seven languages. Server discovery and workspace-specific
 preparation remain in the application. The watcher calls application hooks to check dependencies and
