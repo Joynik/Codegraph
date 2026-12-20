@@ -177,6 +177,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-bridge-ffi"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "codegraph-bridge-build",
+ "codegraph-syntax",
+ "serde",
+ "tree-sitter",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "codegraph-bridge-tauri"
 version = "0.1.0"
 dependencies = [
@@ -206,6 +218,7 @@ dependencies = [
  "anyhow",
  "codegraph-api",
  "codegraph-bridge-build",
+ "codegraph-bridge-ffi",
  "codegraph-bridge-tauri",
  "codegraph-css-syntax",
  "codegraph-dart-syntax",

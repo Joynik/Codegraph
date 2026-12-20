@@ -3,22 +3,22 @@ use Role::*;
 type Site<'a> = (usize, &'a Endpoint);
 
 #[derive(Default)]
-struct Edges {
-    rows: std::collections::BTreeSet<Edge>,
-    counts: HashMap<usize, usize>,
+pub struct Edges {
+    pub rows: std::collections::BTreeSet<Edge>,
+    pub counts: HashMap<usize, usize>,
 }
 #[derive(PartialEq, Eq, Ord, PartialOrd)]
-struct Edge {
-    file: usize,
-    line: usize,
-    column: usize,
-    kind: String,
-    symbol: String,
-    detail: String,
+pub struct Edge {
+    pub file: usize,
+    pub line: usize,
+    pub column: usize,
+    pub kind: String,
+    pub symbol: String,
+    pub detail: String,
 }
 impl Edges {
-    fn add(&mut self, g: &Graph, kind: &str, symbol: &str, from: Site, to: Site) {
-        if language(&g.files[from.0].path) == language(&g.files[to.0].path) {
+    fn add(&mut self, g: &impl Inputs, kind: &str, symbol: &str, from: Site, to: Site) {
+        if language(g.path(from.0)) == language(g.path(to.0)) {
             return;
         }
         let count = self.counts.entry(from.0).or_default();
@@ -32,12 +32,7 @@ impl Edges {
             column: from.1.column,
             kind: kind.into(),
             symbol: symbol.into(),
-            detail: format!(
-                "{}:{}:{}",
-                g.files[to.0].path.display(),
-                to.1.line,
-                to.1.column
-            ),
+            detail: format!("{}:{}:{}", g.path(to.0).display(), to.1.line, to.1.column),
         }) {
             *count += 1
         }
@@ -82,7 +77,7 @@ fn unique<'a, K: std::hash::Hash + Eq>(
 }
 
 fn process(
-    g: &Graph,
+    g: &impl Inputs,
     artifacts: &[Artifact],
     paths: &HashMap<PathBuf, usize>,
     from: Site,
@@ -92,14 +87,13 @@ fn process(
     let Start { target, .. } = &e.role else {
         return;
     };
-    let file = &g.files[i];
+    let file = g.path(i);
     let group = match target {
         Target::Script(path) => {
             let root = file
-                .path
                 .ancestors()
                 .skip(1)
-                .find(|p| g.configs.contains_key(&p.join("Cargo.toml")))
+                .find(|p| g.config(&p.join("Cargo.toml")))
                 .unwrap_or(Path::new(""));
             let Some(&j) = paths.get(&root.join(path)) else {
                 return;
@@ -120,30 +114,14 @@ fn process(
             return;
         }
         Target::Compiled | Target::Bundle(_) => {
-            let function = file
-                .functions
-                .iter()
-                .find(|f| f.line <= e.line && e.line <= f.end);
             let mut matches = artifacts.iter().filter(|a| {
                 a.file == i
                     && match target {
+                        Target::Script(_) => false,
                         Target::Compiled => a.kind == "launches" && a.line == e.line,
                         Target::Bundle(sites) => {
-                            a.kind == "embeds"
-                                && function.is_some_and(|f| {
-                                    f.calls.iter().any(|c| {
-                                        sites.contains(&(c.line, c.col))
-                                            && c.to.is_some_and(|id| {
-                                                id.0 == i && {
-                                                    let installer = g.function(id);
-                                                    installer.line <= a.line
-                                                        && a.line <= installer.end
-                                                }
-                                            })
-                                    })
-                                })
+                            a.kind == "embeds" && g.installed(i, e.line, sites, a.line)
                         }
-                        _ => false,
                     }
             });
             let Some(build) = matches.next() else { return };
@@ -151,8 +129,7 @@ fn process(
                 return;
             }
             let Some(entry) = single(build.inputs.iter().flat_map(|&j| {
-                g.files[j]
-                    .endpoints
+                g.endpoints(j)
                     .iter()
                     .filter(|p| matches!(p.role, Entry))
                     .map(move |e| (j, e))
@@ -166,7 +143,7 @@ fn process(
 
     endpoints(g, from, group, edges)
 }
-fn endpoints(g: &Graph, from: Site, group: &[usize], edges: &mut Edges) {
+fn endpoints(g: &impl Inputs, from: Site, group: &[usize], edges: &mut Edges) {
     let Start {
         args,
         input,
@@ -178,7 +155,7 @@ fn endpoints(g: &Graph, from: Site, group: &[usize], edges: &mut Edges) {
     };
     let mut seen = std::collections::HashSet::new();
     for &j in group {
-        for p in &g.files[j].endpoints {
+        for p in g.endpoints(j) {
             match &p.role {
                 Arg(pos) if *pos < args.len() && seen.insert(*pos) => {
                     let at = Endpoint {
@@ -201,22 +178,13 @@ fn endpoints(g: &Graph, from: Site, group: &[usize], edges: &mut Edges) {
         }
     }
 }
-pub(in crate::graph) fn link(
-    g: &mut Graph,
-    paths: &HashMap<PathBuf, usize>,
-    artifacts: &[Artifact],
-) {
+pub fn link(g: &impl Inputs, paths: &HashMap<PathBuf, usize>, artifacts: &[Artifact]) -> Edges {
     let mut exports = HashMap::new();
     let mut listeners = HashMap::new();
     let mut writers = HashMap::new();
     let mut schemas = Schemas::new();
     let mut edges = Edges::default();
-    let sites = || {
-        g.files
-            .iter()
-            .enumerate()
-            .flat_map(|(i, m)| m.endpoints.iter().map(move |e| (i, e)))
-    };
+    let sites = || (0..g.count()).flat_map(|i| g.endpoints(i).iter().map(move |e| (i, e)));
     for site in sites() {
         match &site.1.role {
             Export(name) => unique(&mut exports, name, site),
@@ -260,13 +228,11 @@ pub(in crate::graph) fn link(
                 {
                     edges.add(g, "wire-schema", name, *source, site);
                     if let Some(writer) = single(
-                        g.files[source.0]
-                            .endpoints
+                        g.endpoints(source.0)
                             .iter()
                             .filter(|e| matches!(e.role, PersistJson)),
                     ) && let Some(reader) = single(
-                        g.files[site.0]
-                            .endpoints
+                        g.endpoints(site.0)
                             .iter()
                             .filter(|e| matches!(&e.role,Decode(t) if t==name)),
                     ) {
@@ -284,29 +250,5 @@ pub(in crate::graph) fn link(
             _ => {}
         }
     }
-    for (i, n) in edges.counts {
-        if n > LIMIT * 4 {
-            g.files[i].links_incomplete = true;
-        }
-    }
-    for m in &mut g.files {
-        m.relations.retain(|r| !kind(&r.kind))
-    }
-    for Edge {
-        file: i,
-        line,
-        column,
-        kind,
-        symbol,
-        detail,
-    } in edges.rows
-    {
-        g.files[i].relations.push(Relation {
-            line,
-            column,
-            kind,
-            symbol,
-            detail,
-        });
-    }
+    edges
 }

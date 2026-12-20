@@ -1,64 +1,65 @@
-//! Cross-language evidence is separate from the call graph. Rebuild edges
-//! from stored endpoint facts on every link, including incremental refreshes.
 use super::*;
-mod collect;
-pub(super) use collect::observe;
-mod link;
-pub(super) use link::link;
-
-pub(super) const LIMIT: usize = 512;
-
-pub fn kind(k: &str) -> bool {
-    matches!(
-        k,
-        "wire-schema"
-            | "process-entry"
-            | "process-arg"
-            | "file-transfer"
-            | "file-candidate"
-            | "ffi-symbol"
-            | "unix-socket"
-            | "stdio"
-    )
+pub use codegraph_bridge_ffi::{Artifact, Endpoint, LIMIT, kind};
+use codegraph_bridge_ffi::{Edge, Inputs};
+pub(super) fn observe(m: &mut Module, text: &str, n: tree_sitter::Node, lang: &str) {
+    codegraph_bridge_ffi::observe(&mut m.endpoints, text, n, lang)
 }
-
-pub(super) use codegraph_bridge_build::Artifact;
-#[derive(Clone, Serialize, Deserialize)]
-pub(super) struct Endpoint {
-    line: usize,
-    column: usize,
-    role: Role,
+impl Inputs for Graph {
+    fn count(&self) -> usize {
+        self.files.len()
+    }
+    fn path(&self, file: usize) -> &Path {
+        &self.files[file].path
+    }
+    fn endpoints(&self, file: usize) -> &[Endpoint] {
+        &self.files[file].endpoints
+    }
+    fn config(&self, path: &Path) -> bool {
+        self.configs.contains_key(path)
+    }
+    fn installed(&self, i: usize, line: usize, sites: &[(usize, usize)], artifact: usize) -> bool {
+        self.files[i]
+            .functions
+            .iter()
+            .find(|f| f.line <= line && line <= f.end)
+            .is_some_and(|f| {
+                f.calls.iter().any(|c| {
+                    sites.contains(&(c.line, c.col))
+                        && c.to.is_some_and(|id| {
+                            id.0 == i && {
+                                let installer = self.function(id);
+                                installer.line <= artifact && artifact <= installer.end
+                            }
+                        })
+                })
+            })
+    }
 }
-#[derive(Clone, Serialize, Deserialize)]
-enum Role {
-    Export(String),
-    Import(String),
-    Listen(u128),
-    Connect(u128),
-    Write(u128),
-    Read(u128),
-    Input,
-    Output,
-    Entry,
-    Arg(usize),
-    Decode(String),
-    PersistJson,
-    Schema {
-        name: String,
-        keys: Vec<String>,
-        flatten: Vec<String>,
-        encode: bool,
-    },
-    Start {
-        target: Target,
-        args: Vec<(usize, usize)>,
-        input: bool,
-        output: bool,
-    },
-}
-#[derive(Clone, Serialize, Deserialize)]
-enum Target {
-    Script(PathBuf),
-    Bundle(Vec<(usize, usize)>),
-    Compiled,
+pub(super) fn link(g: &mut Graph, paths: &HashMap<PathBuf, usize>, artifacts: &[Artifact]) {
+    let edges = codegraph_bridge_ffi::link(g, paths, artifacts);
+    for (i, n) in edges.counts {
+        if n > LIMIT * 4 {
+            g.files[i].links_incomplete = true;
+        }
+    }
+    for m in &mut g.files {
+        m.relations.retain(|r| !kind(&r.kind))
+    }
+    for Edge {
+        file: i,
+        line,
+        column,
+        kind,
+        symbol,
+        detail,
+    } in edges.rows
+    {
+        g.files[i].relations.push(Relation {
+            line,
+            column,
+            kind,
+            symbol,
+            detail,
+        });
+    }
 }

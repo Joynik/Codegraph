@@ -1,6 +1,6 @@
 use super::*;
-use crate::syntax::{ancestors, field, raw, walk};
 use Role::*;
+use codegraph_syntax::{ancestors, field, raw, walk};
 use tree_sitter::Node;
 
 fn children(n: Node) -> impl Iterator<Item = Node> {
@@ -313,8 +313,8 @@ fn index(text: &str, n: Node, lang: &str) -> Option<Role> {
     };
     (slot < 64).then_some(Arg(slot))
 }
-pub(in crate::graph) fn observe(m: &mut Module, text: &str, n: Node, lang: &str) {
-    if m.endpoints.len() > LIMIT {
+pub fn observe(endpoints: &mut Vec<Endpoint>, text: &str, n: Node, lang: &str) {
+    if endpoints.len() > LIMIT {
         return;
     }
     let role = match n.kind() {
@@ -338,6 +338,6 @@ pub(in crate::graph) fn observe(m: &mut Module, text: &str, n: Node, lang: &str)
     };
     if let Some(role) = role {
         let (line, column) = extract::coordinates(text, n);
-        m.endpoints.push(Endpoint { line, column, role });
+        endpoints.push(Endpoint { line, column, role });
     }
 }
