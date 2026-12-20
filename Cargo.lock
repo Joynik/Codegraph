@@ -326,6 +326,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-dart-project"
+version = "0.1.0"
+dependencies = [
+ "codegraph-model",
+ "codegraph-project",
+]
+
+[[package]]
 name = "codegraph-dart-semantics"
 version = "0.1.0"
 dependencies = [
@@ -425,7 +433,7 @@ dependencies = [
  "codegraph-api",
  "codegraph-bridge-build",
  "codegraph-core",
- "codegraph-model",
+ "codegraph-dart-project",
  "codegraph-parser",
  "codegraph-project",
  "codegraph-rust-project",

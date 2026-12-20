@@ -92,20 +92,7 @@ impl ReadConfig for ConfigFile {
             });
         }
         if path.ends_with("pubspec.yaml") {
-            let text = crate::source::read(path.parent()?, path).ok()?;
-            let name = text
-                .lines()
-                .find_map(|l| l.strip_prefix("name:"))?
-                .split('#')
-                .next()?
-                .trim()
-                .trim_matches(['\'', '"']);
-            return (!name.is_empty()
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-            .then(|| Self {
-                dart_package: Some(name.into()),
-                ..Self::default()
-            });
+            return codegraph_dart_project::read(path);
         }
         if path.ends_with("project.yml") || path.ends_with("project.pbxproj") {
             let text = crate::source::read(path.parent()?, path).ok()?;
