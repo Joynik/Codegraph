@@ -74,48 +74,28 @@ fn recognized_extensions_have_a_policy() {
 pub fn is_test_file(path: &Path) -> bool {
     path.iter().any(|part| {
         let s = part.to_string_lossy();
-        matches!(
-            s.as_ref(),
-            "test" | "tests" | "Tests" | "__tests__" | "tests.rs"
-        ) || s.starts_with("test_")
-            || s.contains(".test.")
-            || s.contains(".spec.")
-            || s.ends_with("Tests.swift")
-            || s.ends_with("_test.dart")
+        matches!(s.as_ref(), "test" | "tests" | "Tests")
+            || PROVIDERS.iter().any(|p| (p.test_path)(&s))
     })
 }
-
-pub fn latin1(path: &Path, data: &[u8]) -> bool {
-    #[cfg(feature = "python")]
-    if language(path) == Some("python") {
-        return codegraph_python::latin1(data);
-    }
-    let _ = (path, data);
-    false
+pub fn app_dir(name: &std::ffi::OsStr) -> bool {
+    PROVIDERS
+        .iter()
+        .any(|p| p.app_dirs.iter().any(|dir| name == *dir))
 }
-
+pub fn latin1(path: &Path, data: &[u8]) -> bool {
+    source_rules(path).latin1.is_some_and(|check| check(data))
+}
 pub fn prepare<'a>(path: &Path, text: &'a str) -> std::borrow::Cow<'a, [u8]> {
-    match path.extension().and_then(|v| v.to_str()) {
-        #[cfg(feature = "html")]
-        Some("html" | "htm") => codegraph_html::prepare(text),
-        #[cfg(feature = "css")]
-        Some("css") => codegraph_css::prepare(text),
-        _ => std::borrow::Cow::Borrowed(text.as_bytes()),
-    }
+    source_rules(path).prepare.map_or_else(
+        || std::borrow::Cow::Borrowed(text.as_bytes()),
+        |prepare| prepare(path, text),
+    )
 }
 pub fn retry(
     path: &Path,
     text: &str,
     parse: &mut dyn FnMut(&[u8]) -> Option<tree_sitter::Tree>,
 ) -> Option<(tree_sitter::Tree, codegraph_syntax::Recovery)> {
-    match language(path)? {
-        #[cfg(feature = "rust")]
-        "rust" => codegraph_rust::retry(text, parse),
-        #[cfg(feature = "swift")]
-        "swift" => codegraph_swift::retry(text, parse),
-        _ => {
-            let _ = (text, parse);
-            None
-        }
-    }
+    source_rules(path).retry?(text, parse)
 }

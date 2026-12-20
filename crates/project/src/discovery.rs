@@ -224,7 +224,7 @@ impl Rules {
                 if excluded && self.include.is_empty() {
                     continue;
                 }
-                if e.file_name() == "src-tauri" {
+                if codegraph_languages::app_dir(&e.file_name()) {
                     apps.insert(dir.to_owned());
                 }
                 self.walk(&p, f, apps)?;

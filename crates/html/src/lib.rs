@@ -19,6 +19,8 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     name: "html",
     version: env!("CARGO_PKG_VERSION"),
     extensions: &["html", "htm", "vue", "svelte"],
+    test_path: |_| false,
+    app_dirs: &[],
     markers: &[],
     dependencies: &[],
     grammar: |_| LANGUAGE.into(),

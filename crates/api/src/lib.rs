@@ -19,6 +19,8 @@ pub struct Provider<G> {
     pub name: &'static str,
     pub version: &'static str,
     pub extensions: &'static [&'static str],
+    pub test_path: fn(&str) -> bool,
+    pub app_dirs: &'static [&'static str],
     pub markers: &'static [&'static str],
     pub dependencies: &'static [&'static str],
     pub grammar: fn(&Path) -> G,

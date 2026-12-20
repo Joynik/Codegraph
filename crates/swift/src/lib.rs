@@ -12,6 +12,8 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     name: "swift",
     version: env!("CARGO_PKG_VERSION"),
     extensions: &["swift"],
+    test_path: |s| s.ends_with("Tests.swift"),
+    app_dirs: &[],
     markers: &["Package.swift", "project.yml"],
     dependencies: &[
         "Package.swift",

@@ -70,6 +70,8 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     name: "rust",
     version: env!("CARGO_PKG_VERSION"),
     extensions: &["rs"],
+    test_path: |s| s == "tests.rs",
+    app_dirs: &["src-tauri"],
     markers: &["Cargo.toml"],
     dependencies: &[
         "Cargo.lock",

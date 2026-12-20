@@ -11,6 +11,8 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     name: "dart",
     version: env!("CARGO_PKG_VERSION"),
     extensions: &["dart"],
+    test_path: |s| s.ends_with("_test.dart"),
+    app_dirs: &[],
     markers: &["pubspec.yaml"],
     dependencies: &[
         "pubspec.yaml",

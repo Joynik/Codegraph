@@ -14,6 +14,8 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     name: "python",
     version: env!("CARGO_PKG_VERSION"),
     extensions: &["py", "pyi"],
+    test_path: |s| s.starts_with("test_"),
+    app_dirs: &[],
     markers: &["pyproject.toml", "setup.py"],
     dependencies: &[],
     grammar: |_| LANGUAGE.into(),

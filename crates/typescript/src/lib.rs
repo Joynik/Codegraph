@@ -20,6 +20,8 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     name: "typescript",
     version: env!("CARGO_PKG_VERSION"),
     extensions: &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"],
+    test_path: |s| s == "__tests__" || s.contains(".test.") || s.contains(".spec."),
+    app_dirs: &[],
     markers: &["jsconfig.json", "tsconfig.json", "package.json"],
     dependencies: &[
         "package-lock.json",
