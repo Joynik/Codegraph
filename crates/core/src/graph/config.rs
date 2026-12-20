@@ -1,6 +1,7 @@
 //! Configuration records store paths and import mappings, never raw configuration bodies.
 use super::*;
 use crate::syntax::{parse, raw};
+use rust::package::Manifest;
 use tree_sitter::Node;
 
 pub fn build_script(path: &Path) -> bool {

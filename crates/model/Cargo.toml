@@ -1,0 +1,9 @@
+[package]
+name = "codegraph-model"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+codegraph-api = { path = "../api", version = "0.1.0" }
+serde = { version = "1.0.230", features = ["derive"] }

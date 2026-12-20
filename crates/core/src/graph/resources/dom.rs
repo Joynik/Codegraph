@@ -6,41 +6,18 @@ pub(in crate::graph) mod script;
 
 use super::*;
 use codegraph_bridge_dom::Selector;
-use serde::{Deserialize, Serialize};
+
 use std::collections::BTreeSet;
 
 use codegraph_bridge_dom::{Element, Siblings};
 type Pos = (usize, usize);
-use crate::graph::inference::Fragment;
-#[derive(Clone, Serialize, Deserialize)]
-struct Transfer {
-    at: Pos,
-    source: String,
-    host: String,
+
+pub use codegraph_model::dom::Data;
+use codegraph_model::dom::{Fragment, Query, Transfer};
+trait OrderingNeeded {
+    fn needs_order(&self) -> bool;
 }
-#[derive(Default, Clone, Serialize, Deserialize)]
-pub(in crate::graph) struct Data {
-    elements: Vec<Element>,
-    rules: Vec<(String, Pos)>,
-    queries: Vec<Query>,
-    imports: Vec<String>,
-    handlers: Vec<(Pos, String, String, Pos)>,
-    functions: Vec<(String, Pos)>,
-    creations: Vec<generated::Creation>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    fragments: Vec<Fragment<Vec<Element>>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    transfers: Vec<Transfer>,
-}
-#[derive(Clone, Serialize, Deserialize)]
-struct Query {
-    selector: String,
-    all: bool,
-    at: Pos,
-    change: Option<(String, String)>,
-    handler: Option<Pos>,
-}
-impl Data {
+impl OrderingNeeded for Data {
     fn needs_order(&self) -> bool {
         fn structural(s: &str) -> bool {
             s.contains(['+', '~']) || s.contains("-child") || s.contains("-of-type")

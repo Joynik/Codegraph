@@ -1,17 +1,9 @@
 //! Swift syntax facts. Resolve only unique targets in a compatible source scope.
 pub(super) mod flow;
 use codegraph_swift_syntax::trivia;
-use signature::{Arguments, Parameter};
+use signature::{Arguments, Parameter, Score};
 
-#[derive(Default, Clone, Serialize, Deserialize)]
-pub(super) struct Data {
-    pub(super) targets: Vec<targets::Build>,
-    imports: Vec<String>,
-    properties: Vec<usize>,
-    params: Vec<Vec<Parameter>>,
-    calls: BTreeMap<u64, Arguments>,
-    pub(super) parents: BTreeMap<String, Vec<String>>,
-}
+pub use codegraph_model::swift::Data;
 fn site(line: usize, col: usize) -> u64 {
     ((line as u64) << 32) | col as u64
 }

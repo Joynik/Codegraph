@@ -1,13 +1,12 @@
 //! Structural overload selection. A frontend normalizes labels and literal
 //! types. A tie is unresolved even when one candidate is in the caller file.
 use super::*;
-#[derive(Clone, Serialize, Deserialize)]
-pub(super) struct Parameter(pub String, pub String, pub bool);
-#[derive(Clone, Default, Serialize, Deserialize)]
-pub(super) struct Arguments(pub Vec<(String, String)>);
-
-impl Arguments {
-    pub fn score(&self, parameters: &[Parameter]) -> Option<usize> {
+pub use codegraph_model::swift::{Arguments, Parameter};
+pub trait Score {
+    fn score(&self, parameters: &[Parameter]) -> Option<usize>;
+}
+impl Score for Arguments {
+    fn score(&self, parameters: &[Parameter]) -> Option<usize> {
         let mut next = 0;
         let mut score = 0;
         for (label, actual) in &self.0 {

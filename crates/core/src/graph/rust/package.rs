@@ -2,27 +2,8 @@
 use super::*;
 use crate::graph::modules::{Modules, Symbol};
 
-#[derive(Default, Serialize, Deserialize)]
-pub(crate) struct Package {
-    name: String,
-    dependencies: BTreeMap<String, Dependency>,
-    development: BTreeMap<String, Dependency>,
-    dev_roots: Vec<PathBuf>,
-    benches: bool,
-    examples: bool,
-    workspace: Option<BTreeMap<String, Dependency>>,
-    library: Option<(String, PathBuf)>,
-    roots: Vec<PathBuf>,
-    bins: bool,
-    tests: bool,
-    features: BTreeMap<String, bool>,
-}
-#[derive(Serialize, Deserialize)]
-struct Dependency {
-    package: String,
-    path: Option<PathBuf>,
-    inherited: bool,
-}
+use codegraph_model::cargo::Dependency;
+pub use codegraph_model::cargo::Package;
 fn dependencies(table: Option<&toml::Value>) -> BTreeMap<String, Dependency> {
     table
         .and_then(toml::Value::as_table)
@@ -52,8 +33,12 @@ fn dependencies(table: Option<&toml::Value>) -> BTreeMap<String, Dependency> {
         })
         .collect()
 }
-impl Package {
-    pub(crate) fn read(path: &Path) -> Option<Self> {
+pub trait Manifest: Sized {
+    fn read(path: &Path) -> Option<Self>;
+    fn automatic(&self, path: &Path) -> (bool, bool);
+}
+impl Manifest for Package {
+    fn read(path: &Path) -> Option<Self> {
         let text = crate::source::read(path.parent()?, path).ok()?;
         let manifest: toml::Value = toml::from_str(&text).ok()?;
         let workspace = manifest

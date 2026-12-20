@@ -757,10 +757,3 @@ impl<'a, T: Copy> ScopeIndex<'a, T> {
         self.writes.get(&id)?.iter().rev().copied().find(visible)
     }
 }
-
-/// Only structured facts cross a language boundary. Never persist raw literals.
-#[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct Fragment<T> {
-    pub origin: (usize, usize),
-    pub facts: T,
-}

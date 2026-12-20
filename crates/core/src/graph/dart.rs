@@ -5,15 +5,8 @@ use crate::syntax::{ancestors, field, raw, walk};
 use tree_sitter::Node;
 
 // Keep each directive independently, including aliases of the same URI.
-#[derive(Serialize, Deserialize, Clone)]
-pub(super) struct Import {
-    uri: String,
-    alias: String,
-    spec: String,
-    #[serde(skip)]
-    path: Option<PathBuf>,
-}
 use codegraph_dart_syntax::{children, is_type, signature, target};
+pub use codegraph_model::dart::Import;
 fn relation(m: &mut Module, text: &str, n: Node, kind: &str, symbol: &str, detail: &str) {
     let (line, column) = coordinates(text, n);
     m.relations.push(Relation {

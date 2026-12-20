@@ -1,18 +1,10 @@
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 mod selector;
 pub use selector::Selector;
-type Pos = (usize, usize);
+
 // Build sibling positions once per document. Appended nodes only update
 // the previous last child and previous last sibling with the same tag.
-#[derive(Default, Clone)]
-pub struct Order {
-    previous: Option<usize>,
-    before: usize,
-    same_before: usize,
-    has_next: bool,
-    same_next: bool,
-}
+pub use codegraph_model::dom::{Element, Order};
 #[derive(Default)]
 pub struct Siblings {
     last: HashMap<Option<usize>, usize>,
@@ -44,17 +36,4 @@ impl Siblings {
         }
         nodes[i].order = order;
     }
-}
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Element {
-    #[serde(skip)]
-    pub order: Order,
-    #[serde(rename = "t")]
-    pub tag: Box<str>,
-    #[serde(rename = "a", default, skip_serializing_if = "Vec::is_empty")]
-    pub tokens: Vec<Box<str>>,
-    #[serde(rename = "p")]
-    pub parent: Option<usize>,
-    #[serde(rename = "s")]
-    pub at: Pos,
 }

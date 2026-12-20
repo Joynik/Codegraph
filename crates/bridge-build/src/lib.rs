@@ -2,44 +2,13 @@
 //! A file can belong to several units without making those units interchangeable.
 use codegraph_api::Relation;
 use codegraph_languages::language;
-use serde::{Deserialize, Serialize};
+
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Fact {
-    pub site: (usize, usize),
-    pub action: Action,
-    pub scope: Scope,
-}
-#[derive(Clone, Serialize, Deserialize)]
-pub enum Scope {
-    Project,
-    OutputDirectory,
-    Binding(usize),
-}
-impl Scope {
-    fn key(&self, file: Option<usize>) -> (u8, Option<usize>, usize) {
-        match self {
-            Self::Project => (0, None, 0),
-            Self::OutputDirectory => (1, None, 0),
-            Self::Binding(at) => (2, file, *at),
-        }
-    }
-}
-#[derive(Clone, Serialize, Deserialize)]
-pub enum Action {
-    Compile {
-        compiler: String,
-        inputs: Vec<PathBuf>,
-        output: Option<String>,
-    },
-    Embed(String),
-    Launch(String),
-}
-
+pub use codegraph_model::build::*;
 pub fn safe(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 512

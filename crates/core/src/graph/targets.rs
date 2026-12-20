@@ -1,12 +1,7 @@
 //! Build targets are data only. No manifest or build tool is executed.
 use super::*;
 pub use crate::syntax::swift::{Target, xcodegen};
-#[derive(Clone, Default, Serialize, Deserialize)]
-pub(super) struct Build {
-    pub name: String,
-    pub roots: Vec<PathBuf>,
-    pub dependencies: Vec<String>,
-}
+pub use codegraph_model::swift::Build;
 pub(super) fn read(path: &Path, text: &str) -> Vec<Build> {
     if path.ends_with("project.pbxproj") {
         return pbx(text);

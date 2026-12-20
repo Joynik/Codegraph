@@ -5,7 +5,7 @@ use codegraph_bridge_build as compilation;
 use codegraph_languages::language;
 use codegraph_syntax as extract;
 pub use compilation::Artifact;
-use serde::{Deserialize, Serialize};
+
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -31,46 +31,8 @@ pub fn kind(k: &str) -> bool {
     )
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Endpoint {
-    line: usize,
-    column: usize,
-    role: Role,
-}
-#[derive(Clone, Serialize, Deserialize)]
-enum Role {
-    Export(String),
-    Import(String),
-    Listen(u128),
-    Connect(u128),
-    Write(u128),
-    Read(u128),
-    Input,
-    Output,
-    Entry,
-    Arg(usize),
-    Decode(String),
-    PersistJson,
-    Schema {
-        name: String,
-        keys: Vec<String>,
-        flatten: Vec<String>,
-        encode: bool,
-    },
-    Start {
-        target: Target,
-        args: Vec<(usize, usize)>,
-        input: bool,
-        output: bool,
-    },
-}
-#[derive(Clone, Serialize, Deserialize)]
-enum Target {
-    Script(PathBuf),
-    Bundle(Vec<(usize, usize)>),
-    Compiled,
-}
-
+pub use codegraph_model::ffi::Endpoint;
+use codegraph_model::ffi::{Role, Target};
 pub trait Inputs {
     fn count(&self) -> usize;
     fn path(&self, file: usize) -> &Path;

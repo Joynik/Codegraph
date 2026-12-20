@@ -167,6 +167,7 @@ version = "0.1.0"
 dependencies = [
  "codegraph-api",
  "codegraph-languages",
+ "codegraph-model",
  "serde",
 ]
 
@@ -174,6 +175,7 @@ dependencies = [
 name = "codegraph-bridge-dom"
 version = "0.1.0"
 dependencies = [
+ "codegraph-model",
  "serde",
 ]
 
@@ -184,6 +186,7 @@ dependencies = [
  "codegraph-api",
  "codegraph-bridge-build",
  "codegraph-languages",
+ "codegraph-model",
  "codegraph-syntax",
  "serde",
  "tree-sitter",
@@ -226,6 +229,7 @@ dependencies = [
  "codegraph-dart-syntax",
  "codegraph-html-syntax",
  "codegraph-languages",
+ "codegraph-model",
  "codegraph-python-syntax",
  "codegraph-rust",
  "codegraph-rust-syntax",
@@ -322,6 +326,14 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "url",
+]
+
+[[package]]
+name = "codegraph-model"
+version = "0.1.0"
+dependencies = [
+ "codegraph-api",
+ "serde",
 ]
 
 [[package]]

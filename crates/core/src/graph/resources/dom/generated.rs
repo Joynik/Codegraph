@@ -1,12 +1,7 @@
 //! Possible nodes created by scripts stay out of static document queries.
 use super::*;
 
-#[derive(Clone, Serialize, Deserialize)]
-pub(super) struct Creation {
-    pub node: Element,
-    pub host: Option<String>,
-    pub actions: Vec<Query>,
-}
+pub use codegraph_model::dom::Creation;
 pub(super) fn create(m: &mut Module, at: Pos, tag: String) {
     if data(m).creations.len() >= 512 {
         m.flag(crate::graph::AnalysisIssue::FragmentLimit);
