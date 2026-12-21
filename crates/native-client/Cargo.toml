@@ -8,5 +8,5 @@ publish = false
 codegraph-api = { path = "../api", version = "0.1.0" }
 anyhow = "1.0.105"
 serde_json = "1.0.157"
-codegraph-project = { path = "../project", version = "0.1.0" }
+libc = "0.2.192"
 tempfile = "3.27.0"

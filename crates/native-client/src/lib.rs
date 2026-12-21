@@ -1,4 +1,5 @@
 //! Bounded worker process for providers implementing the Native protocol.
+pub mod process;
 use anyhow::{Result, ensure};
 use codegraph_api::{NativeDelta, NativeInput};
 use std::{
@@ -68,7 +69,7 @@ fn launch(
         .args(&roots[1..])
         .stdin(input)
         .stdout(output.try_clone()?);
-    let status = codegraph_project::process::run(
+    let status = process::run(
         &mut command,
         Duration::from_secs(timeout),
         Duration::from_millis(25),
@@ -102,10 +103,9 @@ pub fn dependency_command(
             Stdio::null()
         })
         .stderr(errors.try_clone()?);
-    let status =
-        codegraph_project::process::run(&mut command, timeout, Duration::from_millis(10), || {
-            Ok(errors.metadata()?.len() <= 1024 * 1024 && output.metadata()?.len() <= 65536)
-        })?;
+    let status = process::run(&mut command, timeout, Duration::from_millis(10), || {
+        Ok(errors.metadata()?.len() <= 1024 * 1024 && output.metadata()?.len() <= 65536)
+    })?;
     let mut result = std::process::Output {
         status,
         stdout: Vec::new(),
