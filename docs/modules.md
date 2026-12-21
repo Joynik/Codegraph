@@ -245,8 +245,12 @@ has a 64 MiB limit. Storage checks file stamps, analyzer and bridge versions, an
 before reuse. Missing or damaged data triggers fresh extraction. The cache never supplies Native
 call targets. Syntax-only snapshots retain their existing incremental update path.
 
-Release archives include `codegraph-native-rust`. For source builds use Python 3.12+ and run these
-commands from the repository root with the default Cargo target directories.
+Release archives include `codegraph-native-python` and `codegraph-native-rust`. The
+[Python worker](../tools/python-native/README.md) uses ty with one Python root per invocation. The
+`python-native` feature selects its host without Python LSP.
+
+For Rust source builds use Python 3.12+ and run these commands from the repository root with the
+default Cargo target directories.
 
 ```sh
 cargo build --release --locked

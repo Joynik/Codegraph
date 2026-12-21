@@ -1,4 +1,4 @@
-# Codegraph 0.7.0 user guide
+# Codegraph 0.8.1 user guide
 
 Start with [installation](../README.md#install). Run commands from the root of a trusted project.
 
@@ -8,6 +8,7 @@ Start with [installation](../README.md#install). Run commands from the root of a
 | Choose Syntax, Indexed or Dynamic | [Analysis modes](servers.md#analysis-modes) |
 | Follow an edit or query through the modules | [Architecture diagram](modules.md#analysis-pipeline) |
 | Build a subset of languages | [Cargo features](modules.md#selective-builds) |
+| Trace Python calls with ty | [Python Native](../tools/python-native/README.md) |
 | Verify direct Rust calls with a separate worker | [Rust Native](modules.md#optional-native-analysis) |
 | Inspect build inputs, data exchange and native symbols | [Cross-language relations](commands.md#relations) |
 | Select a language server or override its path | [Language servers](servers.md) |

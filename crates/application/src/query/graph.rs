@@ -287,7 +287,7 @@ impl codegraph_query::Policy for Traversal<'_> {
         language(path).is_some_and(codegraph::native::active)
     }
     fn has_native(&self, path: &Path) -> bool {
-        language(path).is_some_and(|l| codegraph_languages::provider(l).is_some_and(|p| p.native))
+        language(path).is_some_and(crate::native::known)
     }
 }
 struct Sink<'a, 'b> {

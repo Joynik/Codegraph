@@ -2,14 +2,34 @@
 
 ## Unreleased
 
+## 0.8.1 — 2026-12-21
+
+### Changed
+
+- Python Native now uses the official ty 1.5.0 release. Source builds verify its pinned submodule
+  and checksums. Call resolution can differ from the previous development snapshot.
+
+### Fixed
+
+- Invalidate Python Native snapshots when the source or patch manifest changes.
+
+## 0.8.0 — 2026-12-21
+
 ### Added
 
+- Recover Python Native calls through decorators, inheritance and factories. Track conditional
+  targets and callback candidates separately.
+- Use the bundled Python Native worker powered by ty. Set `mode = "native"` in `[python]` or choose
+  `backend = "native"` in `[python-dynamic]` for on-demand refresh.
 - Trace Tauri commands across Cargo packages, custom application layouts, forwarding functions,
   endpoint options and component scripts.
 - Rust Native reports conditional calls under alternate features or platforms separately.
 
 ### Fixed
 
+- Keep nested class methods out of Python lexical lookup and reject conflicting Indexed targets.
+- Preserve distinct conditional Native destinations at a shared call site. Classify Python closure
+  changes, overrides and alternative callables in branches and collections.
 - Resolve more Rust calls through assertion macros, result chains and incomplete dereference types.
 - Preserve source positions when parsing lint attributes on Rust pattern fields.
 

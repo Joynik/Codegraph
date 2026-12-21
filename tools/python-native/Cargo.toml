@@ -1,0 +1,25 @@
+[workspace]
+
+[package]
+name = "codegraph-native-python"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+serde_json = "1.0.157"
+codegraph-api = { path = "../../crates/api" }
+ruff_db = { features = ["os"], path = "../ty-source/crates/ruff_db" }
+ruff_python_ast = { path = "../ty-source/crates/ruff_python_ast" }
+ty_python_semantic = { path = "../ty-source/crates/ty_python_semantic" }
+ruff_text_size = { path = "../ty-source/crates/ruff_text_size" }
+ty_project = { path = "../ty-source/crates/ty_project" }
+ty_ide = { path = "../ty-source/crates/ty_ide" }
+ty_python_core = { path = "../ty-source/crates/ty_python_core" }
+
+[profile.release]
+debug = false
+
+[dev-dependencies]
+tempfile = "3.27.0"

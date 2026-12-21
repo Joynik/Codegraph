@@ -1125,3 +1125,80 @@ fn tuple_comprehension_keeps_outer_annotation() {
     fs::write(d.path().join("a.py"),"class A:\n    def save(self): pass\nclass B:\n    def save(self): pass\ndef run(x:A,pairs):\n    [x for x,y in pairs]\n    x.save()\n").unwrap();
     assert_eq!(targets(d.path(), "run"), [Some("A.save".into())]);
 }
+
+#[test]
+fn nested_methods_are_not_lexical_bindings() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("sample.py"), "def local(): pass\ndef factory():\n    class Container:\n        def set(self): set()\n        def other(self): local()\n        def local(self): pass\n    return Container\ndef override():\n    def set(): pass\n    set()\n").unwrap();
+    assert_eq!(targets(d.path(), "factory.set"), [None]);
+    assert_eq!(targets(d.path(), "factory.other"), [Some("local".into())]);
+    assert_eq!(targets(d.path(), "override"), [Some("override.set".into())]);
+}
+
+#[cfg(feature = "python-native")]
+#[test]
+fn native_reports_all_conditional_destinations_at_one_site() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("demo.py"),
+        "def a(): pass\ndef b(): pass\ndef f(flag):\n    pick = a if flag else b\n    pick()\n",
+    )
+    .unwrap();
+    let worker = tmp.path().join("worker");
+    let definitions = ["a", "b", "f"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| {
+            serde_json::json!({
+                "name": name, "at":[0,i+1,5], "end":if i==2 {5} else {i+1}, "owner":"", "test":false
+            })
+        })
+        .collect::<Vec<_>>();
+    let response = serde_json::json!({
+        "version":3, "language":"python", "workspaces":[{
+            "files":["demo.py"],"definitions":definitions,"partial":false,
+            "conditional":[[0,5,5]],"sites":[[[0,3,5],[0,5,5],[0,1,5]],[[0,3,5],[0,5,5],[0,2,5]]]
+        }]
+    });
+    fs::write(
+        &worker,
+        format!("#!/bin/sh\ncat >/dev/null\necho '{response}'\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o700)).unwrap();
+    let config = tmp.path().join("settings.toml");
+    fs::write(&config, "[python]\nmode='native'\n").unwrap();
+    let command = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .current_dir(&root)
+            .env("HOME", tmp.path())
+            .env("TMPDIR", tmp.path())
+            .env("CODEGRAPH_NATIVE_PYTHON", &worker)
+            .args(args)
+            .arg("--config")
+            .arg(&config)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    command(&["index"]);
+    let status: Value = serde_json::from_slice(&command(&["index", "--status", "--json"])).unwrap();
+    assert_eq!(status["languages"]["python"]["call_sites"], 1);
+    assert_eq!(status["languages"]["python"]["resolved_calls"], 1);
+    let v: Value = serde_json::from_slice(&command(&["callees", "demo.py:3:5", "--json"])).unwrap();
+    let rows = v["rows"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| r["symbol"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    assert!(
+        rows.iter()
+            .all(|r| r["kind"].as_str().unwrap().contains("conditional"))
+    );
+}

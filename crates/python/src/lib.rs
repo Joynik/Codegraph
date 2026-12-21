@@ -35,7 +35,7 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
         ..Default::default()
     },
     idle_seconds: 30,
-    native: false,
+    native: true,
     adapter: None,
     legacy_receiver: |r| matches!(r,codegraph_api::Receiver::Inferred(_,id) if id.name()=="Python"),
     test_path: |s| s.starts_with("test_"),

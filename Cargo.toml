@@ -1,6 +1,6 @@
 [package]
 name = "codegraph"
-version = "0.7.0"
+version = "0.8.1"
 edition = "2024"
 license = "Apache-2.0"
 default-run = "codegraph"
@@ -21,14 +21,14 @@ tempfile = "3.27.0"
 toml = "1.2.3"
 
 [workspace]
-exclude = ["tools/ra-native", "tools/rust-native"]
+exclude = ["tools/python-native", "tools/ty-upstream", "tools/ty-source", "tools/ra-native", "tools/rust-native"]
 members = ["crates/*"]
 resolver = "3"
 
 [features]
 default = ["rust", "python", "typescript", "swift", "html", "css", "dart"]
 rust = ["codegraph-application/rust"]
-python = ["codegraph-application/python"]
+python = ["codegraph-application/python", "python-native"]
 typescript = ["codegraph-application/typescript"]
 swift = ["codegraph-application/swift"]
 html = ["codegraph-application/html"]
@@ -37,6 +37,7 @@ dart = ["codegraph-application/dart"]
 rust-syntax = ["codegraph-application/rust-syntax"]
 rust-lsp = ["codegraph-application/rust-lsp"]
 rust-native = ["codegraph-application/rust-native"]
+python-native = ["codegraph-application/python-native"]
 python-syntax = ["codegraph-application/python-syntax"]
 python-lsp = ["codegraph-application/python-lsp"]
 typescript-syntax = ["codegraph-application/typescript-syntax"]
