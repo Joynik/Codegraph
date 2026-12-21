@@ -36,7 +36,7 @@ const DRIVERS: &[Driver] = &[
         lang: "python",
         version: concat!(
             "ty-graph-3-",
-            include_str!("../../../tools/python-native/upstream.rev")
+            include_str!("../../../tools/python-native/upstream.json")
         ),
         run: |root, bin, _, files, timeout, threads, _| {
             let env: Vec<_> = threads
