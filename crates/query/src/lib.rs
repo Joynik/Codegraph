@@ -163,28 +163,39 @@ impl Traversal {
                     ""
                 };
                 let relation = if call.render { "renders" } else { "calls" };
-                let detail = if outgoing {
+                let conditional =
+                    src.conditional_sites.contains(&(call.line, call.col)) && !call.confirmed;
+                let detail = if outgoing && conditional {
+                    // Different destinations may have both a shared call site and
+                    // the same label. Keep definition identity in every output mode.
+                    format!(
+                        "from {} to {}:{}:{}{mark}",
+                        node.label(),
+                        g.files[next.0].path.display(),
+                        child.line,
+                        child.col
+                    )
+                } else if outgoing {
                     format!("from {}{mark}", node.label())
                 } else {
                     format!("{relation} {}{mark}", node.label())
                 };
-                let provenance =
-                    if src.conditional_sites.contains(&(call.line, call.col)) && !call.confirmed {
-                        "conditional?nativegraph"
-                    } else if policy.uses_worker(&src.path) {
-                        "nativegraph"
-                    } else if destination(call).is_some()
-                        && !(call.confirmed
-                            && policy
-                                .language(&src.path)
-                                .is_some_and(|l| policy.semantic(l)))
-                    {
-                        "graph"
-                    } else if self.native && policy.has_native(&src.path) {
-                        "nativegraph"
-                    } else {
-                        "lspgraph"
-                    };
+                let provenance = if conditional {
+                    "conditional?nativegraph"
+                } else if policy.uses_worker(&src.path) {
+                    "nativegraph"
+                } else if destination(call).is_some()
+                    && !(call.confirmed
+                        && policy
+                            .language(&src.path)
+                            .is_some_and(|l| policy.semantic(l)))
+                {
+                    "graph"
+                } else if self.native && policy.has_native(&src.path) {
+                    "nativegraph"
+                } else {
+                    "lspgraph"
+                };
                 let kind = format!("{}{}{provenance}", d + 1, if outgoing { "→" } else { "←" });
                 if !output.emit(&kind, &child.label(), site, detail) {
                     return Some(());
