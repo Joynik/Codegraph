@@ -2,6 +2,7 @@
 use super::*;
 use codegraph_core::graph::{Call, Function, Module};
 use codegraph_core::{GRAPH_PROTOCOL, NativeGraph, Receiver};
+pub use codegraph_project::process;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -333,3 +334,12 @@ pub(crate) fn names(m: &mut Module, text: &str) -> Result<()> {
     }
     Ok(())
 }
+
+#[derive(Debug)]
+pub struct Interrupted;
+impl std::fmt::Display for Interrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Native analysis interrupted")
+    }
+}
+impl std::error::Error for Interrupted {}

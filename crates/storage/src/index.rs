@@ -779,6 +779,9 @@ impl<G: Backend> Index<G> {
     pub fn refresh_providers(root: &Path, verbose: bool, force: bool) -> Result<Option<usize>> {
         match Self::refresh_selected(root, verbose, force) {
             Err(e) if native::enabled(root) && e.is::<native::Failure>() => {
+                if e.is::<native::Interrupted>() {
+                    return Err(e);
+                }
                 native::report(root, &e);
                 eprintln!("{e:#}. Using syntax.");
                 native::fallback();
