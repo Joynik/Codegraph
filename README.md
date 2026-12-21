@@ -14,7 +14,7 @@ exact files and lines from your terminal or AI agent.
 
 ![A React handler calls Rust through Tauri. A JavaScript query connects an HTML button to a CSS rule.](docs/codegraph.svg)
 
-## What you can trace in 0.6.1
+## What you can trace in 0.7.0
 
 | Question | Run |
 | --- | --- |
@@ -36,8 +36,7 @@ Install on an Apple Silicon Mac with Homebrew.
 brew install joynik/tap/codegraph
 ```
 
-Linux users can build from source. Starting with the next release after 0.6.1, choose the
-`linux-x86_64` or `linux-arm64` archive from
+On Linux, build from source or choose the `linux-x86_64` or `linux-arm64` archive from
 [Releases](https://github.com/Joynik/Codegraph/releases). Download the matching `.sha256` file and
 run `sha256sum -c <archive>.sha256` before extracting it. Keep the `cg` symlink and
 `codegraph-native-rust` alongside `codegraph`.

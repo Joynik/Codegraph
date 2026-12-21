@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-21
+
 ### Added
 
 - Link Native calls across workspaces and report file coverage separately from resolved calls. Use
@@ -15,6 +17,15 @@
 
 - Process structural data in parallel after Native exits. Reuse local observations from unchanged
   files while rebuilding call targets and cross-language links.
+
+### Fixed
+
+- Preserve Rust installation calls when linking Swift launch targets. Ignore locally shadowed Tauri
+  calls in JavaScript loops and named function expressions.
+- Report incomplete results when a worker fails or returns partial links. Stop worker processes when
+  indexing is interrupted and refresh cached graphs after nested dependency changes.
+- Keep project lockfiles unchanged during Native analysis and use locally installed Rust sources.
+  Codegraph no longer attempts to install missing Rust components.
 
 ## 0.6.1 — 2026-12-20
 
