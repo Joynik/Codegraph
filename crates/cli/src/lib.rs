@@ -9,7 +9,7 @@ pub const VERSION: &str = env!("CODEGRAPH_PRODUCT_VERSION");
 pub enum Mode {
     /// Create project files, index sources and warm the servers.
     Init,
-    /// Check settings, server executables and local index coverage.
+    /// Inspect configured and effective modes per workspace. Use --check to run probes.
     Doctor,
     /// Install or update the bundled project skill (skill install|update).
     Skill,
@@ -92,7 +92,11 @@ pub struct Args {
     #[arg(long, conflicts_with_all=["detach","no_index"])]
     #[serde(default)]
     pub foreground: bool,
-    /// Release all clients for this project (stop).
+    /// Run configured analyzers on trusted workspaces (doctor).
+    #[arg(long)]
+    #[serde(skip)]
+    pub check: bool,
+    /// Inspect all supported modes (doctor) or release every client (stop).
     #[arg(long, conflicts_with = "detach")]
     #[serde(default)]
     pub all: bool,
