@@ -1186,6 +1186,9 @@ fn native_reports_all_conditional_destinations_at_one_site() {
         out.stdout
     };
     command(&["index"]);
+    let status: Value = serde_json::from_slice(&command(&["index", "--status", "--json"])).unwrap();
+    assert_eq!(status["languages"]["python"]["call_sites"], 1);
+    assert_eq!(status["languages"]["python"]["resolved_calls"], 1);
     let v: Value = serde_json::from_slice(&command(&["callees", "demo.py:3:5", "--json"])).unwrap();
     let rows = v["rows"].as_array().unwrap();
     assert_eq!(
