@@ -568,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "codegraph-python-semantics"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "codegraph-api",
  "codegraph-bridge-ffi",
