@@ -92,4 +92,60 @@ fn launch(
     Ok(output)
 }
 
+/// Run a provider's dependency tool without exposing its raw output or prompting.
+/// The temporary directory can hold a disposable resolver lockfile.
+pub fn dependency_command(
+    timeout: Duration,
+    capture_stdout: bool,
+    prepare: impl FnOnce(&Path) -> Result<Command>,
+) -> Result<std::process::Output> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let dir = tempfile::tempdir()?;
+    let mut command = prepare(dir.path())?;
+    ensure!(!timeout.is_zero(), "dependency check timed out");
+    let mut output = tempfile::tempfile()?;
+    let mut errors = tempfile::tempfile()?;
+    let mut child = command
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(if capture_stdout {
+            Stdio::from(output.try_clone()?)
+        } else {
+            Stdio::null()
+        })
+        .stderr(errors.try_clone()?)
+        .spawn()?;
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            let mut result = std::process::Output {
+                status,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            };
+            if status.success() && capture_stdout {
+                output.rewind()?;
+                output.take(65536).read_to_end(&mut result.stdout)?;
+            } else if !status.success() {
+                errors.rewind()?;
+                errors.take(65536).read_to_end(&mut result.stderr)?;
+            }
+            return Ok(result);
+        }
+        if start.elapsed() >= timeout
+            || errors.metadata()?.len() > 1024 * 1024
+            || output.metadata()?.len() > 65536
+        {
+            // SAFETY: this unreaped child leads its own process group.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
+            let _ = child.wait();
+            bail!("dependency check exceeded its budget");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
