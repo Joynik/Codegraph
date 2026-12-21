@@ -213,6 +213,7 @@ impl Batch {
                     ensure!(external.insert(site, id).is_none(), "duplicate Native peer");
                 }
                 let mut seen = HashSet::new();
+                let mut alternatives = HashMap::new();
                 let mut conditional: HashSet<_> = ws.conditional.into_iter().collect();
                 for (from, site, to) in ws.sites {
                     let (_, j) = *defs.get(&from).context("unknown Native caller")?;
@@ -221,10 +222,24 @@ impl Batch {
                         i == from.0
                             && line >= from.1
                             && line <= modules[i].functions[j].end
-                            && col > 0
-                            && seen.insert(site),
+                            && col > 0,
                         "invalid Native site"
                     );
+                    // A provider may report multiple local targets for one conditional call.
+                    // Ordinary sites, external peers and repeated targets stay unique.
+                    if conditional.contains(&site) && to.is_some() {
+                        let (caller, targets) = alternatives
+                            .entry(site)
+                            .or_insert_with(|| (from, HashSet::new()));
+                        ensure!(
+                            *caller == from
+                                && targets.insert(to)
+                                && (targets.len() > 1 || seen.insert(site)),
+                            "invalid Native alternatives"
+                        );
+                    } else {
+                        ensure!(seen.insert(site), "duplicate Native site");
+                    }
                     let to = to
                         .map(|t| defs.get(&t).copied().context("unknown Native target"))
                         .transpose()?;
@@ -234,7 +249,7 @@ impl Batch {
                     } else {
                         to
                     };
-                    if conditional.remove(&site) {
+                    if conditional.contains(&site) {
                         ensure!(to.is_some(), "unresolved conditional site");
                         modules[i].conditional_sites.insert((line, col));
                     }
@@ -257,6 +272,7 @@ impl Batch {
                         to,
                     });
                 }
+                conditional.retain(|site| !seen.contains(site));
                 ensure!(conditional.is_empty(), "unknown conditional site");
                 ensure!(external.is_empty(), "unknown Native peer site");
                 for m in modules {
