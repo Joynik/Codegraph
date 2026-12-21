@@ -3,6 +3,16 @@ use tree_sitter::Node;
 // Only the binding side introduces a name. Object keys, type annotations
 // and default expressions may refer to completely different symbols.
 pub fn loop_binding(text: &str, n: Node, name: &str) -> bool {
+    if n.kind() == "for_statement"
+        && let Some(init) = n.child_by_field_name("initializer")
+        && matches!(init.kind(), "lexical_declaration" | "variable_declaration")
+    {
+        let mut cursor = init.walk();
+        return init.named_children(&mut cursor).any(|v| {
+            v.child_by_field_name("name")
+                .is_some_and(|p| js_binds(text, p, name))
+        });
+    }
     n.kind() == "for_in_statement"
         && n.child_by_field_name("left")
             .is_some_and(|pattern| js_binds(text, pattern, name))
