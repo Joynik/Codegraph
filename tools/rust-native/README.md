@@ -90,3 +90,10 @@ prepare. Do not rewrite shared history.
 Patch 001 bounds body retention and gives top-level navigation its own evictable inference results.
 Recursive inference must keep the upstream cycle-aware query. Remove the patch when upstream offers
 equivalent controls and the same site-level and memory tests pass without it.
+
+For the complete graph protocol use the [shared comparison](../native/README.md). This records
+changes to conditional calls as well as time and peak worker RSS.
+
+```sh
+python3 tools/native/compare.py "$STAGE/codegraph-native-original" "$STAGE/codegraph-native-mod" "$PROJECT"
+```
