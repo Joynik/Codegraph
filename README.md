@@ -14,7 +14,7 @@ exact files and lines from your terminal or AI agent.
 
 ![A React handler calls Rust through Tauri. A JavaScript query connects an HTML button to a CSS rule.](docs/codegraph.svg)
 
-## What you can trace in 0.7.0
+## What you can trace in 0.8.0
 
 | Question | Run |
 | --- | --- |
@@ -38,8 +38,8 @@ brew install joynik/tap/codegraph
 
 On Linux, build from source or choose the `linux-x86_64` or `linux-arm64` archive from
 [Releases](https://github.com/Joynik/Codegraph/releases). Download the matching `.sha256` file and
-run `sha256sum -c <archive>.sha256` before extracting it. Keep the `cg` symlink and
-`codegraph-native-rust` alongside `codegraph`.
+run `sha256sum -c <archive>.sha256` before extracting it. Keep `cg`, `codegraph-native-rust` and
+`codegraph-native-python` alongside `codegraph`.
 
 ### Install from source
 
@@ -102,7 +102,7 @@ Start with the built-in Tree-sitter parsers. You can
 | Mode | When to use it |
 | --- | --- |
 | `syntax` · Default | Explore a project immediately, with no language server setup. |
-| `native` | Use a saved worker graph. Rust supports this without an LSP server. |
+| `native` | Use a saved worker graph. Rust and Python support this without an LSP server. |
 | `indexed` | Use saved language server results. Refresh them with `codegraph index` or the watcher. |
 | `dynamic` | Let queries ask a language server for additional evidence and save supported results. |
 
@@ -110,6 +110,13 @@ Language servers are off by default. Set `enabled = true` and `command` in the l
 section. If the server is unavailable, the local graph remains usable. Run `cg status` to compare
 configured and effective modes. With `indexed`, set `dynamic_fallback = true` to allow live queries
 when the watcher cannot maintain that language. The default is `false`.
+
+### Python Native
+
+Set `mode = "native"` in `[python]`, then run `cg index` or `cg watch`. The bundled
+[Python worker](tools/python-native/README.md) uses ty without a language server. Project
+dependencies affect import resolution. For on-demand updates, select `mode = "dynamic"` and set
+`backend = "native"` in `[python-dynamic]`. Syntax remains the default.
 
 ### Rust Native · optional
 

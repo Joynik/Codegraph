@@ -6,7 +6,8 @@
 
 - Recover Python Native calls through decorators, inheritance and factories. Track conditional
   targets and callback candidates separately.
-- Experiment with a standalone Python Native worker built from ty with the Python Native feature.
+- Use the bundled Python Native worker powered by ty. Set `mode = "native"` in `[python]` or choose
+  `backend = "native"` in `[python-dynamic]` for on-demand refresh.
 - Trace Tauri commands across Cargo packages, custom application layouts, forwarding functions,
   endpoint options and component scripts.
 - Rust Native reports conditional calls under alternate features or platforms separately.
