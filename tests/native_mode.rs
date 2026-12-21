@@ -494,3 +494,44 @@ fn interrupt_reaps_native_worker() {
     }
     assert!(!alive);
 }
+#[test]
+fn native_failure_reports_partial_index() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = slow_project(&tmp.path().canonicalize().unwrap(), "exit 1", 10)
+        .arg("--events")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("index.partial"),
+        "{out:?}"
+    );
+}
+#[test]
+fn partial_native_calls_retain_evidence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let doc = json!({"version":2,"language":"rust","workspaces":[{"files":["src/lib.rs"],"partial":true,"definitions":[
+ {"at":[0,1,4],"name":"foo","owner":"","end":1,"test":false},
+ {"at":[0,2,4],"name":"bar","owner":"","end":2,"test":false}],"sites":[[[0,1,4],[0,1,11],[0,2,4]]]}]});
+    let mut cmd = slow_project(&base, &format!("echo '{doc}'"), 10);
+    let root = base.join("probe");
+    fs::write(root.join("src/lib.rs"), "fn foo(){ bar(); }\nfn bar(){}").unwrap();
+    let index = cmd.output().unwrap();
+    assert!(
+        index.status.success() && !String::from_utf8_lossy(&index.stderr).contains("Using syntax"),
+        "{index:?}"
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(&root)
+        .env("TMPDIR", &base)
+        .env("HOME", &base)
+        .env("CODEGRAPH_NATIVE_RUST", base.join("worker"))
+        .args(["callees", "foo", "--json", "--config"])
+        .arg(base.join("settings.toml"))
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("bar") && out.status.code() == Some(2),
+        "{out:?}"
+    );
+}
