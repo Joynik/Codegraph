@@ -388,6 +388,7 @@ pub struct Options {
     pub unavailable: Vec<String>,
     pub native: std::collections::BTreeMap<String, crate::native::Options>,
     pub configured: crate::analysis::Policies,
+    pub lsp_commands: std::collections::HashSet<String>,
     pub lsp_enabled: std::collections::BTreeMap<String, bool>,
     pub policies: crate::analysis::Policies,
     pub dynamic_fallback: std::collections::BTreeMap<String, bool>,
@@ -511,6 +512,15 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
     // command examples must never count as an explicitly selected server.
     options.configured = options.policies.clone();
     for (lang, mode) in &mut options.policies {
+        let command = if lang == "swift" {
+            table["swift"].get("command")
+        } else {
+            table.get(lang)
+        };
+        let executable = command.and_then(|v| v.as_array()?.first()?.as_str());
+        if executable.is_some_and(|s| !s.is_empty()) {
+            options.lsp_commands.insert(lang.clone());
+        }
         if *mode == crate::analysis::Policy::Dynamic
             && options
                 .native
@@ -529,12 +539,6 @@ fn load(base: &Path, explicit: Option<&Path>, update: bool) -> Result<(toml::Tab
         if *mode == crate::analysis::Policy::Syntax {
             continue;
         }
-        let command = if lang == "swift" {
-            table["swift"].get("command")
-        } else {
-            table.get(lang)
-        };
-        let executable = command.and_then(|v| v.as_array()?.first()?.as_str());
         if !crate::profiles::compiled(lang)
             || options.lsp_enabled.get(lang) != Some(&true)
             || executable.is_none()

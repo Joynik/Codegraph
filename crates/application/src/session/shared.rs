@@ -97,8 +97,20 @@ pub(crate) fn query_policies(
     {
         return Ok(options.policies.clone());
     }
+    Ok(read_watcher(base)?.effective(options))
+}
+
+pub(crate) fn diagnostics(
+    base: &Path,
+    options: &settings::Options,
+) -> Result<(bool, analysis::Policies)> {
+    let state = read_watcher(base)?;
+    Ok((state.pid != 0 && !state.failed, state.effective(options)))
+}
+
+fn read_watcher(base: &Path) -> Result<State> {
     let Some(dir) = Index::existing_session_dir(base)? else {
-        return Ok(State::default().effective(options));
+        return Ok(State::default());
     };
     let state = match File::options()
         .read(true)
@@ -112,7 +124,7 @@ pub(crate) fn query_policies(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
         Err(e) => return Err(e.into()),
     };
-    Ok(state.effective(options))
+    Ok(state)
 }
 
 fn scope() -> u64 {
