@@ -212,3 +212,49 @@ fn start(bundle:&Path, other:&Path){
     );
     assert!(links(root).is_empty());
 }
+
+#[test]
+fn native_installer_sites_are_visible_to_bridges() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    put(
+        root,
+        "build.rs",
+        r#"fn build(){
+        let out=PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        Command::new("swiftc").args(["App.swift","-o"]).arg(out.join("Widget")).status();
+    }"#,
+    );
+    let source = r#"fn install(bundle: &Path){let _=include_bytes!(concat!(env!("OUT_DIR"), "/Widget"));}
+fn start(bundle:&Path, other:&Path){
+    install(bundle);
+    Command::new("/usr/bin/open").arg("-a").arg(bundle).arg("--args").arg("example").status();
+}"#;
+    put(root, "host.rs", source);
+    put(
+        root,
+        "App.swift",
+        "@main\nstruct App { static func main(){ let argv = CommandLine.arguments\nlet x = argv[1] } }",
+    );
+
+    let base = root.canonicalize().unwrap();
+    let _scope = codegraph::native::select(
+        &base,
+        vec![codegraph::native::Provider {
+            language: "rust".into(),
+            identity: 42,
+            markers: &[],
+            dependency_stamp: |_, _| 0,
+            dynamic: false,
+            analyze: Box::new(|_| {
+                Ok(serde_json::from_value(
+                    serde_json::json!({"version":2,"language":"rust","workspaces":[{"files":["host.rs","build.rs"],"partial":false,"definitions":[
+     {"at":[0,1,4],"name":"install","owner":"","end":1,"test":false},
+     {"at":[0,2,4],"name":"start","owner":"","end":5,"test":false}],"sites":[[[0,2,4],[0,3,5],[0,1,4]]]}]}),
+                )?)
+            }),
+        }],
+        |e| panic!("{e:#}"),
+    );
+    assert_eq!(links(root), ["process-arg argv[1]", "process-entry Widget"]);
+}

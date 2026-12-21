@@ -290,3 +290,14 @@ fn review_loop_shadows_invoke() {
     app.write("src/api.ts",r#"import {invoke} from '@tauri-apps/api/core'; for(const invoke of handlers){invoke('read_data');}"#);
     assert_eq!(app.ipc(&[])["rows"][0]["kind"], "none");
 }
+#[test]
+fn local_loop_and_named_expression_do_not_invoke_tauri() {
+    let app = App::new();
+    app.write(
+        "src/api.ts",
+        r#"import {invoke} from '@tauri-apps/api/core';
+ for(let invoke = local; ready(); step()){invoke('read_data');}
+ const f = function invoke(){ invoke('read_data'); };"#,
+    );
+    assert_eq!(app.ipc(&[])["rows"][0]["kind"], "none");
+}
