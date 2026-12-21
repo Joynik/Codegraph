@@ -787,7 +787,9 @@ impl<G: Backend> Index<G> {
                     return Err(e);
                 }
                 native::report(root, &e);
-                eprintln!("{e:#}. Using syntax.");
+                eprintln!(
+                    "{e:#}. Using syntax. Run codegraph doctor --check on a trusted project."
+                );
                 native::fallback();
                 Self::refresh_selected(root, verbose, false)
             }

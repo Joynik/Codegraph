@@ -99,6 +99,20 @@ pub(crate) fn key(root: &Path) -> Option<u64> {
     }
     Some(h.finish())
 }
+/// Use the indexing validator without writing a snapshot or activating fallback.
+pub fn probe(root: &Path, files: &[PathBuf]) -> Result<usize> {
+    ensure!(enabled(root) && !files.is_empty(), "no active Native probe");
+    let batch = Batch::run(root, files.iter())?;
+    ensure!(
+        batch.modules.len() == files.len(),
+        "incomplete Native probe"
+    );
+    Ok(batch
+        .modules
+        .values()
+        .filter(|m| m.links_incomplete)
+        .count())
+}
 #[derive(Default)]
 pub(crate) struct Batch {
     pub modules: BTreeMap<PathBuf, Module>,
