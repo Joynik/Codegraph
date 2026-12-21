@@ -253,6 +253,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "codegraph-native-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codegraph-api",
+ "libc",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "codegraph-parser"
 version = "0.1.0"
 dependencies = [
@@ -305,8 +316,10 @@ name = "codegraph-rust-project"
 version = "0.1.0"
 dependencies = [
  "codegraph-model",
+ "codegraph-native-client",
  "codegraph-project",
  "serde_json",
+ "tempfile",
  "toml",
 ]
 

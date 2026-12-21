@@ -30,7 +30,7 @@ pub fn members(root: &Path) -> Option<HashSet<PathBuf>> {
         .stderr(Stdio::null())
         .stdout(file.try_clone().ok()?);
     const LIMIT: u64 = 32 * 1024 * 1024;
-    let status = codegraph_project::process::run(
+    let status = codegraph_native_client::process::run(
         &mut command,
         Duration::from_secs(30),
         Duration::from_millis(10),
