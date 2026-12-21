@@ -99,10 +99,39 @@ impl Batch {
             }
             let graph = (provider.analyze)(root)?;
             ensure!(
-                graph.version == GRAPH_PROTOCOL && graph.language == *lang,
+                (graph.version == GRAPH_PROTOCOL
+                    || (graph.version == 2
+                        && graph.workspaces.iter().all(|w| w.external.is_empty())))
+                    && graph.language == *lang,
                 "incompatible Native graph"
             );
             let before = out.paths.len();
+            // Register only requested peer files. References do not depend on workspace order.
+            let mut peers: HashMap<_, HashMap<_, _>> = graph
+                .workspaces
+                .iter()
+                .flat_map(|w| &w.external)
+                .map(|(_, path, _, _)| (path.clone(), HashMap::new()))
+                .collect();
+            if !peers.is_empty() {
+                let mut offset = before;
+                let mut owners = HashSet::new();
+                for ws in &graph.workspaces {
+                    let mut counts = vec![0; ws.files.len()];
+                    for path in &ws.files {
+                        ensure!(owners.insert(path), "duplicate Native workspace owner");
+                    }
+                    for d in &ws.definitions {
+                        let (i, line, col) = d.at;
+                        let path = ws.files.get(i).context("unknown Native file")?;
+                        if let Some(index) = peers.get_mut(path) {
+                            index.insert((line, col), (offset + i, counts[i]));
+                        }
+                        counts[i] += 1;
+                    }
+                    offset += ws.files.len();
+                }
+            }
             for ws in graph.workspaces {
                 let mut defs = HashMap::new();
                 let mut modules = Vec::new();
@@ -147,6 +176,23 @@ impl Batch {
                         calls: vec![],
                     });
                 }
+                let mut external = HashMap::new();
+                for (site, path, line, col) in ws.external {
+                    ensure!(
+                        line > 0
+                            && col > 0
+                            && path
+                                .components()
+                                .all(|c| matches!(c, std::path::Component::Normal(_))),
+                        "invalid Native peer"
+                    );
+                    let id = peers[&path].get(&(line, col)).copied();
+                    ensure!(
+                        id.is_none_or(|(i, _)| !(start..out.paths.len()).contains(&i)),
+                        "local Native peer"
+                    );
+                    ensure!(external.insert(site, id).is_none(), "duplicate Native peer");
+                }
                 let mut seen = HashSet::new();
                 for (from, site, to) in ws.sites {
                     let (_, j) = *defs.get(&from).context("unknown Native caller")?;
@@ -162,6 +208,12 @@ impl Batch {
                     let to = to
                         .map(|t| defs.get(&t).copied().context("unknown Native target"))
                         .transpose()?;
+                    let to = if let Some(peer) = external.remove(&site) {
+                        ensure!(to.is_none(), "conflicting Native target");
+                        peer
+                    } else {
+                        to
+                    };
                     modules[i].functions[j].calls.push(Call {
                         confirmed: false,
                         displaced: None,
@@ -181,6 +233,7 @@ impl Batch {
                         to,
                     });
                 }
+                ensure!(external.is_empty(), "unknown Native peer site");
                 for m in modules {
                     if selected.contains(&m.path) {
                         ensure!(

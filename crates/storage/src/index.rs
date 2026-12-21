@@ -763,23 +763,27 @@ impl<G: Backend> Index<G> {
     }
     /// None indicates no new publication. Deletion-only changes may reparse zero files.
     pub fn refresh_count(root: &Path, verbose: bool) -> Result<Option<usize>> {
-        match Self::refresh_selected(root, verbose) {
+        Self::refresh_providers(root, verbose, false)
+    }
+    /// An explicit dependency refresh must bypass even a source-identical snapshot.
+    pub fn refresh_providers(root: &Path, verbose: bool, force: bool) -> Result<Option<usize>> {
+        match Self::refresh_selected(root, verbose, force) {
             Err(e) if native::enabled(root) && e.is::<native::Failure>() => {
                 native::report(root, &e);
                 eprintln!("{e:#}. Using syntax.");
                 native::fallback();
-                Self::refresh_selected(root, verbose)
+                Self::refresh_selected(root, verbose, false)
             }
             result => result,
         }
     }
-    fn refresh_selected(root: &Path, verbose: bool) -> Result<Option<usize>> {
+    fn refresh_selected(root: &Path, verbose: bool, force: bool) -> Result<Option<usize>> {
         let dir = graph_dir(root)?;
         let lock = fs::File::open(&dir)?;
         lock.lock()?;
         let old = Self::load(root).ok();
         let snapshot = Snapshot::read::<G>(root)?;
-        if old.as_ref().is_some_and(|o| o.snapshot == snapshot) {
+        if !force && old.as_ref().is_some_and(|o| o.snapshot == snapshot) {
             if let Some(old) = &old
                 && old.incomplete
             {
