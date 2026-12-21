@@ -251,3 +251,34 @@ fn only_test_gated_functions_are_tests() {
         );
     }
 }
+#[test]
+fn metadata_uses_the_probed_cargo_proxy() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::create_dir_all(root.join("home/bin")).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='probe'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/lib.rs"), "fn api(){}").unwrap();
+    let proxy = root.join("home/bin/cargo");
+    fs::write(&proxy,r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 'cargo 1.96.0'; exit 0; fi
+if [ "$1" = metadata ] && [ "$PWD/home" = "$CARGO_HOME" ]; then
+ case " $* " in *" --locked "*) echo locked >> "$CARGO_HOME/log";; *) echo unlocked >> "$CARGO_HOME/log";; esac
+fi
+exit 1
+"#).unwrap();
+    fs::set_permissions(&proxy, fs::Permissions::from_mode(0o700)).unwrap();
+    let _ = worker()
+        .env("CARGO_HOME", root.join("home"))
+        .arg("--graph")
+        .arg(&root)
+        .output()
+        .unwrap();
+    let log = fs::read_to_string(root.join("home/log")).unwrap();
+    assert!(!log.contains("unlocked"), "{log}");
+}

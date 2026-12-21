@@ -59,22 +59,28 @@ fn analyze(
     if original.is_file() {
         std::fs::write(&lock, std::fs::read(&original)?)?;
     }
-    let version = std::process::Command::new("cargo")
+    // Match Sysroot::tool, including its proxy preference and toolchain override.
+    let mut probe = std::process::Command::new(ra_ap_toolchain::Tool::Cargo.prefer_proxy());
+    if std::env::var_os("RUSTUP_TOOLCHAIN").is_none() {
+        probe.env("RUSTUP_TOOLCHAIN", &root_dir);
+    }
+    let version = probe
         .arg("--version")
         .current_dir(workspace)
         .env("RUSTUP_AUTO_INSTALL", "0")
         .output()?;
-    let private = String::from_utf8_lossy(&version.stdout)
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.split_once('.'))
-        .and_then(|(a, b)| {
-            Some((
-                a.parse::<u32>().ok()?,
-                b.split('.').next()?.parse::<u32>().ok()?,
-            ))
-        })
-        .is_some_and(|v| v >= (1, 97));
+    let private = version.status.success()
+        && String::from_utf8_lossy(&version.stdout)
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.split_once('.'))
+            .and_then(|(a, b)| {
+                Some((
+                    a.parse::<u32>().ok()?,
+                    b.split('.').next()?.parse::<u32>().ok()?,
+                ))
+            })
+            .is_some_and(|v| v >= (1, 97));
     let mut cargo = CargoConfig {
         all_targets: true,
         set_test: true,
