@@ -1,0 +1,24 @@
+[rust]
+"Cargo.toml" = "[package]\nname='doctor_probe'\nversion='0.1.0'\nedition='2021'\n[workspace]\n"
+"src/lib.rs" = "pub fn probe() {}\n"
+
+[python]
+"probe.py" = "def probe(): pass\n"
+
+[swift]
+"Package.swift" = "// swift-tools-version: 5.9\nimport PackageDescription\nlet package = Package(name: \"Probe\", targets: [.target(name: \"Probe\")])\n"
+"Sources/Probe/Probe.swift" = "func probe() {}\n"
+
+[typescript]
+"tsconfig.json" = "{}\n"
+"probe.ts" = "export function probe() {}\n"
+
+[dart]
+"pubspec.yaml" = "name: doctor_probe\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\n"
+"lib/probe.dart" = "void probe() {}\n"
+
+[html]
+"probe.html" = "<p>Hello</p>\n"
+
+[css]
+"probe.css" = "p { color: red; }\n"

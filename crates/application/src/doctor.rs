@@ -1,6 +1,9 @@
 //! Inspect selected policies separately from available backends. Only --check runs providers.
 use super::*;
+mod output;
+mod scope;
 use analysis::{Backend, Policy};
+pub(super) use scope::is_global;
 use std::collections::BTreeMap;
 
 fn label(root: &Path, base: &Path) -> String {
@@ -247,15 +250,21 @@ impl Probe<'_> {
     }
 }
 
-pub fn run(base: &Path, args: &Args) -> Result<bool> {
+pub fn run(base: &Path, args: &Args, global: bool) -> Result<bool> {
     ensure!(
         args.targets.is_empty() && !args.no_index && !args.detach,
         "doctor takes no targets or session options"
     );
     let config = Config::load(base, args.config.as_deref())?;
     let options = settings::options(base, args.config.as_deref())?;
-    let (watcher, policies) = session::shared::diagnostics(base, &options)?;
-    let index = if base.join(".codegraph/cache").is_dir() || !base.join(".codegraph").exists() {
+    let (watcher, policies) = if global {
+        (false, options.policies.clone())
+    } else {
+        session::shared::diagnostics(base, &options)?
+    };
+    let index = if global {
+        json!({"index":null,"languages":{}})
+    } else if base.join(".codegraph/cache").is_dir() || !base.join(".codegraph").exists() {
         query::semantic::summary(base, args)?
     } else {
         json!({"index":"missing","languages":{}})
@@ -263,28 +272,34 @@ pub fn run(base: &Path, args: &Args) -> Result<bool> {
     let mut servers = serde_json::Map::new();
     let mut hints = Vec::new();
     let mut rows = Vec::new();
-    let mut groups: BTreeMap<(String, PathBuf), Vec<PathBuf>> = BTreeMap::new();
-    let mut discovery = workspace::Discovery::default();
-    let mut dirs = HashMap::new();
-    workspace::visit(base, &mut |path| {
-        if let Some(lang) = language(path)
-            && args.lang.as_deref().is_none_or(|l| l == lang)
-        {
-            let dir = path.parent().unwrap_or(base);
-            let root = dirs.entry((lang, dir.to_owned())).or_insert_with(|| {
+    let groups = if global {
+        scope::samples(base, args)?
+    } else {
+        let mut groups: BTreeMap<(String, PathBuf), Vec<PathBuf>> = BTreeMap::new();
+        let mut discovery = workspace::Discovery::default();
+        let mut dirs = HashMap::new();
+        workspace::visit(base, &mut |path| {
+            if let Some(lang) = language(path)
+                && args.lang.as_deref().is_none_or(|l| l == lang)
+            {
+                let dir = path.parent().unwrap_or(base);
+                let root = dirs.entry((lang, dir.to_owned())).or_insert_with(|| {
+                    if args.check {
+                        discovery.owner(base, path, lang, args)
+                    } else {
+                        workspace::nearest(dir, base, lang, true).0
+                    }
+                });
+                let selected = groups.entry((lang.to_owned(), root.clone())).or_default();
                 if args.check {
-                    discovery.owner(base, path, lang, args)
-                } else {
-                    workspace::nearest(dir, base, lang, true).0
+                    selected.push(path.strip_prefix(root)?.to_owned());
                 }
-            });
-            let selected = groups.entry((lang.to_owned(), root.clone())).or_default();
-            if args.check {
-                selected.push(path.strip_prefix(root)?.to_owned());
             }
-        }
-        Ok(())
-    })?;
+            Ok(())
+        })?;
+        groups
+    };
+    let mut logged = HashSet::new();
     let mut healthy = !groups.is_empty();
     if !healthy {
         hints.push("No matching source files. Check --root, --lang and exclusions.".to_string());
@@ -383,12 +398,21 @@ pub fn run(base: &Path, args: &Args) -> Result<bool> {
         if executable == "missing" || !servers.contains_key(&lang) {
             servers.insert(lang.clone(), json!(executable));
         }
-        let path = label(&root, base);
+        let path = if global {
+            String::from("global")
+        } else {
+            label(&root, base)
+        };
         for c in &checks {
             if let Some(h) = &c.hint
                 && !(c.status == "disabled" && !need_lsp)
             {
-                hints.push(format!("{lang} [{path}] {}: {h}", c.name));
+                if !global && options.logging && logged.insert(c.name) {
+                    logging::doctor_failure(c.name);
+                }
+                if args.json {
+                    hints.push(format!("{lang} [{path}] {}: {h}", c.name));
+                }
             }
         }
         if index["index"] == "current"
@@ -405,7 +429,7 @@ pub fn run(base: &Path, args: &Args) -> Result<bool> {
             "dynamic_fallback":fallback,"status":status,"checks":checks,"modes":modes
         }));
     }
-    if index["index"] != "current" {
+    if !global && index["index"] != "current" {
         hints.push("Run codegraph index to build or refresh the graph.".into());
     }
     if index["skipped"].as_u64().unwrap_or(0) > 0 {
@@ -414,50 +438,31 @@ pub fn run(base: &Path, args: &Args) -> Result<bool> {
     let mut seen = HashSet::new();
     hints.retain(|h| seen.insert(h.clone()));
     if args.json {
-        println!(
-            "{}",
-            json!({"version":codegraph_cli::VERSION,"configuration":"valid","servers":servers,
-            "index":index["index"],"coverage":index["languages"],"skipped":index["skipped"],"logging":options.logging,"journal":options.journal,"hints":hints,"workspaces":rows,"watcher":watcher,"healthy":healthy,"checked":args.check})
-        );
+        let mut report = json!({"version":codegraph_cli::VERSION,"configuration":"valid","servers":servers,
+            "index":index["index"],"coverage":index["languages"],"skipped":index["skipped"],"logging":options.logging,"journal":options.journal,"hints":hints,"workspaces":rows,"watcher":watcher,"healthy":healthy,"checked":args.check});
+        if global {
+            report["scope"] = json!("global");
+            report["watcher"] = Value::Null;
+        }
+        println!("{report}");
     } else {
-        println!(
-            "Codegraph {}  config=valid  index={}  watcher={}  logging={}  journal={}",
-            codegraph_cli::VERSION,
-            index["index"].as_str().unwrap_or("unknown"),
-            if watcher { "active" } else { "inactive" },
-            options.logging,
-            options.journal
-        );
-        for row in rows {
-            let field = |k: &str| row[k].as_str().unwrap_or("unknown");
-            let lang = field("language");
+        let scope = if global {
+            "global".into()
+        } else {
+            format!(
+                "index={}  watcher={}",
+                index["index"].as_str().unwrap_or("unknown"),
+                if watcher { "active" } else { "inactive" }
+            )
+        };
+        println!("Codegraph {}  {scope}", codegraph_cli::VERSION);
+        if args.full {
             println!(
-                "{lang} [{}]  configured={}  effective={}  backend={}  status={}  semantic={}",
-                field("root"),
-                field("configured"),
-                field("effective"),
-                field("backend"),
-                field("status"),
-                index["languages"][lang]["state"]
-                    .as_str()
-                    .unwrap_or("missing")
+                "config=valid  logging={}  journal={}",
+                options.logging, options.journal
             );
-            if args.all {
-                for (mode, status) in row["modes"].as_object().unwrap() {
-                    println!("  {mode}: {}", status.as_str().unwrap());
-                }
-            }
-            for c in row["checks"].as_array().unwrap() {
-                println!(
-                    "  {}  {}",
-                    c["name"].as_str().unwrap(),
-                    c["status"].as_str().unwrap()
-                );
-            }
         }
-        for hint in hints {
-            println!("{hint}");
-        }
+        output::render(args, rows, &index, &hints, global);
     }
     Ok(healthy)
 }

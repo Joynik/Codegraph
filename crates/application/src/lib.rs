@@ -544,6 +544,23 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         .canonicalize()
         .map_err(anyhow::Error::from)
         .inspect_err(|e| logging::error("workspace", e))?;
+    ensure!(
+        !args.full || args.mode == Mode::Doctor,
+        "--full requires doctor"
+    );
+    let scratch = if args.mode == Mode::Doctor && doctor::is_global(&base, args)? {
+        Some(
+            tempfile::Builder::new()
+                .prefix("codegraph-doctor-")
+                .tempdir()?,
+        )
+    } else {
+        None
+    };
+    let base = match &scratch {
+        Some(tmp) => tmp.path().canonicalize()?,
+        None => base,
+    };
     args.operation = logging::new_operation();
     ensure!(
         !args.check || args.mode == Mode::Doctor,
@@ -552,6 +569,9 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
     let options = if args.safe || matches!(args.mode, Mode::Stop | Mode::Status) {
         settings::Options::default()
     } else if args.mode == Mode::Doctor {
+        if scratch.is_none() {
+            logging::configure(&base, args.config.as_deref(), args.operation);
+        }
         settings::options(&base, args.config.as_deref())?
     } else {
         logging::configure(&base, args.config.as_deref(), args.operation);
@@ -653,7 +673,7 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
     }
     args.expand_batch = default_rows && args.compact && args.max_tokens.is_some();
     let mut entry = journal::Entry::begin(&base, args, &options);
-    let result = execute(args, base, entry.as_mut());
+    let result = execute(args, base, entry.as_mut(), scratch.is_some());
     if let Some(entry) = entry {
         let _ = entry
             .finish(&result)
@@ -681,7 +701,12 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         )
     })
 }
-fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -> Result<bool> {
+fn execute(
+    args: &Args,
+    base: PathBuf,
+    mut entry: Option<&mut journal::Entry>,
+    global: bool,
+) -> Result<bool> {
     ensure!(
         !args.status || args.mode == Mode::Index,
         "--status requires index"
@@ -736,7 +761,7 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
         "--no-skill requires init"
     );
     if args.mode == Mode::Doctor {
-        return doctor::run(&base, args);
+        return doctor::run(&base, args, global);
     }
     if args.mode == Mode::Skill {
         return skill::run(&base, args);
@@ -1349,6 +1374,17 @@ pub fn run_cli() -> std::process::ExitCode {
                     )
                 } else {
                     println!("{error}")
+                }
+            } else if args.mode == Mode::Doctor && !args.full {
+                let message = format!("{e:#}");
+                let line = message.lines().next().unwrap_or("diagnostic failed");
+                if message.len() > line.len() || line.chars().count() > 160 {
+                    eprintln!(
+                        "{}… (use --full)",
+                        line.chars().take(160).collect::<String>()
+                    );
+                } else {
+                    eprintln!("{line}");
                 }
             } else {
                 eprintln!("{e:#}")
