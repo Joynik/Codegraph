@@ -1,6 +1,7 @@
 //! A filter can reject a file, never establish a symbol or a relationship.
 use super::*;
 mod delta;
+mod retention;
 mod structure;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -114,7 +115,8 @@ impl Snapshot {
         let mut configs = Stamps::new();
         let mut collect = |p: &Path| -> Result<()> {
             let relative = p.strip_prefix(root)?;
-            let dest = if language(p).is_some() {
+            let source_file = language(p).is_some();
+            let dest = if source_file {
                 &mut files
             } else if G::configuration(relative) {
                 &mut configs
@@ -124,18 +126,23 @@ impl Snapshot {
             let Some(m) = source::optional(p.metadata()) else {
                 return Ok(());
             };
+            let stamp = digest((
+                source::limit(),
+                source::budget(),
+                syntax::timeout_ms(),
+                m.ino(),
+                m.len(),
+                m.modified()?,
+                m.ctime(),
+                m.ctime_nsec(),
+            ));
             dest.insert(
                 relative.to_owned(),
-                digest((
-                    source::limit(),
-                    source::budget(),
-                    syntax::timeout_ms(),
-                    m.ino(),
-                    m.len(),
-                    m.modified()?,
-                    m.ctime(),
-                    m.ctime_nsec(),
-                )),
+                if source_file {
+                    stamp
+                } else {
+                    native::manifest_stamp(root, p, stamp)
+                },
             );
             Ok(())
         };
@@ -360,6 +367,9 @@ impl<G: Backend> Index<G> {
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(graph_dir(root)?.join("sources"))?;
+        if native::enabled(root) {
+            file.lock_shared()?;
+        }
         let meta = file.metadata()?;
         ensure!(
             meta.is_file() && meta.len() <= 1024 * 1024 * 1024,
@@ -843,6 +853,9 @@ impl<G: Backend> Index<G> {
             }
             bytes
         };
+        if native::enabled(root) {
+            retention::prune(&dir);
+        }
         if !verbose {
             return Ok(Some(updated));
         }

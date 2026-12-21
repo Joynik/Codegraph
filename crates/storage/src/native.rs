@@ -12,6 +12,8 @@ type Analyze = dyn Fn(&Path) -> Result<NativeGraph>;
 pub struct Provider {
     pub language: String,
     pub identity: u64,
+    pub markers: &'static [&'static str],
+    pub dependency_stamp: fn(&Path, &str) -> u64,
     pub dynamic: bool,
     pub analyze: Box<Analyze>,
 }
@@ -69,6 +71,17 @@ pub fn dynamic(root: &Path) -> bool {
 }
 pub fn fallback() {
     CURRENT.with(|v| v.replace(None));
+}
+/// Fold nested dependency stamps into the manifest during the existing snapshot walk.
+pub(crate) fn manifest_stamp(root: &Path, file: &Path, stamp: u64) -> u64 {
+    let Some(plan) = plan(root) else { return stamp };
+    let Some(dir) = file.parent() else {
+        return stamp;
+    };
+    plan.providers
+        .iter()
+        .filter(|p| p.markers.iter().any(|name| file.ends_with(name)))
+        .fold(stamp, |v, p| v ^ (p.dependency_stamp)(dir, &p.language))
 }
 pub(crate) fn key(root: &Path) -> Option<u64> {
     use std::hash::{Hash, Hasher};
