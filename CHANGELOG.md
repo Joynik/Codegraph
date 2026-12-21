@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- Summarize doctor checks by language. Use `--full` for grouped details. Running doctor from home or
+  outside a project checks global settings without scanning nested projects.
+
+### Fixed
+
+- Find Rust and Python Native workers when launching Codegraph through Homebrew symlinks.
+
 ## 0.9.0 — 2026-12-21
 
 ### Added

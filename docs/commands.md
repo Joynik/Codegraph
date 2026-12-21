@@ -65,14 +65,27 @@ Supports `--root`, `--json`, `--timings` and the server options of `start`. Do n
 
 ### doctor
 
-Run `codegraph doctor` to compare configured and effective modes for each workspace. It checks paths
-and settings without starting analyzers. `ready` means the initial checks passed. `unchecked` means
-a requirement still needs a live check. Workspace grouping is approximate until the check resolves
-project membership.
+Run `codegraph doctor` for a short summary per language. Add `--full` to see checks, fallback
+reasons and fixes. Identical workspace results share one block. Use `--json` for individual rows.
+
+In your home directory or outside a project, doctor checks global settings for all compiled
+languages. It never searches nested projects in this mode. With `--check`, doctor uses isolated
+temporary samples. This verifies analyzer availability, not the dependencies of a specific project.
+Global JSON includes `"scope": "global"` with null index and watcher fields.
+
+A local `.codegraph`, `.git`, language manifest or supported source file in the current directory
+selects project checks outside your home directory. An explicit `--root DIR` or `--config FILE` also
+selects project checks. Use `--root .` for an unmarked project with only nested sources.
+
+Doctor compares configured and effective modes for each workspace. It checks paths and settings
+without starting analyzers. `ready` means the initial checks passed. `unchecked` means a requirement
+still needs a live check. Workspace grouping is approximate until the check resolves project
+membership.
 
 ```bash
 codegraph doctor
-codegraph doctor --check --lang rust
+codegraph doctor --full
+codegraph doctor --check --full --lang rust
 codegraph doctor --check --all --json
 ```
 
@@ -372,6 +385,7 @@ expressions and ambiguous producers can leave gaps.
 | `--foreground` | Keep the editor client attached to the project |
 | `--all` | Inspect alternative modes with doctor or stop all clients with stop |
 | `--check` | Run live analyzer checks with doctor |
+| `--full` | Show grouped checks and fixes with doctor |
 | `--events` | Stream [editor events](#editor-events) for `index` or `start`. Add `--foreground` to keep receiving updates |
 | `--enrich` | On start, warm up to eight impact trees. Optionally supply named targets or positions |
 | `--detach` | Start or stop a hook connection |

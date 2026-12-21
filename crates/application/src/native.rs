@@ -86,7 +86,12 @@ pub fn known(lang: &str) -> bool {
 pub fn binary(lang: &str) -> Option<PathBuf> {
     driver(lang)?;
     let name = format!("codegraph-native-{lang}");
-    let dir = std::env::current_exe().ok()?.parent()?.to_owned();
+    let dir = std::env::current_exe()
+        .ok()?
+        .canonicalize()
+        .ok()?
+        .parent()?
+        .to_owned();
     let override_path = std::env::var_os(format!("CODEGRAPH_NATIVE_{}", lang.to_ascii_uppercase()))
         .map(PathBuf::from);
     let candidates = if let Some(p) = override_path {

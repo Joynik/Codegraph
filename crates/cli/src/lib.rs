@@ -9,7 +9,7 @@ pub const VERSION: &str = env!("CODEGRAPH_PRODUCT_VERSION");
 pub enum Mode {
     /// Create project files, index sources and warm the servers.
     Init,
-    /// Inspect configured and effective modes per workspace. Use --check to run probes.
+    /// Check project or global settings. Use --check for live probes and --full for details.
     Doctor,
     /// Install or update the bundled project skill (skill install|update).
     Skill,
@@ -96,6 +96,10 @@ pub struct Args {
     #[arg(long)]
     #[serde(skip)]
     pub check: bool,
+    /// Show grouped diagnostics and suggested fixes (doctor).
+    #[arg(long)]
+    #[serde(skip)]
+    pub full: bool,
     /// Inspect all supported modes (doctor) or release every client (stop).
     #[arg(long, conflicts_with = "detach")]
     #[serde(default)]

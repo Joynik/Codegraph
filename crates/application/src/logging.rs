@@ -80,6 +80,11 @@ pub(crate) fn kind(error: &anyhow::Error) -> &'static str {
         _ => "operation_failed",
     }
 }
+pub(crate) fn doctor_failure(check: &'static str) {
+    if let Some(path) = directory() {
+        let _ = append(&path, "doctor", check, None);
+    }
+}
 pub(crate) fn error(stage: &'static str, e: &anyhow::Error) {
     if let Some(path) = directory() {
         let _ = append(&path, stage, kind(e), None);
