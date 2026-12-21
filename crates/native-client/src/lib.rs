@@ -16,7 +16,15 @@ pub fn execute(
     timeout: u64,
     limit: u64,
 ) -> Result<NativeDelta> {
-    let output = launch(bin, base, roots, Some(request), timeout, limit, &[])?;
+    let output = launch(
+        bin,
+        base,
+        roots,
+        Input::Prepared(request),
+        timeout,
+        limit,
+        &[],
+    )?;
     Ok(serde_json::from_reader(BufReader::new(output))?)
 }
 
@@ -28,35 +36,64 @@ pub fn graph(
     limit: u64,
     env: &[(&str, String)],
 ) -> Result<codegraph_api::NativeGraph> {
-    let output = launch(bin, base, roots, None, timeout, limit, env)?;
+    let output = launch(bin, base, roots, Input::Workspace, timeout, limit, env)?;
     Ok(serde_json::from_reader(BufReader::new(output))?)
+}
+
+/// Analyze exactly the paths selected by project discovery. No syntax facts are sent.
+pub fn graph_files(
+    bin: &Path,
+    base: &Path,
+    files: &[&Path],
+    timeout: u64,
+    limit: u64,
+    env: &[(&str, String)],
+) -> Result<codegraph_api::NativeGraph> {
+    let output = launch(
+        bin,
+        base,
+        &[base.to_owned()],
+        Input::Files(files),
+        timeout,
+        limit,
+        env,
+    )?;
+    Ok(serde_json::from_reader(BufReader::new(output))?)
+}
+
+enum Input<'a> {
+    Workspace,
+    Prepared(&'a NativeInput),
+    Files(&'a [&'a Path]),
 }
 
 fn launch(
     bin: &Path,
     base: &Path,
     roots: &[PathBuf],
-    request: Option<&NativeInput>,
+    request: Input<'_>,
     timeout: u64,
     limit: u64,
     env: &[(&str, String)],
 ) -> Result<std::fs::File> {
     let mut input = BufWriter::new(tempfile::tempfile()?);
-    if let Some(request) = request {
-        serde_json::to_writer(&mut input, request)?;
+    match request {
+        Input::Prepared(data) => serde_json::to_writer(&mut input, data)?,
+        Input::Files(paths) => serde_json::to_writer(&mut input, paths)?,
+        Input::Workspace => (),
     }
     let mut input = input.into_inner()?;
     input.rewind()?;
     let mut output = tempfile::tempfile()?;
     let mut command = Command::new(bin);
-    if request.is_none() {
+    if !matches!(request, Input::Prepared(_)) {
         command
             .env_remove("CODEGRAPH_NATIVE_CHILD")
             .envs(env.iter().map(|(k, v)| (*k, v)));
     }
     command
         .current_dir(base)
-        .arg(if request.is_some() {
+        .arg(if matches!(request, Input::Prepared(_)) {
             "--prepared"
         } else {
             "--graph"

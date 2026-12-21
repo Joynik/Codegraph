@@ -95,10 +95,10 @@ Use `[rust-lsp].command` for the executable and arguments. The Rust LSP adapter 
 `rust-analyzer`. Changing the executable name does not change the adapter. Global and local keys
 merge separately. Explicit configuration replaces both.
 
-Rust supports `mode = "native"` for a saved worker graph. The optional `[rust-native]` section
+Rust and Python support `mode = "native"`. Each section (`[rust-native]` or `[python-native]`)
 accepts `threads` (1–64) and `timeout` in seconds (1–86400). Set `backend = "native"` under
-`[rust-dynamic]` for on-demand refresh with `mode = "dynamic"`. This backend also applies when an
-indexed language switches to dynamic through watcher fallback. Indexed itself requires an enabled
+`[rust-dynamic]` or `[python-dynamic]` for on-demand refresh in dynamic mode. This also applies when
+an indexed language switches to dynamic through watcher fallback. Indexed itself requires an enabled
 server. Defaults remain `syntax`, fallback off and `backend = "lsp"`.
 
 The optional [Rust Native worker](modules.md#optional-native-analysis) runs separately from LSP. Do
@@ -132,7 +132,7 @@ checks the version during normal parsing. It skips the merge for a current file.
 project settings update independently, including projects reopened after a long break. Use
 `codegraph init --index-only --no-skill` to create missing files.
 
-Codegraph 0.6.1 ships [template version 9](../config.toml). The CLI manages the number. Analyzer
+Codegraph 0.8.1 ships [template version 12](../config.toml). The CLI manages the number. Analyzer
 settings live in each language section. Commands, timeouts and server options belong in
 `[rust-lsp]`, `[swift-lsp]`, `[python-lsp]`, `[javascript-lsp]`, `[dart-lsp]`, `[html-lsp]` or
 `[css-lsp]`. JavaScript and TypeScript share `[javascript]` and `[javascript-lsp]`. Older

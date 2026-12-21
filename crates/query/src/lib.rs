@@ -163,12 +163,26 @@ impl Traversal {
                     ""
                 };
                 let relation = if call.render { "renders" } else { "calls" };
-                let detail = if outgoing {
+                let conditional =
+                    src.conditional_sites.contains(&(call.line, call.col)) && !call.confirmed;
+                let detail = if outgoing && conditional {
+                    // Different destinations may have both a shared call site and
+                    // the same label. Keep definition identity in every output mode.
+                    format!(
+                        "from {} to {}:{}:{}{mark}",
+                        node.label(),
+                        g.files[next.0].path.display(),
+                        child.line,
+                        child.col
+                    )
+                } else if outgoing {
                     format!("from {}{mark}", node.label())
                 } else {
                     format!("{relation} {}{mark}", node.label())
                 };
-                let provenance = if policy.uses_worker(&src.path) {
+                let provenance = if conditional {
+                    "conditional?nativegraph"
+                } else if policy.uses_worker(&src.path) {
                     "nativegraph"
                 } else if destination(call).is_some()
                     && !(call.confirmed

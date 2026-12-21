@@ -638,7 +638,9 @@ impl<G: Backend> Index<G> {
             }
             for fact in &index.facts {
                 let file = &fact.file_site.file;
-                if snapshot.files.get(file) == index.snapshot.files.get(file) {
+                if snapshot.files.contains_key(file)
+                    && snapshot.files.get(file) == index.snapshot.files.get(file)
+                {
                     facts.push(fact.clone())
                 }
             }
@@ -722,6 +724,7 @@ impl<G: Backend> Index<G> {
             if let Some(mut entry) = slot {
                 if let Some(m) = provider {
                     entry.module.functions = m.functions;
+                    entry.module.conditional_sites = m.conditional_sites;
                     entry.module.links_incomplete |= m.links_incomplete;
                 }
                 graph.files.push(entry.module);
@@ -735,6 +738,7 @@ impl<G: Backend> Index<G> {
 
         for file in snapshot.configs.keys() {
             let info = G::config(root, file);
+            G::bridge_config(root, file, &info, &mut facts);
             graph.configs.insert(file.clone(), info);
         }
         let current = if isolated {

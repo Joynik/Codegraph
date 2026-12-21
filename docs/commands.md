@@ -95,7 +95,7 @@ to limit enrichment. Use `--syntax-only` to avoid launching servers. Use `--stat
 dispatch. Use `--root` to limit indexing. For queries, a file position can distinguish identical
 names.
 
-In Native mode, dependency checks run offline before analysis. For a trusted project, use
+In Rust Native mode, dependency checks run offline before analysis. For a trusted project, use
 `codegraph index --fetch-deps` to allow a one-time download of missing dependencies and rebuild the
 snapshot even if the sources are unchanged. This can contact registries and Git hosts. The option
 does not enable downloads for watch, queries or later indexing. Rust uses a temporary copy of
@@ -124,6 +124,10 @@ never supplies query results. Use `--timings` to separate startup from analysis.
 A synchronized server reuses unaffected references after trailing blank lines or an isolated
 function addition or removal at the end of a file. Changes to imports, shared names and settings
 trigger a full language pass.
+
+For [Python Native](../tools/python-native/README.md), set `mode = "native"` in `[python]` and run
+`index` or `watch`. Select `dynamic` with `backend = "native"` in `[python-dynamic]` for on-demand
+refresh. Use one Python project root per invocation.
 
 For [Rust Native](modules.md#optional-native-analysis), set `mode = "native"` under `[rust]`. Run
 `index` or `watch` to refresh it. Select `dynamic` and `[rust-dynamic]` with `backend = "native"` to

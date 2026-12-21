@@ -1,13 +1,13 @@
 # Analysis modes
 # syntax  - Build and query the graph with Tree-sitter alone.
-# native  - Build a saved graph with the language worker, without LSP (Rust only).
+# native  - Build a saved graph with the language worker, without LSP (Rust and Python).
 # indexed - Add LSP results during indexing and watching. Queries use the saved graph.
 # dynamic - Also ask LSP when a query needs more information. Save verified links for reuse.
 # LSP modes use syntax when LSP is disabled, unconfigured or unavailable.
 # Dynamic with a native backend refreshes a missing or stale graph on demand.
 
 # Codegraph manages this version. Do not change it manually.
-config_version = 11
+config_version = 12
 
 [global]
 # Include source excerpts in compact impact, callers and callees results.
@@ -86,9 +86,10 @@ dynamic_fallback = false
 # optimize_modules = true
 
 [python]
-# Choose syntax, indexed or dynamic. For indexed and dynamic, uncomment
-# both enabled and command in [python-lsp]. If LSP is disabled, the command
-# is missing or the server is unavailable, Codegraph uses syntax.
+# Native uses the bundled ty worker without an LSP server. Project dependencies
+# affect import resolution. Run codegraph index or codegraph watch to refresh.
+# For indexed or dynamic with LSP, uncomment enabled and command in [python-lsp].
+# If the worker or server is unavailable, Codegraph uses syntax.
 mode = "syntax"
 
 # In indexed mode, use dynamic queries when the watcher is unavailable.
@@ -96,6 +97,16 @@ dynamic_fallback = false
 
 # Select the syntax parser.
 # syntax = "tree-sitter"
+
+[python-native]
+# Optional worker thread count and total time budget in seconds.
+# threads = 3
+# timeout = 300
+
+[python-dynamic]
+# Choose lsp (default) or native for dynamic mode and dynamic_fallback.
+# The native backend does not use [python-lsp].
+# backend = "lsp"
 
 [python-lsp]
 # Allow LSP with an explicit command. Set false to disable it for this project.

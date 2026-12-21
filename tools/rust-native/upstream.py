@@ -2,21 +2,23 @@
 
 import argparse
 import hashlib
-import io
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "native"))
+import native_update as native
+
 KEYS = ("hir", "hir_def", "hir_ty")
 REL = Path("tools/rust-native/upstream")
-PREFIX = "module/rust/native/"
 
 
 def run(*cmd, cwd=HERE):
@@ -91,30 +93,11 @@ def unpack(dest, pin):
 
 
 def apply(source, patches):
-    series = sorted(patches.glob("*.patch"))
-    require(series, "missing patch series")
-    for patch in series:
-        for flags in (["--check"], []):
-            run("git", "apply", "-p0", *flags, patch.resolve(), cwd=source)
-
-
-def tree(root):
-    return {
-        p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-        for p in root.rglob("*")
-        if p.is_file()
-    }
+    native.apply(source, patches)
 
 
 def check_branch(root, branch):
-    ref = PREFIX + branch + ":" + REL.as_posix()
-    # Read the committed tree even when the worktree contains unrelated edits.
-    with tempfile.TemporaryDirectory() as tmp:
-        raw = subprocess.check_output(["git", "archive", ref], cwd=HERE.parents[1])
-
-        with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
-            archive.extractall(tmp, filter="data")
-        require(tree(root) == tree(Path(tmp)), f"{branch} differs from pinned sources")
+    native.verify_branch(HERE.parents[1], "rust", REL, branch, root)
 
 
 def prepare(pin, branches=False):
@@ -131,7 +114,7 @@ def prepare(pin, branches=False):
         target = HERE / "upstream"
         if target.exists():
             require(
-                tree(stage) == tree(target),
+                native.tree(stage) == native.tree(target),
                 "local sources changed, keep them and stage in a fresh directory",
             )
         else:
@@ -192,15 +175,7 @@ def candidate(dest, old, version, online):
     original = dest / "original"
     original.mkdir()
     unpack(original, pin)
-    new = dest / REL.parent
-    shutil.copytree(
-        HERE,
-        new,
-        ignore=shutil.ignore_patterns(
-            "upstream", "target", ".git", "__pycache__", ".ruff_cache"
-        ),
-    )
-    shutil.copytree(HERE.parents[1] / "crates/api", dest / "crates/api")
+    new = native.stage_adapter(HERE, dest)
     shutil.copytree(original, new / "upstream")
     manifest = new / "Cargo.toml"
     manifest.write_text(
@@ -218,17 +193,10 @@ def candidate(dest, old, version, online):
     pin["salsa"] = salsa.pop()
     validate(new, pin)
     (new / "upstream.json").write_text(json.dumps(pin, indent=2) + "\n")
-    run("cargo", "build", "--locked", "--offline", "--release", cwd=new)
-    # Exercise the same adapter on pristine packages first.
-    run("cargo", "test", "--locked", "--offline", "--release", cwd=new)
-    shutil.copy2(
-        new / "target/release/codegraph-native", dest / "codegraph-native-original"
-    )
+    native.build_worker(new, "codegraph-native", dest / "codegraph-native-original")
     apply(new / "upstream", new / "patches")
-    run("cargo", "build", "--locked", "--offline", "--release", cwd=new)
-    run("cargo", "test", "--locked", "--offline", "--release", cwd=new)
+    native.build_worker(new, "codegraph-native", dest / "codegraph-native-mod")
     run("python3", "-m", "unittest", "discover", cwd=new)
-    shutil.copy2(new / "target/release/codegraph-native", dest / "codegraph-native-mod")
     print("Candidate ready for review", new)
 
 

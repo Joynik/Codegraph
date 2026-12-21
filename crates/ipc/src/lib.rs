@@ -32,6 +32,11 @@ impl Site {
 pub enum Kind {
     Invoke(String),
     Command,
+    Scope(PathBuf),
+    Package(Vec<String>),
+    Generated,
+    Forward(String),
+    Routed(String, String),
     Register(String),
 }
 #[derive(Serialize, Deserialize, Clone)]

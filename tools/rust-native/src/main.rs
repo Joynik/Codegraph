@@ -3,6 +3,7 @@
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 mod output;
+mod profiles;
 use anyhow::{Context, Result, ensure};
 use output::Output;
 use ra_ap_cfg::{CfgAtom, CfgDiff};
@@ -59,22 +60,28 @@ fn analyze(
     if original.is_file() {
         std::fs::write(&lock, std::fs::read(&original)?)?;
     }
-    let version = std::process::Command::new("cargo")
+    // Match Sysroot::tool, including its proxy preference and toolchain override.
+    let mut probe = std::process::Command::new(ra_ap_toolchain::Tool::Cargo.prefer_proxy());
+    if std::env::var_os("RUSTUP_TOOLCHAIN").is_none() {
+        probe.env("RUSTUP_TOOLCHAIN", &root_dir);
+    }
+    let version = probe
         .arg("--version")
         .current_dir(workspace)
         .env("RUSTUP_AUTO_INSTALL", "0")
         .output()?;
-    let private = String::from_utf8_lossy(&version.stdout)
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.split_once('.'))
-        .and_then(|(a, b)| {
-            Some((
-                a.parse::<u32>().ok()?,
-                b.split('.').next()?.parse::<u32>().ok()?,
-            ))
-        })
-        .is_some_and(|v| v >= (1, 97));
+    let private = version.status.success()
+        && String::from_utf8_lossy(&version.stdout)
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.split_once('.'))
+            .and_then(|(a, b)| {
+                Some((
+                    a.parse::<u32>().ok()?,
+                    b.split('.').next()?.parse::<u32>().ok()?,
+                ))
+            })
+            .is_some_and(|v| v >= (1, 97));
     let mut cargo = CargoConfig {
         all_targets: true,
         set_test: true,
@@ -152,6 +159,7 @@ fn analyze(
             ..Default::default()
         });
     }
+    let mut guards = profiles::Guards::default();
     let mut defs = HashMap::new();
     let mut work = Vec::new();
     if out.graph.is_none() {
@@ -163,6 +171,9 @@ fn analyze(
         let text = analysis.file_text(file_id)?;
         // Match Analysis::parse without retaining discovery trees across the workspace.
         let file = ra_ap_syntax::SourceFile::parse(&text, ra_ap_syntax::Edition::CURRENT).tree();
+        if out.graph.is_some() && text.contains("cfg") {
+            guards.collect(i, path, &file);
+        }
         let starts: Vec<_> = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(p, _)| p + 1))
             .collect();
@@ -383,6 +394,10 @@ fn analyze(
                         ws.external.push((*site, peers[&id].clone(), line, col));
                         None
                     }
+                    Some(Target::Outside) => {
+                        guards.exclude(*site);
+                        None
+                    }
                     Some(Target::Local(point)) => Some(point),
                     None => None,
                 };
@@ -403,6 +418,9 @@ fn analyze(
                 }
             }
         }
+    }
+    if let Some(ws) = out.graph.as_mut().and_then(|g| g.workspaces.last_mut()) {
+        guards.resolve(&mut host, ws, work, &defs, &files, &pool)?;
     }
     if out.graph.is_none() {
         eprintln!(
@@ -428,6 +446,7 @@ type Work = (FilePosition, Point, Point);
 type Defs = HashMap<(ra_ap_ide::FileId, TextSize), Point>;
 #[derive(Clone, Copy)]
 enum Target {
+    Outside,
     Local(Point),
     Peer(ra_ap_ide::FileId, TextSize),
 }
@@ -444,6 +463,7 @@ fn resolve_groups(
             let db = &*db;
             let mut cache = HashMap::new();
             let mut rows = Vec::with_capacity(group.len());
+            let mut fallback = HashMap::new();
             let sema = Semantics::new(db);
             let file = sema.parse_guess_edition(group[0].0.file_id);
             for &(pos, _, _) in group {
@@ -459,7 +479,8 @@ fn resolve_groups(
                 let dest = {
                     let function = if macro_site {
                         let mut found = None;
-                        'outer: for t in sema.descend_into_macros_no_opaque(token, false) {
+                        let mut ambiguous = false;
+                        'outer: for t in sema.descend_into_macros_no_opaque(token.clone(), false) {
                             let Some(class) = t
                                 .value
                                 .parent()
@@ -481,19 +502,36 @@ fn resolve_groups(
                                     };
                                     if found.is_some_and(|prev| prev != f) {
                                         found = None;
+                                        ambiguous = true;
                                         break 'outer;
                                     }
                                     found = Some(f);
                                 }
                             }
                         }
-                        found
+                        if ambiguous {
+                            None
+                        } else {
+                            found.or_else(|| joined_call(&sema, &token))
+                        }
                     } else if let Some(method) = parent.parent().and_then(ast::MethodCallExpr::cast)
                     {
                         if dual {
                             conversion(&sema, &method).or_else(|| sema.resolve_method_call(&method))
                         } else {
-                            sema.resolve_method_call(&method)
+                            sema.resolve_method_call(&method).or_else(|| {
+                                let receiver = sema
+                                    .type_of_expr(&method.receiver()?)?
+                                    .original
+                                    .strip_references();
+                                let adt = receiver.as_adt()?;
+                                if receiver.type_arguments().next().is_some() {
+                                    return None;
+                                }
+                                let methods =
+                                    fallback.entry(adt).or_insert_with(|| inherent(db, adt));
+                                methods.get(token.text()).copied().flatten()
+                            })
                         }
                     } else {
                         parent
@@ -504,18 +542,22 @@ fn resolve_groups(
                                 _ => None,
                             })
                     };
-                    function.and_then(|f| {
-                        *cache.entry(f).or_insert_with(|| {
-                            let source = f.source(db)?;
-                            let id = source.file_id.file_id()?.file_id(db);
-                            let offset = source.value.name()?.syntax().text_range().start();
-                            defs.get(&(id, offset))
-                                .copied()
-                                .map(Target::Local)
-                                .or_else(|| {
-                                    peers.contains_key(&id).then_some(Target::Peer(id, offset))
-                                })
-                        })
+                    function.map(|f| {
+                        *cache
+                            .entry(f)
+                            .or_insert_with(|| {
+                                let source = f.source(db)?;
+                                let id = source.file_id.file_id()?.file_id(db);
+                                let offset = source.value.name()?.syntax().text_range().start();
+                                defs.get(&(id, offset))
+                                    .copied()
+                                    .map(Target::Local)
+                                    .or_else(|| {
+                                        peers.contains_key(&id).then_some(Target::Peer(id, offset))
+                                    })
+                            })
+                            .as_ref()
+                            .unwrap_or(&Target::Outside)
                     })
                 };
                 rows.push(dest);
@@ -593,6 +635,92 @@ fn main() -> Result<()> {
 
 // Follow the four standard conversion cases from rust-analyzer navigation
 // (ra_ap_ide 0.0.370, goto_definition.rs), returning the HIR function directly.
+// Partial workspaces can lack a generated Deref::Target. An exact nominal
+// receiver still identifies unique non-generic inherent methods in its module.
+fn inherent(
+    db: &ra_ap_ide_db::RootDatabase,
+    adt: ra_ap_hir::Adt,
+) -> HashMap<String, Option<ra_ap_hir::Function>> {
+    use ra_ap_hir::{AssocItem, HasCrate, Impl};
+    let mut methods = HashMap::new();
+    if !adt.krate(db).origin(db).is_local() {
+        return methods;
+    }
+    for imp in Impl::all_in_module(db, adt.module(db)) {
+        if imp.trait_(db).is_some()
+            || imp.self_ty(db).as_adt() != Some(adt)
+            || imp
+                .source(db)
+                .is_none_or(|src| src.value.trait_().is_some())
+        {
+            continue;
+        }
+        for item in imp.items(db) {
+            if let AssocItem::Function(f) = item
+                && f.has_self_param(db)
+            {
+                methods
+                    .entry(f.name(db).as_str().to_owned())
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(f));
+            }
+        }
+    }
+    methods
+}
+
+// A missing proc macro leaves argument tokens unexpanded. Only accept
+// complete qualified calls at the start of an expression argument.
+fn joined_call(
+    sema: &Semantics<'_, ra_ap_ide_db::RootDatabase>,
+    token: &ra_ap_syntax::SyntaxToken,
+) -> Option<ra_ap_hir::Function> {
+    use ra_ap_hir::{ItemInNs, ModPath, Name, PathKind};
+    let tree = ast::TokenTree::cast(token.parent()?)?;
+    let call = ast::MacroCall::cast(tree.syntax().parent()?)?;
+    let path = call.path()?.syntax().text().to_string();
+    let (ns, name) = path.split_once("::")?;
+    if !matches!(ns, "tokio" | "futures" | "futures_util") || !matches!(name, "join" | "try_join") {
+        return None;
+    }
+    let mut parts = vec![Name::new_root(token.text())];
+    let mut prev = token.prev_token()?;
+    while parts.len() < 16 {
+        while prev.kind().is_trivia() {
+            prev = prev.prev_token()?;
+        }
+        match prev.text() {
+            "," | "(" | "[" | "{" => break,
+            "::" => {}
+            ":" => {
+                prev = prev.prev_token()?;
+                if prev.text() != ":" {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        let id = prev.prev_token()?;
+        if id.kind() != SyntaxKind::IDENT {
+            return None;
+        }
+        parts.push(Name::new_root(id.text()));
+        prev = id.prev_token()?;
+    }
+    if !(2..16).contains(&parts.len()) {
+        return None;
+    }
+    let path = ModPath::from_segments(PathKind::Plain, parts.into_iter().rev());
+    let mut fns = sema
+        .resolve_mod_path(call.syntax(), &path)?
+        .filter_map(|item| match item {
+            ItemInNs::Values(ModuleDef::Function(f)) => Some(f),
+            _ => None,
+        });
+    let first = fns.next()?;
+    fns.next().is_none().then_some(first)
+}
+
 fn conversion(
     sema: &Semantics<'_, ra_ap_ide_db::RootDatabase>,
     call: &ast::MethodCallExpr,

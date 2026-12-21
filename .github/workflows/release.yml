@@ -30,7 +30,7 @@ jobs:
             platform: linux-arm64
             arch: aarch64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
       PLATFORM: ${{ matrix.platform }}
@@ -59,6 +59,12 @@ jobs:
           cargo build --locked --release --manifest-path tools/rust-native/Cargo.toml
           cargo test --locked --release --manifest-path tools/rust-native/Cargo.toml
           cp target/release/codegraph-native target/release/codegraph-native-rust
+      - name: Build and test Python Native
+        run: |
+          bash tools/python-native/prepare.sh --fetch
+          cargo build --locked --release --manifest-path tools/python-native/Cargo.toml
+          cargo test --locked --release --manifest-path tools/python-native/Cargo.toml
+          cp tools/ty-source/LICENSE target/release/LICENSE-ty
       - name: Package and test the standalone executable
         run: |
           binary=target/release/codegraph
@@ -68,10 +74,12 @@ jobs:
             codesign --verify --strict "$binary"
             codesign --force --sign - target/release/codegraph-native-rust
             codesign --verify --strict target/release/codegraph-native-rust
+            codesign --force --sign - target/release/codegraph-native-python
+            codesign --verify --strict target/release/codegraph-native-python
           fi
           archive="codegraph-$VERSION-$PLATFORM.tar.gz"
           ln -s codegraph target/release/cg
-          tar -czf "$archive" -C target/release codegraph cg codegraph-native-rust -C "$GITHUB_WORKSPACE" LICENSE README.md
+          tar -czf "$archive" -C target/release codegraph cg codegraph-native-rust codegraph-native-python LICENSE-ty -C "$GITHUB_WORKSPACE" LICENSE README.md
           staging=$(mktemp -d)
           tar -xzf "$archive" -C "$staging"
           test "$("$staging/codegraph" -V)" = "codegraph $VERSION"
@@ -80,6 +88,11 @@ jobs:
           printf '[rust]\nmode="native"\n' > "$staging/native.toml"
           "$staging/codegraph" index --config "$staging/native.toml" --root "$staging/probe"
           "$staging/codegraph" callees check --json --config "$staging/native.toml" --root "$staging/probe" | jq -e 'any(.rows[]; .kind | contains("nativegraph"))'
+          mkdir "$staging/python"
+          printf 'def target(): pass\ndef caller(): target()\n' > "$staging/python/app.py"
+          printf '[python]\nmode="native"\n' > "$staging/python.toml"
+          "$staging/codegraph" index --config "$staging/python.toml" --root "$staging/python"
+          "$staging/codegraph" callees caller --json --config "$staging/python.toml" --root "$staging/python" | jq -e 'any(.rows[]; .kind | contains("nativegraph"))'
           mkdir "$staging/example"
           echo 'fn example() {}' > "$staging/example/lib.rs"
           HOME="$staging" "$staging/codegraph" init --index-only --root "$staging/example"

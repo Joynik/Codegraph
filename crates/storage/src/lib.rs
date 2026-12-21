@@ -23,6 +23,13 @@ pub trait Backend:
         tree: tree_sitter::Node,
         facts: &mut Vec<bridges::Fact>,
     );
+    fn bridge_config(
+        _root: &Path,
+        _file: &Path,
+        _info: &codegraph_core::graph::config::ConfigFile,
+        _facts: &mut Vec<bridges::Fact>,
+    ) {
+    }
     fn link_bridges(
         facts: &[bridges::Fact],
         apps: &std::collections::BTreeSet<PathBuf>,
