@@ -936,12 +936,19 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
                     } else {
                         complete += 1;
                     }
+                    // The same conditional call can have several destinations.
+                    // Count its location once, regardless of target ordering.
+                    let mut counted = std::collections::HashSet::new();
                     for c in m
                         .functions
                         .iter()
                         .flat_map(|f| &f.calls)
                         .filter(|c| !c.callback)
                     {
+                        let position = (c.line, c.col);
+                        if m.conditional_sites.contains(&position) && !counted.insert(position) {
+                            continue;
+                        }
                         sites += 1;
                         resolved += usize::from(c.to.is_some());
                     }
