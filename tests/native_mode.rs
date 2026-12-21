@@ -406,3 +406,91 @@ echo '{"version":3,"language":"rust","workspaces":[{"files":["sub/src/lib.rs"],"
         .count();
     assert_eq!((dependency_runs, count), (2, 3));
 }
+
+fn slow_project(base: &Path, script: &str, timeout: u64) -> Command {
+    let root = base.join("probe");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "pub fn foo(){}").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='probe'\nversion='0.1.0'\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(
+        base.join("settings.toml"),
+        format!("[rust]\nmode='native'\n[rust-native]\ntimeout={timeout}\n"),
+    )
+    .unwrap();
+    let worker = base.join("worker");
+    fs::write(&worker, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph"));
+    cmd.current_dir(root)
+        .env("HOME", base)
+        .env("TMPDIR", base)
+        .env("CODEGRAPH_NATIVE_RUST", worker)
+        .args(["index", "--config"])
+        .arg(base.join("settings.toml"));
+    cmd
+}
+
+#[test]
+fn metadata_respects_native_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let mut cmd = slow_project(&base, "exit 1", 1);
+    fs::create_dir_all(base.join("probe/sub/src")).unwrap();
+    fs::write(
+        base.join("probe/sub/Cargo.toml"),
+        "[package]\nname='sub'\nversion='0.1.0'",
+    )
+    .unwrap();
+    fs::write(base.join("probe/sub/src/lib.rs"), "pub fn bar(){}").unwrap();
+    fs::write(
+        base.join("cargo"),
+        "#!/bin/sh\necho yes > \"$HOME/started\"\n/bin/sleep 3\ntouch \"$HOME/late\"\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(base.join("cargo"), fs::Permissions::from_mode(0o700)).unwrap();
+    let out = cmd
+        .env("PATH", format!("{}:/bin:/usr/bin", base.display()))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() && base.join("started").exists(),
+        "{out:?}"
+    );
+    assert!(!base.join("late").exists());
+}
+
+#[test]
+fn interrupt_reaps_native_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let mut child = slow_project(&base, "echo $$ > ../pid; exec /bin/sleep 10", 20)
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    let pid = loop {
+        if let Some(pid) = fs::read_to_string(base.join("pid"))
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok())
+        {
+            break pid;
+        }
+        assert!(start.elapsed().as_secs() < 6 && child.try_wait().unwrap().is_none());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    // SAFETY: signal our own command and probe its worker.
+    unsafe {
+        libc::kill(child.id() as i32, libc::SIGINT);
+    }
+    assert!(!child.wait().unwrap().success());
+    let alive = unsafe { libc::kill(pid, 0) == 0 };
+    if alive {
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        }
+    }
+    assert!(!alive);
+}
