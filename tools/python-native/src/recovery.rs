@@ -12,6 +12,7 @@ use ty_python_semantic::ResolvedDefinition;
 use ty_python_semantic::{
     ImportAliasResolution, SemanticModel, definitions_for_attribute, definitions_for_name,
 };
+mod dispatch;
 mod types;
 use types::Context;
 
@@ -28,7 +29,9 @@ pub(super) fn resolve(
     for &source in sources {
         classes.index(db, db.program_file(source));
     }
-    let mut seen: HashSet<_> = ws.sites.iter().map(|s| s.1).collect();
+    classes.index_overrides();
+    let mut seen: HashMap<_, _> = ws.sites.iter().filter_map(|s| Some((s.1, s.2?))).collect();
+    let mut uncertain = HashSet::new();
     for (id, &source) in sources.iter().enumerate() {
         let file = db.program_file(source);
         let text = source_text(db, source);
@@ -43,13 +46,19 @@ pub(super) fn resolve(
             source,
             classes: &mut classes,
             context: Context::default(),
+            uncertain: &mut uncertain,
+            nonlocal: Vec::new(),
             caller: None,
             seen: &mut seen,
             ws,
         };
         pass.visit_body(&module.syntax().body);
     }
-    ws.sites.sort_unstable_by_key(|s| s.1);
+    ws.conditional
+        .extend(uncertain.into_iter().filter(|s| seen.contains_key(s)));
+    ws.conditional.sort_unstable();
+    ws.conditional.dedup();
+    ws.sites.sort_unstable_by_key(|s| (s.1, s.2));
 }
 
 struct Pass<'a> {
@@ -61,7 +70,9 @@ struct Pass<'a> {
     classes: &'a mut types::Classes,
     context: Context,
     caller: Option<Point>,
-    seen: &'a mut HashSet<Point>,
+    seen: &'a mut HashMap<Point, Point>,
+    uncertain: &'a mut HashSet<Point>,
+    nonlocal: Vec<String>,
     ws: &'a mut NativeWorkspace,
 }
 
@@ -74,7 +85,10 @@ impl Pass<'_> {
             _ => return,
         };
         let site = self.lines.point(offset);
-        if self.seen.contains(&site) {
+        if !callback {
+            self.dispatch(expr, caller, site);
+        }
+        if self.seen.contains_key(&site) {
             return;
         }
         let mut candidates = match expr {
@@ -107,6 +121,7 @@ impl Pass<'_> {
             None
         };
         let mut conditional = false;
+        let mut rebound = false;
         for candidate in candidates {
             let Some(def) = candidate.definition() else {
                 conditional = true;
@@ -117,6 +132,7 @@ impl Pass<'_> {
                 continue;
             }
             let loc = candidate.focus_range(self.db);
+            rebound |= self.classes.rebound.contains(&(loc.file(), loc.start()));
             if self.classes.property((loc.file(), loc.start())) {
                 return;
             }
@@ -130,12 +146,12 @@ impl Pass<'_> {
             target = Some(point);
         }
         if let Some(to) = target {
-            self.seen.insert(site);
+            self.seen.insert(site, to);
             self.ws.sites.push((caller, site, Some(to)));
             if callback {
                 self.ws.callbacks.push(site)
             }
-            if conditional {
+            if conditional && !rebound {
                 self.ws.conditional.push(site)
             }
         }
@@ -164,7 +180,15 @@ impl<'a> Visitor<'a> for Pass<'_> {
             self.context.class = None;
             let old = self.caller;
             self.caller = self.defs.get(&(self.source, f.name.start())).copied();
+            let previous = self.nonlocal.len();
+            for stmt in &f.body {
+                if let Stmt::Nonlocal(n) = stmt {
+                    self.nonlocal
+                        .extend(n.names.iter().map(ToString::to_string));
+                }
+            }
             self.visit_body(&f.body);
+            self.nonlocal.truncate(previous);
             self.caller = old;
             self.context = parent;
         } else if let Stmt::ClassDef(c) = stmt {

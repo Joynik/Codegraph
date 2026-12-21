@@ -13,13 +13,19 @@ pub(super) struct Classes {
     items: HashMap<Key, Class>,
     returns: HashMap<Key, (Key, bool)>,
     properties: HashSet<Key>,
+    pub(super) rebound: HashSet<Key>,
+    overrides: HashMap<Key, HashSet<String>>,
 }
 struct Class {
     bases: Vec<Key>,
     methods: HashMap<String, Key>,
+    fields: HashSet<String>,
 }
 
-fn binding<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Option<ResolvedDefinition<'db>> {
+pub(super) fn binding<'db>(
+    model: &SemanticModel<'db>,
+    expr: &Expr,
+) -> Option<ResolvedDefinition<'db>> {
     let defs = match expr {
         Expr::Name(n) => definitions_for_name(
             model,
@@ -33,7 +39,7 @@ fn binding<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Option<ResolvedDefin
     codegraph_api::single(defs.into_iter())
 }
 
-fn key(db: &ProjectDatabase, def: ResolvedDefinition<'_>) -> Key {
+pub(super) fn key(db: &ProjectDatabase, def: ResolvedDefinition<'_>) -> Key {
     let range = def.focus_range(db);
     (range.file(), range.start())
 }
@@ -96,8 +102,50 @@ impl Classes {
             .filter_map(|expr| binding(model, expr).map(|d| key(db, d)))
             .collect();
         let mut methods = HashMap::new();
+        let mut fields = HashSet::new();
+        let mut written = HashSet::new();
+        let mut variable = HashSet::new();
         for stmt in &c.body {
+            if let Stmt::Assign(a) = stmt {
+                for target in &a.targets {
+                    if let Expr::Name(n) = target {
+                        fields.insert(n.id.to_string());
+                        // A constructor stored on a class is an overridable default.
+                        if matches!(a.value.as_ref(), Expr::Name(_) | Expr::Attribute(_))
+                            && binding(model, &a.value)
+                                .and_then(|d| d.definition())
+                                .is_some_and(|d| matches!(d.kind(db), DefinitionKind::Class(_)))
+                        {
+                            variable.insert(n.id.to_string());
+                        }
+                        if let Expr::Call(call) = a.value.as_ref()
+                            && matches!(call.func.as_ref(),Expr::Name(wrapper) if matches!(wrapper.id.as_str(),"classmethod"|"staticmethod"))
+                            && matches!(call.arguments.args.as_ref(),[Expr::Name(arg)] if arg.id==n.id)
+                            && let Some(&method) = methods.get(n.id.as_str())
+                        {
+                            self.rebound.insert(method);
+                        }
+                    }
+                }
+            }
+            if let Stmt::AnnAssign(a) = stmt
+                && a.value.is_some()
+                && let Expr::Name(n) = a.target.as_ref()
+            {
+                fields.insert(n.id.to_string());
+            }
             if let Stmt::FunctionDef(f) = stmt {
+                let mut collector = Fields {
+                    parameters: f
+                        .parameters
+                        .iter_non_variadic_params()
+                        .skip(1)
+                        .map(|p| p.name().as_str())
+                        .collect(),
+                    written: &mut written,
+                    variable: &mut variable,
+                };
+                collector.visit_body(&f.body);
                 let at = (file, f.name.start());
                 if decorated(
                     f,
@@ -109,8 +157,71 @@ impl Classes {
                 self.return_class(db, model, f);
             }
         }
-        self.items
-            .insert((file, c.name.start()), Class { bases, methods });
+        fields.extend(written);
+        if !variable.is_empty() {
+            self.overrides
+                .entry((file, c.name.start()))
+                .or_default()
+                .extend(variable);
+        }
+        self.items.insert(
+            (file, c.name.start()),
+            Class {
+                bases,
+                methods,
+                fields,
+            },
+        );
+    }
+    // Index only declarations that can be shadowed by a concrete descendant.
+    // Keep file identities so unrelated classes with the same name never interact.
+    pub(super) fn index_overrides(&mut self) {
+        for child in self.items.values() {
+            let mut pending = child.bases.clone();
+            let mut seen = HashSet::new();
+            while let Some(base) = pending.pop() {
+                if !seen.insert(base) {
+                    continue;
+                }
+                let Some(parent) = self.items.get(&base) else {
+                    continue;
+                };
+                for field in child.fields.iter().chain(child.methods.keys()) {
+                    if parent.fields.contains(field) || parent.methods.contains_key(field) {
+                        self.overrides
+                            .entry(base)
+                            .or_default()
+                            .insert(field.clone());
+                    }
+                }
+                pending.extend(&parent.bases);
+            }
+        }
+    }
+    pub(super) fn may_override(&self, class: Key, name: &str) -> bool {
+        self.dynamic_member(class, name, 12)
+    }
+
+    fn dynamic_member(&self, class: Key, name: &str, depth: u8) -> bool {
+        if depth == 0 {
+            return true;
+        }
+        if self
+            .overrides
+            .get(&class)
+            .is_some_and(|names| names.contains(name))
+        {
+            return true;
+        }
+        let Some(item) = self.items.get(&class) else {
+            return false;
+        };
+        if item.methods.contains_key(name) || item.fields.contains(name) {
+            return false;
+        }
+        item.bases
+            .iter()
+            .any(|&base| self.dynamic_member(base, name, depth - 1))
     }
     pub fn return_class(
         &mut self,
@@ -141,7 +252,7 @@ impl Classes {
             );
         }
     }
-    fn lookup(&self, class: Key, name: &str, skip: bool, depth: u8) -> Option<Key> {
+    pub(super) fn lookup(&self, class: Key, name: &str, skip: bool, depth: u8) -> Option<Key> {
         if depth == 0 {
             return None;
         }
@@ -239,4 +350,55 @@ impl Pass<'_> {
             _ => None,
         }
     }
+}
+
+// A replaceable instance field can be populated from a constructor parameter
+// or assigned along different control-flow paths. Do not descend into closures.
+struct Fields<'a> {
+    parameters: HashSet<&'a str>,
+    written: &'a mut HashSet<String>,
+    variable: &'a mut HashSet<String>,
+}
+
+impl Fields<'_> {
+    fn parameter(&self, expr: &Expr) -> bool {
+        matches!(expr,Expr::Name(n) if self.parameters.contains(n.id.as_str()))
+    }
+
+    fn write(&mut self, target: &Expr, value: &Expr) {
+        let Expr::Attribute(attr) = target else {
+            return;
+        };
+        if !matches!(attr.value.as_ref(),Expr::Name(n) if matches!(n.id.as_str(),"self"|"cls")) {
+            return;
+        }
+        let field = attr.attr.as_str();
+        if !self.written.insert(field.to_owned())
+            || self.parameter(value)
+            || matches!(value, Expr::If(_) | Expr::BoolOp(_))
+            || matches!(value,Expr::Call(call) if self.parameter(&call.func))
+        {
+            self.variable.insert(field.to_owned());
+        }
+    }
+}
+
+impl<'ast> Visitor<'ast> for Fields<'_> {
+    fn visit_stmt(&mut self, stmt: &'ast Stmt) {
+        match stmt {
+            Stmt::FunctionDef(_) | Stmt::ClassDef(_) => {}
+            Stmt::Assign(a) => {
+                for target in &a.targets {
+                    self.write(target, &a.value);
+                }
+            }
+            Stmt::AnnAssign(a) => {
+                if let Some(value) = &a.value {
+                    self.write(&a.target, value);
+                }
+            }
+            _ => visitor::walk_stmt(self, stmt),
+        }
+    }
+    fn visit_expr(&mut self, _: &'ast Expr) {}
 }

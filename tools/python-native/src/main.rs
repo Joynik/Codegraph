@@ -336,4 +336,66 @@ mod recovery_tests {
         assert!(w.sites.is_empty());
         Ok(())
     }
+
+    #[test]
+    fn overridden_class_defaults_are_conditional() -> Result<()> {
+        let w = graph(
+            "def base(): pass\ndef custom(): pass\nclass Base:\n    handler = staticmethod(base)\n    def run(self): self.handler()\nclass Child(Base):\n    handler = staticmethod(custom)\n",
+        )?;
+        assert!(w.conditional.iter().any(|s| s.1 == 5));
+        Ok(())
+    }
+    #[test]
+    fn alternatives_are_not_definite_calls() -> Result<()> {
+        let w = graph(
+            "def a(): pass\ndef b(): pass\ndef f(flag):\n    pick = a if flag else b\n    pick()\n    for task in (a, b): task()\n",
+        )?;
+        for line in [5, 6] {
+            assert!(w.conditional.iter().any(|s| s.1 == line));
+            assert_eq!(w.sites.iter().filter(|s| s.1.1 == line).count(), 2);
+        }
+        Ok(())
+    }
+    #[test]
+    fn nonlocal_replacement_in_sibling_branch_is_not_definite() -> Result<()> {
+        let w = graph(
+            "def factory(check):\n    def inner(flag):\n        nonlocal check\n        if flag:\n            def run(): check()\n            return run\n        else:\n            def check(): pass\n    return inner\n",
+        )?;
+        assert!(
+            !w.sites
+                .iter()
+                .any(|s| s.1.1 == 5 && !w.conditional.contains(&s.1))
+        );
+        Ok(())
+    }
+    #[test]
+    fn classmethod_rebinding_preserves_identity() -> Result<()> {
+        let w = graph(
+            "class Base:\n    def build(cls): pass\n    build = classmethod(build)\nclass Child(Base): pass\ndef run(): Child.build()\n",
+        )?;
+        assert!(w.sites.iter().any(|s| s.2 == Some((0, 2, 9))));
+        assert!(w.conditional.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn branch_and_collection_dispatch_follow_reachable_targets() -> Result<()> {
+        let w = graph(
+            "def a(): pass\ndef b(): pass\ndef use(key):\n    cb = {'left':a, 'right':b}[key]\n    cb()\n    fixed = a if True else b\n    fixed()\n",
+        )?;
+        assert_eq!(w.sites.iter().filter(|s| s.1.1 == 5).count(), 2);
+        assert!(!w.sites.iter().any(|s| s.1.1 == 7 && s.2 == Some((0, 2, 5))));
+        Ok(())
+    }
+    #[test]
+    fn injected_attribute_is_not_a_definite_default() -> Result<()> {
+        let w = graph(
+            "def default(): pass\nclass Service:\n    def __init__(self, callback=default): self.callback=callback\n    def run(self): self.callback()\n",
+        )?;
+        assert!(
+            !w.sites
+                .iter()
+                .any(|s| s.1.1 == 4 && !w.conditional.contains(&s.1))
+        );
+        Ok(())
+    }
 }

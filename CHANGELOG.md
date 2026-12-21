@@ -13,6 +13,9 @@
 
 ### Fixed
 
+- Keep nested class methods out of Python lexical lookup and reject conflicting Indexed targets.
+- Preserve distinct conditional Native destinations at a shared call site. Classify Python closure
+  changes, overrides and alternative callables in branches and collections.
 - Resolve more Rust calls through assertion macros, result chains and incomplete dereference types.
 - Preserve source positions when parsing lint attributes on Rust pattern fields.
 
