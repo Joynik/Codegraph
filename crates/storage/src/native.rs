@@ -223,6 +223,7 @@ impl Batch {
                     ensure!(external.insert(site, id).is_none(), "duplicate Native peer");
                 }
                 let mut seen = HashSet::new();
+                let mut callbacks: HashSet<_> = ws.callbacks.into_iter().collect();
                 let mut conditional: HashSet<_> = ws.conditional.into_iter().collect();
                 for (from, site, to) in ws.sites {
                     let (_, j) = *defs.get(&from).context("unknown Native caller")?;
@@ -248,6 +249,8 @@ impl Batch {
                         ensure!(to.is_some(), "unresolved conditional site");
                         modules[i].conditional_sites.insert((line, col));
                     }
+                    let callback = callbacks.remove(&site);
+                    ensure!(!callback || to.is_some(), "unresolved Native callback");
                     modules[i].functions[j].calls.push(Call {
                         confirmed: false,
                         displaced: None,
@@ -259,7 +262,7 @@ impl Batch {
                         line,
                         col,
                         render: false,
-                        callback: false,
+                        callback,
                         lambda_body: false,
                         via: None,
                         immediate: false,
@@ -267,6 +270,7 @@ impl Batch {
                         to,
                     });
                 }
+                ensure!(callbacks.is_empty(), "unknown Native callback site");
                 ensure!(conditional.is_empty(), "unknown conditional site");
                 ensure!(external.is_empty(), "unknown Native peer site");
                 for m in modules {

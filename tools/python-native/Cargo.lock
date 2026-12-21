@@ -176,12 +176,14 @@ dependencies = [
  "anyhow",
  "codegraph-api",
  "ruff_db",
+ "ruff_python_ast",
  "ruff_text_size",
  "serde_json",
  "tempfile",
  "ty_ide",
  "ty_project",
  "ty_python_core",
+ "ty_python_semantic",
 ]
 
 [[package]]

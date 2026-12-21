@@ -29,8 +29,11 @@ between project functions and methods using one-based Unicode coordinates. Codeg
 result and stores a separate snapshot. The default build does not enable this driver.
 
 No installed ty server is needed. The project environment still affects import resolution. The
-prototype assumes a single Python project root. It omits callback candidates, unresolved targets,
-class-only targets and ambiguous calls. It does not implement full Syntax metadata. Check for a
+prototype assumes a single Python project root. A second pass uses the same parsed files and ty
+bindings to recover calls through cached functions, nested classes, inherited methods and factory
+results. It preserves existing targets. It flags conditional targets separately and records
+functions passed as arguments as callback candidates. A candidate does not prove execution. The
+worker skips unresolved and ambiguous calls and does not implement full Syntax metadata. Check for a
 fallback warning when the worker is missing or fails.
 
 To upgrade, review the pinned Ruff revision, prepare a fresh export and regenerate the worker

@@ -17,6 +17,8 @@ use ty_ide::{SymbolKind, document_symbols, outgoing_calls};
 use ty_project::{ProjectDatabase, ProjectMetadata, SemanticDb as _};
 use ty_python_core::ProgramFile;
 
+mod recovery;
+
 struct Lines<'a> {
     file: usize,
     text: &'a str,
@@ -98,6 +100,7 @@ fn analyze(root: &Path, files: Vec<PathBuf>) -> Result<NativeGraph> {
         files,
         ..Default::default()
     };
+    let mut sources = Vec::new();
     let mut defs = HashMap::new();
     let mut calls = BTreeMap::new();
     for (id, path) in ws.files.iter().enumerate() {
@@ -114,6 +117,7 @@ fn analyze(root: &Path, files: Vec<PathBuf>) -> Result<NativeGraph> {
             &db,
             SystemPath::from_std_path(&full).context("non UTF-8 path")?,
         )?;
+        sources.push(source);
         let text = source_text(&db, source);
         ensure!(text.read_error().is_none(), "unreadable Python source");
         let lines = Lines::new(id, text.as_str());
@@ -154,6 +158,7 @@ fn analyze(root: &Path, files: Vec<PathBuf>) -> Result<NativeGraph> {
             ws.sites.push((caller, site, Some(to)));
         }
     }
+    recovery::resolve(&db, &sources, &defs, &mut ws);
     Ok(NativeGraph {
         version: GRAPH_PROTOCOL,
         language: "python".into(),
@@ -216,6 +221,119 @@ mod tests {
         let graph = analyze(&base, vec!["valid.py".into(), "broken.py".into()])?;
         assert!(!graph.workspaces[0].partial);
         assert_eq!(graph.workspaces[0].partial_files, [1]);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    fn graph(text: &str) -> Result<NativeWorkspace> {
+        let dir = tempfile::tempdir()?;
+        let base = dir.path().canonicalize()?;
+        std::fs::write(base.join("sample.py"), text)?;
+        Ok(analyze(&base, vec!["sample.py".into()])?
+            .workspaces
+            .remove(0))
+    }
+    #[test]
+    fn nested_class_executes_in_outer_function() -> Result<()> {
+        let w = graph(
+            "def build(): pass\ndef outer():\n    class Item:\n        value = build()\n        def nested(self): build()\n",
+        )?;
+        assert!(w.sites.contains(&((0, 2, 5), (0, 4, 17), Some((0, 1, 5)))));
+        assert!(w.sites.contains(&((0, 5, 13), (0, 5, 27), Some((0, 1, 5)))));
+        Ok(())
+    }
+    #[test]
+    fn cached_function_is_a_project_target() -> Result<()> {
+        let w = graph(
+            "from functools import cache as memo\n@memo\ndef cached(): return 1\ndef f(): return cached()\n",
+        )?;
+        assert!(w.sites.contains(&((0, 4, 5), (0, 4, 17), Some((0, 3, 5)))));
+        Ok(())
+    }
+    #[test]
+    fn shadowed_names_do_not_become_methods() -> Result<()> {
+        let w = graph(
+            "def run(): pass\nclass A:\n    def set(self,run):\n        run()\n        return set()\n",
+        )?;
+        assert!(w.sites.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn function_arguments_are_candidates() -> Result<()> {
+        let w = graph("def task(): pass\ndef consume(f): pass\ndef caller(): consume(task)\n")?;
+        assert_eq!(w.callbacks, [(0, 3, 23)]);
+        assert!(w.sites.contains(&((0, 3, 5), (0, 3, 15), Some((0, 2, 5)))));
+        Ok(())
+    }
+
+    #[test]
+    fn inherited_cached_factory_method() -> Result<()> {
+        let w = graph(
+            "from functools import lru_cache\nclass Parent:\n    @lru_cache()\n    def run(self): return 1\nclass Child(Parent):\n    def call(self): return super().run()\ndef make(): return Child()\ndef f(): return make().run()\n",
+        )?;
+        for line in [6, 8] {
+            assert!(
+                w.sites
+                    .iter()
+                    .any(|(_, site, t)| site.1 == line && *t == Some((0, 4, 9)))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_switch_is_conditional() -> Result<()> {
+        let w = graph(
+            "import os\nif os.getenv('MODE'):\n    from os import getcwd as choose\nelse:\n    def choose(): return '.'\ndef f(): return choose()\n",
+        )?;
+        assert_eq!(w.conditional, [(0, 6, 17)]);
+        Ok(())
+    }
+
+    #[test]
+    fn version_specific_definition() -> Result<()> {
+        let w = graph(
+            "import sys\nif sys.version_info >= (3, 0):\n    def select(): pass\nelse:\n    def select(): pass\ndef f(): select()\n",
+        )?;
+        assert_eq!(w.sites, [((0, 6, 5), (0, 6, 10), Some((0, 3, 9)))]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_property_value_is_not_a_callback() -> Result<()> {
+        let w = graph(
+            "class A:\n    @property\n    def label(self): return 'text'\n    def log(self): print(self.label)\n",
+        )?;
+        assert!(w.callbacks.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn coroutine_does_not_expose_its_result_methods() -> Result<()> {
+        let w = graph(
+            "class Result:\n    def done(self): pass\nasync def factory(): return Result()\ndef incorrect(): factory().done()\nasync def correct(): (await factory()).done()\n",
+        )?;
+        assert!(
+            !w.sites
+                .iter()
+                .any(|(_, site, t)| site.1 == 4 && *t == Some((0, 2, 9)))
+        );
+        assert!(
+            w.sites
+                .iter()
+                .any(|(_, site, t)| site.1 == 5 && *t == Some((0, 2, 9)))
+        );
+        Ok(())
+    }
+    #[test]
+    fn reassigned_self_does_not_bind_to_the_enclosing_class() -> Result<()> {
+        let w = graph(
+            "class A:\n    def done(self): pass\n    def log(self):\n        self = None\n        self.done()\n",
+        )?;
+        assert!(w.sites.is_empty());
         Ok(())
     }
 }

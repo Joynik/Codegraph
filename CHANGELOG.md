@@ -4,6 +4,8 @@
 
 ### Added
 
+- Recover Python Native calls through decorators, inheritance and factories. Track conditional
+  targets and callback candidates separately.
 - Experiment with a standalone Python Native worker built from ty with the Python Native feature.
 - Trace Tauri commands across Cargo packages, custom application layouts, forwarding functions,
   endpoint options and component scripts.

@@ -34,7 +34,7 @@ const DRIVERS: &[Driver] = &[
     Driver {
         members: None,
         lang: "python",
-        version: "ty-graph-1",
+        version: "ty-graph-2",
         run: |root, bin, _, files, timeout, threads, _| {
             let env: Vec<_> = threads
                 .into_iter()
