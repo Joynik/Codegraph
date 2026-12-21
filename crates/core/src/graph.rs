@@ -185,6 +185,10 @@ impl Graph {
         self.reverse.take();
     }
     pub fn link_with<P: Pipeline>(&mut self) {
+        self.link_with_resolved::<P>(|_| {});
+    }
+    /// Install provider-resolved sites after resolution and before bridge validation.
+    pub fn link_with_resolved<P: Pipeline>(&mut self, restore: impl FnOnce(&mut Self)) {
         self.reverse.take();
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
         let mut names: HashMap<String, Vec<Id>> = HashMap::new();
@@ -296,6 +300,7 @@ impl Graph {
         self.targets = targets::Map::default();
         self.modules = modules::Modules::default();
         self.dispatch = dispatch::Dispatch::default();
+        restore(self);
         P::finish(self, &paths, artifacts);
     }
 }
