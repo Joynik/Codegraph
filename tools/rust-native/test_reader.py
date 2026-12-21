@@ -6,6 +6,18 @@ from reader import build, query
 
 
 class Snapshot(unittest.TestCase):
+    def test_zero_calls_requires_complete_metrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "metrics.json").write_text('["run",0]')
+            (job / "edges.jsonl").write_text('["file",0,"a.rs"]\n["def",[0,1,3]]\n')
+            (job / "log").write_text("queries=0 hits=0")
+            build(job)
+            self.assertEqual(query(job, "callees", "a.rs", 1, 3), [])
+            (job / "log").write_text("")
+            with self.assertRaises(ValueError):
+                build(job)
+
     def test_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             job = Path(tmp)

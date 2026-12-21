@@ -57,10 +57,14 @@ def build(job):
             log = (job / "log").read_text()
             import re
 
+            queries = re.findall(r"\bqueries=(\d+)\b", log)
+            hits = re.findall(r"\bhits=(\d+)\b", log)
             if (
-                not count
-                or sum(map(int, re.findall(r"queries=(\d+)", log))) != count
-                or sum(map(int, re.findall(r"hits=(\d+)", log)))
+                not files
+                or not queries
+                or len(hits) != len(queries)
+                or sum(map(int, queries)) != count
+                or sum(map(int, hits))
                 != db.execute("select count(*) from edges").fetchone()[0]
             ):
                 raise ValueError("incomplete run")
