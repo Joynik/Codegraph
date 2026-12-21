@@ -88,7 +88,10 @@ fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
         };
         let mut caller = None;
         for a in ancestors(n) {
-            if codegraph_script_bindings::loop_binding(text, a, callee) {
+            if codegraph_script_bindings::loop_binding(text, a, callee)
+                || (matches!(a.kind(), "function_expression" | "generator_function")
+                    && field(text, a, "name") == Some(callee))
+            {
                 return;
             }
             // A local binding shadows the imported function throughout the block.
@@ -302,7 +305,7 @@ pub(crate) fn link(facts: &[&Fact], scopes: &std::collections::BTreeSet<PathBuf>
 
 pub const RULE: Rule = Rule {
     id: 1,
-    version: 1,
+    version: 2,
     languages: &["rust", "typescript"],
     extensions: &["rs", "js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"],
     extract,
