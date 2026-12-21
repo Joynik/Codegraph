@@ -103,7 +103,12 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
     compiler: Some("rustc"),
     interpreters: &[],
     build_manifest: Some("Cargo.toml"),
-    configuration: |name| matches!(name, "Cargo.toml" | "tauri.conf.json" | "rustfmt.toml"),
+    configuration: |name| {
+        matches!(
+            name,
+            "Cargo.toml" | "tauri.conf.json" | "tauri.conf.json5" | "Tauri.toml" | "rustfmt.toml"
+        )
+    },
     markers: &["Cargo.toml"],
     dependencies: &[
         "Cargo.lock",
@@ -169,7 +174,7 @@ mod rust {
     ) -> Option<(Tree, Recovery)> {
         let mut spans = Vec::new();
         let mut end = 0;
-        for (start, _) in text.match_indices("#[cfg") {
+        for (start, _) in text.match_indices("#[") {
             if start < end {
                 continue;
             }
@@ -177,7 +182,16 @@ mod rust {
             let Some((attr, _)) = tail.split_once(']') else {
                 continue;
             };
-            let args = attr[5..].trim();
+            let Some((name, _)) = attr[2..].split_once('(') else {
+                continue;
+            };
+            if !matches!(
+                name.trim(),
+                "cfg" | "expect" | "allow" | "warn" | "deny" | "forbid"
+            ) {
+                continue;
+            }
+            let args = attr[2 + name.len()..].trim();
             if !args.starts_with('(') || !args.ends_with(')') {
                 continue;
             }
@@ -221,7 +235,15 @@ mod rust {
         }
         Some((
             candidate,
-            Recovery::at(text, first, "Rust #[cfg] on a pattern field"),
+            Recovery::at(
+                text,
+                first,
+                if text[first..].starts_with("#[cfg(") {
+                    "Rust #[cfg] on a pattern field"
+                } else {
+                    "Rust attribute on a pattern field"
+                },
+            ),
         ))
     }
 }

@@ -151,7 +151,13 @@ pub struct NativeWorkspace {
     /// Resolved only under an alternate configuration, never an active override.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conditional: Vec<Point>,
+    /// Function arguments are candidate callbacks, separate from direct calls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub callbacks: Vec<Point>,
     pub partial: bool,
+    /// Local file indices with incomplete evidence when the rest of the workspace is usable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub partial_files: Vec<usize>,
     /// Site in this workspace -> project-relative definition in another workspace.
     /// Like local points, line and Unicode column are one-based.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

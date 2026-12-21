@@ -282,3 +282,52 @@ exit 1
     let log = fs::read_to_string(root.join("home/log")).unwrap();
     assert!(!log.contains("unlocked"), "{log}");
 }
+
+#[test]
+fn inactive_inherent_calls_keep_the_exact_receiver() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname='demo'\nversion='0.1.0'\nedition='2024'\n[features]\nui=[]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("src/lib.rs"),"struct A; struct B;\nimpl A { fn paint(&self){} }\nimpl B { fn paint(&self){} }\n#[cfg(feature=\"ui\")] impl A { fn render(&self){ self.paint(); } }").unwrap();
+    let out = worker().arg("--graph").arg(dir.path()).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let g: codegraph_api::NativeGraph = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(g.workspaces[0].conditional.len(), 1);
+    assert!(
+        g.workspaces[0]
+            .sites
+            .iter()
+            .any(|(from, _, to)| from.1 == 4 && to.is_some_and(|p| p.1 == 2))
+    );
+}
+
+#[test]
+fn expression_macro_paths_resolve_in_scope_without_proc_macros() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname='example'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("src/lib.rs"),"mod service {pub fn fetch(){}}\nfn fetch(){}\nfn caller(){futures::try_join!(service::fetch(), missing::fetch());}").unwrap();
+    let out = worker().arg("--graph").arg(dir.path()).output().unwrap();
+    assert!(out.status.success());
+    let g: codegraph_api::NativeGraph = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        g.workspaces[0]
+            .sites
+            .iter()
+            .filter_map(|(_, _, to)| to.map(|p| p.1))
+            .collect::<Vec<_>>(),
+        [1]
+    );
+}

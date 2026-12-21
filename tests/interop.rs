@@ -246,7 +246,7 @@ fn start(bundle:&Path, other:&Path){
             markers: &[],
             dependency_stamp: |_, _| 0,
             dynamic: false,
-            analyze: Box::new(|_| {
+            analyze: Box::new(|_, _| {
                 Ok(serde_json::from_value(
                     serde_json::json!({"version":2,"language":"rust","workspaces":[{"files":["host.rs","build.rs"],"partial":false,"definitions":[
      {"at":[0,1,4],"name":"install","owner":"","end":1,"test":false},

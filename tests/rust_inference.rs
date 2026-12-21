@@ -869,3 +869,40 @@ fn entry<T:B>(v:T){B::read(&v).run();}
     );
     assert_eq!(links(d.path(), "entry", "run"), [""]);
 }
+
+#[test]
+fn qualified_assertion_inputs_preserve_receiver_types() {
+    let d = fixture(
+        "fn entry(a: One){ snapbox::assert_data_eq!(a.run(), expected); opaque!(a.run()); }",
+    );
+    assert_eq!(links(d.path(), "entry", "run"), ["One"]);
+}
+
+#[test]
+fn lint_attributes_on_pattern_fields_keep_locations() {
+    let d = fixture(
+        "struct Row{value:One}\nfn entry(r:Row){let Row{ #[expect(deprecated)] value }=r; value.run();}",
+    );
+    let root = d.path().canonicalize().unwrap();
+    Index::refresh(&root).unwrap();
+    let index = Index::current(&root).unwrap();
+    let graph = index.graph().unwrap();
+    assert!(!graph.files[0].incomplete);
+    assert_eq!(
+        graph
+            .definitions()
+            .find(|(_, f)| f.name == "entry")
+            .unwrap()
+            .1
+            .line,
+        3
+    );
+}
+
+#[test]
+fn macro_result_and_field_chains_use_the_declared_return_type() {
+    let d = fixture(
+        "struct Boxed{inner: One} impl Boxed{fn load(&self)->Option<Two>{None}} fn entry(v: Boxed)->Option<()>{assert!(v.load()?.run()); assert!(v.inner.run()); Some(())}",
+    );
+    assert_eq!(links(d.path(), "entry", "run"), ["Two", "One"]);
+}

@@ -93,10 +93,20 @@ pub fn overlay(
         .filter(|(id, _)| accepts(&graph.files[id.0].path))
         .map(|(id, _)| (Point::of(graph, id), id))
         .collect();
-    let calls: HashMap<_, _> = calls
-        .iter()
-        .filter_map(|(site, to)| Some((site, *ids.get(to)?)))
-        .collect();
+    // Missing evidence preserves lexical resolution. An explicit conflict or
+    // unresolvable destination must not silently select the last response.
+    let mut evidence = HashMap::with_capacity(calls.len());
+    for (site, to) in calls {
+        let target = ids.get(to).copied();
+        evidence
+            .entry(site)
+            .and_modify(|prior| {
+                if *prior != target {
+                    *prior = None;
+                }
+            })
+            .or_insert(target);
+    }
     graph.invalidate_reverse();
     for m in &mut graph.files {
         if !accepts(&m.path) {
@@ -110,10 +120,10 @@ pub fn overlay(
                 }
                 site.1 = c.line;
                 site.2 = c.col;
-                if let Some(id) = calls.get(&site) {
-                    c.displaced = c.to.filter(|prior| prior != id).map(Box::new);
-                    c.confirmed = true;
-                    c.to = Some(*id)
+                if let Some(&target) = evidence.get(&site) {
+                    c.displaced = c.to.filter(|prior| Some(*prior) != target).map(Box::new);
+                    c.confirmed = target.is_some();
+                    c.to = target
                 }
             }
         }
@@ -165,5 +175,42 @@ impl Layer {
         self.calls
             .into_iter()
             .map(|(Point(file, line, col), _)| (file, line, col))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn conflicting_targets_do_not_confirm_a_syntax_guess() {
+        let mut graph = Graph::default();
+        let mut module = codegraph_core::graph::Module {
+            path: "example.py".into(),
+            ..Default::default()
+        };
+        for (name, line) in [("one", 1), ("two", 2), ("run", 3)] {
+            module.functions.push(
+                serde_json::from_value(serde_json::json!({
+                    "name":name,"owner":"","line":line,"col":5,"end":line,"test":false,"calls":[]
+                }))
+                .unwrap(),
+            );
+        }
+        module.functions[2].calls.push(serde_json::from_value(serde_json::json!({
+            "name":"one","line":3,"col":12,"render":false,"callback":false,"receiver":"Local","to":[0,0]
+        })).unwrap());
+        graph.files.push(module);
+        let site = Point("example.py".into(), 3, 12);
+        let a = (site.clone(), Point::of(&graph, (0, 0)));
+        let b = (site, Point::of(&graph, (0, 1)));
+        overlay(&mut graph, &[], false, |_| true);
+        let call = &graph.files[0].functions[2].calls[0];
+        assert!(!call.confirmed && call.to == Some((0, 0)));
+        overlay(&mut graph, &[a.clone(), b], false, |_| true);
+        let call = &graph.files[0].functions[2].calls[0];
+        assert!(!call.confirmed && call.to.is_none());
+        overlay(&mut graph, &[a.clone(), a], false, |_| true);
+        let call = &graph.files[0].functions[2].calls[0];
+        assert!(call.confirmed && call.to == Some((0, 0)));
     }
 }

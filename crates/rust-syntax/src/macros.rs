@@ -16,6 +16,9 @@ pub fn expression(
         .or_else(|| import.map(|(a, b)| (a.as_str(), b.as_str())))
         .unwrap_or(("", name));
     match (namespace, op) {
+        ("snapbox" | "", "assert_data_eq" | "assert_eq_path")
+        | ("pretty_assertions" | "assert_matches", "assert_eq" | "assert_ne")
+        | ("insta", "assert_snapshot" | "assert_debug_snapshot" | "assert_json_snapshot") => true,
         ("tokio" | "futures" | "futures_util", "join" | "try_join") => true,
         ("tokio" | "futures" | "futures_util", "select" | "select_biased") => {
             region(text, id, true)

@@ -366,8 +366,8 @@ impl Builder {
         let value = if n.kind() == "identifier" {
             let dot = n.prev_sibling().filter(|s| s.kind() == ".")?;
             let obj = dot.prev_sibling()?;
-            if obj.kind() == "token_tree" {
-                return self.macro_chain(text, obj, blocks, 0);
+            if matches!(obj.kind(), "token_tree" | "?") {
+                return self.macro_value(text, obj, blocks, 0);
             }
             let mut base = obj;
             let mut fields = vec![];
@@ -504,6 +504,35 @@ impl Builder {
         }
         None
     }
+    fn macro_value<'t>(
+        &mut self,
+        text: &str,
+        token: Node<'t>,
+        blocks: &mut BlockBindings<'t>,
+        depth: u8,
+    ) -> Option<Key> {
+        if depth >= 16 {
+            return None;
+        }
+        match token.kind() {
+            "?" => {
+                let inner = self.macro_value(text, token.prev_sibling()?, blocks, depth + 1)?;
+                self.facts.push(Expr::Propagate(inner))
+            }
+            "token_tree" => self.macro_chain(text, token, blocks, depth + 1),
+            "identifier" | "self" if !token.prev_sibling().is_some_and(|s| s.kind() == "::") => {
+                if let Some(dot) = token.prev_sibling().filter(|s| s.kind() == ".") {
+                    let inner = self.macro_value(text, dot.prev_sibling()?, blocks, depth + 1)?;
+                    self.facts.push(Expr::Field(inner, raw(text, token).into()))
+                } else if super::macros::rebound(text, token) {
+                    None
+                } else {
+                    self.expression(text, token, blocks, 0)
+                }
+            }
+            _ => None,
+        }
+    }
     // A token tree preserves delimiters but has no call_expression nodes.
     // Follow complete calls in approved expression macros, never arbitrary tokens.
     fn macro_chain<'t>(
@@ -519,17 +548,7 @@ impl Builder {
         let id = args.prev_sibling().filter(|n| n.kind() == "identifier")?;
         let object = if let Some(dot) = id.prev_sibling().filter(|n| n.kind() == ".") {
             let prev = dot.prev_sibling()?;
-            Some(match prev.kind() {
-                "token_tree" => self.macro_chain(text, prev, blocks, depth + 1)?,
-                "identifier"
-                    if !prev
-                        .prev_sibling()
-                        .is_some_and(|p| matches!(p.kind(), "." | "::")) =>
-                {
-                    self.expression(text, prev, blocks, 0)?
-                }
-                _ => return None,
-            })
+            Some(self.macro_value(text, prev, blocks, depth + 1)?)
         } else {
             None
         };

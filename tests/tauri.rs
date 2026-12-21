@@ -301,3 +301,65 @@ fn local_loop_and_named_expression_do_not_invoke_tauri() {
     );
     assert_eq!(app.ipc(&[])["rows"][0]["kind"], "none");
 }
+
+#[test]
+fn custom_backend_scopes_and_forwarded_commands() {
+    let app = App(tempfile::tempdir().unwrap());
+    app.write(
+        "engine/tauri.conf.json",
+        r#"{"build":{"frontendDist":"../web/dist"}}"#,
+    );
+    app.write(
+        "engine/src/main.rs",
+        "fn main(){app.invoke_handler(tauri::generate_handler![api::tauri_fetch::fetch]);}",
+    );
+    app.write("shared/src/api.rs", "#[service_api] pub fn fetch() {}");
+    app.write(
+        "web/api.ts",
+        r#"import { invoke as send } from '@tauri-apps/api/core';
+export function request(command:string){return send(command)}
+request('fetch');"#,
+    );
+    app.write(
+        "other/api.ts",
+        "import {invoke} from '@tauri-apps/api/core'; invoke('fetch');",
+    );
+    let rows = app.ipc(&[])["rows"].as_array().unwrap().clone();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["tauri"]["command"], "fetch");
+    assert_eq!(rows[0]["site"], "web/api.ts:3:1");
+    app.write(
+        "engine/tauri.conf.json",
+        r#"{"build":{"frontendDist":"../other/build"}}"#,
+    );
+    assert!(
+        app.ipc(&[])["rows"][0]["site"]
+            .as_str()
+            .unwrap()
+            .starts_with("other/")
+    );
+}
+
+#[test]
+fn shadowed_transport_does_not_authorize_a_wrapper() {
+    let app = App::new();
+    app.write(
+        "src/api.ts",
+        r#"import {invoke as send} from '@tauri-apps/api/core';
+function request(cmd:string,send:Function){return send(cmd)}
+request("read_data",console.log);"#,
+    );
+    assert_eq!(app.ipc(&[])["rows"][0]["kind"], "none");
+}
+#[test]
+fn cargo_dependency_identifies_a_custom_host_without_config() {
+    let app = App(tempfile::tempdir().unwrap());
+    app.write("shell/Cargo.toml","[package]\nname='desktop'\nversion='1.0.0'\n[dependencies]\nruntime={ package='tauri', version='2.0.0' }");
+    app.write("shell/src/main.rs", REGISTRY);
+    app.write("shell/src/commands.rs", HANDLER);
+    app.write("shell/web/api.ts", UI);
+    app.write("other/web/api.ts", UI);
+    let rows = app.ipc(&[])["rows"].as_array().unwrap().clone();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["site"], "shell/web/api.ts:3:5");
+}

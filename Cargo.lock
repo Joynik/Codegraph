@@ -141,7 +141,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "codegraph"
-version = "0.7.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "codegraph-analysis",
@@ -262,6 +262,8 @@ dependencies = [
  "codegraph-parser",
  "codegraph-script-bindings",
  "codegraph-syntax",
+ "serde_json",
+ "toml",
  "tree-sitter",
 ]
 
@@ -566,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "codegraph-python-semantics"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "codegraph-api",
  "codegraph-bridge-ffi",

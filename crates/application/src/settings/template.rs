@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(super) const VERSION: i64 = 11;
+pub(super) const VERSION: i64 = 12;
 
 pub(super) fn fresh(local: bool) -> String {
     if !local {
@@ -43,6 +43,8 @@ fn generated(line: &str) -> bool {
         || matches!(
             line.trim(),
             "# indexed and dynamic use rust-analyzer. Uncomment enabled and command in [rust-lsp]."
+                | "# native  - Build a saved graph with the language worker, without LSP (Rust only)."
+                | "# both enabled and command in [python-lsp]. If LSP is disabled, the command"
                 | "# Use --rust-native with a Native worker to analyze Rust without an LSP server."
                 | "# Native is selected on the command line, not through mode."
                 | "# If LSP is disabled, unconfigured or unavailable, indexed and dynamic use syntax."
