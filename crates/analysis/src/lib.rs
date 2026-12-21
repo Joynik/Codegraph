@@ -27,6 +27,22 @@ impl codegraph_storage::Backend for graph::Graph {
     ) {
         bridges::extract(path, text, tree, facts)
     }
+    #[cfg(all(feature = "rust", feature = "typescript"))]
+    fn bridge_config(
+        root: &std::path::Path,
+        file: &std::path::Path,
+        info: &graph::config::ConfigFile,
+        facts: &mut Vec<bridges::Fact>,
+    ) {
+        codegraph_bridge_tauri::config(
+            file,
+            info.package
+                .as_ref()
+                .map(|p| (p.name.as_str(), p.direct_packages.as_slice())),
+            || source::read(root, &root.join(file)).ok(),
+            facts,
+        )
+    }
     fn link_bridges(
         facts: &[bridges::Fact],
         apps: &std::collections::BTreeSet<std::path::PathBuf>,
