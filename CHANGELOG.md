@@ -4,6 +4,8 @@
 
 ### Added
 
+- Link Native calls across workspaces and report file coverage separately from resolved calls. Use
+  `codegraph index --fetch-deps` to download missing dependencies for a trusted project.
 - Build a Rust call graph with the bundled Native worker during indexing or watching. Select Native
   for dynamic Rust queries to refresh missing or stale snapshots on demand.
 - Resolve qualified Rust trait calls from the type of the first argument.

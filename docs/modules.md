@@ -229,6 +229,13 @@ graph. Concurrent writers serialize on that snapshot. A static query warns on st
 Syntax if no snapshot exists. Dynamic Native refreshes on demand. Missing or invalid workers fall
 back to Syntax. A partial Cargo workspace is reported separately.
 
+Graph protocol 3 keeps local file IDs scoped to each workspace. For a call into a peer workspace the
+worker returns the call site, a project-relative target path and one-based line and Unicode column.
+Storage maps these coordinates to definitions across the same provider before linking. Unknown and
+excluded targets remain unresolved. The host accepts protocol 2 for local links. The Native client
+bounds dependency commands. The language adapter selects the package manager, checks dependencies
+and reports the failure category without echoing registry URLs.
+
 After a complete provider exits, Storage can process files in up to four threads. The reader
 enforces the input budget in path order. Each worker reuses a parser. Storage merges results in the
 original order and reruns the linkers. The watcher releases the worker pool after the pass.

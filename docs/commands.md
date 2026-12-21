@@ -95,6 +95,19 @@ to limit enrichment. Use `--syntax-only` to avoid launching servers. Use `--stat
 dispatch. Use `--root` to limit indexing. For queries, a file position can distinguish identical
 names.
 
+In Native mode, dependency checks run offline before analysis. For a trusted project, use
+`codegraph index --fetch-deps` to allow a one-time download of missing dependencies and rebuild the
+snapshot even if the sources are unchanged. This can contact registries and Git hosts. The option
+does not enable downloads for watch, queries or later indexing. Rust uses a temporary copy of
+Cargo.lock with Cargo 1.97 or newer. Older versions require an up-to-date lockfile. If the check
+fails, inspect the workspace diagnostic and run
+`cargo metadata --offline --locked --format-version 1` in that workspace for details.
+
+For Native languages, `index --status --json` reports `complete_files` and `partial_files`
+separately from `call_sites`, `resolved_calls` and `unresolved_calls`. These counts exclude
+callbacks. A complete workspace may still call libraries outside the indexed project or use dynamic
+dispatch.
+
 With Rust semantic analysis enabled, Codegraph groups Cargo members under one server using
 `cargo metadata --offline --locked --no-deps`. Independent packages keep separate servers. If
 metadata is unavailable, the nearest package marker determines ownership.
