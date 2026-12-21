@@ -66,6 +66,12 @@ impl Traversal {
             };
             let node = g.function(id);
             let module = &g.files[id.0];
+            if module.links_incomplete {
+                if strict {
+                    return None;
+                }
+                output.incomplete();
+            }
             if module.incomplete && !strict {
                 output.incomplete();
                 // Incoming Swift sites belong to the caller. A parse error elsewhere
@@ -122,6 +128,12 @@ impl Traversal {
                 let child = g.function(next);
                 let source = if outgoing { id } else { next };
                 let src = &g.files[source.0];
+                if src.links_incomplete {
+                    if strict {
+                        return None;
+                    }
+                    output.incomplete();
+                }
                 if src.incomplete && !strict {
                     output.incomplete();
                     continue;
