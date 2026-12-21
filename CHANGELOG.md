@@ -4,6 +4,7 @@
 
 ### Added
 
+- Experiment with a standalone Python Native worker built from ty with the Python Native feature.
 - Trace Tauri commands across Cargo packages, custom application layouts, forwarding functions,
   endpoint options and component scripts.
 - Rust Native reports conditional calls under alternate features or platforms separately.

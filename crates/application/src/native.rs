@@ -14,6 +14,7 @@ type Analyze = fn(
     &Path,
     &Path,
     Vec<workspace::Workspace>,
+    &[&Path],
     u64,
     Option<u64>,
     bool,
@@ -29,19 +30,42 @@ struct Driver {
     run: Analyze,
 }
 const DRIVERS: &[Driver] = &[
+    #[cfg(feature = "python-native")]
+    Driver {
+        members: None,
+        lang: "python",
+        version: "ty-graph-1",
+        run: |root, bin, _, files, timeout, threads, _| {
+            let env: Vec<_> = threads
+                .into_iter()
+                .map(|n| ("RAYON_NUM_THREADS", n.to_string()))
+                .collect();
+            codegraph_native_client::graph_files(
+                bin,
+                root,
+                files,
+                timeout,
+                codegraph_semantic_layer::LIMIT,
+                &env,
+            )
+        },
+    },
     #[cfg(feature = "rust-native")]
     Driver {
         members: Some(codegraph_rust_native_adapter::members),
         lang: "rust",
         version: codegraph_rust_native_adapter::VERSION,
-        run: codegraph_rust_native_adapter::graph,
+        run: |root, bin, roots, _, timeout, threads, fetch| {
+            codegraph_rust_native_adapter::graph(root, bin, roots, timeout, threads, fetch)
+        },
     },
 ];
 fn driver(lang: &str) -> Option<&'static Driver> {
     DRIVERS.iter().find(|d| d.lang == lang)
 }
 pub fn known(lang: &str) -> bool {
-    codegraph_languages::provider(lang).is_some_and(|p| p.native)
+    driver(lang).is_some()
+        || codegraph_languages::provider(lang).is_some_and(|p| p.native)
         || (lang == "rust" && !cfg!(feature = "rust-native"))
 }
 pub fn binary(lang: &str) -> Option<PathBuf> {
@@ -95,7 +119,7 @@ pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph
                 markers: codegraph_languages::provider(lang).map_or(&[], |p| p.markers),
                 dependency_stamp: workspace::dependency_stamp,
                 dynamic,
-                analyze: Box::new(move |root| {
+                analyze: Box::new(move |root, files| {
                     let seconds = config.timeout.unwrap_or(request.index_timeout);
                     let signals = interrupts()?;
                     let stop = signals.stop.clone();
@@ -110,6 +134,7 @@ pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph
                             root,
                             &bin,
                             roots,
+                            files,
                             config.timeout.unwrap_or(request.index_timeout),
                             config.threads,
                             request.fetch_deps,

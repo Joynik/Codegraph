@@ -21,7 +21,7 @@ tempfile = "3.27.0"
 toml = "1.2.3"
 
 [workspace]
-exclude = ["tools/ra-native", "tools/rust-native"]
+exclude = ["tools/python-native", "tools/ty-upstream", "tools/ra-native", "tools/rust-native"]
 members = ["crates/*"]
 resolver = "3"
 
@@ -37,6 +37,7 @@ dart = ["codegraph-application/dart"]
 rust-syntax = ["codegraph-application/rust-syntax"]
 rust-lsp = ["codegraph-application/rust-lsp"]
 rust-native = ["codegraph-application/rust-native"]
+python-native = ["codegraph-application/python-native"]
 python-syntax = ["codegraph-application/python-syntax"]
 python-lsp = ["codegraph-application/python-lsp"]
 typescript-syntax = ["codegraph-application/typescript-syntax"]

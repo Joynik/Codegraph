@@ -8,7 +8,7 @@ use std::{
     rc::Rc,
 };
 
-type Analyze = dyn Fn(&Path) -> Result<NativeGraph>;
+type Analyze = dyn Fn(&Path, &[&Path]) -> Result<NativeGraph>;
 pub struct Provider {
     pub language: String,
     pub identity: u64,
@@ -113,10 +113,15 @@ impl Batch {
         let selected: BTreeSet<_> = files.collect();
         for provider in &plan.providers {
             let lang = &provider.language;
-            if !selected.iter().any(|p| language(p) == Some(lang.as_str())) {
+            let inputs: Vec<_> = selected
+                .iter()
+                .filter(|p| language(p) == Some(lang.as_str()))
+                .map(|p| p.as_path())
+                .collect();
+            if inputs.is_empty() {
                 continue;
             }
-            let graph = (provider.analyze)(root)?;
+            let graph = (provider.analyze)(root, &inputs)?;
             ensure!(
                 (graph.version == GRAPH_PROTOCOL
                     || (graph.version == 2
@@ -155,7 +160,12 @@ impl Batch {
                 let mut defs = HashMap::new();
                 let mut modules = Vec::new();
                 let start = out.paths.len();
-                for path in ws.files {
+                let partial_files: HashSet<_> = ws.partial_files.into_iter().collect();
+                ensure!(
+                    partial_files.iter().all(|&i| i < ws.files.len()),
+                    "unknown partial Native file"
+                );
+                for (id, path) in ws.files.into_iter().enumerate() {
                     ensure!(
                         path.is_relative()
                             && path
@@ -167,7 +177,7 @@ impl Batch {
                     out.paths.push(path.clone());
                     modules.push(Module {
                         path,
-                        links_incomplete: ws.partial,
+                        links_incomplete: ws.partial || partial_files.contains(&id),
                         ..Default::default()
                     });
                 }
