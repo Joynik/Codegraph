@@ -213,6 +213,7 @@ impl Batch {
                     ensure!(external.insert(site, id).is_none(), "duplicate Native peer");
                 }
                 let mut seen = HashSet::new();
+                let mut conditional: HashSet<_> = ws.conditional.into_iter().collect();
                 for (from, site, to) in ws.sites {
                     let (_, j) = *defs.get(&from).context("unknown Native caller")?;
                     let (i, line, col) = site;
@@ -233,6 +234,10 @@ impl Batch {
                     } else {
                         to
                     };
+                    if conditional.remove(&site) {
+                        ensure!(to.is_some(), "unresolved conditional site");
+                        modules[i].conditional_sites.insert((line, col));
+                    }
                     modules[i].functions[j].calls.push(Call {
                         confirmed: false,
                         displaced: None,
@@ -252,6 +257,7 @@ impl Batch {
                         to,
                     });
                 }
+                ensure!(conditional.is_empty(), "unknown conditional site");
                 ensure!(external.is_empty(), "unknown Native peer site");
                 for m in modules {
                     if selected.contains(&m.path) {
