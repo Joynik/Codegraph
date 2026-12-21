@@ -51,6 +51,7 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     if let Some(Ok(roots)) = &grouped {
         crate::swift::prepare_state(root, roots)?;
     }
+    let selected = codegraph::native::enabled(root);
     let changed = Index::refresh_providers(root, !options.events, options.fetch_deps)?;
     let complete =
         grouped.is_none_or(|groups| super::query::semantic::refresh(root, options, groups));
@@ -68,7 +69,7 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     options.indexed(
         false,
         Some(changed.unwrap_or_default()),
-        !complete || !native,
+        !complete || !native || (selected && !codegraph::native::enabled(root)),
     );
     Ok(())
 }
