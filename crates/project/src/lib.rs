@@ -5,7 +5,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub mod process;
 pub mod source;
 pub use codegraph_languages::language;
 
