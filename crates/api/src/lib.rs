@@ -136,7 +136,7 @@ pub trait Publish {
 
 /// A complete provider graph. Unlike the legacy overlay, positions need no host parser.
 /// Each workspace uses file indices local to its own files array.
-pub const GRAPH_PROTOCOL: u32 = 2;
+pub const GRAPH_PROTOCOL: u32 = 3;
 #[derive(Serialize, Deserialize)]
 pub struct NativeGraph {
     pub version: u32,
@@ -149,6 +149,10 @@ pub struct NativeWorkspace {
     pub definitions: Vec<NativeDefinition>,
     pub sites: Vec<(Point, Point, Option<Point>)>,
     pub partial: bool,
+    /// Site in this workspace -> project-relative definition in another workspace.
+    /// Like local points, line and Unicode column are one-based.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub external: Vec<(Point, std::path::PathBuf, usize, usize)>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct NativeDefinition {
