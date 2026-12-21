@@ -503,7 +503,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "codegraph-api",
- "libc",
+ "codegraph-project",
  "serde_json",
  "tempfile",
 ]
@@ -641,6 +641,7 @@ dependencies = [
  "codegraph-model",
  "codegraph-project",
  "serde_json",
+ "tempfile",
  "toml",
 ]
 

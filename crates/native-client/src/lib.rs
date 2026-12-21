@@ -1,12 +1,11 @@
 //! Bounded worker process for providers implementing the Native protocol.
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use codegraph_api::{NativeDelta, NativeInput};
 use std::{
     io::{BufReader, BufWriter, Seek},
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
+    time::Duration,
 };
 pub fn execute(
     bin: &Path,
@@ -54,9 +53,8 @@ fn launch(
             .env_remove("CODEGRAPH_NATIVE_CHILD")
             .envs(env.iter().map(|(k, v)| (*k, v)));
     }
-    let mut child = command
+    command
         .current_dir(base)
-        .process_group(0)
         .arg(if request.is_some() {
             "--prepared"
         } else {
@@ -69,24 +67,14 @@ fn launch(
         )
         .args(&roots[1..])
         .stdin(input)
-        .stdout(output.try_clone()?)
-        .spawn()?;
-    let started = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            ensure!(status.success(), "Native analysis failed");
-            break;
-        }
-        if started.elapsed() >= Duration::from_secs(timeout) || output.metadata()?.len() > limit {
-            // SAFETY: the unreaped child leads its own process group.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
-            let _ = child.wait();
-            bail!("Native analysis exceeded its budget");
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
+        .stdout(output.try_clone()?);
+    let status = codegraph_project::process::run(
+        &mut command,
+        Duration::from_secs(timeout),
+        Duration::from_millis(25),
+        || Ok(output.metadata()?.len() <= limit),
+    )?;
+    ensure!(status.success(), "Native analysis failed");
     ensure!(output.metadata()?.len() <= limit, "Native result too large");
     output.rewind()?;
     Ok(output)
@@ -106,46 +94,30 @@ pub fn dependency_command(
     ensure!(!timeout.is_zero(), "dependency check timed out");
     let mut output = tempfile::tempfile()?;
     let mut errors = tempfile::tempfile()?;
-    let mut child = command
-        .process_group(0)
+    command
         .stdin(Stdio::null())
         .stdout(if capture_stdout {
             Stdio::from(output.try_clone()?)
         } else {
             Stdio::null()
         })
-        .stderr(errors.try_clone()?)
-        .spawn()?;
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            let mut result = std::process::Output {
-                status,
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            };
-            if status.success() && capture_stdout {
-                output.rewind()?;
-                output.take(65536).read_to_end(&mut result.stdout)?;
-            } else if !status.success() {
-                errors.rewind()?;
-                errors.take(65536).read_to_end(&mut result.stderr)?;
-            }
-            return Ok(result);
-        }
-        if start.elapsed() >= timeout
-            || errors.metadata()?.len() > 1024 * 1024
-            || output.metadata()?.len() > 65536
-        {
-            // SAFETY: this unreaped child leads its own process group.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
-            let _ = child.wait();
-            bail!("dependency check exceeded its budget");
-        }
-        std::thread::sleep(Duration::from_millis(10));
+        .stderr(errors.try_clone()?);
+    let status =
+        codegraph_project::process::run(&mut command, timeout, Duration::from_millis(10), || {
+            Ok(errors.metadata()?.len() <= 1024 * 1024 && output.metadata()?.len() <= 65536)
+        })?;
+    let mut result = std::process::Output {
+        status,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
+    if status.success() && capture_stdout {
+        output.rewind()?;
+        output.take(65536).read_to_end(&mut result.stdout)?;
+    } else if !status.success() {
+        errors.rewind()?;
+        errors.take(65536).read_to_end(&mut result.stderr)?;
     }
+    Ok(result)
 }
-
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
