@@ -64,7 +64,7 @@ jobs:
           bash tools/python-native/prepare.sh --fetch
           cargo build --locked --release --manifest-path tools/python-native/Cargo.toml
           cargo test --locked --release --manifest-path tools/python-native/Cargo.toml
-          cp tools/ty-upstream/LICENSE target/release/LICENSE-ty
+          cp tools/ty-source/LICENSE target/release/LICENSE-ty
       - name: Package and test the standalone executable
         run: |
           binary=target/release/codegraph

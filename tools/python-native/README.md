@@ -1,9 +1,9 @@
 # Python Native
 
 Release archives and Homebrew include the worker. To build it from source, run these commands from
-the repository root. Replace `--fetch` with a local Ruff checkout for an offline export. The script
-exports an unmodified Git tree into the ignored `tools/ty-upstream` directory. It refuses to replace
-an existing export. Keep the worker and host binaries together.
+the repository root. Replace `--fetch` with `--checkout /path/to/ty` (submodule initialized) for an
+offline export. The script exports an unmodified Git tree into the ignored `tools/ty-source`
+directory. It refuses to replace an existing export. Keep the worker and host binaries together.
 
 ```sh
 bash tools/python-native/prepare.sh --fetch
@@ -45,22 +45,26 @@ adopting the revision. The upstream crates are internal to Ruff and can change t
 
 ## Updating ty
 
-The [pin](upstream.rev) selects an exact Ruff commit. Keep the full Cargo workspace for path
-dependencies. Compile only the worker and its dependencies. Keep vendor trees out of main.
+Select a numeric tag from [ty](https://github.com/astral-sh/ty). Its official submodule supplies the
+Rust libraries. The [manifest](upstream.json) pins the tag, Git commits, source tree ID and SHA-256
+digests before and after patches. Keep the vendor branches local.
 
 ```text
-Ruff commit → original → mod (unchanged) → adapter tests → host tests → release
+ty tag → verified submodule → original → optional patches → mod → adapter and host checks
 ```
 
-Use the four local branches under `module/python/native/`.
-
-1. On `adapter`, put the approved full commit ID in `upstream.rev`. In a clean checkout, run
-   `bash tools/python-native/prepare.sh --fetch`. The script refuses to replace an existing tree.
-2. In a separate `original` checkout, replace only `tools/ty-upstream` with the exact Git tree of
-   the pinned Ruff commit. Verify the subtree ID matches the upstream tree before committing.
-   Fast-forward `mod` to `original` while no patches are needed. Never merge either into main.
-3. On `adapter`, run `cargo check --manifest-path tools/python-native/Cargo.toml`. Review lockfile
-   changes and adjust the worker for API changes. Repeat the locked builds and tests above.
-4. On `host`, verify the default CLI and the isolated `python-native` feature. Compare saved calls,
-   conditional destinations, time and peak memory with the previous worker. Integrate only the
-   adapter and host changes. Keep the previous pin and lockfile together for rollback.
+1. On `module/python/native/adapter`, choose a new directory outside the checkout. Run
+   `python3 tools/python-native/upstream.py stage 1.5.0 "$STAGE" --fetch`. To use a local clone with
+   cached dependencies, replace `--fetch` with `--checkout /path/to/ty`.
+2. Review the staged `tools/python-native/upstream.json`, Cargo.lock and test results. The script
+   builds and tests the pristine worker. If numbered `patches/*.patch` change the sources, it also
+   builds and tests the modified worker. With identical trees it copies the binary.
+3. [Compare](../native/README.md) `$STAGE/original-worker` and `$STAGE/mod-worker` on identical
+   input. Also compare the last accepted worker with the candidate.
+4. On `module/python/native/original`, import the exact Git subtree from the pinned submodule at
+   `tools/ty-upstream`. On `module/python/native/mod`, carry forward only reviewed patches. Keep
+   these branches out of main. On the adapter branch adopt the approved manifest and lockfile.
+5. In a clean checkout, run the preparation command above, then
+   `python3 tools/python-native/upstream.py verify` with both local branches available. On
+   `module/python/native/host`, test default and isolated Python Native builds. Preserve the
+   previous manifest and lockfile together for rollback.

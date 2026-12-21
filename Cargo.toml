@@ -21,7 +21,7 @@ tempfile = "3.27.0"
 toml = "1.2.3"
 
 [workspace]
-exclude = ["tools/python-native", "tools/ty-upstream", "tools/ra-native", "tools/rust-native"]
+exclude = ["tools/python-native", "tools/ty-upstream", "tools/ty-source", "tools/ra-native", "tools/rust-native"]
 members = ["crates/*"]
 resolver = "3"
 
