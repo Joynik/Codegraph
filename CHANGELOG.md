@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Show configured and effective analysis modes per workspace in `codegraph doctor`. Use `--check`
+  for live probes and `--all` to include alternatives. Report fallback to syntax during
+  initialization, indexing and watcher startup.
+
 ## 0.8.1 — 2026-12-21
 
 ### Changed

@@ -65,9 +65,29 @@ Supports `--root`, `--json`, `--timings` and the server options of `start`. Do n
 
 ### doctor
 
-Run `codegraph doctor` or `codegraph doctor --json` to inspect configuration, detected server
-executables, index coverage and suggested fixes. This checks discovery only. It does not start
-servers or verify that they can answer queries.
+Run `codegraph doctor` to compare configured and effective modes for each workspace. It checks paths
+and settings without starting analyzers. `ready` means the initial checks passed. `unchecked` means
+a requirement still needs a live check. Workspace grouping is approximate until the check resolves
+project membership.
+
+```bash
+codegraph doctor
+codegraph doctor --check --lang rust
+codegraph doctor --check --all --json
+```
+
+Use `--check` only in trusted projects. It parses sample source, runs selected Native workers and
+sends a request to selected language servers. Native can analyze the whole workspace. The command
+does not refresh the Codegraph index. External programs can create their own caches. Rust checks
+include Cargo, rustc, Cargo.toml, rust-src and offline dependency resolution.
+
+Add `--all` to inspect alternative modes. Disabled servers stay disabled. For dynamic mode, check
+the backend and watcher state. An indexed workspace can switch to dynamic when its watcher stops.
+
+`verified` means the probe succeeded. `partial` marks incomplete Native coverage. Inspect `coverage`
+separately for the saved index. Exit code 2 indicates a failed selected mode or no matching files.
+Optional alternatives do not affect the exit code. Invalid settings return 1. If startup falls back
+to syntax, follow the warning and run the check for that language.
 
 ### skill
 
@@ -350,7 +370,8 @@ expressions and ambiguous producers can leave gaps.
 | `--fetch-deps` | Allow a one-time Native dependency download for a trusted project and rebuild the index |
 | `--status` | Inspect index freshness and semantic coverage without refreshing |
 | `--foreground` | Keep the editor client attached to the project |
-| `--all` | Stop all clients for this project |
+| `--all` | Inspect alternative modes with doctor or stop all clients with stop |
+| `--check` | Run live analyzer checks with doctor |
 | `--events` | Stream [editor events](#editor-events) for `index` or `start`. Add `--foreground` to keep receiving updates |
 | `--enrich` | On start, warm up to eight impact trees. Optionally supply named targets or positions |
 | `--detach` | Start or stop a hook connection |
