@@ -92,6 +92,8 @@ pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph
             plans.push(codegraph::native::Provider {
                 language: lang.clone(),
                 identity: h.finish(),
+                markers: codegraph_languages::provider(lang).map_or(&[], |p| p.markers),
+                dependency_stamp: workspace::dependency_stamp,
                 dynamic,
                 analyze: Box::new(move |root| {
                     let roots = workspace::grouped(root, &request)?;
