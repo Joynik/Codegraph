@@ -2,6 +2,9 @@ use super::*;
 #[derive(Default, Serialize, Deserialize)]
 pub struct Package {
     pub name: String,
+    /// Direct package names, including registry dependencies and renamed crates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct_packages: Vec<String>,
     pub dependencies: BTreeMap<String, Dependency>,
     pub development: BTreeMap<String, Dependency>,
     pub dev_roots: Vec<PathBuf>,
