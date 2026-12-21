@@ -262,6 +262,8 @@ dependencies = [
  "codegraph-parser",
  "codegraph-script-bindings",
  "codegraph-syntax",
+ "serde_json",
+ "toml",
  "tree-sitter",
 ]
 

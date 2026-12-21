@@ -11,6 +11,9 @@ codegraph-syntax = { path = "../syntax", version = "0.1.0" }
 tree-sitter = "=0.27.3"
 codegraph-ipc = { path = "../ipc", version = "0.1.0" }
 
-[dev-dependencies]
 codegraph-parser = { path = "../parser", version = "0.1.0" }
+toml = "1.2.3"
+serde_json = "1.0.157"
+
+[dev-dependencies]
 codegraph-languages = { default-features = false, features = ["rust", "typescript"], path = "../languages", version = "0.1.0" }
