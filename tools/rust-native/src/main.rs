@@ -191,18 +191,13 @@ fn analyze(
                         ast::Trait::cast(n)?.name().map(|v| v.text().to_string())
                     })
                     .unwrap_or_default();
-                let test = func.attrs().any(|a| {
-                    a.path()
-                        .is_some_and(|p| p.syntax().text().to_string().ends_with("test"))
-                }) || func
-                    .syntax()
-                    .ancestors()
-                    .filter_map(ast::Module::cast)
-                    .any(|m| {
-                        m.name().is_some_and(|n| n.text() == "tests")
-                            || m.attrs().any(|a| {
-                                a.syntax().text().to_string().replace(' ', "") == "#[cfg(test)]"
-                            })
+                let test = func.attrs().any(test_attribute)
+                    || func.syntax().ancestors().any(|node| {
+                        if let Some(m) = ast::Module::cast(node.clone()) {
+                            return m.name().is_some_and(|n| n.text() == "tests")
+                                || m.attrs().any(test_attribute);
+                        }
+                        ast::Impl::cast(node).is_some_and(|i| i.attrs().any(test_attribute))
                     });
                 g.workspaces.last_mut().unwrap().definitions.push(
                     codegraph_api::NativeDefinition {
@@ -652,4 +647,37 @@ fn conversion(
     let target = sema.resolve_trait_impl_method(result, trait_id, function, parameters)?;
     target.as_assoc_item(db)?.implemented_trait(db)?;
     Some(target)
+}
+
+fn test_attribute(attr: ast::Attr) -> bool {
+    if let Some(ast::Meta::CfgMeta(meta)) = attr.meta() {
+        return meta.cfg_predicate().is_some_and(|pred| {
+            without_test(&ra_ap_cfg::CfgExpr::parse_from_ast(pred)) == Some(false)
+        });
+    }
+    attr.path()
+        .and_then(|p| p.segment())
+        .and_then(|s| s.name_ref())
+        .is_some_and(|n| n.text() == "test")
+}
+// Keep target and feature predicates unknown, as in Syntax.
+fn without_test(expr: &ra_ap_cfg::CfgExpr) -> Option<bool> {
+    use ra_ap_cfg::CfgExpr;
+    match expr {
+        CfgExpr::Atom(CfgAtom::Flag(name)) if *name == sym::test => Some(false),
+        CfgExpr::Not(inner) => without_test(inner).map(|v| !v),
+        CfgExpr::All(items) | CfgExpr::Any(items) => {
+            let all = matches!(expr, CfgExpr::All(_));
+            let mut result = Some(all);
+            for item in items {
+                match without_test(item) {
+                    Some(v) if v != all => return Some(v),
+                    None => result = None,
+                    _ => {}
+                }
+            }
+            result
+        }
+        _ => None,
+    }
 }

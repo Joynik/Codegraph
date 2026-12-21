@@ -211,3 +211,43 @@ fn missing_sources_do_not_invoke_rustup() {
     assert!(!log.contains("component add"), "{log}");
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("rust-src"));
 }
+#[test]
+fn only_test_gated_functions_are_tests() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='probe'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/lib.rs"),
+        r#"
+ #[cfg(test)] fn gated(){}
+ #[cfg(all(test,unix))] fn combined(){}
+ #[cfg(any(test,unix))] fn shared(){}
+ struct S;
+ #[cfg(test)] impl S {fn method(){}}
+ #[contest] fn ordinary(){}
+ "#,
+    )
+    .unwrap();
+    let out = worker().arg("--graph").arg(&root).output().unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let defs = doc["workspaces"][0]["definitions"].as_array().unwrap();
+    for (name, expected) in [
+        ("gated", true),
+        ("combined", true),
+        ("shared", false),
+        ("method", true),
+        ("ordinary", false),
+    ] {
+        assert_eq!(
+            defs.iter().find(|d| d["name"] == name).unwrap()["test"],
+            expected,
+            "{name}"
+        );
+    }
+}
