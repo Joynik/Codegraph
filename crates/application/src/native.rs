@@ -66,7 +66,7 @@ pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph
     if !args.safe && !args.syntax_only && !args.no_index && args.rust_native.is_none() {
         for (lang, mode) in &args.policies {
             let config = options.native.get(lang).copied().unwrap_or_default();
-            if *mode != Policy::Native {
+            if *mode != Policy::Native || args.lang.as_deref().is_some_and(|l| l != lang) {
                 continue;
             }
             let Some(d) = driver(lang) else { continue };
