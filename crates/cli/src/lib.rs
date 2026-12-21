@@ -77,6 +77,10 @@ pub struct Args {
     /// Build only syntax and IPC facts without launching language servers.
     #[arg(long)]
     pub syntax_only: bool,
+    /// Allow Native providers to download missing dependencies for this index run only.
+    #[arg(long, conflicts_with_all=["safe","syntax_only","no_index","status","rust_native","detach"])]
+    #[serde(skip)]
+    pub fetch_deps: bool,
     /// Use a trusted Native worker for Rust calls (index builds, queries only read).
     #[arg(long,value_name="ABSOLUTE_PATH", conflicts_with_all=["safe","syntax_only","no_index","status"])]
     #[serde(default)]
