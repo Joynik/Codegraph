@@ -10,7 +10,7 @@ pub(crate) fn marker(root: &Path, lang: &str) -> bool {
     let names = codegraph_languages::provider(lang).map_or(&[][..], |p| p.markers);
     names.iter().any(|m| root.join(m).is_file())
 }
-fn nearest(start: &Path, base: &Path, lang: &str, explicit: bool) -> Workspace {
+pub(crate) fn nearest(start: &Path, base: &Path, lang: &str, explicit: bool) -> Workspace {
     for root in start.ancestors() {
         if marker(root, lang) {
             return (root.to_owned(), lang.into());
@@ -328,7 +328,10 @@ fn discover(
                 return Ok(());
             }
             let package = nearest(dir, base, lang, args.root.is_some());
-            let ws = if !provider && args.policy(lang) == crate::analysis::Policy::Native {
+            let ws = if !provider
+                && (args.policy(lang) == crate::analysis::Policy::Native
+                    || (args.mode == Mode::Doctor && !args.check))
+            {
                 package
             } else {
                 discovery.resolve(base, package, args)

@@ -545,8 +545,14 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         .map_err(anyhow::Error::from)
         .inspect_err(|e| logging::error("workspace", e))?;
     args.operation = logging::new_operation();
+    ensure!(
+        !args.check || args.mode == Mode::Doctor,
+        "--check requires doctor"
+    );
     let options = if args.safe || matches!(args.mode, Mode::Stop | Mode::Status) {
         settings::Options::default()
+    } else if args.mode == Mode::Doctor {
+        settings::options(&base, args.config.as_deref())?
     } else {
         logging::configure(&base, args.config.as_deref(), args.operation);
         settings::startup_options(&base, args.config.as_deref())?
@@ -594,9 +600,18 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
             .values_mut()
             .for_each(|m| *m = analysis::Policy::Syntax);
     }
-    for lang in &options.unavailable {
-        if native::requested(&options, lang) && !args.syntax_only {
-            eprintln!("{lang} Native unavailable. Install codegraph-native-{lang}. Using syntax.");
+    if matches!(args.mode, Mode::Init | Mode::Index | Mode::Start)
+        && !args.syntax_only
+        && !args.status
+    {
+        doctor::warn(&base, args, &options);
+    } else if args.mode != Mode::Doctor {
+        for lang in &options.unavailable {
+            if native::requested(&options, lang) && !args.syntax_only {
+                eprintln!(
+                    "{lang} Native unavailable. Install codegraph-native-{lang}. Using syntax."
+                );
+            }
         }
     }
     ensure!(
@@ -679,7 +694,10 @@ fn execute(args: &Args, base: PathBuf, mut entry: Option<&mut journal::Entry>) -
         !args.foreground || args.mode == Mode::Start,
         "--foreground requires start"
     );
-    ensure!(!args.all || args.mode == Mode::Stop, "--all requires stop");
+    ensure!(
+        !args.all || matches!(args.mode, Mode::Stop | Mode::Doctor),
+        "--all requires stop or doctor"
+    );
     if args.safe {
         ensure!(
             matches!(

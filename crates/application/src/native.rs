@@ -23,7 +23,16 @@ type Members = fn(&Path) -> Option<std::collections::HashSet<PathBuf>>;
 pub fn members(lang: &str) -> Option<Members> {
     driver(lang).and_then(|d| d.members)
 }
+type Requirements = fn(
+    &Path,
+    fn(&Path, &str) -> Option<PathBuf>,
+    Option<std::time::Duration>,
+) -> Vec<(&'static str, Option<bool>, &'static str)>;
+pub fn requirements(lang: &str) -> Option<Requirements> {
+    driver(lang)?.requirements
+}
 struct Driver {
+    requirements: Option<Requirements>,
     members: Option<Members>,
     lang: &'static str,
     version: &'static str,
@@ -34,6 +43,7 @@ const DRIVERS: &[Driver] = &[
     Driver {
         members: None,
         lang: "python",
+        requirements: None,
         version: concat!(
             "ty-graph-3-",
             include_str!("../../../tools/python-native/upstream.json")
@@ -57,6 +67,7 @@ const DRIVERS: &[Driver] = &[
     Driver {
         members: Some(codegraph_rust_native_adapter::members),
         lang: "rust",
+        requirements: Some(codegraph_rust_native_adapter::requirements),
         version: codegraph_rust_native_adapter::VERSION,
         run: |root, bin, roots, _, timeout, threads, fetch| {
             codegraph_rust_native_adapter::graph(root, bin, roots, timeout, threads, fetch)

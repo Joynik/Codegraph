@@ -420,7 +420,7 @@ impl Project {
             .nth(row % 64)
             .context("line outside file")
     }
-    fn open(&mut self, file: &Path) -> Result<String> {
+    pub(super) fn open(&mut self, file: &Path) -> Result<String> {
         ensure!(
             file.starts_with(&self.root) && language(file) == Some(self.lang.as_str()),
             "target outside workspace or wrong language"

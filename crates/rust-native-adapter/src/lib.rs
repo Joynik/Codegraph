@@ -206,3 +206,79 @@ pub fn graph(
 }
 mod dependencies;
 pub use codegraph_rust_project::membership::members;
+
+/// None means a live probe is needed. Discovery never invokes a toolchain proxy.
+pub fn requirements(
+    root: &Path,
+    executable: fn(&Path, &str) -> Option<PathBuf>,
+    budget: Option<std::time::Duration>,
+) -> Vec<(&'static str, Option<bool>, &'static str)> {
+    let compiler = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+    let rustc = executable(root, &compiler).is_some();
+    let cargo = executable(root, "cargo").is_some();
+    let manifest = root.join("Cargo.toml").is_file();
+    let mut checks = vec![
+        ("cargo", Some(cargo), "Install Cargo and add it to PATH."),
+        (
+            "rustc",
+            Some(rustc),
+            "Install rustc or correct RUSTC and PATH.",
+        ),
+        (
+            "Cargo.toml",
+            Some(manifest),
+            "Open a Cargo project or select syntax.",
+        ),
+    ];
+    let mut src = std::env::var_os("RUST_SRC_PATH")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.join("core/src/lib.rs").is_file())
+        .map(|_| true);
+    let mut deps = None;
+    if let Some(timeout) = budget {
+        let start = std::time::Instant::now();
+        if rustc {
+            let sysroot = codegraph_native_client::dependency_command(timeout, true, |_| {
+                let mut cmd = std::process::Command::new(&compiler);
+                cmd.current_dir(root)
+                    .env("RUSTUP_AUTO_INSTALL", "0")
+                    .args(["--print", "sysroot"]);
+                Ok(cmd)
+            })
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| PathBuf::from(s.trim()))
+            .filter(|p| p.is_absolute());
+            if let Some(path) = sysroot {
+                src.get_or_insert_with(|| {
+                    path.join("lib/rustlib/src/rust/library/core/src/lib.rs")
+                        .is_file()
+                });
+            } else {
+                checks.push((
+                    "toolchain",
+                    Some(false),
+                    "Select an installed Rust toolchain for this workspace.",
+                ));
+            }
+        }
+        if cargo && manifest {
+            deps = Some(matches!(
+                dependencies::check(root, false, timeout.saturating_sub(start.elapsed())),
+                Ok(None)
+            ));
+        }
+    }
+    checks.push((
+        "rust-src",
+        src,
+        "Run rustup component add rust-src or set RUST_SRC_PATH to the Rust library sources.",
+    ));
+    checks.push((
+        "dependencies",
+        deps,
+        "Check Cargo.toml and Cargo.lock. For a trusted project run codegraph index --fetch-deps.",
+    ));
+    checks
+}
