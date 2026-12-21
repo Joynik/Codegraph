@@ -8,7 +8,14 @@ pub fn members(root: &Path) -> Option<HashSet<PathBuf>> {
     let text = codegraph_project::source::read(root, &manifest).ok()?;
     let parsed: toml::Table = toml::from_str(&text).ok()?;
     parsed.get("workspace")?;
-    let output = std::process::Command::new("cargo")
+    use std::{
+        io::{Read, Seek},
+        process::Stdio,
+        time::Duration,
+    };
+    let mut file = tempfile::tempfile().ok()?;
+    let mut command = std::process::Command::new("cargo");
+    command
         .args([
             "metadata",
             "--format-version",
@@ -19,12 +26,24 @@ pub fn members(root: &Path) -> Option<HashSet<PathBuf>> {
             "--manifest-path",
         ])
         .arg(&manifest)
-        .output()
-        .ok()?;
-    if !output.status.success() {
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(file.try_clone().ok()?);
+    const LIMIT: u64 = 32 * 1024 * 1024;
+    let status = codegraph_project::process::run(
+        &mut command,
+        Duration::from_secs(30),
+        Duration::from_millis(10),
+        || Ok(file.metadata()?.len() <= LIMIT),
+    )
+    .ok()?;
+    if !status.success() {
         return None;
     }
-    let metadata: Value = serde_json::from_slice(&output.stdout).ok()?;
+    file.rewind().ok()?;
+    let mut bytes = Vec::new();
+    file.take(LIMIT).read_to_end(&mut bytes).ok()?;
+    let metadata: Value = serde_json::from_slice(&bytes).ok()?;
     if Path::new(metadata["workspace_root"].as_str()?) != root {
         return None;
     }
