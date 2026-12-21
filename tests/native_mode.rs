@@ -328,3 +328,33 @@ echo '{"version":3,"language":"rust","workspaces":[{"files":["src/lib.rs"],"part
         "original"
     );
 }
+
+#[test]
+fn fetch_never_runs_an_unselected_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = base.join("demo");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "fn a(){}").unwrap();
+    fs::write(root.join("demo.py"), "def a(): pass").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='demo'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    fs::write(base.join("settings.toml"), "[rust]\nmode='native'\n").unwrap();
+    let worker = base.join("worker");
+    fs::write(&worker, "#!/bin/sh\ntouch ../invoked\nexit 1\n").unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o700)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(&root)
+        .env("HOME", &base)
+        .env("TMPDIR", &base)
+        .env("CODEGRAPH_NATIVE_RUST", worker)
+        .args(["index", "--lang", "python", "--fetch-deps", "--config"])
+        .arg(base.join("settings.toml"))
+        .output()
+        .unwrap();
+    assert!(!base.join("invoked").exists());
+    assert!(!out.status.success());
+}
