@@ -49,6 +49,8 @@ impl Module {
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Module {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub conditional_sites: std::collections::BTreeSet<(usize, usize)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub endpoints: Vec<crate::ffi::Endpoint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
