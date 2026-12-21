@@ -119,6 +119,17 @@ pub fn serve() -> Result<()> {
     owner.try_lock()?;
     let dir = Index::session_dir(&base)?;
     let stop = signals()?;
+    let cancel_dir = dir.clone();
+    let signal = stop.clone();
+    let next_check = std::cell::Cell::new(Instant::now());
+    let ended = std::cell::Cell::new(false);
+    crate::native::watch_stop(move || {
+        if Instant::now() >= next_check.get() {
+            next_check.set(Instant::now() + Duration::from_millis(100));
+            ended.set(!cancel_dir.is_dir() || clients(&cancel_dir).is_ok_and(|v| v.is_empty()));
+        }
+        signal.load(Ordering::Relaxed) || ended.get()
+    });
     logging::configure(&base, args.config.as_deref(), args.operation);
     args.lang = None;
     let mut changes = indexer::Changes::new(&base);

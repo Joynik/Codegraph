@@ -96,15 +96,29 @@ pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph
                 dependency_stamp: workspace::dependency_stamp,
                 dynamic,
                 analyze: Box::new(move |root| {
-                    let roots = workspace::grouped(root, &request)?;
-                    (d.run)(
-                        root,
-                        &bin,
-                        roots,
-                        config.timeout.unwrap_or(request.index_timeout),
-                        config.threads,
-                        request.fetch_deps,
-                    )
+                    let seconds = config.timeout.unwrap_or(request.index_timeout);
+                    let signals = interrupts()?;
+                    let stop = signals.stop.clone();
+                    let _budget =
+                        process::scope(Some(std::time::Duration::from_secs(seconds)), move || {
+                            stop.load(Ordering::Relaxed) || watch_cancelled()
+                        });
+                    let result = (|| {
+                        let roots = workspace::grouped(root, &request)?;
+                        process::check()?;
+                        (d.run)(
+                            root,
+                            &bin,
+                            roots,
+                            config.timeout.unwrap_or(request.index_timeout),
+                            config.threads,
+                            request.fetch_deps,
+                        )
+                    })();
+                    if process::cancelled() {
+                        return Err(anyhow::anyhow!(codegraph::native::Interrupted));
+                    }
+                    result
                 }),
             });
         }
@@ -118,4 +132,47 @@ pub fn requested(options: &settings::Options, lang: &str) -> bool {
                 .native
                 .get(lang)
                 .is_some_and(|v| v.backend == Backend::Native))
+}
+
+use codegraph::native::process;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+thread_local! {
+ static WATCH:std::cell::OnceCell<Box<dyn Fn()->bool>>=const{std::cell::OnceCell::new()};
+}
+pub(crate) fn watch_stop(check: impl Fn() -> bool + 'static) {
+    WATCH.with(|w| {
+        let _ = w.set(Box::new(check));
+    });
+}
+fn watch_cancelled() -> bool {
+    WATCH.with(|w| w.get().is_some_and(|f| f()))
+}
+
+struct Interrupts {
+    stop: Arc<AtomicBool>,
+    handlers: Vec<signal_hook::SigId>,
+}
+impl Drop for Interrupts {
+    fn drop(&mut self) {
+        for id in self.handlers.drain(..) {
+            signal_hook::low_level::unregister(id);
+        }
+    }
+}
+fn interrupts() -> Result<Interrupts> {
+    let mut guard = Interrupts {
+        stop: Arc::default(),
+        handlers: vec![],
+    };
+    if !WATCH.with(|w| w.get().is_some()) {
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            guard
+                .handlers
+                .push(signal_hook::flag::register(sig, guard.stop.clone())?);
+        }
+    }
+    Ok(guard)
 }
