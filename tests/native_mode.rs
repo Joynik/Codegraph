@@ -535,3 +535,39 @@ fn partial_native_calls_retain_evidence() {
         "{out:?}"
     );
 }
+
+#[test]
+fn inherited_dependency_configuration_invalidates_native() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = base.join("demo");
+    fs::create_dir_all(root.join("services/sub/src")).unwrap();
+    fs::write(root.join("services/sub/src/lib.rs"), "fn a(){}").unwrap();
+    fs::write(
+        root.join("services/sub/Cargo.toml"),
+        "[package]\nname='demo'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    fs::write(base.join("settings.toml"), "[rust]\nmode='native'\n").unwrap();
+    let worker = base.join("worker");
+    fs::write(&worker,r#"#!/bin/sh
+echo run >> ../runs
+echo '{"version":3,"language":"rust","workspaces":[{"files":["services/sub/src/lib.rs"],"definitions":[],"sites":[],"partial":false}]}'
+"#).unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o700)).unwrap();
+    run(&root, &["index"]);
+    fs::create_dir(root.join("services/.cargo")).unwrap();
+    fs::write(
+        root.join("services/.cargo/config.toml"),
+        "[net]\noffline=true",
+    )
+    .unwrap();
+    run(&root, &["index"]);
+    assert_eq!(
+        fs::read_to_string(base.join("runs"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
