@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.8.1 — 2026-12-21
+
+### Changed
+
+- Python Native now uses the official ty 1.5.0 release. Source builds verify its pinned submodule
+  and checksums. Call resolution can differ from the previous development snapshot.
+
+### Fixed
+
+- Invalidate Python Native snapshots when the source or patch manifest changes.
+
 ## 0.8.0 — 2026-12-21
 
 ### Added
