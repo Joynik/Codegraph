@@ -88,6 +88,18 @@ impl Manifest for Package {
         }
         Some(Self {
             name: name.to_owned(),
+            direct_packages: manifest
+                .get("dependencies")
+                .and_then(toml::Value::as_table)
+                .into_iter()
+                .flatten()
+                .map(|(k, v)| {
+                    v.get("package")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or(k)
+                        .to_owned()
+                })
+                .collect(),
             dependencies: dependencies(manifest.get("dependencies")),
             development: dependencies(manifest.get("dev-dependencies")),
             dev_roots,
