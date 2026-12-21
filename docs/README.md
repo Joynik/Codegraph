@@ -1,4 +1,4 @@
-# Codegraph 0.8.0 user guide
+# Codegraph 0.8.1 user guide
 
 Start with [installation](../README.md#install). Run commands from the root of a trusted project.
 
