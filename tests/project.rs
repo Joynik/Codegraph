@@ -58,7 +58,7 @@ fn init_creates_private_persistent_state_and_preserves_overrides() {
             table["javascript-lsp"]["prefer_project_tsc"].as_bool(),
             Some(false)
         );
-        assert_eq!(table["config_version"].as_integer(), Some(11));
+        assert_eq!(table["config_version"].as_integer(), Some(12));
         assert!(!table["global"].as_table().unwrap().contains_key("agent"));
     }
 }
@@ -786,6 +786,8 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
                 "rust-native",
                 "rust-dynamic",
                 "rust-lsp",
+                "python-native",
+                "python-dynamic",
                 "python-lsp",
                 "javascript-lsp",
                 "swift-lsp",
@@ -803,6 +805,8 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
                 "rust-native",
                 "rust-dynamic",
                 "rust-lsp",
+                "python-native",
+                "python-dynamic",
                 "python-lsp",
                 "javascript-lsp",
                 "swift-lsp",
@@ -816,7 +820,7 @@ fn fresh_global_config_enables_agent_and_local_config_inherits() {
             ]
         };
         assert!(contents.contains("agent ="));
-        assert_eq!(table["config_version"].as_integer(), Some(11));
+        assert_eq!(table["config_version"].as_integer(), Some(12));
         if file == &global {
             assert_eq!(
                 table["global"].get("agent").and_then(toml::Value::as_bool),
@@ -1015,7 +1019,7 @@ fn stale_templates_refresh_on_first_use_without_overwriting_values() {
     );
     for f in [&global, &local] {
         let text = fs::read_to_string(f).unwrap();
-        assert!(text.contains("\n\n# Codegraph manages this version. Do not change it manually.\nconfig_version = 11\n"), "{text}");
+        assert!(text.contains("\n\n# Codegraph manages this version. Do not change it manually.\nconfig_version = 12\n"), "{text}");
         let key = "# idle_timeout = 1800";
         assert!(text.lines().any(|l| l == key), "{text}");
         let uncommented = text.replace(key, &key[2..]).parse::<toml::Table>().unwrap();
@@ -1117,7 +1121,7 @@ fn migration_ignores_explicit_and_safe_settings_then_handles_concurrent_clients(
     }
     for f in [&local, &global] {
         let updated = fs::read_to_string(f).unwrap();
-        assert!(updated.contains("config_version = 11\r\n"));
+        assert!(updated.contains("config_version = 12\r\n"));
         assert!(updated.contains("agent = false # mine\r\n"));
         assert!(updated.contains("logging.enabled = false\r\n"));
         assert!(!updated.contains("[logging]"));

@@ -35,7 +35,7 @@ def main():
     groups = [group for size in range(1, len(languages) + 1)
               for group in combinations(languages, size)]
     groups.extend((lang + suffix,) for lang in languages for suffix in ("-syntax", "-lsp"))
-    groups.extend([("rust-native",), tuple(lang + "-syntax" for lang in languages),
+    groups.extend([("rust-native",), ("python-native",), tuple(lang + "-syntax" for lang in languages),
                    ("rust-native", "python-lsp", "typescript-syntax")])
     for group in groups:
         features = ",".join(group)

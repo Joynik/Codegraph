@@ -34,7 +34,10 @@ const DRIVERS: &[Driver] = &[
     Driver {
         members: None,
         lang: "python",
-        version: "ty-graph-3",
+        version: concat!(
+            "ty-graph-3-",
+            include_str!("../../../tools/python-native/upstream.rev")
+        ),
         run: |root, bin, _, files, timeout, threads, _| {
             let env: Vec<_> = threads
                 .into_iter()
@@ -67,6 +70,7 @@ pub fn known(lang: &str) -> bool {
     driver(lang).is_some()
         || codegraph_languages::provider(lang).is_some_and(|p| p.native)
         || (lang == "rust" && !cfg!(feature = "rust-native"))
+        || (lang == "python" && !cfg!(feature = "python-native"))
 }
 pub fn binary(lang: &str) -> Option<PathBuf> {
     driver(lang)?;

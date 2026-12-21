@@ -28,7 +28,7 @@ resolver = "3"
 [features]
 default = ["rust", "python", "typescript", "swift", "html", "css", "dart"]
 rust = ["codegraph-application/rust"]
-python = ["codegraph-application/python"]
+python = ["codegraph-application/python", "python-native"]
 typescript = ["codegraph-application/typescript"]
 swift = ["codegraph-application/swift"]
 html = ["codegraph-application/html"]
