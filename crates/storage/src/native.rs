@@ -2,7 +2,6 @@
 use super::*;
 use codegraph_core::graph::{Call, Function, Module};
 use codegraph_core::{GRAPH_PROTOCOL, NativeGraph, Receiver};
-pub use codegraph_project::process;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -82,7 +81,13 @@ pub(crate) fn manifest_stamp(root: &Path, file: &Path, stamp: u64) -> u64 {
     plan.providers
         .iter()
         .filter(|p| p.markers.iter().any(|name| file.ends_with(name)))
-        .fold(stamp, |v, p| v ^ (p.dependency_stamp)(dir, &p.language))
+        .fold(stamp, |v, p| {
+            dir.ancestors()
+                .take_while(|a| a.starts_with(root) && *a != root)
+                .fold(v, |h, a| {
+                    h.rotate_left(7) ^ (p.dependency_stamp)(a, &p.language)
+                })
+        })
 }
 pub(crate) fn key(root: &Path) -> Option<u64> {
     use std::hash::{Hash, Hasher};
