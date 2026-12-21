@@ -343,6 +343,7 @@ expressions and ambiguous producers can leave gaps.
 | `--index-only` | Initialize without launching servers |
 | `--rust-native PATH` | Absolute path to the optional Rust worker. Index builds direct call evidence. Callers, callees and impact reuse it. Use only with trusted projects and binaries because Cargo can execute build scripts and procedural macros. |
 | `--syntax-only` | Build syntax and IPC without launching language servers |
+| `--fetch-deps` | Allow a one-time Native dependency download for a trusted project and rebuild the index |
 | `--status` | Inspect index freshness and semantic coverage without refreshing |
 | `--foreground` | Keep the editor client attached to the project |
 | `--all` | Stop all clients for this project |
