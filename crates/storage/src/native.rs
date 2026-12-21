@@ -300,15 +300,16 @@ impl Batch {
                 saved.push((i, j, calls));
             }
         }
-        g.link();
-        for i in partial {
-            g.files[i].links_incomplete = true;
-        }
-        for (i, j, mut calls) in saved {
-            let f = &mut g.files[i].functions[j];
-            calls.append(&mut f.calls);
-            f.calls = calls;
-        }
+        g.link_with_resolved(|g| {
+            for i in partial {
+                g.files[i].links_incomplete = true;
+            }
+            for (i, j, mut calls) in saved {
+                let f = &mut g.files[i].functions[j];
+                calls.append(&mut f.calls);
+                f.calls = calls;
+            }
+        });
     }
 }
 pub(crate) fn names(m: &mut Module, text: &str) -> Result<()> {

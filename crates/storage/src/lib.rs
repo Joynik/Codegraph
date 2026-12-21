@@ -14,6 +14,7 @@ pub trait Backend:
     + std::ops::DerefMut<Target = codegraph_core::graph::Graph>
 {
     fn link(&mut self);
+    fn link_with_resolved(&mut self, restore: impl FnOnce(&mut codegraph_core::graph::Graph));
     fn analyzer_versions() -> Vec<(&'static str, &'static str)>;
     fn bridge_versions() -> Vec<(u16, u16)>;
     fn collect_bridge(
