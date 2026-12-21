@@ -14,10 +14,11 @@ exact files and lines from your terminal or AI agent.
 
 ![A React handler calls Rust through Tauri. A JavaScript query connects an HTML button to a CSS rule.](docs/codegraph.svg)
 
-## What you can trace in 0.8.1
+## What you can trace in 0.9.0
 
 | Question | Run |
 | --- | --- |
+| Is my configured analyzer working? | `codegraph doctor --check` |
 | Which callers and tests could a change affect? | `cg impact exampleFunction --effects` |
 | Which frontend call reaches a registered Rust command? | `cg ipc` |
 | Which elements does a script select, and which CSS rules match? | `cg relations dom-target dom-style` |

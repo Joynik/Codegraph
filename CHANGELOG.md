@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.0 — 2026-12-21
+
 ### Added
 
 - Show configured and effective analysis modes per workspace in `codegraph doctor`. Use `--check`
