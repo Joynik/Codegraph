@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- Trace Tauri commands across Cargo packages, custom application layouts, forwarding functions,
+  endpoint options and component scripts.
+- Rust Native reports conditional calls under alternate features or platforms separately.
+
+### Fixed
+
+- Resolve more Rust calls through assertion macros, result chains and incomplete dereference types.
+- Preserve source positions when parsing lint attributes on Rust pattern fields.
+
 ## 0.7.0 — 2026-12-21
 
 ### Added
