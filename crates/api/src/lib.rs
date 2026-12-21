@@ -148,6 +148,9 @@ pub struct NativeWorkspace {
     pub files: Vec<std::path::PathBuf>,
     pub definitions: Vec<NativeDefinition>,
     pub sites: Vec<(Point, Point, Option<Point>)>,
+    /// Resolved only under an alternate configuration, never an active override.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditional: Vec<Point>,
     pub partial: bool,
     /// Site in this workspace -> project-relative definition in another workspace.
     /// Like local points, line and Unicode column are one-based.
