@@ -926,12 +926,28 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
                 continue;
             }
             if args.policy(lang) == analysis::Policy::Native && codegraph::native::enabled(base) {
-                let partial = g
-                    .files
-                    .iter()
-                    .filter(|m| language(&m.path) == Some(lang) && m.links_incomplete)
-                    .count();
-                result["languages"][lang] = json!({"files":files,"state":if partial==0{"current"}else{"partial"},"backend":"native","partial_files":partial});
+                let mut partial = 0usize;
+                let mut sites = 0usize;
+                let mut resolved = 0usize;
+                let mut complete = 0usize;
+                for m in g.files.iter().filter(|m| language(&m.path) == Some(lang)) {
+                    if m.links_incomplete {
+                        partial += 1;
+                    } else {
+                        complete += 1;
+                    }
+                    for c in m
+                        .functions
+                        .iter()
+                        .flat_map(|f| &f.calls)
+                        .filter(|c| !c.callback)
+                    {
+                        sites += 1;
+                        resolved += usize::from(c.to.is_some());
+                    }
+                }
+                result["languages"][lang] = json!({"files":files,"state":if partial==0{"current"}else{"partial"},"backend":"native","partial_files":partial,
+                  "complete_files":complete,"call_sites":sites,"resolved_calls":resolved,"unresolved_calls":sites-resolved});
                 continue;
             }
             let mut rows = Vec::new();

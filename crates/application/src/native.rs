@@ -16,6 +16,7 @@ type Analyze = fn(
     Vec<workspace::Workspace>,
     u64,
     Option<u64>,
+    bool,
 ) -> Result<codegraph_api::NativeGraph>;
 type Members = fn(&Path) -> Option<std::collections::HashSet<PathBuf>>;
 pub fn members(lang: &str) -> Option<Members> {
@@ -100,6 +101,7 @@ pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph
                         roots,
                         config.timeout.unwrap_or(request.index_timeout),
                         config.threads,
+                        request.fetch_deps,
                     )
                 }),
             });

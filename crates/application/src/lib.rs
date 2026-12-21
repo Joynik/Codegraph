@@ -599,7 +599,15 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
             eprintln!("{lang} Native unavailable. Install codegraph-native-{lang}. Using syntax.");
         }
     }
+    ensure!(
+        !args.fetch_deps || args.mode == Mode::Index,
+        "--fetch-deps requires index"
+    );
     let _native = native::scope(&base, args, &options);
+    ensure!(
+        !args.fetch_deps || codegraph::native::enabled(&base),
+        "--fetch-deps requires an available Native provider"
+    );
     args.adapters.clone_from(&options.adapters);
     args.idle_timeout.clone_from(&options.idle_timeout);
     args.hook_minutes = options.hook_timeout_minutes.unwrap_or(30);

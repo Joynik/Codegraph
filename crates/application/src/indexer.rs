@@ -51,7 +51,7 @@ pub fn run(root: &Path, options: &super::Args) -> anyhow::Result<()> {
     if let Some(Ok(roots)) = &grouped {
         crate::swift::prepare_state(root, roots)?;
     }
-    let changed = Index::refresh_count(root, !options.events)?;
+    let changed = Index::refresh_providers(root, !options.events, options.fetch_deps)?;
     let complete =
         grouped.is_none_or(|groups| super::query::semantic::refresh(root, options, groups));
     #[cfg(not(feature = "rust-native"))]
