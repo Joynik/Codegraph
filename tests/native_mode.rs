@@ -358,3 +358,51 @@ fn fetch_never_runs_an_unselected_provider() {
     assert!(!base.join("invoked").exists());
     assert!(!out.status.success());
 }
+
+#[test]
+fn nested_dependency_changes_and_limited_native_generations() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = base.join("demo");
+    fs::create_dir_all(root.join("sub/src")).unwrap();
+    fs::write(root.join("sub/src/lib.rs"), "fn a(){}").unwrap();
+    fs::write(
+        root.join("sub/Cargo.toml"),
+        "[package]\nname='demo'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    fs::write(base.join("settings.toml"), "[rust]\nmode='native'\n").unwrap();
+    let worker = base.join("worker");
+    fs::write(&worker,r#"#!/bin/sh
+echo run >> ../runs
+echo '{"version":3,"language":"rust","workspaces":[{"files":["sub/src/lib.rs"],"definitions":[],"sites":[],"partial":false}]}'
+"#).unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o700)).unwrap();
+    run(&root, &["index"]);
+    fs::write(root.join("sub/Cargo.lock"), "version = 4\n").unwrap();
+    run(&root, &["index"]);
+    let dependency_runs = fs::read_to_string(base.join("runs"))
+        .unwrap()
+        .lines()
+        .count();
+    for i in 0..5 {
+        fs::write(root.join("Cargo.lock"), format!("version = 4\n# {i}")).unwrap();
+        run(&root, &["index"]);
+    }
+    let cache = fs::read_dir(&base)
+        .unwrap()
+        .flatten()
+        .find(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("codegraph-index-")
+        })
+        .unwrap()
+        .path();
+    let count = fs::read_dir(cache)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().join("sources").is_file())
+        .count();
+    assert_eq!((dependency_runs, count), (2, 3));
+}
