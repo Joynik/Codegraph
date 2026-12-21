@@ -40,6 +40,11 @@ impl codegraph_storage::Backend for graph::Graph {
         graph::config::load(root, file)
     }
 
+    fn link_with_resolved(&mut self, restore: impl FnOnce(&mut codegraph_core::graph::Graph)) {
+        codegraph_core::graph::Graph::link_with_resolved::<graph::registry::Registry>(
+            self, restore,
+        );
+    }
     fn link(&mut self) {
         Self::link(self)
     }
