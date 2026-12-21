@@ -83,6 +83,65 @@ fn shadowed<'tree>(
         })
     })
 }
+// The graph keeps methods of a local class under the enclosing function.
+// Python name lookup skips that class namespace, even for recursive calls.
+#[derive(Default)]
+struct Lexical<'a> {
+    members: std::collections::HashSet<(usize, &'a str)>,
+    functions: std::collections::HashMap<(usize, &'a str), Option<Node<'a>>>,
+}
+
+impl<'a> Lexical<'a> {
+    fn observe(&mut self, text: &'a str, n: Node<'a>) {
+        if n.kind() != "function_definition" {
+            return;
+        }
+        let Some(id) = n.child_by_field_name("name") else {
+            return;
+        };
+        let mut scopes =
+            ancestors(n).filter(|a| matches!(a.kind(), "class_definition" | "function_definition"));
+        let first = scopes.next();
+        let name = raw(text, id);
+        if first.is_some_and(|a| a.kind() == "class_definition") {
+            if let Some(parent) = scopes.find(|a| a.kind() == "function_definition") {
+                self.members.insert((parent.id(), name));
+            }
+        } else {
+            self.functions
+                .entry((first.map_or(0, |a| a.id()), name))
+                .and_modify(|v| *v = None)
+                .or_insert(Some(id));
+        }
+    }
+
+    fn bare(&self, module: &Module, text: &str, n: Node, name: &str) -> Option<Receiver> {
+        if self.members.is_empty() {
+            return None;
+        }
+        let scopes = || {
+            ancestors(n)
+                .filter(|a| a.kind() == "function_definition")
+                .map(|a| a.id())
+        };
+        if !scopes().any(|scope| self.members.contains(&(scope, name))) {
+            return None;
+        }
+        for scope in scopes().chain([0]) {
+            if let Some(def) = self.functions.get(&(scope, name)) {
+                return Some(def.map_or(Receiver::Unknown, |id| {
+                    let (line, col) = coordinates(text, id);
+                    Receiver::Fixture(line, col)
+                }));
+            }
+        }
+        Some(match module.imports.get(name) {
+            Some((path, key)) => Receiver::Imported(path.clone(), key.clone()),
+            None => Receiver::Unknown,
+        })
+    }
+}
+
 pub fn collect(
     mut module: Module,
     text: &str,
@@ -95,7 +154,9 @@ pub fn collect(
     let mut block_bindings = BlockBindings::new();
     let mut py_flow = python::Builder::default();
     module.base_lists = python::bases(text, tree);
+    let mut lexical = Lexical::default();
     let bindings = python::Bindings::collect_with(text, tree, |n| {
+        lexical.observe(text, n);
         python::observe_import(&mut py_flow.imports, text, n)
     });
     walk(tree, |n| {
@@ -189,6 +250,8 @@ pub fn collect(
                     receiver = Receiver::Unknown;
                 } else if let Some(local) = local_imports.lookup(n, name) {
                     receiver = local;
+                } else if let Some(found) = lexical.bare(&module, text, n, name) {
+                    receiver = found;
                 }
             }
             if !callback

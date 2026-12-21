@@ -13,7 +13,7 @@ impl Analyzer for Provider {
         env!("CARGO_PKG_NAME")
     }
     fn version(&self) -> &'static str {
-        env!("CARGO_PKG_VERSION")
+        concat!(env!("CARGO_PKG_VERSION"), "-lexical2")
     }
     fn languages(&self) -> &'static [&'static str] {
         &["python"]
