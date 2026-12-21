@@ -295,17 +295,27 @@ pub fn choose(base: &Path, target: &str, args: &Args, index: Option<&Index>) -> 
 }
 
 pub fn grouped(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
-    discover(base, args, |_| true)
+    discover(base, args, false, |_| true)
+}
+/// Only the provider needs full Native membership. Other commands enumerate roots
+/// without running provider subprocesses outside their cancellation scope.
+pub fn for_provider(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
+    discover(base, args, true, |_| true)
 }
 
 pub fn for_servers(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
     // Complete providers discover their own roots when they run, with an explicit boundary.
-    discover(base, args, |lang| {
+    discover(base, args, false, |lang| {
         args.policy(lang) != crate::analysis::Policy::Native
     })
 }
 
-fn discover(base: &Path, args: &Args, include: impl Fn(&str) -> bool) -> Result<Vec<Workspace>> {
+fn discover(
+    base: &Path,
+    args: &Args,
+    provider: bool,
+    include: impl Fn(&str) -> bool,
+) -> Result<Vec<Workspace>> {
     let mut discovery = membership::Discovery::default();
     let mut directories = HashSet::new();
     let mut candidates = HashSet::new();
@@ -317,7 +327,12 @@ fn discover(base: &Path, args: &Args, include: impl Fn(&str) -> bool) -> Result<
             if !include(lang) || !directories.insert((dir.to_owned(), lang)) {
                 return Ok(());
             }
-            let ws = discovery.resolve(base, nearest(dir, base, lang, args.root.is_some()), args);
+            let package = nearest(dir, base, lang, args.root.is_some());
+            let ws = if !provider && args.policy(lang) == crate::analysis::Policy::Native {
+                package
+            } else {
+                discovery.resolve(base, package, args)
+            };
             if !crate::profiles::policy(lang).rebase
                 || args.mode == Mode::Doctor
                 || args.lang.is_some()

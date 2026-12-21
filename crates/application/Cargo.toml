@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+codegraph-native-client = { path = "../native-client", version = "0.1.0" }
 codegraph-semantic-layer = { path = "../semantic-layer", version = "0.1.0" }
 codegraph-rust-native-adapter = { optional=true,path = "../rust-native-adapter", version = "0.1.0" }
 

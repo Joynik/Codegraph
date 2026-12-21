@@ -292,7 +292,7 @@ pub fn serve() -> Result<()> {
             let roots = if wanted.is_empty() {
                 Vec::new()
             } else {
-                workspace::grouped(&base, &discovery)?
+                workspace::for_servers(&base, &discovery)?
             };
             slots.retain(|ws, _| roots.contains(ws));
             let new: Vec<_> = roots

@@ -202,6 +202,7 @@ dependencies = [
  "codegraph-html-lsp",
  "codegraph-languages",
  "codegraph-lsp",
+ "codegraph-native-client",
  "codegraph-output",
  "codegraph-python-lsp",
  "codegraph-query",
@@ -503,7 +504,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "codegraph-api",
- "codegraph-project",
+ "libc",
  "serde_json",
  "tempfile",
 ]
@@ -639,6 +640,7 @@ name = "codegraph-rust-project"
 version = "0.1.0"
 dependencies = [
  "codegraph-model",
+ "codegraph-native-client",
  "codegraph-project",
  "serde_json",
  "tempfile",

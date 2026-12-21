@@ -335,6 +335,7 @@ fn signals() -> Result<Arc<AtomicBool>> {
     for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
         signal_hook::flag::register(sig, Arc::clone(&stop))?;
     }
+    crate::native::session_handles_signals();
     Ok(stop)
 }
 pub fn start(base: &Path, args: &Args, roots: &[workspace::Workspace], idle: u64) -> Result<bool> {

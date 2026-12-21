@@ -104,7 +104,7 @@ pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph
                             stop.load(Ordering::Relaxed) || watch_cancelled()
                         });
                     let result = (|| {
-                        let roots = workspace::grouped(root, &request)?;
+                        let roots = workspace::for_provider(root, &request)?;
                         process::check()?;
                         (d.run)(
                             root,
@@ -134,7 +134,7 @@ pub fn requested(options: &settings::Options, lang: &str) -> bool {
                 .is_some_and(|v| v.backend == Backend::Native))
 }
 
-use codegraph::native::process;
+use codegraph_native_client::process;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -151,12 +151,27 @@ fn watch_cancelled() -> bool {
     WATCH.with(|w| w.get().is_some_and(|f| f()))
 }
 
+// Unregistering the last signal-hook action does not restore SIG_DFL.
+// Outside foreground provider work, defer to the normal terminal action.
+static DEFAULT_ACTION: AtomicBool = AtomicBool::new(true);
+static INSTALL: std::sync::LazyLock<std::io::Result<()>> = std::sync::LazyLock::new(|| {
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        signal_hook::flag::register_conditional_default(sig, &DEFAULT_ACTION)?;
+    }
+    Ok(())
+});
+pub(crate) fn session_handles_signals() {
+    DEFAULT_ACTION.store(false, Ordering::SeqCst);
+}
 struct Interrupts {
     stop: Arc<AtomicBool>,
     handlers: Vec<signal_hook::SigId>,
 }
 impl Drop for Interrupts {
     fn drop(&mut self) {
+        if !self.handlers.is_empty() {
+            DEFAULT_ACTION.store(true, Ordering::SeqCst);
+        }
         for id in self.handlers.drain(..) {
             signal_hook::low_level::unregister(id);
         }
@@ -168,11 +183,15 @@ fn interrupts() -> Result<Interrupts> {
         handlers: vec![],
     };
     if !WATCH.with(|w| w.get().is_some()) {
+        INSTALL
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
             guard
                 .handlers
                 .push(signal_hook::flag::register(sig, guard.stop.clone())?);
         }
+        DEFAULT_ACTION.store(false, Ordering::SeqCst);
     }
     Ok(guard)
 }

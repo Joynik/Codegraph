@@ -1110,7 +1110,7 @@ pub fn status(base: &Path, args: &Args) -> Result<bool> {
 // Check dependencies independently of syntax changes when native events are unavailable.
 pub(crate) fn poll_key(base: &Path, args: &Args, index: &Index) -> Option<u64> {
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
-    for (root, lang) in workspace::grouped(base, args).ok()? {
+    for (root, lang) in workspace::for_servers(base, args).ok()? {
         if !args.live(&lang) {
             continue;
         }
