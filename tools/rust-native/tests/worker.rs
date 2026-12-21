@@ -146,3 +146,68 @@ fn nested_workspace_exports_the_exact_definition_in_its_parent() {
         .collect();
     assert_eq!(peers, vec![((0, 1, 19), "src/lib.rs".into(), 1, 8)]);
 }
+
+#[test]
+fn metadata_never_creates_a_missing_project_lockfile() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("cg-no-lock-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname='demo'\nversion='1.0.0'\nedition='2021'\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/lib.rs"), "pub fn item() {}").unwrap();
+    let out = worker().arg("--graph").arg(&dir).output().unwrap();
+    let wrote = dir.join("Cargo.lock").exists();
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(out.status.success(), "{:?}", out.stderr);
+    assert!(!wrote, "Native created Cargo.lock");
+}
+
+#[test]
+fn missing_sources_do_not_invoke_rustup() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let dir = std::env::temp_dir().join(format!("cg-no-src-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let script = dir.join("rustc");
+    fs::write(&script,"#!/bin/sh\nif [ \"$1 $2\" = '--print sysroot' ]; then echo \"$EMPTY_SYSROOT\"; else exec \"$REAL_COMPILER\" \"$@\"; fi\n").unwrap();
+    let proxy = dir.join("rustup");
+    fs::write(
+        &proxy,
+        "#!/bin/sh\necho \"$@\" >> \"$EMPTY_SYSROOT/log\"; exit 1\n",
+    )
+    .unwrap();
+    for f in [&proxy, &script] {
+        fs::set_permissions(f, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let out = worker()
+        .args(["--graph", "fixture"])
+        .env("EMPTY_SYSROOT", &dir)
+        .env(
+            "REAL_COMPILER",
+            String::from_utf8(
+                Command::new("rustup")
+                    .args(["which", "rustc"])
+                    .output()
+                    .unwrap()
+                    .stdout,
+            )
+            .unwrap()
+            .trim(),
+        )
+        .env("RUSTC", &script)
+        .env("RUSTUP", &proxy)
+        .env_remove("RUST_SRC_PATH")
+        .env(
+            "PATH",
+            format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+        )
+        .output()
+        .unwrap();
+    let log = fs::read_to_string(dir.join("log")).unwrap_or_default();
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(!log.contains("component add"), "{log}");
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("rust-src"));
+}

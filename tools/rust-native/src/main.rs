@@ -32,7 +32,50 @@ fn analyze(
     out: &mut Output<impl Write>,
 ) -> Result<()> {
     let start = Instant::now();
-    let cargo = CargoConfig {
+    // Discovery may install rust-src. Use only the selected local toolchain.
+    let output =
+        std::process::Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--print", "sysroot"])
+            .env("RUSTUP_AUTO_INSTALL", "0")
+            .current_dir(workspace)
+            .output()?;
+    ensure!(
+        output.status.success(),
+        "cannot locate local Rust toolchain"
+    );
+    let root_dir = PathBuf::from(std::str::from_utf8(&output.stdout)?.trim());
+    let src = std::env::var_os("RUST_SRC_PATH")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.join("core/src/lib.rs").is_file())
+        .unwrap_or_else(|| root_dir.join("lib/rustlib/src/rust/library"));
+    ensure!(
+        root_dir.is_absolute() && src.join("core/src/lib.rs").is_file(),
+        "missing local rust-src component"
+    );
+    // Cargo 1.97+ supports disposable locks even for lockless workspaces.
+    let temp = tempfile::tempdir()?;
+    let lock = temp.path().join("Cargo.lock");
+    let original = workspace.join("Cargo.lock");
+    if original.is_file() {
+        std::fs::write(&lock, std::fs::read(&original)?)?;
+    }
+    let version = std::process::Command::new("cargo")
+        .arg("--version")
+        .current_dir(workspace)
+        .env("RUSTUP_AUTO_INSTALL", "0")
+        .output()?;
+    let private = String::from_utf8_lossy(&version.stdout)
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.split_once('.'))
+        .and_then(|(a, b)| {
+            Some((
+                a.parse::<u32>().ok()?,
+                b.split('.').next()?.parse::<u32>().ok()?,
+            ))
+        })
+        .is_some_and(|v| v >= (1, 97));
+    let mut cargo = CargoConfig {
         all_targets: true,
         set_test: true,
         // Match the default cargo.cfgs used by the rust-analyzer CLI.
@@ -46,9 +89,23 @@ fn analyze(
             ),
             ..Default::default()
         },
-        sysroot: Some(RustLibSource::Discover),
+        sysroot: Some(RustLibSource::Path(
+            ra_ap_ide_db::base_db::AbsPathBuf::assert_utf8(root_dir),
+        )),
+        sysroot_src: Some(ra_ap_ide_db::base_db::AbsPathBuf::assert_utf8(src)),
         ..Default::default()
     };
+    cargo
+        .extra_env
+        .insert("RUSTUP_AUTO_INSTALL".into(), Some("0".into()));
+    if private {
+        cargo.extra_env.insert(
+            "CARGO_RESOLVER_LOCKFILE_PATH".into(),
+            Some(lock.to_str().context("lock path")?.into()),
+        );
+    } else {
+        cargo.metadata_extra_args.push("--locked".into());
+    }
     let config = LoadCargoConfig {
         load_out_dirs_from_check: false,
         with_proc_macro_server: ProcMacroServerChoice::None,
