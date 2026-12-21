@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.10.0 — 2026-12-22
+
 ### Changed
 
 - Summarize doctor checks by language. Use `--full` for grouped details. Running doctor from home or
