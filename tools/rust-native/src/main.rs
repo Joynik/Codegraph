@@ -67,16 +67,20 @@ fn analyze(
     let analysis = host.analysis();
 
     let mut files = vec![];
+    let mut peers = HashMap::new();
     for (id, path) in vfs.iter() {
         let Some(abs) = path.as_path() else { continue };
         let path: &Path = abs.as_ref();
-        if path.extension().and_then(|s| s.to_str()) != Some("rs")
-            || roots
-                .iter()
-                .find(|r| path.starts_with(r))
-                .map(PathBuf::as_path)
-                != Some(workspace)
-        {
+        if path.extension().and_then(|s| s.to_str()) != Some("rs") {
+            continue;
+        }
+        let Some(owner) = roots.iter().find(|r| path.starts_with(r)) else {
+            continue;
+        };
+        if owner != workspace {
+            if out.graph.is_some() {
+                peers.insert(id, path.strip_prefix(root)?.to_owned());
+            }
             continue;
         }
         files.push((path.strip_prefix(root)?.to_owned(), id));
@@ -253,6 +257,7 @@ fn analyze(
     let mut batches = 0;
     let mut since_gc = 0;
     let mut collections = 0;
+    let mut remote_points = HashMap::new();
     let mut processed = 0;
     {
         let mut rest = work;
@@ -274,11 +279,12 @@ fn analyze(
             rest = tail;
             let groups: Vec<_> = batch.chunk_by(|a, b| a.0.file_id == b.0.file_id).collect();
             let definitions = &defs;
+            let peers = &peers;
             let run = |pool: &rayon::ThreadPool, host: &AnalysisHost| {
                 let snapshot = host.raw_database().clone();
                 let groups = groups.clone();
                 salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-                    pool.install(move || resolve_groups(snapshot, groups, definitions))
+                    pool.install(move || resolve_groups(snapshot, groups, definitions, peers))
                 }))
             };
             let results = match run(&pool, &host) {
@@ -295,6 +301,39 @@ fn analyze(
             };
             ensure!(batch.len() == results.len(), "incomplete batch");
             for ((_, caller, site), dest) in batch.iter().zip(results) {
+                let dest = match dest {
+                    Some(Target::Peer(id, offset)) => {
+                        // File IDs are database-local. Only export source coordinates.
+                        let (line, col) = match remote_points.entry((id, offset)) {
+                            std::collections::hash_map::Entry::Occupied(v) => *v.get(),
+                            std::collections::hash_map::Entry::Vacant(v) => {
+                                let text = host.analysis().file_text(id)?;
+                                let prefix = text
+                                    .get(..usize::from(offset))
+                                    .context("invalid target offset")?;
+                                *v.insert((
+                                    prefix.bytes().filter(|&b| b == b'\n').count() + 1,
+                                    prefix
+                                        .rsplit('\n')
+                                        .next()
+                                        .unwrap_or_default()
+                                        .chars()
+                                        .count()
+                                        + 1,
+                                ))
+                            }
+                        };
+                        let ws = out
+                            .graph
+                            .as_mut()
+                            .and_then(|g| g.workspaces.last_mut())
+                            .context("missing peer workspace")?;
+                        ws.external.push((*site, peers[&id].clone(), line, col));
+                        None
+                    }
+                    Some(Target::Local(point)) => Some(point),
+                    None => None,
+                };
                 hits += usize::from(dest.is_some());
                 out.site(*caller, *site, dest, &files)?;
             }
@@ -335,11 +374,17 @@ fn setting(key: &str, default: usize) -> Result<usize> {
 type Point = (usize, usize, usize);
 type Work = (FilePosition, Point, Point);
 type Defs = HashMap<(ra_ap_ide::FileId, TextSize), Point>;
+#[derive(Clone, Copy)]
+enum Target {
+    Local(Point),
+    Peer(ra_ap_ide::FileId, TextSize),
+}
 fn resolve_groups(
     snapshot: ra_ap_ide_db::RootDatabase,
     groups: Vec<&[Work]>,
     defs: &Defs,
-) -> Result<Vec<Option<Point>>> {
+    peers: &HashMap<ra_ap_ide::FileId, PathBuf>,
+) -> Result<Vec<Option<Target>>> {
     use rayon::prelude::*;
     let rows: Result<Vec<_>> = groups
         .into_par_iter()
@@ -412,7 +457,12 @@ fn resolve_groups(
                             let source = f.source(db)?;
                             let id = source.file_id.file_id()?.file_id(db);
                             let offset = source.value.name()?.syntax().text_range().start();
-                            defs.get(&(id, offset)).copied()
+                            defs.get(&(id, offset))
+                                .copied()
+                                .map(Target::Local)
+                                .or_else(|| {
+                                    peers.contains_key(&id).then_some(Target::Peer(id, offset))
+                                })
                         })
                     })
                 };

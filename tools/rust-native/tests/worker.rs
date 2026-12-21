@@ -104,3 +104,45 @@ fn independent_graph_includes_unrequested_macro_calls() {
             .any(|(_, site, to)| *site == (0, 7, 21) && *to == Some((0, 2, 17)))
     );
 }
+
+#[test]
+fn nested_workspace_exports_the_exact_definition_in_its_parent() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("native-peer-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (path, name, extra, src) in [
+        ("", "library", "", "pub fn actual() {}"),
+        (
+            "client",
+            "client",
+            "[dependencies]\nlibrary={path='..'}",
+            "fn run(){library::actual();}",
+        ),
+    ] {
+        let dir = root.join(path);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            format!(
+                "[package]\nname='{name}'\nversion='1.0.0'\nedition='2021'\n[workspace]\n{extra}\n"
+            ),
+        )
+        .unwrap();
+        fs::write(dir.join("src/lib.rs"), src).unwrap();
+    }
+    let out = worker()
+        .arg("--graph")
+        .arg(&root)
+        .arg("client")
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&root).unwrap();
+    assert!(out.status.success(), "{:?}", out.stderr);
+    let graph: codegraph_api::NativeGraph = serde_json::from_slice(&out.stdout).unwrap();
+    let peers: Vec<_> = graph
+        .workspaces
+        .into_iter()
+        .flat_map(|ws| ws.external)
+        .collect();
+    assert_eq!(peers, vec![((0, 1, 19), "src/lib.rs".into(), 1, 8)]);
+}
