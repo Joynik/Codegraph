@@ -142,6 +142,7 @@ pub fn graph(
     workspaces: Vec<(PathBuf, String)>,
     timeout: u64,
     threads: Option<u64>,
+    fetch: bool,
 ) -> Result<codegraph_api::NativeGraph> {
     let mut roots = vec![base.to_owned()];
     for (path, lang) in workspaces {
@@ -157,6 +158,39 @@ pub fn graph(
         roots.len() > 1 || base.join("Cargo.toml").is_file(),
         "no Cargo workspace"
     );
+    let deadline = std::time::Instant::now();
+    for root in roots.iter().filter(|p| p.join("Cargo.toml").is_file()) {
+        let label = root.strip_prefix(base).unwrap_or(root);
+        let label = if label.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            label
+        };
+        let budget = || std::time::Duration::from_secs(timeout).saturating_sub(deadline.elapsed());
+        match dependencies::check(root, false, budget()) {
+            Ok(None) => continue,
+            Ok(Some(reason)) => {
+                eprintln!("Native Rust {label:?}: cargo metadata --offline: {reason}")
+            }
+            Err(e) => {
+                eprintln!("Native Rust {label:?}: dependency check failed: {e}");
+                continue;
+            }
+        }
+        if fetch {
+            match dependencies::check(root, true, budget()) {
+                Ok(None) => eprintln!("Native Rust {label:?}: dependencies ready"),
+                Ok(Some(reason)) => {
+                    eprintln!("Native Rust {label:?}: cargo fetch failed: {reason}")
+                }
+                Err(e) => eprintln!("Native Rust {label:?}: cargo fetch failed: {e}"),
+            }
+        } else {
+            eprintln!("For trusted projects retry with codegraph index --fetch-deps");
+        }
+    }
+    let timeout = timeout.saturating_sub(deadline.elapsed().as_secs());
+    ensure!(timeout > 0, "Native dependency preparation timed out");
     let mut env = vec![
         ("CODEGRAPH_NATIVE_SLICES", "1".to_owned()),
         ("CARGO_NET_OFFLINE", "true".to_owned()),
@@ -170,4 +204,5 @@ pub fn graph(
     }
     codegraph_native_client::graph(bin, base, &roots, timeout, LIMIT, &env)
 }
+mod dependencies;
 pub use codegraph_rust_project::membership::members;
