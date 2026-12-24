@@ -70,7 +70,7 @@ verified archives -> original -> numbered patches -> mod -> adapter verification
    Measure elapsed time, peak memory and snapshot queries separately.
 
 ```sh
-python3 upstream.py stage 0.0.372 "$STAGE" --fetch
+python3 upstream.py stage 0.0.373 "$STAGE" --fetch
 "$STAGE/codegraph-native-original" "$PROJECT" > "$STAGE/original.jsonl"
 "$STAGE/codegraph-native-mod" "$PROJECT" > "$STAGE/mod.jsonl"
 python3 compare.py "$STAGE/original.jsonl" "$STAGE/mod.jsonl"

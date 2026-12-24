@@ -1,12 +1,12 @@
 {
-  "version": "0.0.372",
-  "mod": "0.0.372-cg.1",
+  "version": "0.0.373",
+  "mod": "0.0.373-cg.1",
   "sha256": {
-    "hir": "4d9c5f2aa95c0f4368498392e201793b5568bc490c1766a619afbf9020e51b06",
-    "hir_def": "0a5cdbdd5afda881526276ed35256a491fd8b46f0e3aaae3c81998eaedb7fb36",
-    "hir_ty": "ba4423c0edf576869a16b17cca4919617256b268619d2d06a4975790b004c42f"
+    "hir": "d8b053a156f1dd1d3a2deddd605187a7020340b07db6bf8f0810a6f743aa0ed1",
+    "hir_def": "ed50e942a83e6a088e6d34680b52e16f276e5b9be331f827fca70ec46c66af9a",
+    "hir_ty": "20ebb0b259e8c9b6ee36c756be8f185acd7612975b95c4629d23a3ef6688a4e3"
   },
-  "rust": "1.100.1",
-  "revision": "1954aeb28d461e53475d553cc1a6dd46847be8f8",
+  "rust": "1.101.0",
+  "revision": "93f48034d8e96a3428438ad77da548025550bf84",
   "salsa": "0.28.7"
 }
