@@ -132,7 +132,7 @@ checks the version during normal parsing. It skips the merge for a current file.
 project settings update independently, including projects reopened after a long break. Use
 `codegraph init --index-only --no-skill` to create missing files.
 
-Codegraph 0.10.0 ships [template version 12](../config.toml). The CLI manages the number. Analyzer
+Codegraph 0.10.1 ships [template version 12](../config.toml). The CLI manages the number. Analyzer
 settings live in each language section. Commands, timeouts and server options belong in
 `[rust-lsp]`, `[swift-lsp]`, `[python-lsp]`, `[javascript-lsp]`, `[dart-lsp]`, `[html-lsp]` or
 `[css-lsp]`. JavaScript and TypeScript share `[javascript]` and `[javascript-lsp]`. Older

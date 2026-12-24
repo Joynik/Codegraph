@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.10.1 — 2026-12-24
+
+### Fixed
+
+- Resolve additional Rust trait calls, including `FromIterator::from_iter`, with rust-analyzer
+  libraries 0.0.373 in Rust Native.
+
 ## 0.10.0 — 2026-12-22
 
 ### Changed
