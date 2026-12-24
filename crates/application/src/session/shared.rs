@@ -3,7 +3,7 @@
 use super::*;
 use std::io::Read;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -288,7 +288,7 @@ fn signature(args: &Args) -> Result<u64> {
 fn register(
     base: &Path,
     args: &Args,
-    roots: &[workspace::Workspace],
+    languages: BTreeSet<String>,
     idle: u64,
 ) -> Result<(String, File)> {
     let _gate = gate(base)?;
@@ -323,16 +323,11 @@ fn register(
         kind: kind.into(),
         pid,
         seconds,
-        languages: roots
+        idle_timeout: languages
             .iter()
-            .map(|(_, l)| l.clone())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
+            .map(|l| (l.clone(), args.server_idle(l)))
             .collect(),
-        idle_timeout: roots
-            .iter()
-            .map(|(_, l)| (l.clone(), args.server_idle(l)))
-            .collect(),
+        languages: languages.into_iter().collect(),
         token: args.operation,
     };
     save(&dir, &path(&dir, &id), &lease)?;
@@ -350,7 +345,13 @@ fn signals() -> Result<Arc<AtomicBool>> {
     crate::native::session_handles_signals();
     Ok(stop)
 }
-pub fn start(base: &Path, args: &Args, roots: &[workspace::Workspace], idle: u64) -> Result<bool> {
+pub fn start(
+    base: &Path,
+    args: &Args,
+    roots: &[workspace::Workspace],
+    languages: BTreeSet<String>,
+    idle: u64,
+) -> Result<bool> {
     // SAFETY: getppid has no preconditions.
     let parent = unsafe { libc::getppid() };
     let stop = if args.foreground {
@@ -358,7 +359,7 @@ pub fn start(base: &Path, args: &Args, roots: &[workspace::Workspace], idle: u64
     } else {
         None
     };
-    let (id, owner) = register(base, args, roots, idle)?;
+    let (id, owner) = register(base, args, languages, idle)?;
     let dir = Index::session_dir(base)?;
     let state_file = dir.join("session-state");
     let lease = path(&dir, &id);

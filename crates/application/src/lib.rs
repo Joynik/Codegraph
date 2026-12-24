@@ -365,16 +365,26 @@ fn warm(base: &Path, args: &Args) -> Result<bool> {
     let mut request = args.clone();
     request.root = Some(base.to_owned());
     request.parent_workspace = roots.iter().any(|(root, _)| !root.starts_with(base));
-    let idle = roots
+    // Subscribe before the first file exists. Only discovered roots start servers.
+    let mut languages: std::collections::BTreeSet<_> =
+        roots.iter().map(|(_, lang)| lang.clone()).collect();
+    if languages.is_empty() {
+        if let Some(lang) = &args.lang {
+            languages.insert(lang.clone());
+        } else {
+            languages.extend(analysis::LANGUAGES.map(str::to_owned));
+        }
+    }
+    let idle = languages
         .iter()
-        .map(|(_, lang)| args.server_idle(lang))
+        .map(|lang| args.server_idle(lang))
         .max()
         .context("no workspace")?;
     ensure!(idle > 0, "start requires a nonzero idle timeout");
     if !args.no_index {
         #[cfg(feature = "swift-lsp")]
         swift::prepare_state(base, &roots)?;
-        return session::shared::start(base, &request, &roots, idle);
+        return session::shared::start(base, &request, &roots, languages, idle);
     }
     let results = parallel(&roots, |(root, lang)| {
         let start = Instant::now();

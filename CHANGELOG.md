@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.10.2 — 2026-12-25
+
+### Fixed
+
+- Keep watching empty projects and index the first supported source file without a restart.
+
 ## 0.10.1 — 2026-12-24
 
 ### Fixed

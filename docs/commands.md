@@ -59,9 +59,8 @@ Human-readable progress goes to stderr. Each stage reports storage and settings,
 indexing or server startup. Use `--json` for machine-readable output without progress.
 
 The default builds a syntax graph and starts a watcher. If a language server fails, the index
-remains available. Use `--index-only` for an empty project, CI or a machine without servers.
-Supports `--root`, `--json`, `--timings` and the server options of `start`. Do not combine
-`--index-only` with `--detach`.
+remains available. Use `--index-only` to skip the watcher and servers. Supports `--root`, `--json`,
+`--timings` and the server options of `start`. Do not combine `--index-only` with `--detach`.
 
 ### doctor
 
@@ -182,6 +181,10 @@ codegraph start --lang python
 codegraph start --detach
 codegraph start --foreground --events
 ```
+
+In an empty project, the watcher reports `watch.started` with `--events`. It indexes the first
+supported source file and starts the configured server for its language when enabled. `--no-index`
+still requires an existing workspace because it only warms servers.
 
 One process watches the project and warms enabled language servers in parallel. No separate index
 step is required. Terminal startup returns when ready. Closing that terminal releases its

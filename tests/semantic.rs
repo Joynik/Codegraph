@@ -2522,3 +2522,53 @@ fn foreign_edit_keeps_idle_server_asleep() {
     let events = fs::read_to_string(p.join("events")).unwrap();
     assert_eq!(events.matches("initialize ").count(), 1, "{events}");
 }
+
+#[test]
+fn empty_editor_session_indexes_first_source_and_starts_its_server() {
+    let d = fixture();
+    let root = d.path().join("empty");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(
+        root.join("server.toml"),
+        "analysis.rust.mode='dynamic'\nrust-lsp.enabled=true\nrust=['python3','../peer.py']",
+    )
+    .unwrap();
+    let out = Command::new("python3")
+        .current_dir(&root)
+        .env("HOME", d.path())
+        .env("TMPDIR", d.path())
+        .args([
+            "-c",
+            r#"
+import json, select, signal, subprocess, sys
+from pathlib import Path
+p = subprocess.Popen([sys.argv[1], 'start', '--foreground', '--events', '--config', 'server.toml'],
+                     stdout=subprocess.PIPE, bufsize=0)
+def event():
+    assert select.select([p.stdout], [], [], 10)[0]
+    row = json.loads(p.stdout.readline())
+    assert row['event'] != 'command.failed', row
+    return row['event']
+try:
+    assert event() == 'start.started'
+    assert event() == 'index.completed'
+    assert event() == 'watch.started'
+    assert not Path('events').exists()
+    Path('lib.rs').write_text('fn first() {}\n')
+    assert event() == 'index.updated'
+    assert 'initialize ' in Path('events').read_text()
+    p.send_signal(signal.SIGTERM)
+    assert event() == 'watch.stopped'
+    assert p.wait(timeout=5) == 0
+finally:
+    if p.poll() is None:
+        p.kill()
+        p.wait()
+"#,
+            env!("CARGO_BIN_EXE_codegraph"),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}

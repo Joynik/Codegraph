@@ -354,7 +354,7 @@ fn discover(
 pub fn for_start(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
     let roots = grouped(base, args)?;
     ensure!(
-        !roots.is_empty(),
+        !args.no_index || !roots.is_empty(),
         "no Rust, Python, Swift, Dart or JS/TS workspace found"
     );
     Ok(roots)
