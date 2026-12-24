@@ -106,10 +106,11 @@ pub fn latin1(path: &Path, data: &[u8]) -> bool {
     source_rules(path).latin1.is_some_and(|check| check(data))
 }
 pub fn prepare<'a>(path: &Path, text: &'a str) -> std::borrow::Cow<'a, [u8]> {
-    source_rules(path).prepare.map_or_else(
-        || std::borrow::Cow::Borrowed(text.as_bytes()),
-        |prepare| prepare(path, text),
-    )
+    source_rules(path)
+        .prepare
+        .map_or(std::borrow::Cow::Borrowed(text.as_bytes()), |prepare| {
+            prepare(path, text)
+        })
 }
 pub fn retry(
     path: &Path,
