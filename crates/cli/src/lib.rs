@@ -252,10 +252,12 @@ impl Args {
     }
     pub fn needs_snapshot(&self) -> bool {
         !self.no_index
-            && self.lang.as_deref().map_or_else(
-                || !self.policies.is_empty(),
-                |lang| self.policies.contains_key(lang),
-            )
+            && self
+                .lang
+                .as_deref()
+                .map_or(!self.policies.is_empty(), |lang| {
+                    self.policies.contains_key(lang)
+                })
     }
 }
 pub use codegraph_api::Adapter;
