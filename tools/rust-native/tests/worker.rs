@@ -331,3 +331,44 @@ fn expression_macro_paths_resolve_in_scope_without_proc_macros() {
         [1]
     );
 }
+
+#[test]
+fn parallel_discovery_preserves_caller_and_unicode_columns_across_batches() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='calls'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let mut lib = String::from("fn target() {}\n");
+    for i in 0..14 {
+        lib.push_str(&format!("mod m{i:02};\n"));
+        fs::write(
+            root.join(format!("src/m{i:02}.rs")),
+            "fn run() { /* λ */ crate::target(); }\n",
+        )
+        .unwrap();
+    }
+    fs::write(root.join("src/lib.rs"), lib).unwrap();
+    let output = worker()
+        .env("CODEGRAPH_NATIVE_THREADS", "3")
+        .env("CODEGRAPH_NATIVE_SITES", "6")
+        .arg("--graph")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let graph: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let sites = graph["workspaces"][0]["sites"].as_array().unwrap();
+    assert_eq!(sites.len(), 14);
+    for i in 1..=14 {
+        assert_eq!(sites[i - 1], json!([[i, 1, 4], [i, 1, 27], [0, 1, 4]]));
+    }
+}

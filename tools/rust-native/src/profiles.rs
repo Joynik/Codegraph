@@ -13,8 +13,15 @@ pub(super) struct Guards {
     modules: HashMap<PathBuf, Vec<CfgAtom>>,
 }
 impl Guards {
+    pub fn merge(&mut self, file: Self) {
+        self.ranges.extend(file.ranges);
+        for (path, atoms) in file.modules {
+            self.modules.entry(path).or_default().extend(atoms);
+        }
+    }
+
     pub fn exclude(&mut self, site: Point) {
-        if self.ranges.contains_key(&site.0) || !self.modules.is_empty() {
+        if self.ranges.contains_key(&site.0) {
             self.outside.insert(site);
         }
     }
@@ -72,6 +79,22 @@ impl Guards {
             }
         }
     }
+    // Classify inherited guards before collecting outside calls. A guarded
+    // module in one crate must not retain sites from every other crate.
+    pub fn prepare(&mut self, files: &[(PathBuf, ra_ap_ide::FileId)]) {
+        for (i, (path, _)) in files.iter().enumerate() {
+            let stem = path.with_extension("");
+            for dir in stem.ancestors() {
+                for atom in self.modules.get(dir).into_iter().flatten() {
+                    self.ranges
+                        .entry(i)
+                        .or_default()
+                        .push((TextRange::new(0.into(), u32::MAX.into()), atom.clone()));
+                }
+            }
+        }
+        self.modules = HashMap::new();
+    }
     pub fn resolve(
         &mut self,
         host: &mut AnalysisHost,
@@ -83,17 +106,6 @@ impl Guards {
     ) -> Result<()> {
         if self.ranges.is_empty() || ws.sites.len() != work.len() {
             return Ok(());
-        }
-        for (i, (path, _)) in files.iter().enumerate() {
-            let stem = path.with_extension("");
-            for dir in stem.ancestors() {
-                for atom in self.modules.get(dir).into_iter().flatten() {
-                    self.ranges
-                        .entry(i)
-                        .or_default()
-                        .push((TextRange::new(0.into(), u32::MAX.into()), atom.clone()));
-                }
-            }
         }
         let local: HashSet<_> = files.iter().map(|v| v.1).collect();
         let external: HashSet<_> = ws.external.iter().map(|v| v.0).collect();
@@ -110,18 +122,18 @@ impl Guards {
             let mut features = HashSet::new();
             for (idx, w) in work.iter().enumerate() {
                 if ws.sites[idx].2.is_some()
-                    || external.contains(&w.2)
-                    || self.outside.contains(&w.2)
+                    || external.contains(&ws.sites[idx].1)
+                    || self.outside.contains(&ws.sites[idx].1)
                 {
                     continue;
                 }
-                let Some(ranges) = self.ranges.get(&w.1.0) else {
+                let Some(ranges) = self.ranges.get(&ws.sites[idx].1.0) else {
                     continue;
                 };
                 let mut guard = 0;
                 let mut covered = false;
                 for (range, atom) in ranges {
-                    if range.contains(w.0.offset) {
+                    if range.contains(w.pos.offset) {
                         covered = true;
                         guard = guard.max(profile(atom).unwrap_or(0));
                         if guard == 0 {
@@ -174,12 +186,12 @@ impl Guards {
             if !changed {
                 continue;
             }
-            let groups = selected
-                .chunk_by(|a, b| a.0.file_id == b.0.file_id)
+            let groups: Vec<_> = selected
+                .chunk_by(|a, b| a.pos.file_id == b.pos.file_id)
                 .collect();
             let snapshot = db.clone();
             let results =
-                pool.install(|| resolve_groups(snapshot, groups, defs, &HashMap::new()))?;
+                pool.install(|| resolve_groups(snapshot, &groups, defs, &HashMap::new()))?;
             for (idx, to) in slots.into_iter().zip(results) {
                 if let Some(Target::Local(point)) = to {
                     ws.conditional.push(ws.sites[idx].1);
