@@ -338,13 +338,22 @@ impl Project {
 // Join in input order to keep results and budget allocation deterministic.
 fn parallel<T: Sync, U: Send>(jobs: &[T], work: impl Fn(&T) -> Result<U> + Sync) -> Vec<Result<U>> {
     let mut output = Vec::new();
+    let inherit = codegraph::native::inherit();
     for batch in jobs.chunks(3) {
         if let [job] = batch {
             output.push(work(job));
             continue;
         }
         std::thread::scope(|scope| {
-            let handles: Vec<_> = batch.iter().map(|job| scope.spawn(|| work(job))).collect();
+            let handles: Vec<_> = batch
+                .iter()
+                .map(|job| {
+                    scope.spawn(|| {
+                        let _providers = inherit();
+                        work(job)
+                    })
+                })
+                .collect();
             for handle in handles {
                 output.push(
                     handle
@@ -576,6 +585,17 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         !args.check || args.mode == Mode::Doctor,
         "--check requires doctor"
     );
+    ensure!(
+        args.since.is_none() || (args.mode == Mode::Impact && args.targets.is_empty()),
+        "--since requires impact without explicit targets"
+    );
+    ensure!(
+        args.mode != Mode::Explain
+            || (!args.no_index
+                && args.targets.len() == 1
+                && position(&args.targets[0]).is_some_and(|(_, l, c)| l > 0 && c > 0)),
+        "explain requires one indexed FILE:LINE:COLUMN position"
+    );
     let options = if args.safe || matches!(args.mode, Mode::Stop | Mode::Status) {
         settings::Options::default()
     } else if args.mode == Mode::Doctor {
@@ -591,7 +611,7 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         options.policies.clone()
     } else if matches!(
         args.mode,
-        Mode::Def | Mode::Refs | Mode::Callers | Mode::Callees | Mode::Impact
+        Mode::Explain | Mode::Def | Mode::Refs | Mode::Callers | Mode::Callees | Mode::Impact
     ) || args.status
     {
         session::shared::query_policies(&base, &options)?
@@ -675,7 +695,10 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
         && !args.json
         && args.context == 0
         && !args.enrich
-        && matches!(args.mode, Mode::Impact | Mode::Callers | Mode::Callees)
+        && matches!(
+            args.mode,
+            Mode::Impact | Mode::Callers | Mode::Callees | Mode::Explain
+        )
     {
         args.agent = true;
         args.compact = true;
@@ -703,6 +726,7 @@ fn run(args: &mut Args, default_rows: bool) -> Result<bool> {
                 Mode::Relations => "relations",
                 Mode::Impact => "impact",
                 Mode::Def => "definition",
+                Mode::Explain => "explain",
                 Mode::Refs => "references",
                 Mode::Callers => "callers",
                 Mode::Callees => "callees",
@@ -758,8 +782,12 @@ fn execute(
         "--enrich requires start"
     );
     ensure!(
-        !args.agent || matches!(args.mode, Mode::Impact | Mode::Callers | Mode::Callees),
-        "--agent requires impact, callers or callees"
+        !args.agent
+            || matches!(
+                args.mode,
+                Mode::Impact | Mode::Callers | Mode::Callees | Mode::Explain
+            ),
+        "--agent requires impact, callers, callees or explain"
     );
     ensure!(
         !args.effects
@@ -850,6 +878,12 @@ fn execute(
         return warm(&base, args);
     }
     ensure!(!args.detach, "--detach requires start");
+    if let Some(rev) = &args.since {
+        return query::since(&base, rev, args)?.print(args, entry);
+    }
+    if args.mode == Mode::Explain {
+        return query::explain(&base, args)?.print(args, entry);
+    }
     if args.mode == Mode::Relations {
         ensure!(!args.no_index, "relations requires the index");
         return query::relations(&base, args)?.print(args, entry);
@@ -898,7 +932,7 @@ fn execute(
         // A bare definition lookup must not wait on a background writer.
         Some(match Index::automatic(&base) {
             Some(i) => i,
-            None => Index::isolated(&base)?,
+            None => Index::configured(&base)?,
         })
     } else if args.effects || args.needs_snapshot() {
         Some(Index::require(&base)?)
@@ -925,6 +959,9 @@ fn execute(
     #[cfg(feature = "rust-native")]
     if let (Some(bin), Some(index)) = (&args.rust_native, index.as_mut()) {
         query::semantic::native::apply(&base, index, bin);
+    }
+    if let Some(i) = &index {
+        report.coverage(i, args);
     }
     let mut layers = HashMap::new();
     if let Some(e) = entry.as_deref_mut() {
@@ -1021,7 +1058,9 @@ fn execute(
                 if args.effects
                     && let Some(i) = &index
                 {
-                    effects.effects(i.graph()?, &base, &ws, target, args);
+                    let mut local = query::Report::default();
+                    local.effects(i.graph()?, &base, &ws, target, args);
+                    effects.merge(local, Path::new(""));
                 }
                 if let Some(Some(layer)) = layers.get(&ws)
                     && let Some(i) = index.as_ref()
@@ -1047,10 +1086,10 @@ fn execute(
                     report.merge(local, Path::new(""));
                     continue;
                 }
-                if let Some(local) = index
-                    .as_ref()
-                    .and_then(|i| query::indexed(i, &base, &ws, target, args, None))
-                {
+                if let Some(local) = index.as_ref().and_then(|i| {
+                    session::shared::cached(i, &base, &ws, args)
+                        .or_else(|| query::indexed(i, &base, &ws, target, args, None))
+                }) {
                     report.merge(local, Path::new(""));
                 } else {
                     if !args.live(&ws.1) {
@@ -1202,7 +1241,7 @@ fn execute(
     args.elapsed("output", clock);
     status
 }
-const SHORT_HELP: &str = "cg defaults to --compact --max-tokens 2000 for impact, callers, callees and refs in text mode. Use codegraph for regular output.";
+const SHORT_HELP: &str = "cg defaults to --compact --max-tokens 2000 for impact, callers, callees, refs and explain in text mode. Use codegraph for regular output.";
 
 // Only suggest a syntactically valid retry. Never silently switch out of safe mode.
 fn index_retry(name: &str) -> Option<String> {
@@ -1329,7 +1368,7 @@ pub fn run_cli() -> std::process::ExitCode {
         && !args.json
         && matches!(
             args.mode,
-            Mode::Impact | Mode::Callers | Mode::Callees | Mode::Refs
+            Mode::Impact | Mode::Callers | Mode::Callees | Mode::Refs | Mode::Explain
         );
     if args.agent || compact_default {
         args.compact = true;
@@ -1350,6 +1389,7 @@ pub fn run_cli() -> std::process::ExitCode {
             | Mode::Ipc
             | Mode::Relations
     ) && args.targets.is_empty()
+        && args.since.is_none()
     {
         command()
             .error(

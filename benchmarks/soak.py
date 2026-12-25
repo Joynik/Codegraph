@@ -23,7 +23,9 @@ def sample(key, writer, step):
     for pid, parent, rss, command in processes:
         if pid in tracked:
             role = (
-                "worker"
+                "watcher"
+                if "--project-worker" in command
+                else "worker"
                 if "--session-worker" in command
                 else Path(command.split()[0]).name
             )
@@ -62,7 +64,7 @@ def main():
 
         def query(_):
             result = subprocess.run(
-                [exe, "callers", "main.py:1:5", "--idle", "5"],
+                [exe, "callers", "main.py:1:5", "--idle", "5", "--timings"],
                 cwd=root,
                 env=env,
                 capture_output=True,
@@ -72,6 +74,7 @@ def main():
             )
             if expected not in result.stdout:
                 raise RuntimeError("stale or missing caller")
+            return "graph_cache=reused" in result.stderr
 
         writer = csv.writer(sys.stdout)
         writer.writerow(["queries", "pid", "parent", "rss_kib", "role"])
@@ -83,16 +86,18 @@ def main():
             control("init", "--index-only", "--no-skill")
             control("start", "--lang", "python", "--idle", str(args.seconds + 90))
             pid = json.loads(control("status", "--json"))["pid"]
+            sample(temp, writer, "before_edits")
         try:
             start = time.monotonic()
             count = 0
+            reused = 0
             with concurrent.futures.ThreadPoolExecutor(args.clients) as pool:
                 while time.monotonic() - start < args.seconds:
                     expected = f"caller_{count}_end"
                     (root / "main.py").write_text(
                         f"def leaf(): pass\ndef {expected}(): leaf()\n"
                     )
-                    list(pool.map(query, range(10)))
+                    reused += sum(pool.map(query, range(10)))
                     count += 10
                     sample(temp, writer, count)
                     if args.watch:
@@ -107,8 +112,15 @@ def main():
         finally:
             if args.watch:
                 control("stop", "--all")
+        print(f"queries={count} graph_cache_hits={reused}", file=sys.stderr)
         time.sleep(6)
         sample(temp, writer, "after_idle")
+        if args.watch:
+            remaining = subprocess.run(
+                ["ps", "-p", str(pid), "-o", "command="], text=True, capture_output=True
+            ).stdout
+            if str(exe) in remaining:
+                raise RuntimeError("watcher survived stop --all")
 
 
 if __name__ == "__main__":

@@ -19,6 +19,9 @@ exact files and lines from your terminal or AI agent.
 | Question | Run |
 | --- | --- |
 | Is my configured analyzer working? | `codegraph doctor --check` |
+| What changed since a Git revision? | `cg impact --since HEAD~1` |
+| Why did a call resolve to this function? | `cg explain src/main.rs:12:5` |
+| Why is coverage incomplete? | `cg index --status --why` |
 | Which callers and tests could a change affect? | `cg impact exampleFunction --effects` |
 | Which frontend call reaches a registered Rust command? | `cg ipc` |
 | Which elements does a script select, and which CSS rules match? | `cg relations dom-target dom-style` |
@@ -187,10 +190,10 @@ Follow an edit or a query in the [module map](docs/modules.md#analysis-pipeline)
 
 ## For agents
 
-`cg` groups text results for impact, callers, callees and refs with an estimated 2,000-token budget.
-New global settings enable `agent = true` under `[global]` in `~/.config/codegraph/config.toml` to
-include source excerpts in call trees. Set `agent = false` under `[global]` in
-`.codegraph/config.toml` to opt out per project. You can also
+`cg` groups text results for impact, callers, callees, refs and explain with an estimated
+2,000-token budget. New global settings enable `agent = true` under `[global]` in
+`~/.config/codegraph/config.toml` to include source excerpts in call trees. Set `agent = false`
+under `[global]` in `.codegraph/config.toml` to opt out per project. You can also
 [exclude old code](docs/servers.md#project-exclusions) or enable a
 [local journal](docs/servers.md#query-journal).
 

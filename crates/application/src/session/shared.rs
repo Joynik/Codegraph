@@ -11,6 +11,8 @@ use std::{
     time::SystemTime,
 };
 
+mod graph;
+pub(crate) use graph::cached;
 mod worker;
 pub use worker::serve;
 

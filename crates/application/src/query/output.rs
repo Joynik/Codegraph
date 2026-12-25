@@ -43,14 +43,19 @@ impl Report {
         radius: usize,
         remaining: &mut usize,
     ) -> usize {
-        let mut wanted = std::collections::BTreeSet::new();
+        let mut wanted = BTreeMap::new();
         for center in centers {
-            wanted.extend(center.saturating_sub(radius).max(1)..=center.saturating_add(radius));
+            for n in center.saturating_sub(radius).max(1)..=center.saturating_add(radius) {
+                let distance = n.abs_diff(center);
+                let best = wanted.entry(n).or_insert(distance);
+                *best = (*best).min(distance);
+            }
         }
+        let mut candidates = Vec::new();
         let mut omitted = 0;
         let mut lines = source.lines();
         let mut previous = 0;
-        for n in wanted {
+        for (n, distance) in wanted {
             let Some(line) = lines.nth(n - previous - 1) else {
                 break;
             };
@@ -58,6 +63,10 @@ impl Report {
             if output.contains_key(&n) {
                 continue;
             }
+            candidates.push((distance, n, line));
+        }
+        candidates.sort_unstable_by_key(|&(distance, n, _)| (distance, n));
+        for (_, n, line) in candidates {
             if let Some(left) = remaining.checked_sub(line.len()) {
                 *remaining = left;
                 output.insert(n, line.to_owned());
@@ -133,31 +142,53 @@ impl Report {
                 }
             }
         }
-        let mut selected = self.clone();
-        if selected.render(args)?.len() > cap {
-            let count = largest_prefix(self.rows.len(), |n| {
-                let mut candidate = self.clone();
-                candidate.select(n, args.compact.then_some(args));
-                Ok(candidate.render(args)?.len() <= cap)
+        if cap != usize::MAX && self.render(args)?.len() > cap {
+            // Compute priorities once. Move the requested rows into the preview and
+            // return them to their slots without cloning strings or report metadata.
+            let ranks = self.ranks(args.compact.then_some(args));
+            let mut slots: Vec<_> = self.rows.drain(..).map(Some).collect();
+            let count = largest_prefix(slots.len(), |n| {
+                for (slot, rank) in slots.iter_mut().zip(&ranks) {
+                    if *rank < n {
+                        self.rows.extend(slot.take());
+                    }
+                }
+                self.omitted += slots.len() - n;
+                let fits = self.render(args)?.len() <= cap;
+                self.omitted -= slots.len() - n;
+                let mut rows = self.rows.drain(..);
+                for slot in slots.iter_mut().filter(|s| s.is_none()) {
+                    *slot = rows.next();
+                }
+                Ok(fits)
             })?;
-            selected.select(count, args.compact.then_some(args));
+            self.omitted += slots.len() - count;
+            self.rows.extend(
+                slots
+                    .into_iter()
+                    .zip(ranks)
+                    .filter(|(_, rank)| *rank < count)
+                    .filter_map(|(row, _)| row),
+            );
         }
+        let mut selected = self;
+        let total = selected.rows.len() + selected.omitted;
         let lines = excerpts(&selected.rows, &source, args);
-        let with_lines = |n: usize| {
-            let mut report = selected.clone();
+        let mut complete = dropped == 0 && selected.errors.is_empty() && selected.omitted == 0;
+        let mut with_lines = |n: usize| {
+            selected.context.clear();
             for (file, line, content) in lines.iter().take(n) {
-                report
+                selected
                     .context
                     .entry((*file).into())
                     .or_default()
                     .insert(*line, (*content).to_owned());
             }
-            report.omitted_context_lines = dropped + lines.len() - n;
-            report.render(args)
+            selected.omitted_context_lines = dropped + lines.len() - n;
+            selected.render(args)
         };
         let mut shown = lines.len();
         let mut rendered = with_lines(lines.len())?;
-        let mut complete = dropped == 0 && selected.errors.is_empty() && selected.omitted == 0;
         if rendered.len() > cap {
             complete = false;
             let n = largest_prefix(lines.len(), |count| Ok(with_lines(count)?.len() <= cap))?;
@@ -165,12 +196,9 @@ impl Report {
             rendered = with_lines(n)?;
             if rendered.len() > cap {
                 rendered = if args.json {
-                    json!({"status":"partial","rows":[],"truncated":true,"omitted":self.rows.len()+self.omitted,"error_count":self.errors.len()}).to_string()+"\n"
+                    json!({"status":"partial","rows":[],"truncated":true,"omitted":total,"error_count":selected.errors.len()}).to_string()+"\n"
                 } else {
-                    format!(
-                        "budget exhausted; {} rows omitted\n",
-                        self.rows.len() + self.omitted
-                    )
+                    format!("budget exhausted; {} rows omitted\n", total)
                 };
             }
         }
@@ -208,7 +236,7 @@ impl Report {
         }
         print!("{rendered}");
         if !args.json {
-            for error in self.errors {
+            for error in selected.errors {
                 eprintln!("{error}")
             }
         }
@@ -225,7 +253,7 @@ fn source_site(row: &Row) -> Option<(&str, usize)> {
 
 // Rank matching lines first, then neighbors by distance. Merge overlapping windows.
 fn excerpts<'a>(
-    rows: &'a [Row],
+    rows: &[Row],
     source: &'a ContextLines,
     args: &Args,
 ) -> Vec<(&'a str, usize, &'a str)> {
@@ -237,14 +265,14 @@ fn excerpts<'a>(
             .filter(|r| r.focused(args))
             .filter_map(source_site)
         {
-            let Some(file) = source.get(path) else {
+            let Some((key, file)) = source.get_key_value(path) else {
                 continue;
             };
             for n in [center.saturating_sub(distance), center + distance] {
                 if let Some(line) = file.get(&n)
                     && seen.insert((path, n))
                 {
-                    result.push((path, n, line.as_str()));
+                    result.push((key.as_str(), n, line.as_str()));
                 }
             }
         }
@@ -252,7 +280,7 @@ fn excerpts<'a>(
     result
 }
 
-fn largest_prefix(mut high: usize, fits: impl Fn(usize) -> Result<bool>) -> Result<usize> {
+fn largest_prefix(mut high: usize, mut fits: impl FnMut(usize) -> Result<bool>) -> Result<usize> {
     let mut low = 0;
     while low < high {
         let mid = low + (high - low).div_ceil(2);

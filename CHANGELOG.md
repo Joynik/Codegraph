@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Added
+
+- Explain declaration and call targets with `explain FILE:LINE:COLUMN`.
+- Inspect changed functions, callers and tests with `impact --since REV`.
+- Show skipped files, stale inputs and recovery steps with `index --status --why`.
+
+### Changed
+
+- Scan large directory trees in parallel during index validation. Share Native analysis work across
+  threads and store Rust caller positions once per function.
+- Decode large saved graphs in parallel and reuse one validated graph in a running watcher for
+  repeated position queries. Release closed Python syntax trees and limit Rust worker scratch space.
+- Reduce repeated graph loading, bridge scans and report copies. Bound semantic serialization and
+  check Native input budgets before sending files to workers.
+
+### Fixed
+
+- Honor project exclusions during cold definition lookups. Keep stale Native positions out of
+  current source excerpts and preserve conditional targets in definition and reference queries.
+- Validate the same snapshot across parallel language servers. Report skipped inputs in events and
+  query results.
+- Preserve imported functions across unrelated methods. Apply test path rules by language.
+- Respect function-scoped JavaScript bindings in Tauri links and omit Swift outputs from inputs.
+- Share effect limits across targets and preserve matching lines ahead of surrounding context.
+
 ## 0.10.2 — 2026-12-25
 
 ### Fixed

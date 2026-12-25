@@ -23,7 +23,8 @@ fn discovery_and_index_agree_with_the_compiled_languages() {
             cfg!(any(
                 feature = "python",
                 feature = "python-syntax",
-                feature = "python-lsp"
+                feature = "python-lsp",
+                feature = "python-native"
             )),
         ),
         (
@@ -157,7 +158,8 @@ fn published_snapshot_identifies_the_active_grammars() {
             cfg!(any(
                 feature = "python",
                 feature = "python-syntax",
-                feature = "python-lsp"
+                feature = "python-lsp",
+                feature = "python-native"
             )),
         ),
         (

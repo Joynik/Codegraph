@@ -33,6 +33,7 @@ pub fn ipc(base: &Path, args: &Args) -> Result<Report> {
     let mut report = batch;
     report.limit(args.max_results as usize);
     report.capture_index(base, args)?;
+    report.coverage(&index, args);
     Ok(report)
 }
 
@@ -106,10 +107,7 @@ impl Report {
                 if depth >= limit {
                     return None;
                 }
-                let edge = index
-                    .edges
-                    .iter()
-                    .find(|edge| edge.frontend.location() == row.site)?;
+                let edge = index.bridge_at(&row.site)?;
                 if outgoing {
                     let id = g.containing(&edge.backend.file, &edge.command, edge.backend.line)?;
                     let f = g.function(id);
@@ -133,11 +131,8 @@ impl Report {
         depth: u64,
     ) -> Option<()> {
         let f = g.function(id);
-        for edge in &index.edges {
-            if edge.backend.file == g.files[id.0].path
-                && edge.backend.line == f.line
-                && edge.command == f.name
-            {
+        for edge in index.bridge_edges(&g.files[id.0].path, &f.name, false) {
+            if edge.backend.line == f.line {
                 self.edge(args, target, &format!("{depth}←ipc"), edge);
                 if depth < args.depth {
                     g.containing(&edge.frontend.file, &edge.caller, edge.frontend.line)?;
@@ -154,7 +149,10 @@ impl Report {
         }
         let mut wanted = std::collections::BTreeMap::<&str, Vec<usize>>::new();
         for row in self.rows.iter().filter(|r| {
-            r.focused(args) && (r.is_indexed() || matches!(r.kind.as_str(), "def" | "ref"))
+            r.focused(args)
+                && (args.mode == Mode::Explain
+                    || r.is_indexed()
+                    || matches!(r.kind.as_str(), "def" | "ref"))
         }) {
             let Some((file, position)) = split_site(&row.site) else {
                 continue;

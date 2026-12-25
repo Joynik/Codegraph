@@ -2572,3 +2572,36 @@ finally:
         .unwrap();
     assert!(out.status.success(), "{out:?}");
 }
+
+#[cfg(all(feature = "python", feature = "typescript", feature = "rust"))]
+#[test]
+fn parallel_servers_validate_the_same_native_snapshot() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = fixture();
+    let p = d.path();
+    fs::rename(p.join("peer.py"), p.join("peer")).unwrap();
+    fs::write(p.join("demo.py"), "pass\n").unwrap();
+    fs::write(p.join("app.ts"), "function call(){}\n").unwrap();
+    fs::write(p.join("server.toml"),"analysis.rust.mode='indexed'\nrust-lsp.enabled=true\nrust=['python3','peer']\nanalysis.typescript.mode='indexed'\ntypescript-lsp.enabled=true\ntypescript=['python3','peer']\n[python]\nmode='native'\n").unwrap();
+    let worker = p.join("worker");
+    fs::write(&worker,r#"#!/bin/sh
+cat >/dev/null
+echo '{"version":3,"language":"python","workspaces":[{"files":["demo.py"],"partial":false,"definitions":[],"sites":[]}]}'
+"#).unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o700)).unwrap();
+    run(p, &["index", "--syntax-only"]);
+    fs::write(p.join("lib.rs"), "fn changed(){}\n").unwrap();
+    fs::write(p.join("app.ts"), "function edited(){}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+        .current_dir(p)
+        .env("TMPDIR", p)
+        .env("HOME", p)
+        .env("CODEGRAPH_NATIVE_PYTHON", worker)
+        .args(["index", "--config", "server.toml", "--events"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("index.completed"),
+        "{out:?}"
+    );
+}

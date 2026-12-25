@@ -1,13 +1,17 @@
 use super::*;
 pub(crate) mod confirmed;
 mod effects;
+mod explain;
+pub use explain::explain;
 mod graph;
 pub(crate) mod semantic;
 pub use graph::indexed;
 mod ipc;
 mod output;
 mod relations;
+mod since;
 mod suggestions;
+pub use since::since;
 mod variants;
 pub use ipc::ipc;
 pub use relations::relations;
@@ -32,6 +36,22 @@ pub struct Report {
 }
 use codegraph_output::{IpcDestination, Row, split_site};
 impl Report {
+    pub(crate) fn coverage(&mut self, index: &Index, args: &Args) {
+        if index.stale_native() {
+            self.errors
+                .push("Native snapshot stale. Using current Syntax. Run codegraph index.".into());
+        }
+        let skipped = index
+            .skipped()
+            .iter()
+            .filter(|p| args.lang.as_deref().is_none_or(|l| language(p) == Some(l)))
+            .count();
+        if skipped > 0 {
+            self.errors.push(format!(
+                "Incomplete coverage: {skipped} skipped files. Run codegraph index --status --why."
+            ));
+        }
+    }
     pub fn order_by_targets(&mut self, targets: &[String]) {
         let order: HashMap<_, _> = targets
             .iter()
@@ -80,6 +100,13 @@ impl Report {
         if self.rows.len() <= limit {
             return;
         }
+        let ranks = self.ranks(priority);
+        self.omitted += self.rows.len() - limit;
+        let mut order = ranks.into_iter();
+        self.rows
+            .retain(|_| order.next().is_some_and(|rank| rank < limit));
+    }
+    fn ranks(&self, priority: Option<&Args>) -> Vec<usize> {
         let mut counts = HashMap::new();
         let mut order = Vec::new();
         let mut ranked: Vec<_> = self.rows.iter().enumerate().collect();
@@ -124,13 +151,11 @@ impl Report {
             *bytes += row.kind.len() + row.symbol.len() + row.detail.len() + row.site.len();
         }
         order.sort_unstable();
-        let mut keep = vec![false; self.rows.len()];
-        for (_, idx) in order.into_iter().take(limit) {
-            keep[idx] = true
+        let mut ranks = vec![0; self.rows.len()];
+        for (rank, (_, idx)) in order.into_iter().enumerate() {
+            ranks[idx] = rank;
         }
-        self.omitted += self.rows.len() - limit;
-        let mut flags = keep.into_iter();
-        self.rows.retain(|_| flags.next().unwrap_or(false));
+        ranks
     }
     fn add(
         &mut self,

@@ -26,6 +26,8 @@ pub enum Mode {
     Ipc,
     /// Inspect configurations, imports, exports and type relationships.
     Relations,
+    /// Explain the evidence at a FILE:LINE:COLUMN position.
+    Explain,
     /// Find definitions.
     Def,
     /// Find references.
@@ -88,6 +90,14 @@ pub struct Args {
     /// Inspect freshness and coverage without building an index (index).
     #[arg(long,conflicts_with_all=["syntax_only","foreground"])]
     pub status: bool,
+    /// Show reasons and recovery steps for missing, stale or partial coverage.
+    #[arg(long, requires = "status")]
+    #[serde(default)]
+    pub why: bool,
+    /// Compare functions in the working tree with a local Git revision (impact).
+    #[arg(long,value_name="REV",conflicts_with_all=["safe","no_index","effects","rust_native","context","focus"])]
+    #[serde(default)]
+    pub since: Option<String>,
     /// Keep the editor client attached until signalled or its parent exits.
     #[arg(long, conflicts_with_all=["detach","no_index"])]
     #[serde(default)]

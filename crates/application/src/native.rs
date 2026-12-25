@@ -107,7 +107,12 @@ pub fn binary(lang: &str) -> Option<PathBuf> {
 }
 pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph::native::Scope {
     let mut plans = Vec::new();
-    if !args.safe && !args.syntax_only && !args.no_index && args.rust_native.is_none() {
+    if args.since.is_none()
+        && !args.safe
+        && !args.syntax_only
+        && !args.no_index
+        && args.rust_native.is_none()
+    {
         for (lang, mode) in &args.policies {
             let config = options.native.get(lang).copied().unwrap_or_default();
             if *mode != Policy::Native || args.lang.as_deref().is_some_and(|l| l != lang) {
@@ -148,7 +153,12 @@ pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph
                             stop.load(Ordering::Relaxed) || watch_cancelled()
                         });
                     let result = (|| {
-                        let roots = workspace::for_provider(root, &request)?;
+                        // File-based providers already have the validated snapshot paths.
+                        let roots = if d.members.is_some() {
+                            workspace::for_provider(root, &request)?
+                        } else {
+                            Vec::new()
+                        };
                         process::check()?;
                         (d.run)(
                             root,

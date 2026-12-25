@@ -166,17 +166,24 @@ fn start(setup: &Setup, initial: Option<&Args>) -> Result<()> {
     Ok(())
 }
 fn submit(setup: &Setup, args: &Args) -> Result<(Reply, File)> {
+    exchange(setup, args, Duration::from_secs(args.timeout + 1))
+}
+fn exchange(
+    setup: &Setup,
+    payload: &impl serde::Serialize,
+    timeout: Duration,
+) -> Result<(Reply, File)> {
     let dir = endpoint(setup)?;
     let job = tempfile::Builder::new().prefix("job-").tempdir_in(&dir)?;
     let worker = File::open(&dir)?;
     let client = File::create_new(job.path().join("client.lock"))?;
     client.lock()?;
-    fs::write(job.path().join("pending"), serde_json::to_vec(args)?)?;
+    fs::write(job.path().join("pending"), serde_json::to_vec(payload)?)?;
     let request = job.path().join("request");
     let reply = job.path().join("reply");
     fs::rename(job.path().join("pending"), &request)?;
     let submitted = Instant::now();
-    let deadline = submitted + Duration::from_secs(args.timeout + 1);
+    let deadline = submitted + timeout;
     let mut started = false;
     loop {
         if reply.try_exists()? {

@@ -126,5 +126,6 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
         ));
     }
     report.limit(args.max_results as usize);
+    report.coverage(&index, args);
     Ok(report)
 }

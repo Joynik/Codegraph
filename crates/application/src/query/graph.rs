@@ -98,19 +98,39 @@ pub(super) fn route(
     {
         return None;
     }
-    let mut ids = graph.definitions().filter(|(id, f)| {
-        let path = &graph.files[id.0].path;
-        let matched = if let Some((file, line, col)) = position(target) {
-            base.join(file) == base.join(path) && (line, col) == (f.line, f.col)
-        } else {
+    let (id, f) = if let Some((file, line, col)) = position(target) {
+        let absolute = base.join(file);
+        let relative = absolute.strip_prefix(base).ok()?;
+        if language(relative) != Some(lang) || !absolute.starts_with(root) {
+            return None;
+        }
+        let i = graph
+            .files
+            .binary_search_by(|m| m.path.as_path().cmp(relative))
+            .ok()?;
+        let mut hits = graph.files[i]
+            .functions
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| (line, col) == (f.line, f.col));
+        let (j, f) = hits.next()?;
+        if hits.next().is_some() {
+            return None;
+        }
+        ((i, j), f)
+    } else {
+        let mut ids = graph.definitions().filter(|(id, f)| {
+            let path = &graph.files[id.0].path;
             f.matches_target(path, target)
-        };
-        matched && language(path) == Some(lang) && base.join(path).starts_with(root)
-    });
-    let (id, f) = ids.next()?;
-    if ids.next().is_some() {
-        return None;
-    }
+                && language(path) == Some(lang)
+                && base.join(path).starts_with(root)
+        });
+        let hit = ids.next()?;
+        if ids.next().is_some() {
+            return None;
+        }
+        hit
+    };
     let mut report = Report::default();
     let module = &graph.files[id.0];
     if args.mode == Mode::Impact {
@@ -138,6 +158,23 @@ pub(super) fn route(
             snippet,
         );
     }
+    trace(index, id, args, target, report, strict, project)
+}
+
+// Git comparisons already know the snapshot-local function ID. Reuse the same
+// traversal without scanning definitions or reading a snippet for each change.
+pub(super) fn trace(
+    index: &Index,
+    id: Id,
+    args: &Args,
+    target: &str,
+    mut report: Report,
+    strict: bool,
+    project: Option<&mut Project>,
+) -> Option<Report> {
+    let graph = index.graph().ok()?;
+    let lang = language(&graph.files[id.0].path)?;
+    let f = graph.function(id);
     let before = report.rows.len();
     Traversal {
         graph,
@@ -258,7 +295,12 @@ impl Traversal<'_> {
             self.graph,
             seeds,
             self,
-            &mut Sink { view: self, out },
+            &mut Sink {
+                view: self,
+                out,
+                seen: HashMap::new(),
+                scanned: 0,
+            },
             |from, call| {
                 project
                     .as_deref_mut()?
@@ -293,6 +335,8 @@ impl codegraph_query::Policy for Traversal<'_> {
 struct Sink<'a, 'b> {
     view: &'a Traversal<'b>,
     out: &'a mut Report,
+    seen: HashMap<u64, Vec<usize>>,
+    scanned: usize,
 }
 impl codegraph_query::Output for Sink<'_, '_> {
     fn incomplete(&mut self) {
@@ -317,11 +361,8 @@ impl codegraph_query::Output for Sink<'_, '_> {
         let node = g.function(id);
         let out = &mut self.out;
         let mut bridged = Vec::new();
-        for edge in &v.index.edges {
-            if edge.frontend.file == module.path
-                && edge.caller == node.name
-                && g.containing(&module.path, &edge.caller, edge.frontend.line) == Some(id)
-            {
+        for edge in v.index.bridge_edges(&module.path, &node.name, true) {
+            if g.containing(&module.path, &edge.caller, edge.frontend.line) == Some(id) {
                 out.edge(v.args, v.target, &format!("{}→ipc", depth), edge);
                 bridged.push((edge.frontend.line, edge.frontend.column));
             }
@@ -331,11 +372,24 @@ impl codegraph_query::Output for Sink<'_, '_> {
     fn emit(&mut self, kind: &str, label: &str, site: String, detail: String) -> bool {
         let out = &mut self.out;
         let v = self.view;
-        if !out
-            .rows
-            .iter()
-            .any(|r| r.site == site && r.kind == kind && r.detail == detail)
-        {
+        // Store indices only. Verify each candidate so a hash collision never hides a row.
+        use std::hash::BuildHasher;
+        let matches = |r: &Row| r.site == site && r.kind == kind && r.detail == detail;
+        let duplicate = if out.rows.len() < 32 {
+            out.rows.iter().any(matches)
+        } else {
+            let state = self.seen.hasher().clone();
+            for (i, r) in out.rows.iter().enumerate().skip(self.scanned) {
+                let key = state.hash_one((&r.site, r.kind.as_str(), &r.detail));
+                self.seen.entry(key).or_default().push(i);
+            }
+            self.scanned = out.rows.len();
+            let key = state.hash_one((&site, kind, &detail));
+            self.seen
+                .get(&key)
+                .is_some_and(|ids| ids.iter().any(|&i| matches(&out.rows[i])))
+        };
+        if !duplicate {
             out.add(v.args, v.target, kind, label, site, detail);
         }
         out.omitted == 0

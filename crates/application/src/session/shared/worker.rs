@@ -132,6 +132,9 @@ pub fn serve() -> Result<()> {
     });
     logging::configure(&base, args.config.as_deref(), args.operation);
     args.lang = None;
+    let mut graph_cache = graph::Cache::open(&base)
+        .inspect_err(|e| logging::error("graph_cache_open", e))
+        .ok();
     let mut changes = indexer::Changes::new(&base);
     println!("ready");
     std::io::stdout().flush()?;
@@ -236,6 +239,9 @@ pub fn serve() -> Result<()> {
                     // and monitor alive, but stop servers until their policy is known.
                     if !state.failed || dirty || !slots.is_empty() {
                         logging::error("watch_settings", &e);
+                        if let Some(cache) = &mut graph_cache {
+                            cache.clear();
+                        }
                         slots.clear();
                         state.servers.clear();
                         state.errors.clear();
@@ -268,7 +274,7 @@ pub fn serve() -> Result<()> {
                 wanted.contains(lang) && (slot.cache.is_some() || !warm.contains(lang))
             });
             let was_failed = state.failed;
-            let changed = match Index::refresh_count(&base, false) {
+            let (changed, skipped) = match Index::refresh_summary(&base, false, false) {
                 Ok(n) => {
                     state.failed = false;
                     n
@@ -279,9 +285,14 @@ pub fn serve() -> Result<()> {
                     if first {
                         return Err(e);
                     }
-                    None
+                    (None, 0)
                 }
             };
+            if (changed.is_some() || policy_changed || state.failed)
+                && let Some(cache) = &mut graph_cache
+            {
+                cache.clear();
+            }
             let mut discovery = args.clone();
             if wanted.len() == 1 {
                 discovery.lang = Some(wanted[0].clone());
@@ -375,7 +386,7 @@ pub fn serve() -> Result<()> {
             }
             degraded.sort();
             degraded.dedup();
-            let partial = !degraded.is_empty() || !state.errors.is_empty();
+            let partial = skipped > 0 || !degraded.is_empty() || !state.errors.is_empty();
             let published = first
                 || policy_changed
                 || state.workspace_count != slots.len()
@@ -405,6 +416,12 @@ pub fn serve() -> Result<()> {
                 state.updated = changed.unwrap_or_default();
             }
             first = false;
+        }
+        if !state.failed
+            && let Some(cache) = &mut graph_cache
+            && let Err(e) = cache.step(&base)
+        {
+            logging::error("graph_cache_request", &e);
         }
         for ((_, lang), slot) in &mut slots {
             dirty |= slot.step(tick, state.server_timeout(&args, lang))?;

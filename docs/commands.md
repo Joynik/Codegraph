@@ -6,7 +6,7 @@ handles queries, indexing and background workers.
 The short entry point `cg` uses the same commands and settings. In text mode,
 `cg impact exampleFunction` is equivalent to
 `codegraph impact exampleFunction --compact --max-tokens 2000`. The same defaults apply to
-`callers`, `callees` and `refs`. The estimate uses three UTF-8 bytes per token. Explicit
+`callers`, `callees`, `refs` and `explain`. The estimate uses three UTF-8 bytes per token. Explicit
 `--max-tokens` values take precedence. For call trees, use `--agent` or set `agent = true` under
 `[global]` in [settings](servers.md) to include source evidence. JSON and other commands keep their
 usual defaults. Use `codegraph` for full text output.
@@ -20,6 +20,7 @@ usual defaults. Use `codegraph` for full text output.
 | [start / watch](#start) | Reuse or refresh the graph and warm enabled servers | Watcher and optional servers |
 | [status](#status) | Show project watch, index and server state | No change |
 | [stop](#stop) | Disconnect one client or stop the whole project | Other clients keep watching |
+| [explain](#explain) | Inspect candidates at a source position | Nothing |
 | [def](#def) | Find definitions | Uses the session if available |
 | [refs](#refs) | Find references, including uses outside calls | Uses the session if available |
 | [callers](#callers) | Find functions that call a target | Uses the session if available |
@@ -113,6 +114,7 @@ Both commands preserve external links, unmanaged copies and local edits.
 codegraph index
 codegraph index --syntax-only
 codegraph index --status --json
+codegraph index --status --why
 codegraph index --root ./example --events
 codegraph index --lang rust --index-timeout 3600
 ```
@@ -126,6 +128,13 @@ to limit enrichment. Use `--syntax-only` to avoid launching servers. Use `--stat
 `--config` as during indexing. The status describes local function coverage. It cannot prove runtime
 dispatch. Use `--root` to limit indexing. For queries, a file position can distinguish identical
 names.
+
+A current snapshot can still have skipped files. Check `coverage` and each language's `skipped`
+count. Queries with missing source coverage return partial evidence or an error. A stale Native
+snapshot falls back to current syntax until you run `codegraph index`.
+
+Add `--why` to list affected files, changed inputs, relevant byte limits and recovery steps. JSON
+includes `reasons` and `omitted_reasons`. Use `--max-results` to adjust the list length.
 
 In Rust Native mode, dependency checks run offline before analysis. For a trusted project, use
 `codegraph index --fetch-deps` to allow a one-time download of missing dependencies and rebuild the
@@ -240,7 +249,7 @@ stream looks like this.
 | --- | --- |
 | `index.started`, `start.started` | The command began. Initialization is pending |
 | `index.completed` | Initial indexing finished or the index was current |
-| `index.partial` | Semantic indexing was incomplete. Check stderr and `index --status` |
+| `index.partial` | Source or semantic coverage was incomplete. Check stderr and `index --status` |
 | `server.ready`, `server.failed` | Foreground start result for `language`. Ready includes `idle` in seconds |
 | `watch.started` | Observation is active. Lifetime is `foreground`, `terminal` or `idle` |
 | `index.updated` | A new index was published. Optional `updated` counts reparsed sources, excluding deletions |
@@ -260,8 +269,21 @@ Replace the examples with a name, an owner and member such as `ExampleClass.exam
 position such as `src/example.ts:12:5`. Lines and Unicode columns start at one. Supply several
 targets to share a session and an output budget.
 
-All five commands accept `--root`, `--lang`, `--config`, `--timeout`, `--idle`, `--no-index`,
-`--max-results`, `--context`, `--focus`, `--max-tokens`, `--json`, `--compact` and `--timings`.
+The five commands `def`, `refs`, `callers`, `callees` and `impact` accept `--root`, `--lang`,
+`--config`, `--timeout`, `--idle`, `--no-index`, `--max-results`, `--context`, `--focus`,
+`--max-tokens`, `--json`, `--compact` and `--timings`.
+
+### explain
+
+```sh
+cg explain src/main.rs:12:5
+codegraph explain demo.py:5:5 --json
+```
+
+Use a declaration or call position. The answer identifies syntax, Native or saved language server
+evidence. Conditional targets appear separately. Rejected rows identify displaced bindings and
+same-name definitions without a recorded edge. An unresolved position has no verified target. The
+command reads saved server evidence without starting a live server.
 
 ### def
 
@@ -312,6 +334,26 @@ Inspect the definition and trace incoming calls. Check references and supported 
 `--depth`, `--tests` and `--include-possible` to adjust scope. Possible implementations and
 callbacks need source verification. Use [effects](graph.md#potential-effects) to check possible
 writes and other operations in outgoing calls.
+
+#### Compare with a Git revision
+
+```sh
+cg impact --since HEAD
+codegraph impact --since HEAD~1 --depth 3 --json
+```
+
+Compare the current project, including eligible untracked sources, with a local Git commit.
+Codegraph reads raw blobs into a temporary directory and builds two syntax graphs. It leaves the
+checkout and saved index unchanged. Both graphs use current discovery settings.
+
+Added and modified functions use working tree callers. Deleted functions use base callers and base
+coordinates. Test callers expand automatically. A missing test path within the selected depth does
+not prove that no tests exist.
+
+Matching uses relative path, qualified name and occurrence order. The comparison uses source lines
+within each function. A rename or move can appear as a deletion and an addition. Changes outside
+function ranges can be absent. Use a revision without explicit targets, `--effects`, `--safe`,
+`--no-index`, `--rust-native`, `--focus` or `--context`.
 
 ## Index queries
 
@@ -384,6 +426,8 @@ expressions and ambiguous producers can leave gaps.
 | `--rust-native PATH` | Absolute path to the optional Rust worker. Index builds direct call evidence. Callers, callees and impact reuse it. Use only with trusted projects and binaries because Cargo can execute build scripts and procedural macros. |
 | `--syntax-only` | Build syntax and IPC without launching language servers |
 | `--fetch-deps` | Allow a one-time Native dependency download for a trusted project and rebuild the index |
+| `--why` | Explain missing, stale and partial coverage with `index --status` |
+| `--since REV` | Compare changed functions and tests with a Git commit using `impact` |
 | `--status` | Inspect index freshness and semantic coverage without refreshing |
 | `--foreground` | Keep the editor client attached to the project |
 | `--all` | Inspect alternative modes with doctor or stop all clients with stop |
@@ -406,7 +450,7 @@ expressions and ambiguous producers can leave gaps.
 | `--include-possible` | Show supported candidate callbacks and implementations |
 | `--effects` | Show possible effects and direct calls in source order for named impact targets |
 | `--no-agent` | Ignore the agent default from config.toml for this query |
-| `--agent` | Compact impact, callers or callees with signatures, calls and positive if guards. Default budget 2,000 |
+| `--agent` | Compact explain or call trees. Named call trees include selected source evidence. Default budget 2,000 |
 | `--compact` | Group repeated paths and calls in text |
 | `--json` | Return JSON. Query status is `found`, `none`, `partial` or `error`. Incompatible with `--compact` |
 | `--max-tokens N` | Approximate output cap, 32–1,000,000, default unlimited. Allows 3 UTF-8 bytes per token |

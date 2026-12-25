@@ -443,10 +443,16 @@ fn publish(
     mut layer: Layer,
     validate: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    let mut bytes = serde_json::to_vec(&layer)?;
-    if bytes.len() + 8 > LIMIT as usize && layer.layout.take().is_some() {
-        bytes = serde_json::to_vec(&layer)?;
-    }
+    let bytes = match codegraph_semantic_layer::encode(&layer) {
+        Err(e)
+            if e.downcast_ref::<serde_json::Error>()
+                .is_some_and(|e| e.is_io())
+                && layer.layout.take().is_some() =>
+        {
+            codegraph_semantic_layer::encode(&layer)?
+        }
+        result => result?,
+    };
     codegraph_semantic_layer::publish(
         &Index::cache_dir(base)?,
         file,
@@ -824,7 +830,7 @@ pub fn static_lookup(
     {
         return Ok(Some(report));
     }
-    let mut found = None;
+    let mut found = std::collections::BTreeSet::new();
     let pos = position(target);
     for (id, f) in graph.definitions() {
         let m = &graph.files[id.0];
@@ -834,29 +840,48 @@ pub fn static_lookup(
         {
             continue;
         }
-        let candidate = if let Some((path, line, col)) = pos {
+        if let Some((path, line, col)) = pos {
             if base.join(path) != base.join(&m.path) {
                 continue;
             }
             if (line, col) == (f.line, f.col) {
-                Some(id)
+                found.insert(id);
             } else {
-                f.calls
-                    .iter()
-                    .find(|c| (c.line, c.col) == (line, col))
-                    .and_then(|c| c.to)
+                found.extend(
+                    f.calls
+                        .iter()
+                        .filter(|c| (c.line, c.col) == (line, col))
+                        .filter_map(|c| c.to),
+                );
             }
-        } else {
-            f.matches_target(&m.path, target).then_some(id)
-        };
-        if let Some(candidate) = candidate {
-            if found.is_some_and(|other| other != candidate) {
-                return Ok(None);
-            }
-            found = Some(candidate);
+        } else if f.matches_target(&m.path, target) {
+            found.insert(id);
         }
     }
-    let Some(id) = found else {
+    if found.len() > 1 {
+        if pos.is_none() {
+            return Ok(None);
+        }
+        let mut out = Report::default();
+        out.errors.push(format!(
+            "{target}: ambiguous call, specify a definition location"
+        ));
+        let choices = found
+            .iter()
+            .take(args.max_results as usize)
+            .map(|&id| {
+                format!(
+                    "{} {}",
+                    graph.function(id).label(),
+                    Point::of(graph, id).site()
+                )
+            })
+            .collect();
+        out.omitted = found.len().saturating_sub(args.max_results as usize);
+        out.suggestions.insert(target.to_owned(), choices);
+        return Ok(Some(out));
+    }
+    let Some(id) = found.pop_first() else {
         return Ok(resource());
     };
     let def = Point::of(graph, id);
@@ -910,10 +935,69 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
         "missing"
     };
     let mut result = json!({"index":state,"languages":{}});
+    let mut reasons = Vec::new();
+    if args.why && snapshot.is_err() {
+        if state == "missing" {
+            reasons.push(json!({"reason":"no snapshot for this configuration","action":"Run codegraph index with the same configuration"}));
+        } else if let Ok(changes) = Index::changed_inputs(base) {
+            for (path, reason) in changes {
+                if let Some(lang) = language(&path)
+                    && args.lang.as_deref().is_some_and(|l| l != lang)
+                {
+                    continue;
+                }
+                reasons.push(json!({"file":path,"language":language(&path),"reason":reason,"action":"Run codegraph index"}));
+            }
+        } else {
+            reasons.push(json!({"reason":"unreadable or incompatible snapshot","action":"Run codegraph index to rebuild"}));
+        }
+    }
     if let Ok(i) = snapshot {
         result["skipped"] = json!(i.skipped().len());
+        result["coverage"] = json!(if i.skipped().is_empty() {
+            "complete"
+        } else {
+            "partial"
+        });
         result["examples"] = json!(i.skipped().iter().take(5).collect::<Vec<_>>());
         let g = i.graph()?;
+        if args.why {
+            for path in i
+                .skipped()
+                .iter()
+                .filter(|p| args.lang.as_deref().is_none_or(|l| language(p) == Some(l)))
+            {
+                let full = base.join(path);
+                let bytes = full.symlink_metadata().ok().map(|m| m.len());
+                let mut reason = json!({"file":path,"language":language(path),"bytes":bytes});
+                let (why, action) = if i.deferred(path) {
+                    reason["limit"] = json!(codegraph::source::budget());
+                    (
+                        "index input budget exceeded",
+                        "Reduce inputs or raise CODEGRAPH_INDEX_INPUT_MIB and run codegraph index",
+                    )
+                } else if bytes.is_some_and(|v| v > codegraph::source::limit()) {
+                    reason["limit"] = json!(codegraph::source::limit());
+                    (
+                        "file too large",
+                        "Exclude the file or raise CODEGRAPH_MAX_FILE_MIB and run codegraph index",
+                    )
+                } else if codegraph::source::read(base, &full).is_err() {
+                    (
+                        "unreadable, binary or unsupported encoding",
+                        "Check permissions and encoding, then run codegraph index",
+                    )
+                } else {
+                    (
+                        "parser did not produce a module",
+                        "Check syntax and parser limits, then run codegraph index",
+                    )
+                };
+                reason["reason"] = json!(why);
+                reason["action"] = json!(action);
+                reasons.push(reason);
+            }
+        }
         let mut roots = args.clone();
         roots.root = Some(base.to_owned());
         let workspaces = workspace::grouped(base, &roots)?;
@@ -925,6 +1009,11 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
             if files == 0 {
                 continue;
             }
+            let skipped = i
+                .skipped()
+                .iter()
+                .filter(|p| language(p) == Some(lang))
+                .count();
             if args.policy(lang) == analysis::Policy::Native && codegraph::native::enabled(base) {
                 let mut partial = 0usize;
                 let mut sites = 0usize;
@@ -932,6 +1021,9 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
                 let mut complete = 0usize;
                 for m in g.files.iter().filter(|m| language(&m.path) == Some(lang)) {
                     if m.links_incomplete {
+                        if args.why {
+                            reasons.push(json!({"file":m.path,"language":lang,"reason":"partial Native links","action":"Run codegraph doctor --check and codegraph index"}));
+                        }
                         partial += 1;
                     } else {
                         complete += 1;
@@ -953,7 +1045,7 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
                         resolved += usize::from(c.to.is_some());
                     }
                 }
-                result["languages"][lang] = json!({"files":files,"state":if partial==0{"current"}else{"partial"},"backend":"native","partial_files":partial,
+                result["languages"][lang] = json!({"files":files,"skipped":skipped,"state":if partial==0 && skipped==0{"current"}else{"partial"},"backend":"native","partial_files":partial,
                   "complete_files":complete,"call_sites":sites,"resolved_calls":resolved,"unresolved_calls":sites-resolved});
                 continue;
             }
@@ -1035,6 +1127,9 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
                     row["dynamic_reference_targets"] =
                         json!(extra.partial.as_ref().map_or(0, Vec::len));
                 }
+                if args.why && !matches!(row["state"].as_str(), Some("current" | "disabled")) {
+                    reasons.push(json!({"file":root.strip_prefix(base).unwrap_or(root),"language":lang,"reason":format!("semantic layer {}",row["state"].as_str().unwrap_or("unavailable")),"action":"Check server settings and run codegraph index"}));
+                }
                 row["root"] = json!(root);
                 rows.push(row);
             }
@@ -1078,8 +1173,15 @@ pub fn summary(base: &Path, args: &Args) -> Result<Value> {
                 }
                 row["workspaces"] = json!(rows);
             }
+            row["skipped"] = json!(skipped);
             result["languages"][lang] = row;
         }
+    }
+    if args.why {
+        let omitted = reasons.len().saturating_sub(args.max_results as usize);
+        reasons.truncate(args.max_results as usize);
+        result["reasons"] = json!(reasons);
+        result["omitted_reasons"] = json!(omitted);
     }
     Ok(result)
 }
@@ -1093,6 +1195,28 @@ pub fn status(base: &Path, args: &Args) -> Result<bool> {
             "index={state} skipped={}",
             result["skipped"].as_u64().unwrap_or_default()
         );
+        if args.why {
+            for r in result["reasons"].as_array().into_iter().flatten() {
+                let mut size = String::new();
+                if let Some(bytes) = r["bytes"].as_u64() {
+                    size = format!(" ({bytes} bytes)");
+                }
+                if let Some(limit) = r["limit"].as_u64() {
+                    size.push_str(&format!(" limit={limit} bytes"));
+                }
+                println!(
+                    "{} {} {}{} — {}",
+                    r["language"].as_str().unwrap_or("index"),
+                    r["file"].as_str().unwrap_or("."),
+                    r["reason"].as_str().unwrap_or_default(),
+                    size,
+                    r["action"].as_str().unwrap_or_default()
+                );
+            }
+            if let Some(n) = result["omitted_reasons"].as_u64().filter(|v| *v > 0) {
+                println!("+{n} reasons omitted");
+            }
+        }
         for file in result["examples"].as_array().into_iter().flatten() {
             println!("skipped {file}");
         }

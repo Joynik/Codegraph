@@ -34,11 +34,8 @@ impl Checkpoint {
         if !force && Instant::now() < self.next {
             return Ok(());
         }
-        let bytes = serde_json::to_vec(&(layer, cursor, extra))?;
-        ensure!(
-            bytes.len() + 8 <= LIMIT as usize,
-            "checkpoint exceeds memory budget"
-        );
+        let bytes = codegraph_semantic_layer::encode(&(layer, cursor, extra))
+            .context("encode semantic checkpoint")?;
         codegraph_semantic_layer::publish(
             self.file.parent().context("missing cache")?,
             &self.file,

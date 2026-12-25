@@ -305,6 +305,13 @@ pub fn for_provider(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
 
 pub fn for_servers(base: &Path, args: &Args) -> Result<Vec<Workspace>> {
     // Complete providers discover their own roots when they run, with an explicit boundary.
+    if args
+        .lang
+        .as_deref()
+        .is_some_and(|lang| args.policy(lang) == crate::analysis::Policy::Native)
+    {
+        return Ok(Vec::new());
+    }
     discover(base, args, false, |lang| {
         args.policy(lang) != crate::analysis::Policy::Native
     })

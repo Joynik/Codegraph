@@ -41,6 +41,12 @@ def main():
         features = ",".join(group)
         print(features, flush=True)
         verify_packages(root, env, languages, group)
+        if len(group) == 1:
+            subprocess.run(
+                ["cargo", "test", "--quiet", "--locked", "-p", "codegraph",
+                 "--no-default-features", "--features", features, "--test", "selection"],
+                cwd=root, env=env, check=True,
+            )
         subprocess.run(
             ["cargo", "check", "--quiet", "--locked", "--no-default-features",
              "--features", features, "--bin", "codegraph", "-p", "codegraph"],

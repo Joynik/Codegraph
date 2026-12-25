@@ -9,6 +9,7 @@ pub fn variant(index: &Index, args: &Args, target: &str) -> Option<Report> {
         .lang
         .as_deref()
         .is_some_and(|l| codegraph_languages::query(l).dispatch.is_none())
+        || position(target).is_some()
         || !target.contains('.')
     {
         return None;

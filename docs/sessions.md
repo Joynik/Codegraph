@@ -41,6 +41,16 @@ sessions. Requests run in sequence. A watcher taking over from a regular query w
 work and replaces the server. An explicit `--idle 0` request resets a warm Rust server. Independent
 editor extensions and incompatible environments can still start separate processes.
 
+## Graph reuse
+
+With a watcher running, single-position callers, callees and impact queries can reuse one decoded
+Syntax or Native snapshot. The CLI validates inputs on every request. A new publication replaces the
+cache. The watcher releases it after 60 seconds without eligible queries. Snapshots larger than 96
+MiB on disk bypass this cache. This limit does not cap decoded memory.
+
+Use `--timings` to see `graph_cache=loaded` or `graph_cache=reused`. Use `--idle 0` for one-shot
+queries. Safe mode, live servers, effect queries and explicit overlays bypass watcher graph reuse.
+
 ## Server idle timeouts
 
 Set positive whole seconds in `~/.config/codegraph/config.toml`. Override individual languages in
