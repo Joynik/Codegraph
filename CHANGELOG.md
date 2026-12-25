@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.11.0 — 2026-12-25
+
 ### Added
 
 - Explain declaration and call targets with `explain FILE:LINE:COLUMN`.

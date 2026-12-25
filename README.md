@@ -14,7 +14,7 @@ exact files and lines from your terminal or AI agent.
 
 ![A React handler calls Rust through Tauri. A JavaScript query connects an HTML button to a CSS rule.](docs/codegraph.svg)
 
-## What you can trace in 0.10.2
+## What you can trace in 0.11.0
 
 | Question | Run |
 | --- | --- |
