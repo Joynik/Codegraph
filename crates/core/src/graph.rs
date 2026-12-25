@@ -112,14 +112,18 @@ impl Graph {
         })
     }
     pub fn containing(&self, file: &Path, name: &str, line: usize) -> Option<Id> {
+        // Linked modules are sorted by relative path.
+        let i = self
+            .files
+            .binary_search_by(|m| m.path.as_path().cmp(file))
+            .ok()?;
         single(
-            self.definitions()
-                .filter(|(id, f)| {
-                    self.files[id.0].path == file
-                        && f.name == name
-                        && (f.line..=f.end).contains(&line)
-                })
-                .map(|(id, _)| id),
+            self.files[i]
+                .functions
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.name == name && (f.line..=f.end).contains(&line))
+                .map(|(j, _)| (i, j)),
         )
     }
     fn reverse(&self) -> &Reverse {
@@ -143,11 +147,11 @@ impl Graph {
                         continue;
                     }
                     let name = call.to.map_or(&call.name, |id| &self.function(id).name);
-                    reverse
-                        .calls
-                        .entry(name.clone())
-                        .or_default()
-                        .push((from, offset));
+                    if let Some(bucket) = reverse.calls.get_mut(name) {
+                        bucket.push((from, offset));
+                    } else {
+                        reverse.calls.insert(name.clone(), vec![(from, offset)]);
+                    }
                 }
             }
             reverse

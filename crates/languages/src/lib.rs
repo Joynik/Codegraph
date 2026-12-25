@@ -91,10 +91,11 @@ fn recognized_extensions_have_a_policy() {
 }
 
 pub fn is_test_file(path: &Path) -> bool {
+    let provider = detect(path);
     path.iter().any(|part| {
         let s = part.to_string_lossy();
         matches!(s.as_ref(), "test" | "tests" | "Tests")
-            || PROVIDERS.iter().any(|p| (p.test_path)(&s))
+            || provider.is_some_and(|p| (p.test_path)(&s))
     })
 }
 pub fn app_dir(name: &std::ffi::OsStr) -> bool {

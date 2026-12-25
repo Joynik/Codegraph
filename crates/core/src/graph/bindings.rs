@@ -86,13 +86,8 @@ impl Graph {
     ) -> Option<Id> {
         let module = &self.files[from.0];
         let local = |id| self.function(id);
-        if let Some((source, original)) = module.imports.get(&call.name) {
-            if module.functions.iter().any(|f| f.name == call.name) {
-                return None;
-            }
-            return self.imported_by::<B>(from.0, source, original, paths);
-        }
-        let options = names.get(&call.name)?;
+        let import = module.imports.get(&call.name);
+        let options = names.get(&call.name).map_or(&[][..], Vec::as_slice);
         let mut scope = Some(from.1);
         loop {
             let mut hits = options.iter().copied().filter(|&id| {
@@ -106,6 +101,9 @@ impl Graph {
                     && (scope.is_some() || local(id).owner.is_empty())
             });
             if let Some(hit) = hits.next() {
+                if scope.is_none() && import.is_some() {
+                    return None;
+                }
                 let Some(second) = hits.next() else {
                     return Some(hit);
                 };
@@ -115,6 +113,9 @@ impl Graph {
                 return B::select(self, [hit, second].into_iter().chain(hits));
             }
             let Some(current) = scope else {
+                if let Some((source, original)) = import {
+                    return self.imported_by::<B>(from.0, source, original, paths);
+                }
                 return if B::INLINE {
                     B::fallback(self, from.0, &call.name, paths)
                 } else {

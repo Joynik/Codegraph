@@ -20,7 +20,38 @@ fn literal(s: &str) -> Option<&str> {
 fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
     let mut imports = HashSet::new();
     let mut namespaces = HashSet::new();
+    // A var in any nested block binds the entire nearest function.
+    let mut hoisted = HashMap::<usize, Vec<Node>>::new();
     walk(root, |n| {
+        let pattern = match n.kind() {
+            "variable_declarator"
+                if n.parent()
+                    .is_some_and(|p| p.kind() == "variable_declaration") =>
+            {
+                n.child_by_field_name("name")
+            }
+            "for_in_statement" if field(text, n, "kind") == Some("var") => {
+                n.child_by_field_name("left")
+            }
+            _ => None,
+        };
+        if let Some(pattern) = pattern
+            && let Some(scope) = ancestors(n).find(|a| {
+                matches!(
+                    a.kind(),
+                    "program"
+                        | "method_definition"
+                        | "function_expression"
+                        | "function_declaration"
+                        | "arrow_function"
+                        | "generator_function"
+                        | "generator_function_declaration"
+                        | "class_static_block"
+                )
+            })
+        {
+            hoisted.entry(scope.id()).or_default().push(pattern);
+        }
         if n.kind() == "namespace_import"
             && let Some(stmt) = ancestors(n).find(|s| s.kind() == "import_statement")
             && !raw(text, stmt).starts_with("import type ")
@@ -48,6 +79,7 @@ fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
             imports.insert(field(text, n, "alias").unwrap_or("invoke"));
         }
     });
+    routes(file, text, root, out, &hoisted);
     if imports.is_empty() && namespaces.is_empty() {
         return;
     }
@@ -86,7 +118,7 @@ fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
         let Some(name) = literal(raw(text, arg)) else {
             return;
         };
-        let Some(caller) = unshadowed(text, n, callee) else {
+        let Some(caller) = unshadowed(text, n, callee, &hoisted) else {
             return;
         };
         out.push(Fact {
@@ -98,10 +130,18 @@ fn frontend(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
     });
 }
 
-fn unshadowed<'a>(text: &'a str, n: Node, callee: &str) -> Option<&'a str> {
+fn unshadowed<'a>(
+    text: &'a str,
+    n: Node,
+    callee: &str,
+    hoisted: &HashMap<usize, Vec<Node>>,
+) -> Option<&'a str> {
     let mut caller = None;
     for a in ancestors(n) {
-        if codegraph_script_bindings::loop_binding(text, a, callee)
+        if hoisted
+            .get(&a.id())
+            .is_some_and(|patterns| patterns.iter().any(|&p| js_binds(text, p, callee)))
+            || codegraph_script_bindings::loop_binding(text, a, callee)
             || (matches!(a.kind(), "function_expression" | "generator_function")
                 && field(text, a, "name") == Some(callee))
         {
@@ -262,10 +302,7 @@ pub(crate) fn extract(path: &Path, text: &str, root: Node, out: &mut Vec<Fact>) 
             rust(path, text, root, out)
         }
         Some("typescript") if text.contains("invoke") || text.contains("extraOptions") => {
-            if text.contains("@tauri-apps/api/") {
-                frontend(path, text, root, out);
-            }
-            routes(path, text, root, out)
+            frontend(path, text, root, out)
         }
         Some("html")
             if text.contains("invoke")
@@ -302,7 +339,13 @@ pub(crate) fn extract(path: &Path, text: &str, root: Node, out: &mut Vec<Fact>) 
     }
 }
 
-fn routes(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
+fn routes(
+    file: &Path,
+    text: &str,
+    root: Node,
+    out: &mut Vec<Fact>,
+    hoisted: &HashMap<usize, Vec<Node>>,
+) {
     let mut senders = HashSet::new();
     let mut fields = Vec::new();
     let mut wrappers = HashMap::new();
@@ -396,7 +439,7 @@ fn routes(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
         };
         let callee = raw(text, fun);
         let direct = senders.contains(callee);
-        if direct && unshadowed(text, call, callee).is_none() {
+        if direct && unshadowed(text, call, callee, hoisted).is_none() {
             continue;
         }
         let via = callee == "backend.invoke"
@@ -435,7 +478,7 @@ fn routes(file: &Path, text: &str, root: Node, out: &mut Vec<Fact>) {
                 callee
             };
             if via
-                || declarations.contains(route) && unshadowed(text, call, route).is_some()
+                || declarations.contains(route) && unshadowed(text, call, route, hoisted).is_some()
                 || callee.starts_with("this.") && !route.contains('.')
             {
                 emit(fun, cmd, Kind::Routed(caller.into(), route.into()));
@@ -640,7 +683,7 @@ pub(crate) fn link(facts: &[&Fact], scopes: &std::collections::BTreeSet<PathBuf>
 }
 pub const RULE: Rule = Rule {
     id: 1,
-    version: 3,
+    version: 4,
     languages: &["rust", "typescript", "html"],
     extensions: &[
         "svelte", "vue", "rs", "js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts",

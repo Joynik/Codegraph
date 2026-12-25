@@ -11,7 +11,7 @@ use std::{
 pub use codegraph_model::build::*;
 
 /// Bump when saved compilation links need to be recomputed.
-pub const RULE_VERSION: &str = "2";
+pub const RULE_VERSION: &str = "3";
 
 pub fn safe(s: &str) -> bool {
     !s.is_empty()
@@ -36,18 +36,19 @@ pub fn command(words: &[&str]) -> Option<Action> {
         .iter()
         .find(|p| p.compiler == Some(compiler))?
         .name;
-    let inputs: Vec<_> = args
-        .iter()
-        .filter(|s| safe(s) && language(Path::new(s)) == Some(lang))
-        .map(PathBuf::from)
-        .collect();
+    let mut inputs = Vec::new();
+    let mut output = None;
+    let mut words = args.iter().copied();
+    while let Some(word) = words.next() {
+        if word == "-o" {
+            output = words.next().filter(|s| safe(s)).map(str::to_owned);
+        } else if safe(word) && language(Path::new(word)) == Some(lang) {
+            inputs.push(PathBuf::from(word));
+        }
+    }
     if inputs.is_empty() || inputs.len() > 256 {
         return None;
     }
-    let output = args
-        .windows(2)
-        .find(|p| p[0] == "-o" && safe(p[1]))
-        .map(|p| p[1].to_owned());
     Some(Action::Compile {
         compiler: compiler.into(),
         inputs,
