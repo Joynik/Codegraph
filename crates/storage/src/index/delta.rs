@@ -142,7 +142,7 @@ impl<G: Backend> Index<G> {
     }
     pub(super) fn modules(&self) -> Result<G> {
         let mut graph: G =
-            serde_json::from_slice(&self.data[self.offset + self.snapshot.files.len() * WIDTH..])?;
+            codec::read(&self.data[self.offset + self.snapshot.files.len() * WIDTH..])?;
         if !self.changes.is_empty() {
             for module in &mut graph.files {
                 if let Some(new) = self.changes.get(&module.path) {

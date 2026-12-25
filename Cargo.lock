@@ -711,7 +711,7 @@ name = "codegraph-state"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "libc",
+ "codegraph-project",
  "tempfile",
 ]
 

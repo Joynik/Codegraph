@@ -5,10 +5,10 @@ use codegraph_core::{GRAPH_PROTOCOL, NativeGraph, Receiver};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    rc::Rc,
+    sync::Arc,
 };
 
-type Analyze = dyn Fn(&Path, &[&Path]) -> Result<NativeGraph>;
+type Analyze = dyn Fn(&Path, &[&Path]) -> Result<NativeGraph> + Send + Sync;
 pub struct Provider {
     pub language: String,
     pub identity: u64,
@@ -34,8 +34,8 @@ struct Plan {
     root: PathBuf,
     providers: Vec<Provider>,
 }
-thread_local! {static CURRENT:RefCell<Option<Rc<Plan>>>=const{RefCell::new(None)};}
-pub struct Scope(Option<Rc<Plan>>, std::marker::PhantomData<std::rc::Rc<()>>);
+thread_local! {static CURRENT:RefCell<Option<Arc<Plan>>>=const{RefCell::new(None)};}
+pub struct Scope(Option<Arc<Plan>>, std::marker::PhantomData<std::rc::Rc<()>>);
 impl Drop for Scope {
     fn drop(&mut self) {
         CURRENT.with(|v| v.replace(self.0.take()));
@@ -43,7 +43,7 @@ impl Drop for Scope {
 }
 pub fn select(root: &Path, providers: Vec<Provider>, on_error: fn(&anyhow::Error)) -> Scope {
     let plan = (!providers.is_empty()).then(|| {
-        Rc::new(Plan {
+        Arc::new(Plan {
             root: root.to_owned(),
             providers,
             on_error,
@@ -51,10 +51,20 @@ pub fn select(root: &Path, providers: Vec<Provider>, on_error: fn(&anyhow::Error
     });
     Scope(CURRENT.with(|v| v.replace(plan)), std::marker::PhantomData)
 }
-fn plan(root: &Path) -> Option<Rc<Plan>> {
+fn plan(root: &Path) -> Option<Arc<Plan>> {
     CURRENT
         .with(|v| v.borrow().clone())
         .filter(|p| p.root == root)
+}
+/// Capture the effective provider set once, including any fallback to Syntax.
+pub fn inherit() -> impl Fn() -> Scope + Send + Sync {
+    let plan = CURRENT.with(|v| v.borrow().clone());
+    move || {
+        Scope(
+            CURRENT.with(|v| v.replace(plan.clone())),
+            std::marker::PhantomData,
+        )
+    }
 }
 pub fn active(lang: &str) -> bool {
     CURRENT.with(|v| {

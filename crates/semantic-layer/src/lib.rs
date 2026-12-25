@@ -26,6 +26,46 @@ pub fn decode<T: serde::de::DeserializeOwned>(file: &Path) -> Result<T> {
     );
     Ok(serde_json::from_slice(data)?)
 }
+/// Stop before growing a serialized record beyond the on-disk limit.
+pub fn encode(value: &impl serde::Serialize) -> Result<Vec<u8>> {
+    bounded(value, LIMIT as usize - 8)
+}
+fn bounded(value: &impl serde::Serialize, limit: usize) -> Result<Vec<u8>> {
+    struct Buffer {
+        bytes: Vec<u8>,
+        limit: usize,
+    }
+    impl Write for Buffer {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if buf.len() > self.limit - self.bytes.len() {
+                return Err(std::io::Error::other("semantic layer too large"));
+            }
+            if self.bytes.len() + buf.len() > self.bytes.capacity() {
+                let next = (self.bytes.capacity().saturating_mul(2))
+                    .max(self.bytes.len() + buf.len())
+                    .max(1024)
+                    .min(self.limit);
+                self.bytes.reserve_exact(next - self.bytes.len());
+            }
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut buf = Buffer {
+        bytes: Vec::new(),
+        limit,
+    };
+    serde_json::to_writer(&mut buf, value)?;
+    Ok(buf.bytes)
+}
+#[test]
+fn encoded_limit_counts_json_quotes_and_utf8() {
+    assert_eq!(bounded(&"α", 4).unwrap(), "\"α\"".as_bytes());
+    assert!(bounded(&"α", 3).is_err());
+}
 pub fn publish(
     dir: &Path,
     file: &Path,

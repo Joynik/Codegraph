@@ -1,5 +1,6 @@
 //! A filter can reject a file, never establish a symbol or a relationship.
 use super::*;
+mod codec;
 mod delta;
 mod retention;
 mod structure;
@@ -9,7 +10,7 @@ use std::{
     hash::{Hash, Hasher},
     io::{BufWriter, Seek, Write},
     os::unix::{
-        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+        fs::{MetadataExt, OpenOptionsExt},
         process::CommandExt,
     },
     process::{Command, Stdio},
@@ -17,7 +18,7 @@ use std::{
 use xxhash_rust::xxh3::Xxh3;
 
 const WIDTH: usize = 2048;
-const VERSION: u32 = 77;
+const VERSION: u32 = 78;
 
 // Stream serialization into the atomic temporary file. Hash only bytes
 // successfully written, outside the serializer's small writes.
@@ -111,15 +112,13 @@ impl Snapshot {
         root: &Path,
         configured: bool,
     ) -> Result<(Stamps, Stamps, BTreeSet<PathBuf>)> {
-        let mut files = BTreeMap::new();
-        let mut configs = Stamps::new();
-        let mut collect = |p: &Path| -> Result<()> {
+        let collect = |(files, configs): &mut (Stamps, Stamps), p: &Path| -> Result<()> {
             let relative = p.strip_prefix(root)?;
             let source_file = language(p).is_some();
             let dest = if source_file {
-                &mut files
+                files
             } else if G::configuration(relative) {
-                &mut configs
+                configs
             } else {
                 return Ok(());
             };
@@ -136,18 +135,16 @@ impl Snapshot {
                 m.ctime(),
                 m.ctime_nsec(),
             ));
-            dest.insert(
-                relative.to_owned(),
-                if source_file {
-                    stamp
-                } else {
-                    native::manifest_stamp(root, p, stamp)
-                },
-            );
+            dest.insert(relative.to_owned(), stamp);
             Ok(())
         };
         let mut apps = BTreeSet::new();
-        let excluded = discovery::walk_configured(root, &mut collect, &mut apps, configured)?;
+        let (excluded, mut parts) = discovery::walk_snapshot(root, configured, &mut apps, collect)?;
+        let mut stamps = parts.pop().unwrap_or_default();
+        for (mut files, mut configs) in parts {
+            stamps.0.append(&mut files);
+            stamps.1.append(&mut configs);
+        }
         let apps = apps
             .iter()
             .map(|p| p.strip_prefix(root).map(Path::to_owned))
@@ -169,9 +166,14 @@ impl Snapshot {
                     && !excluded.matches(&entry.path(), false)
                     && G::configuration(entry.path().strip_prefix(root)?)
                 {
-                    collect(&entry.path())?;
+                    collect(&mut stamps, &entry.path())?;
                 }
             }
+        }
+        // Native provider selection is scoped to the calling thread.
+        let (files, mut configs) = stamps;
+        for (path, stamp) in &mut configs {
+            *stamp = native::manifest_stamp(root, &root.join(path), *stamp);
         }
         Ok((files, configs, apps))
     }
@@ -188,16 +190,25 @@ struct Header {
     facts: Vec<bridges::Fact>,
     edges: Vec<bridges::Link>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Generation(FileId, Option<FileId>);
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 struct FileId(u64, u64, i64, i64);
 impl From<&fs::Metadata> for FileId {
     fn from(m: &fs::Metadata) -> Self {
         Self(m.ino(), m.len(), m.ctime(), m.ctime_nsec())
     }
 }
+type EdgeMap = std::collections::HashMap<PathBuf, std::collections::HashMap<String, Vec<usize>>>;
+#[derive(Default)]
+struct EdgeLookup {
+    incoming: EdgeMap,
+    outgoing: EdgeMap,
+    sites: std::collections::HashMap<String, usize>,
+}
 pub struct Index<G> {
+    lookup: std::sync::OnceLock<EdgeLookup>,
+    stale_native: bool,
     publication: Generation,
     checksum: u64,
     revision: u32,
@@ -211,6 +222,7 @@ pub struct Index<G> {
     data: Vec<u8>,
     offset: usize,
     graph: std::sync::OnceLock<G>,
+    building: std::sync::Mutex<()>,
 }
 fn temporary_path(root: &Path) -> PathBuf {
     std::env::temp_dir().join(format!(
@@ -242,19 +254,51 @@ fn graph_dir(root: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 fn private_dir(path: &Path) -> Result<()> {
-    match fs::DirBuilder::new().mode(0o700).create(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
-        _ => {}
-    }
-    let m = path.symlink_metadata()?;
-    // SAFETY: geteuid has no preconditions.
-    ensure!(
-        m.is_dir() && m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0,
-        "unsafe index directory"
-    );
-    Ok(())
+    codegraph_project::private_dir(path).context("unsafe index directory")
 }
 impl<G: Backend> Index<G> {
+    fn links(&self) -> &EdgeLookup {
+        self.lookup.get_or_init(|| {
+            let mut map = EdgeLookup::default();
+            for (n, e) in self.edges.iter().enumerate() {
+                map.incoming
+                    .entry(e.backend.file.clone())
+                    .or_default()
+                    .entry(e.command.clone())
+                    .or_default()
+                    .push(n);
+                map.outgoing
+                    .entry(e.frontend.file.clone())
+                    .or_default()
+                    .entry(e.caller.clone())
+                    .or_default()
+                    .push(n);
+                map.sites.entry(e.frontend.location()).or_insert(n);
+            }
+            map
+        })
+    }
+    pub fn bridge_at(&self, site: &str) -> Option<&bridges::Link> {
+        self.edges.get(*self.links().sites.get(site)?)
+    }
+    pub fn bridge_edges(
+        &self,
+        file: &Path,
+        name: &str,
+        outgoing: bool,
+    ) -> impl Iterator<Item = &bridges::Link> {
+        let links = self.links();
+        let map = if outgoing {
+            &links.outgoing
+        } else {
+            &links.incoming
+        };
+        map.get(file)
+            .and_then(|names| names.get(name))
+            .into_iter()
+            .flatten()
+            .map(|&idx| &self.edges[idx])
+    }
     pub fn skipped(&self) -> &BTreeSet<PathBuf> {
         &self.skipped
     }
@@ -310,6 +354,20 @@ impl<G: Backend> Index<G> {
     }
     pub fn publication(&self) -> Generation {
         self.publication
+    }
+    /// A watcher retains at most one published snapshot, including its coverage metadata.
+    pub fn watch_cacheable(&self) -> bool {
+        self.publication != Generation::default() && self.data.len() <= 96 << 20
+    }
+    /// Keep filters for lookups but release the redundant encoded graph once decoded.
+    pub fn prepare_watch_cache(&mut self) -> Result<()> {
+        ensure!(self.watch_cacheable(), "snapshot outside watcher budget");
+        self.graph()?;
+        self.data
+            .truncate(self.offset + self.snapshot.files.len() * WIDTH);
+        self.data.shrink_to_fit();
+        self.changes.clear();
+        Ok(())
     }
     pub fn retainable(&self) -> bool {
         !self.incomplete && self.data.len() <= 32 << 20
@@ -423,6 +481,9 @@ impl<G: Backend> Index<G> {
             deferred,
             snapshot,
             graph: std::sync::OnceLock::new(),
+            building: Default::default(),
+            lookup: Default::default(),
+            stale_native: false,
             data,
             facts,
             edges,
@@ -439,6 +500,11 @@ impl<G: Backend> Index<G> {
         if let Some(g) = self.graph.get() {
             return Ok(g);
         }
+        // Serialize only the cold path. A failed decode leaves the cell retryable.
+        let _guard = self.building.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(g) = self.graph.get() {
+            return Ok(g);
+        }
         let mut g = self.modules()?;
         if !self.changes.is_empty() {
             g.link();
@@ -452,12 +518,64 @@ impl<G: Backend> Index<G> {
                 && !self.edges.iter().any(|e| e.registration == f.file_site)
         })
     }
+    pub fn stale_native(&self) -> bool {
+        self.stale_native
+    }
+    pub fn deferred(&self, file: &Path) -> bool {
+        self.deferred.contains(file)
+    }
+    /// Compare only the manifest. Never refresh or decode a stale graph for diagnostics.
+    pub fn changed_inputs(root: &Path) -> Result<Vec<(PathBuf, &'static str)>> {
+        let old = Self::load(root)?.snapshot;
+        let (files, configs, apps) = Snapshot::sources::<G>(root, true)?;
+        let mut changes = Vec::new();
+        for (before, after) in [(&old.files, &files), (&old.configs, &configs)] {
+            for (file, stamp) in before {
+                match after.get(file) {
+                    None => changes.push((file.clone(), "removed or excluded")),
+                    Some(v) if v != stamp => {
+                        changes.push((file.clone(), "input or analysis settings changed"))
+                    }
+                    _ => {}
+                }
+            }
+            for file in after.keys().filter(|f| !before.contains_key(*f)) {
+                changes.push((file.clone(), "added or included"));
+            }
+        }
+        for app in apps.symmetric_difference(&old.apps) {
+            changes.push((app.clone(), "application root changed"));
+        }
+        Ok(changes)
+    }
     pub fn current(root: &Path) -> Result<Self> {
-        let index = Self::load(root)?;
+        // Check every input while the CLI reads and verifies large snapshots.
+        // Keep small projects and missing indexes on the cheap serial path.
+        let before = Self::generation(root).ok();
+        let (index, (files, configs, apps)) = if matches!(before, Some(Generation(FileId(_, bytes, ..), _)) if bytes >= 4 << 20)
+        {
+            let inherit = native::inherit();
+            std::thread::scope(|scope| -> Result<_> {
+                let scan = std::thread::Builder::new().spawn_scoped(scope, move || {
+                    let _scope = inherit();
+                    Snapshot::sources::<G>(root, true)
+                })?;
+                let index = Self::load(root)?;
+                let stamps = scan
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("source scan failed"))??;
+                ensure!(
+                    Some(Self::generation(root)?) == before,
+                    "index replaced during validation"
+                );
+                Ok((index, stamps))
+            })?
+        } else {
+            (Self::load(root)?, Snapshot::sources::<G>(root, true)?)
+        };
         if index.incomplete {
             source::warn();
         }
-        let (files, configs, apps) = Snapshot::sources::<G>(root, true)?;
         ensure!(
             index.snapshot.files == files
                 && index.snapshot.configs == configs
@@ -507,13 +625,19 @@ impl<G: Backend> Index<G> {
                 Self::refresh_with_output(root, false)?;
                 return Self::current(root);
             }
-            if let Ok(previous) = Self::load(root) {
-                eprintln!("Native snapshot is stale. Run codegraph index to refresh it.");
-                return Ok(previous);
+            let stale = Self::generation(root).is_ok();
+            // Queries report stale snapshots through their structured coverage warning.
+            if !stale {
+                eprintln!("No Native snapshot. Using syntax until codegraph index runs.");
             }
-            eprintln!("No Native snapshot. Using syntax until codegraph index runs.");
             native::fallback();
+            let mut index = Self::require_syntax(root)?;
+            index.stale_native = stale;
+            return Ok(index);
         }
+        Self::require_syntax(root)
+    }
+    fn require_syntax(root: &Path) -> Result<Self> {
         let gate = Self::launch_gate(root)?;
         gate.lock()?;
         if let Ok(index) = Self::current(root) {
@@ -583,8 +707,14 @@ impl<G: Backend> Index<G> {
         Ok(())
     }
     pub fn isolated(root: &Path) -> Result<Self> {
-        let snapshot = Snapshot::isolated::<G>(root)?;
-        let (header, data, graph, _) = Self::build(root, snapshot, None, true)?;
+        Self::in_memory(root, Snapshot::isolated::<G>(root)?, true)
+    }
+    /// Nonblocking fallback for trusted queries. Honor project and global discovery rules.
+    pub fn configured(root: &Path) -> Result<Self> {
+        Self::in_memory(root, Snapshot::read::<G>(root)?, false)
+    }
+    fn in_memory(root: &Path, snapshot: Snapshot, isolated: bool) -> Result<Self> {
+        let (header, data, graph, _) = Self::build(root, snapshot, None, isolated)?;
         Ok(Self {
             snapshot: header.snapshot,
             incomplete: header.incomplete,
@@ -599,6 +729,9 @@ impl<G: Backend> Index<G> {
             revision: 0,
             changes: Default::default(),
             graph: graph.into(),
+            building: Default::default(),
+            lookup: Default::default(),
+            stale_native: false,
         })
     }
     fn build(
@@ -607,10 +740,28 @@ impl<G: Backend> Index<G> {
         old: Option<&Self>,
         isolated: bool,
     ) -> Result<(Header, Vec<u8>, G, usize)> {
-        let mut batch = if isolated {
-            native::Batch::default()
+        let mut deferred = BTreeSet::new();
+        let mut batch = if !isolated && native::enabled(root) {
+            // Reserve bytes in the same order as the host, including non-Native files.
+            let mut remaining = source::budget();
+            let inputs = snapshot.files.keys().filter(|path| {
+                let Ok(meta) = root.join(path).symlink_metadata() else {
+                    return false;
+                };
+                if !meta.is_file() || meta.len() > source::limit() {
+                    return false;
+                }
+                if let Some(left) = remaining.checked_sub(meta.len()) {
+                    remaining = left;
+                    true
+                } else {
+                    deferred.insert((*path).clone());
+                    false
+                }
+            });
+            native::Batch::run(root, inputs).context(native::Failure)?
         } else {
-            native::Batch::run(root, snapshot.files.keys()).context(native::Failure)?
+            native::Batch::default()
         };
         let mut supplied = BTreeSet::new();
         let mut previous = BTreeMap::new();
@@ -648,7 +799,6 @@ impl<G: Backend> Index<G> {
         let mut filters = Vec::with_capacity(snapshot.files.len() * WIDTH);
         let mut updated = 0;
         let mut skipped = BTreeSet::new();
-        let mut deferred = BTreeSet::new();
         let mut remaining = source::budget();
         let provided = !batch.modules.is_empty();
         let mut cache = provided
@@ -667,6 +817,12 @@ impl<G: Backend> Index<G> {
                     continue;
                 }
                 let mut filter = [0u8; WIDTH];
+                if deferred.contains(path) {
+                    source::warn();
+                    skipped.insert(path.clone());
+                    filters.extend_from_slice(&filter);
+                    continue;
+                }
                 let file = root.join(path);
                 if isolated {
                     ensure!(
@@ -781,6 +937,13 @@ impl<G: Backend> Index<G> {
     }
     /// An explicit dependency refresh must bypass even a source-identical snapshot.
     pub fn refresh_providers(root: &Path, verbose: bool, force: bool) -> Result<Option<usize>> {
+        Self::refresh_summary(root, verbose, force).map(|(count, _)| count)
+    }
+    pub fn refresh_summary(
+        root: &Path,
+        verbose: bool,
+        force: bool,
+    ) -> Result<(Option<usize>, usize)> {
         match Self::refresh_selected(root, verbose, force) {
             Err(e) if native::enabled(root) && e.is::<native::Failure>() => {
                 if e.is::<native::Interrupted>() {
@@ -796,7 +959,7 @@ impl<G: Backend> Index<G> {
             result => result,
         }
     }
-    fn refresh_selected(root: &Path, verbose: bool, force: bool) -> Result<Option<usize>> {
+    fn refresh_selected(root: &Path, verbose: bool, force: bool) -> Result<(Option<usize>, usize)> {
         let dir = graph_dir(root)?;
         let lock = fs::File::open(&dir)?;
         lock.lock()?;
@@ -811,7 +974,7 @@ impl<G: Backend> Index<G> {
             if verbose {
                 println!("current files={} updated=0", snapshot.files.len());
             }
-            return Ok(None);
+            return Ok((None, old.as_ref().map_or(0, |i| i.skipped.len())));
         }
         // Absolute native IDs must be regenerated together after insertions/deletions.
         let old = old.filter(|_| !native::enabled(root));
@@ -846,7 +1009,7 @@ impl<G: Backend> Index<G> {
                 writer.write_all(b"\n")?;
                 writer.write_all(&filters)?;
                 drop(filters);
-                serde_json::to_writer(&mut writer, &graph)?;
+                codec::write(&mut writer, &graph)?;
                 writer.flush()?;
                 writer.get_ref().hash.finish()
             };
@@ -866,7 +1029,7 @@ impl<G: Backend> Index<G> {
             retention::prune(&dir);
         }
         if !verbose {
-            return Ok(Some(updated));
+            return Ok((Some(updated), header.skipped.len()));
         }
         let configs = snapshot.configs.len();
         let mut pairs = std::collections::HashSet::new();
@@ -893,6 +1056,6 @@ impl<G: Backend> Index<G> {
             graph.definitions().count(),
             pairs.len()
         );
-        Ok(Some(updated))
+        Ok((Some(updated), header.skipped.len()))
     }
 }

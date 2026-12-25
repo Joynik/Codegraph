@@ -1,6 +1,7 @@
 //! Evaluate project rules and nested gitignore files without running Git.
 use super::*;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use std::{collections::BTreeSet, sync::Arc};
 
 #[derive(Default, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -105,7 +106,7 @@ fn virtualenv(dir: &Path) -> bool {
         .is_ok_and(|m| m.is_file())
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Exclusions(Option<(PathBuf, Gitignore)>);
 impl Exclusions {
     pub fn load(root: &Path) -> Result<Self> {
@@ -159,11 +160,14 @@ impl Exclusions {
         self.0.is_some()
     }
 }
+type Branch = (PathBuf, Vec<Arc<Gitignore>>);
+
+#[derive(Clone)]
 struct Rules {
     project: Exclusions,
     include: Gitignore,
     exclude: Gitignore,
-    git: Vec<Gitignore>,
+    git: Vec<Arc<Gitignore>>,
     respect: bool,
 }
 impl Rules {
@@ -171,7 +175,8 @@ impl Rules {
         &mut self,
         dir: &Path,
         f: &mut impl FnMut(&Path) -> Result<()>,
-        apps: &mut std::collections::BTreeSet<PathBuf>,
+        apps: &mut BTreeSet<PathBuf>,
+        mut split: Option<(&Path, &mut Vec<Branch>)>,
     ) -> Result<()> {
         let depth = self.git.len();
         let path = dir.join(".gitignore");
@@ -185,12 +190,17 @@ impl Rules {
                 Ok(builder.build()?)
             }))
         {
-            self.git.push(m)
+            self.git.push(Arc::new(m))
         }
         let Some(entries) = source::optional(fs::read_dir(dir)) else {
             self.git.truncate(depth);
             return Ok(());
         };
+        // When no rule can re-include a child, this walk already pruned
+        // every ignored parent. Avoid matching each ancestor for every file.
+        let prune = self.include.is_empty();
+        let direct_git = prune && self.git.iter().all(|g| g.num_whitelists() == 0);
+        let direct_exclude = prune && self.exclude.num_whitelists() == 0;
         for e in entries {
             let Some(e) = source::optional(e) else {
                 continue;
@@ -212,14 +222,22 @@ impl Rules {
                 .git
                 .iter()
                 .rev()
-                .map(|g| g.matched_path_or_any_parents(&p, kind.is_dir()))
+                .map(|g| {
+                    if direct_git {
+                        g.matched(&p, kind.is_dir())
+                    } else {
+                        g.matched_path_or_any_parents(&p, kind.is_dir())
+                    }
+                })
                 .find(|m| !m.is_none())
                 .is_some_and(|m| m.is_ignore());
             let excluded = git
-                || self
-                    .exclude
-                    .matched_path_or_any_parents(&p, kind.is_dir())
-                    .is_ignore();
+                || if direct_exclude {
+                    self.exclude.matched(&p, kind.is_dir())
+                } else {
+                    self.exclude.matched_path_or_any_parents(&p, kind.is_dir())
+                }
+                .is_ignore();
             if kind.is_dir() {
                 if excluded && self.include.is_empty() {
                     continue;
@@ -227,7 +245,19 @@ impl Rules {
                 if codegraph_languages::app_dir(&e.file_name()) {
                     apps.insert(dir.to_owned());
                 }
-                self.walk(&p, f, apps)?;
+                // Partition at the second level so projects with one large
+                // package can share the scan. Bound the queue on wide trees.
+                if let Some((root, branches)) = &mut split {
+                    if dir == *root {
+                        self.walk(&p, f, apps, Some((root, branches)))?;
+                        continue;
+                    }
+                    if branches.len() < 1024 {
+                        branches.push((p, self.git.clone()));
+                        continue;
+                    }
+                }
+                self.walk(&p, f, apps, None)?;
             } else if kind.is_file()
                 && (!excluded
                     || self
@@ -255,6 +285,75 @@ pub fn walk_configured(
     apps: &mut std::collections::BTreeSet<PathBuf>,
     configured: bool,
 ) -> Result<Exclusions> {
+    let mut rules = rules(root, configured)?;
+    rules.walk(root, f, apps, None)?;
+    Ok(rules.project)
+}
+
+/// Snapshot order is determined by path. Other visitors keep their serial
+/// traversal order. Each worker inherits exactly the enclosing ignore files.
+pub fn walk_snapshot<T: Default + Send>(
+    root: &Path,
+    configured: bool,
+    apps: &mut BTreeSet<PathBuf>,
+    collect: impl Fn(&mut T, &Path) -> Result<()> + Sync,
+) -> Result<(Exclusions, Vec<T>)> {
+    let mut rules = rules(root, configured)?;
+    let mut branches = Vec::new();
+    let mut top = T::default();
+    rules.walk(
+        root,
+        &mut |p| collect(&mut top, p),
+        apps,
+        Some((root, &mut branches)),
+    )?;
+    if branches.len() < 8 {
+        for (dir, inherited) in branches {
+            rules.git = inherited;
+            rules.walk(&dir, &mut |p| collect(&mut top, p), apps, None)?;
+        }
+        return Ok((rules.project, vec![top]));
+    }
+    let mut parts = vec![top];
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let next = std::sync::Mutex::new(branches.into_iter());
+    let scan = |mut rules: Rules| -> Result<_> {
+        let mut local = T::default();
+        let mut dirs = BTreeSet::new();
+        loop {
+            let branch = next.lock().unwrap_or_else(|e| e.into_inner()).next();
+            let Some((dir, inherited)) = branch else {
+                break;
+            };
+            rules.git = inherited;
+            rules.walk(&dir, &mut |p| collect(&mut local, p), &mut dirs, None)?;
+        }
+        Ok((local, dirs))
+    };
+    std::thread::scope(|scope| -> Result<()> {
+        let mut jobs = Vec::new();
+        for _ in 1..workers {
+            let copy = rules.clone();
+            jobs.push(std::thread::Builder::new().spawn_scoped(scope, move || scan(copy))?);
+        }
+        let (local, dirs) = scan(rules.clone())?;
+        parts.push(local);
+        apps.extend(dirs);
+        for job in jobs {
+            let (local, dirs) = job
+                .join()
+                .map_err(|_| anyhow::anyhow!("snapshot scan failed"))??;
+            parts.push(local);
+            apps.extend(dirs);
+        }
+        Ok(())
+    })?;
+    Ok((rules.project, parts))
+}
+
+fn rules(root: &Path, configured: bool) -> Result<Rules> {
     let path = root.join(".codegraph/index.toml");
     let mut opt: Options = if configured && path.is_file() {
         toml::from_str(&source::read(root, &path)?).context("invalid index.toml")?
@@ -271,7 +370,7 @@ pub fn walk_configured(
     }
     opt.respect_gitignore = local.index.respect_gitignore.or(opt.respect_gitignore);
     let defaults = ["/build/", "/dist/", "/vendor/"];
-    let mut rules = Rules {
+    Ok(Rules {
         project: Exclusions::from_paths(root, local.exclude.paths)?,
         include: patterns(root, opt.include.iter().map(String::as_str))?,
         exclude: patterns(
@@ -282,7 +381,5 @@ pub fn walk_configured(
         )?,
         git: Vec::new(),
         respect: opt.respect_gitignore.unwrap_or(true),
-    };
-    rules.walk(root, f, apps)?;
-    Ok(rules.project)
+    })
 }

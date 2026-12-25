@@ -2,7 +2,6 @@ use anyhow::{Context, Result, ensure};
 use std::{
     fs,
     io::Write,
-    os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
 };
 pub fn create(path: &Path, content: &str) -> Result<()> {
@@ -20,23 +19,7 @@ pub fn create(path: &Path, content: &str) -> Result<()> {
     }
     Ok(())
 }
-pub fn private_dir(path: &Path) -> Result<()> {
-    match fs::DirBuilder::new().mode(0o700).create(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
-        _ => {}
-    }
-    let m = path.symlink_metadata()?;
-    ensure!(
-        m.is_dir() && private(&m),
-        "directory must be private: {}",
-        path.display()
-    );
-    Ok(())
-}
-pub fn private(m: &fs::Metadata) -> bool {
-    // SAFETY: geteuid has no preconditions.
-    m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0
-}
+pub use codegraph_project::{private, private_dir};
 pub fn state(base: &Path) -> Result<PathBuf> {
     let dir = base.join(".codegraph");
     private_dir(&dir)?;
