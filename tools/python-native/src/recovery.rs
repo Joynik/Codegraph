@@ -14,6 +14,7 @@ use ty_python_semantic::{
 };
 mod dispatch;
 mod types;
+pub(super) use types::Classes;
 use types::Context;
 
 type Key = (File, TextSize);
@@ -23,20 +24,26 @@ pub(super) fn resolve(
     db: &ProjectDatabase,
     sources: &[File],
     defs: &Index,
+    mut classes: Classes,
     ws: &mut NativeWorkspace,
 ) {
-    let mut classes = types::Classes::default();
-    for &source in sources {
-        classes.index(db, db.program_file(source));
-    }
     classes.index_overrides();
     let mut seen: HashMap<_, _> = ws.sites.iter().filter_map(|s| Some((s.1, s.2?))).collect();
     let mut uncertain = HashSet::new();
+    // Only a definition can supply the caller. Keep imports and classes from
+    // every module in the shared index, even when no body needs visiting.
+    let mut bodies = vec![false; sources.len()];
+    for def in &ws.definitions {
+        bodies[def.at.0] = true;
+    }
     for (id, &source) in sources.iter().enumerate() {
+        if !bodies[id] {
+            continue;
+        }
         let file = db.program_file(source);
         let text = source_text(db, source);
         let lines = Lines::new(id, text.as_str());
-        let module = parsed_module(db, file.python_file(db)).load(db);
+        let module = parsed_module(db, file.python_file(db)).load_then_clear_on_drop(db);
         let model = SemanticModel::new(db, file);
         let mut pass = Pass {
             db,

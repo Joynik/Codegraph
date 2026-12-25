@@ -8,7 +8,7 @@ pub(super) struct Context {
     pub receiver: Option<Key>,
 }
 #[derive(Default)]
-pub(super) struct Classes {
+pub(crate) struct Classes {
     globals: HashMap<File, HashMap<String, Key>>,
     items: HashMap<Key, Class>,
     returns: HashMap<Key, (Key, bool)>,
@@ -53,6 +53,16 @@ pub(super) fn decorated(f: &ruff_python_ast::StmtFunctionDef, names: &[&str]) ->
 }
 
 impl Classes {
+    // All keys are local to a source file until index_overrides links the bases.
+    pub fn merge(&mut self, other: Self) {
+        self.globals.extend(other.globals);
+        self.items.extend(other.items);
+        self.returns.extend(other.returns);
+        self.properties.extend(other.properties);
+        self.rebound.extend(other.rebound);
+        self.overrides.extend(other.overrides);
+    }
+
     pub(super) fn property(&self, key: Key) -> bool {
         self.properties.contains(&key)
     }
