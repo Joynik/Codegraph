@@ -154,6 +154,9 @@ pub struct NativeWorkspace {
     /// Function arguments are candidate callbacks, separate from direct calls.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub callbacks: Vec<Point>,
+    /// Subset of callbacks invoked inside a deferred initializer closure.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deferred: Vec<Point>,
     pub partial: bool,
     /// Local file indices with incomplete evidence when the rest of the workspace is usable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
