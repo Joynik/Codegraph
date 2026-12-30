@@ -143,7 +143,7 @@ pub(super) fn parse(
             continue;
         };
         let generics = flow::parameters(text, sig);
-        let mut callbacks = BTreeMap::new();
+        let mut callbacks = Vec::new();
         let Some(args) = children(sig).find(|v| v.kind() == "formal_parameter_list") else {
             continue;
         };
@@ -195,7 +195,7 @@ pub(super) fn parse(
                 })
                 .collect::<Vec<_>>();
             if params.iter().any(|p| *p != Parameter::Unknown) {
-                callbacks.insert(index, params);
+                callbacks.push((index, params));
             }
         }
         if !callbacks.is_empty() {

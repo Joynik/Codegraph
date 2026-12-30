@@ -261,7 +261,7 @@ impl flow::DartRules<'_> {
         let External::Function { callbacks, .. } = self.external(file, &label)? else {
             return None;
         };
-        match callbacks.get(&pos.0)?.get(pos.1)? {
+        match callbacks.iter().find(|(i, _)| *i == pos.0)?.1.get(pos.1)? {
             Parameter::Generic(i) => types
                 .get(*i)?
                 .instantiate(file, &Default::default(), &mut 64),
