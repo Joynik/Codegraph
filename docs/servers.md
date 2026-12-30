@@ -236,6 +236,15 @@ use 100 ms. These intervals exclude filesystem notification and analysis time. C
 validated calls when the file records and target definitions match. Changes to the source still
 require a fresh check of call names.
 
+After five seconds without requests, the worker can release the loaded Dart and Flutter library
+models. It keeps the file dependency graph. The Dart VM can keep the released memory until a later
+collection. The next edit can take longer while the analyzer reloads the libraries it needs.
+
+A private `dart-summaries` directory in the project cache stores up to 96 MiB of linked summaries
+for reuse across sessions. If the directory is unavailable, analysis continues in memory. Codegraph
+tunes garbage collection only for the Dart worker in watch mode. An existing `DART_VM_OPTIONS`
+setting takes precedence.
+
 The analyzer releases its analysis contexts after 60 seconds of inactivity or half of
 `idle_timeout`, whichever comes first. The next edit rebuilds them. After `idle_timeout` seconds
 (300 by default), the watcher stops the worker. The saved graph remains available. The next edit

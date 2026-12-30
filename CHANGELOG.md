@@ -5,8 +5,8 @@
 ### Added
 
 - Reuse the Dart Native analyzer during `codegraph watch`. Group Dart saves for 25 ms in Dart-only
-  sessions, reuse validated calls and save small graph updates separately. Limit cached analyzer
-  summaries and release the analyzer when idle.
+  sessions, reuse validated calls and save small graph updates separately. Cache linked summaries on
+  disk, tune garbage collection and release loaded libraries between editing sessions.
 - Index Dart and Flutter projects with the official Dart analyzer in Native mode. Use
   `[dart-dynamic]` with `backend = "native"` for on-demand refresh without a language server.
 - Trace Dart calls from field and top-level initializers, including deferred provider factories.
