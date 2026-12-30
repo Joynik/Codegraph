@@ -79,12 +79,14 @@ struct Live {
 pub(super) struct Worker {
     live: Arc<Mutex<Option<Live>>>,
     pub idle: Duration,
+    pub validated: codegraph::native::DartCache,
 }
 
 impl Worker {
     pub fn new(idle: Duration) -> Self {
         Self {
             live: Arc::default(),
+            validated: Default::default(),
             idle,
         }
     }
@@ -93,9 +95,10 @@ impl Worker {
         if let Ok(mut slot) = self.live.try_lock()
             && slot
                 .as_ref()
-                .is_some_and(|s| now.saturating_duration_since(s.used) >= self.idle)
+                .is_none_or(|s| now.saturating_duration_since(s.used) >= self.idle)
         {
             *slot = None;
+            self.validated.clear();
         }
     }
 
@@ -126,6 +129,7 @@ impl Worker {
         let (worker, mut revisions) = match slot.take().filter(|s| s.stamp == stamp) {
             Some(s) => (s.session, s.revisions),
             None => {
+                self.validated.clear();
                 let mut env = environment()?.to_vec();
                 env.push(("CODEGRAPH_DART_DELTAS", "1".into()));
                 let context_ms = (self.idle.as_millis() / 2).clamp(1, 60_000);

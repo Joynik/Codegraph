@@ -276,7 +276,16 @@ fn select(
             });
         }
     }
-    codegraph::native::select(base, plans, |e| crate::logging::error("native_index", e))
+    #[cfg(feature = "dart-native")]
+    let cache = watch.and_then(|w| w.dart.as_ref().map(|(_, worker)| worker.validated.clone()));
+    #[cfg(not(feature = "dart-native"))]
+    let cache = None;
+    codegraph::native::select_cached(
+        base,
+        plans,
+        |e| crate::logging::error("native_index", e),
+        cache,
+    )
 }
 pub fn requested(options: &settings::Options, lang: &str) -> bool {
     options.configured.get(lang) == Some(&Policy::Native)

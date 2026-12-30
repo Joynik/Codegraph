@@ -94,9 +94,16 @@ impl Changes {
         args: &super::Args,
         idle: Option<std::time::Duration>,
         expiring: bool,
+        dart_only: bool,
     ) -> bool {
-        self.0
-            .ready_for_idle(idle, expiring, |last| poll(root, args, last))
+        let scan = |last: &mut Option<u64>| poll(root, args, last);
+        if dart_only {
+            // Keep one watcher tick for bursts and atomic saves.
+            self.0
+                .ready_after(idle, expiring, std::time::Duration::from_millis(25), scan)
+        } else {
+            self.0.ready_for_idle(idle, expiring, scan)
+        }
     }
 }
 #[test]

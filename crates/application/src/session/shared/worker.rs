@@ -227,7 +227,12 @@ pub fn serve() -> Result<()> {
                 .iter()
                 .any(|((_, lang), slot)| slot.idle_at(tick, state.server_timeout(&args, lang)));
         let retry_due = retry.is_some_and(|t| tick >= t);
-        let due = changes.ready(&base, &args, idle, expiring) || retry_due;
+        let dart_only = codegraph::native::active("dart")
+            && state
+                .clients
+                .values()
+                .all(|client| client.languages.len() == 1 && client.languages[0] == "dart");
+        let due = changes.ready(&base, &args, idle, expiring, dart_only) || retry_due;
         if first || dirty || due {
             let mut wanted: Vec<_> = state
                 .clients
