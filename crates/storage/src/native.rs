@@ -248,6 +248,11 @@ impl Batch {
                 }
                 let mut seen = HashSet::new();
                 let mut callbacks: HashSet<_> = ws.callbacks.into_iter().collect();
+                let deferred: HashSet<_> = ws.deferred.into_iter().collect();
+                ensure!(
+                    deferred.is_subset(&callbacks),
+                    "invalid deferred Native call"
+                );
                 let mut alternatives = HashMap::new();
                 let mut conditional: HashSet<_> = ws.conditional.into_iter().collect();
                 for (from, site, to) in ws.sites {
@@ -302,7 +307,7 @@ impl Batch {
                         col,
                         render: false,
                         callback,
-                        lambda_body: false,
+                        lambda_body: deferred.contains(&site),
                         via: None,
                         immediate: false,
                         receiver: Receiver::Unknown,
