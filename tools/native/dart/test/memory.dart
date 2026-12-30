@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+
 import '../bin/codegraph_native_dart.dart' as worker;
 import '../lib/summaries.dart';
 
@@ -50,9 +51,8 @@ void storage(Directory dir) {
 Future<void> libraries(String root, String cache) async {
   final sdk = File(Platform.resolvedExecutable).parent.parent.path;
   final source = File('$root/api.dart')..writeAsStringSync('void foo() {}');
-  File(
-    '$root/main.dart',
-  ).writeAsStringSync("import 'api.dart';\nvoid main() { foo(); }");
+  File('$root/main.dart')
+      .writeAsStringSync("import 'api.dart';\nvoid main() { foo(); }");
   final files = ['api.dart', 'main.dart'];
   final first = worker.Workspace(
     root,

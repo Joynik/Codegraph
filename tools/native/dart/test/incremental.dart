@@ -23,9 +23,8 @@ Future<void> main(List<String> args) async {
   final errors = proc.stderr.transform(utf8.decoder).join();
   try {
     final files = ['main.dart', 'api.dart', 'impl.dart', 'other.dart'];
-    File(
-      '$root/main.dart',
-    ).writeAsStringSync("import 'api.dart';\nvoid main() { target(); }");
+    File('$root/main.dart')
+        .writeAsStringSync("import 'api.dart';\nvoid main() { target(); }");
     final api = File('$root/api.dart')..writeAsStringSync("part 'impl.dart';");
     final part = File('$root/impl.dart')
       ..writeAsStringSync("part of 'api.dart';\nvoid target() {}");

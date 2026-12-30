@@ -43,9 +43,8 @@ Future<void> main(List<String> args) async {
     File('$root/flutter/lib/material.dart').writeAsStringSync(
       List.generate(350, (i) => 'class Widget$i {}').join('\n'),
     );
-    File(
-      '$root/flutter/lib/cupertino.dart',
-    ).writeAsStringSync('class Button {}');
+    File('$root/flutter/lib/cupertino.dart')
+        .writeAsStringSync('class Button {}');
     final result = await prepare();
     check(
       result.exitCode == 0 && jsonDecode(result.stdout)['summaries'] > 0,
@@ -63,9 +62,10 @@ Future<void> main(List<String> args) async {
       ['--prepare-sdk', root],
       environment: {'DART_SDK': sdk, 'CODEGRAPH_DART_SDK_CACHE': canonical},
     );
-    final names = Directory(
-      canonical,
-    ).listSync().map((f) => f.uri.pathSegments.last).toSet();
+    final names = Directory(canonical)
+        .listSync()
+        .map((f) => f.uri.pathSegments.last)
+        .toSet();
     check(
       direct.exitCode == 0 &&
           names.length == files.length &&

@@ -23,9 +23,8 @@ Future<void> main(List<String> args) async {
   );
   try {
     final api = File('$root/api.dart')..writeAsStringSync('void foo() {}');
-    File(
-      '$root/client.dart',
-    ).writeAsStringSync("import 'api.dart';\nvoid main() { foo(); }");
+    File('$root/client.dart')
+        .writeAsStringSync("import 'api.dart';\nvoid main() { foo(); }");
     File('$root/unrelated.dart').writeAsStringSync('void other() {}');
     var sequence = 0;
     Future<dynamic> read(List<String> files) async {

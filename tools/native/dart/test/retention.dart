@@ -1,5 +1,6 @@
 // A compact session must resolve new calls into an unchanged dependency.
 import 'dart:io';
+
 import '../bin/codegraph_native_dart.dart' as worker;
 
 Future<void> main() async {

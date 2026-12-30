@@ -1,6 +1,7 @@
 // Exercise the analyzer's live driver and interrupted cache publication.
 import 'dart:convert';
 import 'dart:io';
+
 import '../bin/codegraph_native_dart.dart' as worker;
 import '../lib/summaries.dart';
 
