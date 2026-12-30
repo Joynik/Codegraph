@@ -10,12 +10,14 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 // The public collection factory does not expose a byte-store budget.
-// Check these two implementation imports when upgrading the pinned analyzer.
+// Check the store and library driver APIs when upgrading the pinned analyzer.
 import 'package:analyzer/src/dart/analysis/analysis_context_collection.dart'
     show AnalysisContextCollectionImpl;
 import 'package:analyzer/src/dart/analysis/byte_store.dart'
     show MemoryCachingByteStore, NullByteStore;
 import 'package:path/path.dart' as p;
+
+import '../lib/summaries.dart';
 
 typedef Location = (int, int); // File index and UTF-16 offset.
 
@@ -330,10 +332,36 @@ Graph selection(String root, List<String> files) {
 
 class Workspace {
   final String root, sdk;
-  AnalysisContextCollection? collection;
+  AnalysisContextCollectionImpl? collection;
+  final SummaryStore? summaries;
   Graph? previous;
 
-  Workspace(this.root, this.sdk);
+  Workspace(this.root, this.sdk, {this.summaries});
+
+  // Loading a Flutter import can pull in the entire framework. Never
+  // remove individual libraries from the middle of its dependency graph.
+  // Drop linked elements as a group, keeping file state for invalidation.
+  int releaseLibraries() {
+    final contexts = collection;
+    if (contexts == null || contexts.scheduler.isWorking) return 0;
+    var count = 0;
+    for (final context in contexts.contexts) {
+      final driver = context.driver;
+      final bundles = driver.libraryContext.loadedBundles;
+      final imports = bundles.expand((cycle) => cycle.libraryUris);
+      final sdkCount = imports
+          .where(
+            (uri) =>
+                uri.scheme == 'dart' ||
+                (uri.scheme == 'package' && uri.path.startsWith('flutter/')),
+          )
+          .length;
+      if (sdkCount == 0) continue;
+      driver.clearLibraryContext();
+      count += sdkCount;
+    }
+    return count;
+  }
 
   Future<void> dispose() async {
     final old = collection;
@@ -355,7 +383,10 @@ class Workspace {
         // previous revision for the lifetime of the analysis context.
         byteStore: revision == null
             ? null
-            : MemoryCachingByteStore(NullByteStore(), 8 * 1024 * 1024),
+            : MemoryCachingByteStore(
+                summaries ?? NullByteStore(),
+                4 * 1024 * 1024,
+              ),
         // Avoid constructing contexts for excluded packages and examples.
         includedPaths: graph.ids.keys.toList(),
         sdkPath: sdk,
@@ -442,13 +473,22 @@ Future<void> main(List<String> args) async {
         !File(p.join(sdk, 'lib/core/core.dart')).existsSync()) {
       throw const FormatException();
     }
-    final workspace = Workspace(p.canonicalize(args.last), sdk);
     final deltas =
         args.first == '--watch' &&
         Platform.environment['CODEGRAPH_DART_DELTAS'] == '1';
+    final workspace = Workspace(
+      p.canonicalize(args.last),
+      sdk,
+      summaries: deltas
+          ? SummaryStore.open(
+              Platform.environment['CODEGRAPH_DART_CACHE'],
+              Platform.environment['CODEGRAPH_DART_CACHE_ID'],
+            )
+          : null,
+    );
     var revision = 0;
     var selected = <String>[];
-    Timer? eviction;
+    Timer? eviction, trim;
     Future<void>? disposing;
     final idleMs =
         int.tryParse(
@@ -461,6 +501,7 @@ Future<void> main(List<String> args) async {
           ? input.transform(const LineSplitter())
           : Stream.value(await input.join());
       await for (final request in requests) {
+        trim?.cancel();
         eviction?.cancel();
         await disposing;
         final files = (jsonDecode(request) as List).cast<String>();
@@ -472,6 +513,14 @@ Future<void> main(List<String> args) async {
         stdout.writeln(jsonEncode(reply));
         await stdout.flush();
         if (deltas) {
+          // Preserve rapid edits. Shorter context timeouts already reclaim
+          // the whole driver and need no intermediate timer.
+          if (idleMs > 5000) {
+            trim = Timer(
+              const Duration(seconds: 5),
+              workspace.releaseLibraries,
+            );
+          }
           // Only the selection survives eviction. The next request publishes
           // a new base even if the caller reused the same file list.
           eviction = Timer(Duration(milliseconds: idleMs), () {
@@ -480,6 +529,7 @@ Future<void> main(List<String> args) async {
         }
       }
     } finally {
+      trim?.cancel();
       eviction?.cancel();
       await disposing;
       await workspace.dispose();

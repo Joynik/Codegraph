@@ -34,7 +34,14 @@ selection or an expired context produces another full reply. Legacy clients and 
 the full graph protocol.
 
 In incremental mode, the worker keeps source positions and declaration offsets for later patches. It
-releases the sent call and definition records. The analyzer's serialized summary cache uses an 8 MiB
-budget. This limit applies only to that cache. The analyzer also retains resolved types, SDK data
-and active library state. The byte-store configuration uses implementation classes from the pinned
-analyzer package. Verify those imports and the retention test on upgrades.
+releases the sent call and definition records. The analyzer has a 4 MiB memory cache in front of a
+private disk cache. Rust supplies the directory and a namespace for the worker, SDK and package
+configuration. Only linked summaries from 4 KiB through 32 MiB including framing at the upper limit
+qualify. The disk cache evicts the oldest entries at 96 MiB or 2,048 files. Missing or damaged
+entries fall back to analysis. These limits do not cap the Dart heap.
+
+After five seconds without requests, the worker releases the linked library context for SDK
+consumers. This drops Flutter and Dart elements together while retaining file dependencies. A new
+request resolves the required transitive imports again. Shorter whole-context timeouts take
+precedence. The store, driver and scheduler use implementation classes from the pinned analyzer
+package. Verify those imports and the memory tests on upgrades.
