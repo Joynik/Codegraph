@@ -39,8 +39,11 @@ pub trait Backend:
         stamp
     }
     /// Return modules whose summaries can change when another source changes.
-    fn dependencies(_root: &Path, _graph: &mut codegraph_core::graph::Graph) -> BTreeSet<PathBuf> {
-        BTreeSet::new()
+    fn dependencies(
+        _root: &Path,
+        _graph: &mut codegraph_core::graph::Graph,
+    ) -> std::collections::BTreeSet<PathBuf> {
+        std::collections::BTreeSet::new()
     }
     fn configuration(path: &Path) -> bool;
     fn config(root: &Path, file: &Path) -> codegraph_core::graph::config::ConfigFile;
