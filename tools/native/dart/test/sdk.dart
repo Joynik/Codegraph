@@ -14,7 +14,10 @@ Future<void> main(List<String> args) async {
   final root = tmp.resolveSymbolicLinksSync();
   final sdk = File(Platform.resolvedExecutable).parent.parent.path;
   final cache = '$root/prepared';
-  final env = {'DART_SDK': sdk, 'CODEGRAPH_DART_SDK_CACHE': cache};
+  // SDK launchers often provide a symlink. The Rust watcher resolves
+  // this path before starting the worker.
+  final alias = Link('$root/sdk-alias')..createSync(sdk);
+  final env = {'DART_SDK': alias.path, 'CODEGRAPH_DART_SDK_CACHE': cache};
   Future<ProcessResult> prepare() =>
       Process.run(args.single, ['--prepare-sdk', root], environment: env);
   try {
@@ -53,6 +56,21 @@ Future<void> main(List<String> args) async {
     check(
       files.isNotEmpty && directory.statSync().mode & 0x3f == 0,
       'missing private cache',
+    );
+    final canonical = '$root/canonical';
+    final direct = await Process.run(
+      args.single,
+      ['--prepare-sdk', root],
+      environment: {'DART_SDK': sdk, 'CODEGRAPH_DART_SDK_CACHE': canonical},
+    );
+    final names = Directory(
+      canonical,
+    ).listSync().map((f) => f.uri.pathSegments.last).toSet();
+    check(
+      direct.exitCode == 0 &&
+          names.length == files.length &&
+          files.every((f) => names.contains(f.uri.pathSegments.last)),
+      'SDK link and canonical path produced different summary keys',
     );
     final id = files.first.uri.pathSegments.last.split('-')[1];
     final shared = SummaryStore.open(cache, id)!;

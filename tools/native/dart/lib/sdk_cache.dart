@@ -51,7 +51,7 @@ SummaryStore? sdkStore(String sdk, {bool create = false}) {
     // Stable namespace across launches. The analyzer independently checks
     // each library's transitive API signature via its linked key.
     final stamp = [
-      p.canonicalize(sdk),
+      Directory(sdk).resolveSymbolicLinksSync(),
       version,
       executable.size,
       executable.modified.microsecondsSinceEpoch,
@@ -99,7 +99,9 @@ Future<int> prepareSdk(String sdk, String root) async {
     );
     final bytes = MemoryByteStore();
     final contexts = AnalysisContextCollectionImpl(
-      sdkPath: sdk,
+      // The analyzer includes the literal SDK path in summary keys.
+      // Match the canonical path supplied by the watch host.
+      sdkPath: Directory(sdk).resolveSymbolicLinksSync(),
       includedPaths: [entry.path],
       packageConfigFile: config.path,
       byteStore: bytes,
