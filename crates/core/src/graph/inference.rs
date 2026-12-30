@@ -74,6 +74,7 @@ pub trait Rules {
         _receiver: Option<&Ty>,
         _types: &[Ty],
         _position: (usize, usize),
+        _argument: &mut dyn FnMut(usize) -> Option<Ty>,
     ) -> Option<Ty> {
         None
     }
@@ -403,6 +404,12 @@ impl Engine<'_> {
                         receiver.as_ref(),
                         types,
                         (*argument, *parameter),
+                        &mut |i| {
+                            if i == *argument {
+                                return None;
+                            }
+                            eval((*args.get(i)?)?)
+                        },
                     );
                 };
                 let param = self.graph.files[id.0]
