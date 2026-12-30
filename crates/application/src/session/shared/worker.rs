@@ -150,6 +150,7 @@ pub fn serve() -> Result<()> {
     let mut idle = None;
     let mut final_checks = BTreeMap::new();
     let mut native_scope = None;
+    let mut native_watch = crate::native::Watch::default();
     loop {
         if !dir.is_dir() {
             break;
@@ -239,6 +240,8 @@ pub fn serve() -> Result<()> {
                     // and monitor alive, but stop servers until their policy is known.
                     if !state.failed || dirty || !slots.is_empty() {
                         logging::error("watch_settings", &e);
+                        drop(native_scope.take());
+                        native_watch = Default::default();
                         if let Some(cache) = &mut graph_cache {
                             cache.clear();
                         }
@@ -266,7 +269,7 @@ pub fn serve() -> Result<()> {
             }
             args.policies.clone_from(&options.policies);
             drop(native_scope.take());
-            native_scope = Some(crate::native::scope(&base, &args, &options));
+            native_scope = Some(native_watch.select(&base, &args, &options));
             wanted.retain(|lang| args.live(lang));
             wanted.sort();
             wanted.dedup();

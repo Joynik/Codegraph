@@ -112,7 +112,40 @@ pub fn binary(lang: &str) -> Option<PathBuf> {
                 .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
     })
 }
+/// Owned by one project watcher. Ordinary commands never share a process.
+#[derive(Default)]
+pub(crate) struct Watch {
+    #[cfg(feature = "dart-native")]
+    dart: Option<(u64, dart::Worker)>,
+}
+impl Watch {
+    pub fn select(
+        &mut self,
+        base: &Path,
+        args: &Args,
+        options: &settings::Options,
+    ) -> codegraph::native::Scope {
+        let scope = select(base, args, options, Some(self));
+        #[cfg(feature = "dart-native")]
+        if !codegraph::native::active("dart") {
+            self.dart = None;
+        }
+        scope
+    }
+}
+
 pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph::native::Scope {
+    select(base, args, options, None)
+}
+
+fn select(
+    base: &Path,
+    args: &Args,
+    options: &settings::Options,
+    _watch: Option<&mut Watch>,
+) -> codegraph::native::Scope {
+    #[cfg(feature = "dart-native")]
+    let mut watch = _watch;
     let mut plans = Vec::new();
     if args.since.is_none()
         && !args.safe
@@ -153,6 +186,24 @@ pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph
                 }
             }
             workspace::hash_environment(&mut h);
+            #[cfg(feature = "dart-native")]
+            let worker = if lang == "dart"
+                && let Some(watch) = watch.as_deref_mut()
+            {
+                let identity = h.finish();
+                if watch.dart.as_ref().is_some_and(|(key, _)| *key != identity) {
+                    watch.dart = None;
+                }
+                Some(
+                    watch
+                        .dart
+                        .get_or_insert_with(|| (identity, dart::Worker::default()))
+                        .1
+                        .clone(),
+                )
+            } else {
+                None
+            };
             let dynamic = options.configured.get(lang) != Some(&Policy::Native);
             let mut request = args.clone();
             request.lang = Some(lang.clone());
@@ -179,6 +230,18 @@ pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph
                             Vec::new()
                         };
                         process::check()?;
+                        #[cfg(feature = "dart-native")]
+                        if let Some(worker) = &worker {
+                            match worker.graph(root, &bin, files) {
+                                Ok(graph) => return Ok(graph),
+                                Err(error) => {
+                                    // Older binaries only understand --graph. Also
+                                    // recover from a lost worker within the same budget.
+                                    process::check()?;
+                                    crate::logging::error("native_session", &error);
+                                }
+                            }
+                        }
                         (d.run)(
                             root,
                             &bin,

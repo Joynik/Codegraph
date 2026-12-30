@@ -1,5 +1,13 @@
 //! Locate the same Dart SDK for analysis, snapshot identity and doctor.
-use std::path::{Path, PathBuf};
+use anyhow::{Context, Result};
+use codegraph_native_client::session::Session;
+use codegraph_semantic_layer::LIMIT;
+use std::{
+    collections::BTreeSet,
+    hash::{Hash, Hasher},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 
 fn sdk_at(path: &Path) -> Option<PathBuf> {
     let sdk = path.canonicalize().ok()?;
@@ -44,18 +52,53 @@ pub(super) const fn driver() -> super::Driver {
         }),
         version: "dart-graph-1",
         run: |root, bin, _, files, timeout, _, _| {
-            let sdk = sdk().ok_or_else(|| anyhow::anyhow!("Dart SDK unavailable"))?;
-            let sdk = sdk
-                .to_str()
-                .ok_or_else(|| anyhow::anyhow!("Invalid Dart SDK path"))?;
-            codegraph_native_client::graph_files(
-                bin,
-                root,
-                files,
-                timeout,
-                codegraph_semantic_layer::LIMIT,
-                &[("DART_SDK", sdk.to_owned())],
-            )
+            codegraph_native_client::graph_files(bin, root, files, timeout, LIMIT, &environment()?)
         },
+    }
+}
+
+fn environment() -> Result<[(&'static str, String); 1]> {
+    let path = sdk().context("Dart SDK unavailable")?;
+    Ok([(
+        "DART_SDK",
+        path.to_str().context("Invalid Dart SDK path")?.to_owned(),
+    )])
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Worker(Arc<Mutex<Option<(u64, Session)>>>);
+
+impl Worker {
+    pub fn graph(
+        &self,
+        root: &Path,
+        bin: &Path,
+        files: &[&Path],
+    ) -> Result<codegraph_api::NativeGraph> {
+        // Root configuration, SDK and binary are in the provider identity.
+        // Nested packages can change their resolution independently.
+        let mut hash = xxhash_rust::xxh3::Xxh3::new();
+        let mut dirs = BTreeSet::new();
+        for file in files {
+            for dir in file.ancestors().skip(1) {
+                if dir.as_os_str().is_empty() || !dirs.insert(dir) {
+                    break;
+                }
+                dir.hash(&mut hash);
+                crate::workspace::dependency_stamp(&root.join(dir), "dart").hash(&mut hash);
+            }
+        }
+        let stamp = hash.finish();
+        let mut slot = self
+            .0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Dart worker unavailable"))?;
+        let worker = match slot.take().filter(|(key, _)| *key == stamp) {
+            Some((_, worker)) => worker,
+            None => Session::start(bin, root, &environment()?)?,
+        };
+        let (worker, graph) = worker.graph(files, LIMIT)?;
+        *slot = Some((stamp, worker));
+        Ok(graph)
     }
 }
