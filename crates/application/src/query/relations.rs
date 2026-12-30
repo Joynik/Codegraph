@@ -21,6 +21,7 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
                 let path = file.to_string_lossy();
                 let filter = codegraph::graph::interop::kind(&name)
                     || name == "interop"
+                    || name == "route" && args.lang.as_deref() == Some("dart")
                     || codegraph::graph::resources::relation(&name)
                     || matches!(
                         name.as_str(),

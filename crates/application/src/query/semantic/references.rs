@@ -13,9 +13,29 @@ pub(super) fn collect(
     let language = p.lang.clone();
     let lang = language.as_str();
     let g = index.graph()?;
+    // Dart records field initializers as callers. A definition lookup on a
+    // value passed to a widget must not turn the field into a callback.
+    let mut values = HashSet::new();
+    let mut classes = HashSet::new();
+    if lang == "dart" {
+        for m in &g.files {
+            for r in &m.relations {
+                let set = match r.kind.as_str() {
+                    "initializer" | "accessor" => &mut values,
+                    "class" => &mut classes,
+                    _ => continue,
+                };
+                set.insert((m.path.as_path(), r.line, r.column));
+            }
+        }
+    }
+    let callable = |id: Id| {
+        let f = g.function(id);
+        local(id) && !values.contains(&(g.files[id.0].path.as_path(), f.line, f.col))
+    };
     let names: HashSet<_> = g
         .definitions()
-        .filter(|(id, _)| local(*id))
+        .filter(|(id, _)| callable(*id))
         .map(|(_, f)| f.name.as_str())
         .collect();
     let mut budget = LIMIT as usize;
@@ -80,7 +100,7 @@ pub(super) fn collect(
     // Keep only one extra Swift document open. SourceKit schedules diagnostics
     // for every open file, including files already processed by this pass.
     let mut opened_here: Option<String> = None;
-    for (id, f) in g.definitions().filter(|(id, _)| local(*id)) {
+    for (id, f) in g.definitions().filter(|(id, _)| callable(*id)) {
         if restored.is_none() || layer.definitions.len() > completed.len() {
             pending.save(layer, 0, &additional_refs, false)?;
         }
@@ -267,6 +287,12 @@ pub(super) fn collect(
                 (u.as_str(), pos["line"].as_u64(), pos["character"].as_u64())
                 && let Some(target) = defs.get(&(u.to_owned(), row as usize, col as usize))
             {
+                if c.callback
+                    && !c.lambda_body
+                    && classes.contains(&(target.0.as_path(), target.1, target.2))
+                {
+                    continue;
+                }
                 // Servers can omit calls through re-exported aliases from references.
                 // Only supplement missing sites backed by a unique definition.
                 if crate::profiles::policy(lang).supplement_aliases
