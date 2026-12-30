@@ -42,7 +42,11 @@ class Graph {
   final Map<String, int> ids;
   final sources = <int, Source>{};
   final definitions = <Location, Map<String, Object>>{};
-  final calls = <Location, ({Location from, Location target, bool callback})>{};
+  final calls =
+      <
+        Location,
+        ({Location from, Location target, bool callback, bool inClosure})
+      >{};
   final partial = <int>{};
 
   Graph(this.files, String root)
@@ -51,7 +55,7 @@ class Graph {
   List<int> point(Location at) => sources[at.$1]!.point(at);
 
   Map<String, Object> finish() {
-    final sites = <Object>[], callbacks = <Object>[];
+    final sites = <Object>[], callbacks = <Object>[], delayed = <Object>[];
     for (final entry in calls.entries) {
       final call = entry.value;
       if (!definitions.containsKey(call.target)) {
@@ -61,12 +65,14 @@ class Graph {
       final site = point(entry.key);
       sites.add([point(call.from), site, point(call.target)]);
       if (call.callback) callbacks.add(site);
+      if (call.inClosure) delayed.add(site);
     }
     return {
       'files': files,
       'definitions': definitions.values.toList(),
       'sites': sites,
       'callbacks': callbacks,
+      'deferred': delayed,
       'partial': false,
       'partial_files': partial.toList()..sort(),
     };
@@ -205,6 +211,7 @@ class Collector extends RecursiveAstVisitor<void> {
       from: from,
       target: (target, fragment.offset),
       callback: argument || deferred,
+      inClosure: deferred && !argument,
     );
   }
 

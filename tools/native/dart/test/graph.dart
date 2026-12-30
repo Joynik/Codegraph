@@ -61,6 +61,10 @@ void helper() {}
       ),
       'owner',
     );
+    check(
+      ws['deferred']?.single?.join(',') == '0,3,24',
+      'deferred initializer call',
+    );
     await run(['../outside.dart'], valid: false);
     await run(['main.dart', 'main.dart'], valid: false);
     File('$root/bad.dart').writeAsStringSync('void f(){ unknown(); }');
