@@ -1,5 +1,5 @@
 use codegraph_api::Receiver;
-use codegraph_syntax::raw;
+use codegraph_syntax::{ancestors, raw};
 use tree_sitter::Node;
 pub fn children(n: Node) -> impl Iterator<Item = Node> {
     (0..n.named_child_count()).filter_map(move |i| n.named_child(i as _))
@@ -17,6 +17,7 @@ pub fn signature(n: Node) -> bool {
             | "constructor_signature"
             | "constant_constructor_signature"
             | "factory_constructor_signature"
+            | "redirecting_factory_constructor_signature"
             | "getter_signature"
             | "setter_signature"
     )
@@ -34,7 +35,7 @@ pub fn initializer(n: Node) -> bool {
     }) && n.child_by_field_name("value").is_some()
 }
 
-fn untyped(n: Node) -> Option<Node> {
+pub fn untyped(n: Node) -> Option<Node> {
     if n.kind() == "instantiation_expression" {
         n.child_by_field_name("function")
     } else {
@@ -46,11 +47,12 @@ fn untyped(n: Node) -> Option<Node> {
 /// verify that the identifier names a callable declaration.
 pub fn callable(n: Node) -> Option<Node> {
     let expr = match n.kind() {
-        "call_expression" => n.child_by_field_name("function")?,
+        "call_expression" | "cascade_call_expression" => n.child_by_field_name("function")?,
         "named_argument" => children(n).find(|c| !matches!(c.kind(), "label" | "comment"))?,
         "identifier"
         | "member_expression"
         | "null_aware_member_expression"
+        | "constructor_tearoff"
         | "instantiation_expression"
             if n.parent()?.kind() == "arguments" =>
         {
@@ -85,7 +87,12 @@ pub fn target<'a>(text: &str, n: Node<'a>) -> Option<(Node<'a>, Receiver, bool)>
             None => (first, Receiver::Local, false),
         });
     }
-    let callback = n.kind() != "call_expression";
+    if n.kind() == "cascade_call_expression"
+        && let Some(site) = n.child_by_field_name("property")
+    {
+        return Some((site, Receiver::Unknown, false));
+    }
+    let callback = !matches!(n.kind(), "call_expression" | "cascade_call_expression");
     let expr = callable(n)?;
     if expr.kind() == "identifier" {
         return Some((expr, Receiver::Local, callback));
@@ -94,6 +101,18 @@ pub fn target<'a>(text: &str, n: Node<'a>) -> Option<(Node<'a>, Receiver, bool)>
     // Never copy the source of a receiver chain into the persistent index.
     let receiver = match expr.child_by_field_name("object").and_then(untyped) {
         Some(obj) if obj.kind() == "identifier" => Receiver::Named(raw(text, obj).into()),
+        Some(obj)
+            if obj.kind() == "member_expression"
+                && obj.child_by_field_name("object")?.kind() == "identifier"
+                && raw(text, obj.child_by_field_name("property")?)
+                    .starts_with(char::is_uppercase) =>
+        {
+            Receiver::Named(format!(
+                "{}.{}",
+                raw(text, obj.child_by_field_name("object")?),
+                raw(text, obj.child_by_field_name("property")?)
+            ))
+        }
         Some(obj) if raw(text, obj) == "this" => Receiver::This,
         Some(obj) if raw(text, obj) == "super" => Receiver::Super,
         _ => Receiver::Unknown,
@@ -173,4 +192,53 @@ pub fn route<'a, 't>(text: &'a str, n: Node<'t>) -> Option<(&'a str, Node<'t>, &
         .trim_start_matches('_')
         .starts_with(char::is_uppercase)
         .then_some((prefix, id, path))
+}
+
+/// Resolve each section against the original object, even after a void call.
+pub fn cascade_receiver(n: Node) -> Option<Node> {
+    if !matches!(n.kind(), "cascade_call_expression" | "cascade_selector") {
+        return None;
+    }
+    if let Some(f) = n.child_by_field_name("function") {
+        return f.child_by_field_name("object");
+    }
+    let cascade = ancestors(n).find(|a| a.kind() == "cascade")?;
+    children(cascade).find(|c| c.kind() != "comment")
+}
+
+/// The primary signature lives on the class header. Its body is a separate member.
+pub fn primary_body(class: Node) -> Option<Node> {
+    children(class.child_by_field_name("body")?).find_map(|member| {
+        let decl = member.named_child(0)?;
+        let sig = decl.child_by_field_name("signature").unwrap_or(decl);
+        children(sig)
+            .any(|s| s.kind() == "primary_constructor_body_signature")
+            .then_some(decl)
+    })
+}
+
+pub fn redirect(n: Node) -> Option<(Node, Option<Node>)> {
+    if n.kind() != "redirection" {
+        return None;
+    }
+    let name = children(n).find(|c| c.kind() == "identifier");
+    let site = (0..n.child_count())
+        .filter_map(|i| n.child(i as _))
+        .find(|c| c.kind() == "this")?;
+    Some((name.unwrap_or(site), name))
+}
+
+/// A constructor passed as Foo.new has its reference site at the new keyword.
+pub fn unnamed_reference(n: Node) -> Option<(Node, Node, Option<Node>)> {
+    let expr = callable(n)?;
+    if expr.kind() != "constructor_tearoff" {
+        return None;
+    }
+    let mut ids = children(expr).filter(|v| v.kind() == "type_identifier");
+    let first = ids.next()?;
+    let second = ids.next();
+    let site = (0..expr.child_count())
+        .filter_map(|i| expr.child(i as _))
+        .find(|c| c.kind() == "new")?;
+    Some((site, second.unwrap_or(first), second.map(|_| first)))
 }
