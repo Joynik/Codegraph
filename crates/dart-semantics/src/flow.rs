@@ -973,7 +973,12 @@ impl DartRules<'_> {
             .language
             .dart_imports
             .iter()
-            .any(|i| i.uri == "dart:math" && i.alias == prefix && visible(&i.spec, name))
+            .any(|i| {
+                i.uri == "dart:math"
+                    && i.spec.starts_with("import_specification ")
+                    && i.alias == prefix
+                    && visible(&i.spec, name)
+            })
             && self.candidates(file, prefix, name).is_empty()
     }
     fn external_member(&self, t: &Ty, name: &str) -> Option<Ty> {
@@ -1043,8 +1048,15 @@ impl inference::Rules for DartRules<'_> {
     fn imported(&self, file: usize, mode: &str, name: &str) -> Option<Ty> {
         if mode == "math" {
             let (prefix, key) = name.split_once('.').unwrap_or(("", name));
-            return (math_constant(key) && self.math_import(file, prefix, key))
-                .then(|| Ty::named("double").with_origin(file));
+            if math_constant(key) && self.math_import(file, prefix, key) {
+                return Some(Ty::named("double").with_origin(file));
+            }
+            // A static field such as Constants.e can share a dart:math name.
+            return if prefix.is_empty() {
+                None
+            } else {
+                self.field_value(&Ty::named(prefix).with_origin(file), key)
+            };
         }
         let (file, ty) = single(self.candidates(file, "", name).into_iter().filter_map(|i| {
             Some((

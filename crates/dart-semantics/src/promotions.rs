@@ -57,7 +57,9 @@ pub(super) fn at<'a>(text: &'a str, n: Node, mut bind: impl FnMut(&'a str, Ty, u
     };
     if parent.kind() == "block"
         && n.kind() != "comment"
-        && let Some(prev) = n.prev_named_sibling()
+        && let Some(prev) =
+            std::iter::successors(n.prev_named_sibling(), |v| v.prev_named_sibling())
+                .find(|v| v.kind() != "comment")
         && let Some((name, ty)) = after_guard(text, prev)
     {
         bind(name, ty, parent.end_byte(), false);

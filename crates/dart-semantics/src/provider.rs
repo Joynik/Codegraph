@@ -8,7 +8,7 @@ impl Analyzer for Provider {
         "dart-rules"
     }
     fn version(&self) -> &'static str {
-        "7"
+        "8"
     }
     fn languages(&self) -> &'static [&'static str] {
         &["dart"]

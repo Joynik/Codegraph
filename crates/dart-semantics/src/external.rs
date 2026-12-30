@@ -193,9 +193,26 @@ fn requested(m: &Module, wanted: &mut BTreeSet<String>, steps: &mut Steps, exten
     }
 }
 
+// Both the fast filter and later superclass lookup must accept Dart whitespace,
+// including a line break between the keyword and the class name.
+fn class_names(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices("class").filter_map(|(i, keyword)| {
+        let rest = &text[i + keyword.len()..];
+        if !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        rest.trim_start()
+            .split(|c: char| c.is_whitespace() || matches!(c, '<' | '(' | '{' | '/'))
+            .next()
+    })
+}
+
 // Parse just the directive prefix of a barrel when none of the requested
 // declarations occurs in it. Multiline directives conservatively keep the file.
 fn relevant(text: &str, wanted: &BTreeSet<String>) -> usize {
+    if class_names(text).any(|name| name.is_empty() || wanted.contains(name)) {
+        return text.len();
+    }
     let mut end = 0;
     let mut offset = 0;
     let found = text.split_inclusive('\n').any(|l| {
@@ -214,12 +231,6 @@ fn relevant(text: &str, wanted: &BTreeSet<String>) -> usize {
             return false;
         }
         // A fast negative filter. Only the AST can supply positive type evidence.
-        if let Some((_, decl)) = line.split_once("class ") {
-            return decl
-                .split([' ', '<', '(', '{'])
-                .next()
-                .is_some_and(|name| wanted.contains(name));
-        }
         if l != line {
             return false;
         }
@@ -326,16 +337,7 @@ fn lookup(
             if round == 0 {
                 // A text match schedules a parse. Only a class declaration in
                 // the syntax tree can provide member types.
-                for name in text
-                    .lines()
-                    .filter_map(|l| {
-                        let l = l.trim_start();
-                        if l.starts_with('/') || l.starts_with('*') {
-                            return None;
-                        }
-                        let (_, decl) = l.split_once("class ")?;
-                        decl.split([' ', '<', '(', '{']).next()
-                    })
+                for name in class_names(&text)
                     .filter(|s| s.starts_with(char::is_uppercase) && !wanted.contains(*s))
                 {
                     candidates

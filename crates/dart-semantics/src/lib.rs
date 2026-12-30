@@ -91,6 +91,8 @@ fn scan(
     structural_only: bool,
 ) {
     let aliases = flow::aliases(tree, text);
+    let local_route =
+        children(tree).any(|n| is_type(n) && field(text, n, "name") == Some("GoRoute"));
     let mut declarations = vec![];
     let mut primary_parameters = HashMap::new();
     let mut scope = codegraph_model::dart::Scope::default();
@@ -100,6 +102,8 @@ fn scan(
         if let Some((prefix, screen, path)) = route(text, n)
             && m.language.dart_imports.iter().any(|i| {
                 i.uri == "package:go_router/go_router.dart"
+                    && i.spec.starts_with("import_specification ")
+                    && (!prefix.is_empty() || !local_route)
                     && i.alias == prefix
                     && visible(&i.spec, "GoRoute")
             })
@@ -411,9 +415,10 @@ fn scan(
                     // A provider factory or a route builder runs after registration.
                     let lambda_body = init
                         && !argument
-                        && ancestors(n)
-                            .take_while(|a| *a != decl)
-                            .any(|a| a.kind() == "function_expression");
+                        && ancestors(n).take_while(|a| *a != decl).any(|a| {
+                            a.kind() == "function_expression"
+                                && !codegraph_dart_syntax::immediately_invoked(a)
+                        });
                     let (line, col) = coordinates(text, site);
                     calls.push(Call {
                         confirmed: false,
