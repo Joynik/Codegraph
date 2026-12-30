@@ -15,7 +15,7 @@ pub const PROVIDER: codegraph_api::Provider<tree_sitter::Language> = codegraph_a
         ..Default::default()
     },
     idle_seconds: 300,
-    native: false,
+    native: true,
     adapter: None,
     legacy_receiver: |_| false,
     test_path: |s| s.ends_with("_test.dart"),
