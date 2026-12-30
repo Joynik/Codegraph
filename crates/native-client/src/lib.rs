@@ -1,5 +1,6 @@
 //! Bounded worker process for providers implementing the Native protocol.
 pub mod process;
+pub mod session;
 use anyhow::{Result, ensure};
 use codegraph_api::{NativeDelta, NativeInput};
 use std::{
