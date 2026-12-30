@@ -215,6 +215,7 @@ pub struct Index<G> {
     publication: Generation,
     checksum: u64,
     revision: u32,
+    resolved_overlay: bool,
     changes: BTreeMap<PathBuf, graph::Module>,
     incomplete: bool,
     skipped: BTreeSet<PathBuf>,
@@ -477,6 +478,7 @@ impl<G: Backend> Index<G> {
         let mut index = Self {
             checksum: hash.finish(),
             revision: 0,
+            resolved_overlay: false,
             changes: Default::default(),
             offset: end + 9,
             publication: Generation((&meta).into(), None),
@@ -510,7 +512,7 @@ impl<G: Backend> Index<G> {
             return Ok(g);
         }
         let mut g = self.modules()?;
-        if !self.changes.is_empty() {
+        if !self.resolved_overlay && !self.changes.is_empty() {
             g.link();
         }
         Ok(self.graph.get_or_init(|| g))
@@ -731,6 +733,7 @@ impl<G: Backend> Index<G> {
             publication: Generation::default(),
             checksum: 0,
             revision: 0,
+            resolved_overlay: false,
             changes: Default::default(),
             graph: graph.into(),
             building: Default::default(),
@@ -811,6 +814,7 @@ impl<G: Backend> Index<G> {
         let mut cache = provided
             .then(|| structure::Cache::open::<G>(root))
             .flatten();
+        let mut misses = 0usize;
         let mut slots: Vec<_> = std::iter::repeat_with(|| None)
             .take(snapshot.files.len())
             .collect();
@@ -863,6 +867,7 @@ impl<G: Backend> Index<G> {
                     .as_mut()
                     .and_then(|c| c.take(path, *stamp, has_provider));
                 if slot.is_none() {
+                    misses += 1;
                     submit(structure::Job {
                         path,
                         stamp: *stamp,
@@ -874,7 +879,11 @@ impl<G: Backend> Index<G> {
             }
             Ok(())
         })?;
-        if let Some(cache) = cache {
+        // Reparse a few changed files rather than rewriting the structural
+        // cache on every edit. Each entry remains keyed by its source stamp.
+        if let Some(cache) = cache
+            && (!native::active("dart") || misses > slots.len() / 8)
+        {
             // This optional accelerator is independent of the atomic graph publication.
             let _ = cache.save(&slots);
         }
@@ -986,15 +995,19 @@ impl<G: Backend> Index<G> {
             return Ok((None, old.as_ref().map_or(0, |i| i.skipped.len())));
         }
         // Absolute native IDs must be regenerated together after insertions/deletions.
-        let old = old.filter(|_| !native::enabled(root));
-        let (header, filters, graph, updated) =
-            match Self::build(root, snapshot, old.as_ref(), false) {
-                Err(e) if e.to_string() == "sources changed during indexing" => {
-                    Self::build(root, Snapshot::read::<G>(root)?, old.as_ref(), false)?
-                }
-                other => other?,
-            };
-        let delta_bytes = if let Some(old) = old.as_ref() {
+        // Provider-owned IDs require a fresh validation pass, even when only
+        // changed output modules will be published.
+        let reuse = old.as_ref().filter(|_| !native::enabled(root));
+        let (header, filters, graph, updated) = match Self::build(root, snapshot, reuse, false) {
+            Err(e) if e.to_string() == "sources changed during indexing" => {
+                Self::build(root, Snapshot::read::<G>(root)?, reuse, false)?
+            }
+            other => other?,
+        };
+        let delta_bytes = if let Some(old) = old
+            .as_ref()
+            .filter(|_| !native::enabled(root) || native::active("dart"))
+        {
             old.publish_changes(&dir, &header, &filters, &graph)?
         } else {
             None

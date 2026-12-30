@@ -13,6 +13,8 @@ struct Change {
 #[derive(Serialize, Deserialize)]
 struct Delta {
     base: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    resolved: bool,
     revision: u32,
     changes: BTreeMap<PathBuf, Change>,
     facts: Vec<bridges::Fact>,
@@ -49,6 +51,7 @@ impl<G: Backend> Index<G> {
         }
         self.publication.1 = Some((&meta).into());
         self.revision = delta.revision;
+        self.resolved_overlay = delta.resolved;
         let mut changes = delta.changes;
         for (n, (path, stamp)) in self.snapshot.files.iter_mut().enumerate() {
             if let Some(c) = changes.remove(path) {
@@ -77,10 +80,11 @@ impl<G: Backend> Index<G> {
         graph: &G,
     ) -> Result<Option<u64>> {
         let s = &h.snapshot;
+        let resolved = native::active("dart");
         if h.deferred != self.deferred
             || h.skipped != self.skipped
             || self.revision >= 64
-            || s.files.len() < 128
+            || (!resolved && s.files.len() < 128)
             || s.configs != self.snapshot.configs
             || s.apps != self.snapshot.apps
             || s.head != self.snapshot.head
@@ -88,11 +92,24 @@ impl<G: Backend> Index<G> {
         {
             return Ok(None);
         }
+        let affected = if resolved {
+            if !h.skipped.is_empty() || !graph.files.iter().map(|m| &m.path).eq(s.files.keys()) {
+                return Ok(None);
+            }
+            let data = &self.data[self.offset + s.files.len() * WIDTH..];
+            let Some(paths) = codec::resolved_changes(data, graph)? else {
+                return Ok(None);
+            };
+            paths
+        } else {
+            BTreeSet::new()
+        };
         let mut changes = BTreeMap::new();
         for (n, (path, &stamp)) in s.files.iter().enumerate() {
             if self.snapshot.files.get(path) == Some(&stamp)
                 && !self.changes.contains_key(path)
                 && !h.derived.contains(path)
+                && !affected.contains(path)
             {
                 continue;
             }
@@ -119,6 +136,7 @@ impl<G: Backend> Index<G> {
             .collect();
         let delta = Delta {
             base: self.checksum,
+            resolved,
             revision: self.revision + 1,
             changes,
             facts,

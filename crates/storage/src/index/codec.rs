@@ -7,7 +7,7 @@ const PREFIX: &str = "{\"files\":[\n";
 const FOOTER: &str = "],\"configs\":";
 
 pub(super) fn write(mut writer: impl Write, graph: &Graph) -> Result<()> {
-    if graph.files.len() < 128 {
+    if graph.files.is_empty() || (graph.files.len() < 128 && !native::active("dart")) {
         serde_json::to_writer(writer, graph)?;
         return Ok(());
     }
@@ -23,6 +23,36 @@ pub(super) fn write(mut writer: impl Write, graph: &Graph) -> Result<()> {
     serde_json::to_writer(&mut writer, &graph.configs)?;
     writer.write_all(b"}")?;
     Ok(())
+}
+
+/// Compare final, resolved modules with the immutable base, not just input
+/// stamps. A declaration edit can change file-local IDs in untouched callers.
+pub(super) fn resolved_changes(data: &[u8], graph: &Graph) -> Result<Option<BTreeSet<PathBuf>>> {
+    let Some(body) = data.strip_prefix(PREFIX.as_bytes()) else {
+        return Ok(None);
+    };
+    let mut lines = body.split(|b| *b == b'\n');
+    let mut changed = BTreeSet::new();
+    let mut encoded = Vec::new();
+    for module in &graph.files {
+        let Some(line) = lines.next() else {
+            return Ok(None);
+        };
+        encoded.clear();
+        serde_json::to_writer(&mut encoded, module)?;
+        if line.strip_suffix(b",").unwrap_or(line) != encoded {
+            changed.insert(module.path.clone());
+            if changed.len() > 64 {
+                return Ok(None);
+            }
+        }
+    }
+    // Config data lives in the base, outside the replaceable records.
+    encoded.clear();
+    encoded.extend_from_slice(FOOTER.as_bytes());
+    serde_json::to_writer(&mut encoded, &graph.configs)?;
+    encoded.push(b'}');
+    Ok((lines.next() == Some(encoded.as_slice()) && lines.next().is_none()).then_some(changed))
 }
 
 pub(super) fn read<

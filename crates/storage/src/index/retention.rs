@@ -57,11 +57,14 @@ fn retire(dir: &Path) -> Result<()> {
         let e = e?;
         ensure!(
             e.file_type()?.is_file()
-                && matches!(e.file_name().to_str(), Some("sources" | "structure")),
+                && matches!(
+                    e.file_name().to_str(),
+                    Some("sources" | "structure" | "changes")
+                ),
             "unknown cache file"
         );
     }
-    for name in ["structure", "sources"] {
+    for name in ["changes", "structure", "sources"] {
         if let Err(e) = fs::remove_file(dir.join(name))
             && e.kind() != std::io::ErrorKind::NotFound
         {
