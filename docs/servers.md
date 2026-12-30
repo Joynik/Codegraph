@@ -210,11 +210,25 @@ enabled = true
 command = ["dart", "language-server", "--protocol=lsp"]
 ```
 
-Syntax tracks functions, methods, constructors, local imports and direct callback references in
-widget arguments. It follows local assignments, typed method chains, awaited results and inherited
-fields. It checks matching part directives for generated Drift tables. It can infer enum values,
-typed callback parameters and Riverpod state or notifier types from explicit provider declarations.
-Ambiguous types can leave calls unresolved.
+Syntax tracks functions, methods, generic constructors, explicit super calls and local imports.
+Field and top-level initializers appear under the variable name. Use `--include-possible` to see
+functions passed as positional or named arguments and calls inside deferred initializer closures.
+These include Riverpod factories and route builders. Registration alone does not prove execution.
+
+```sh
+codegraph callees myProvider --lang dart --include-possible
+codegraph relations route --lang dart
+```
+
+For a direct GoRouter import, route rows show the literal path, the screen name and the screen
+construction site. Nested paths stay relative. The builder must return a recognizable widget
+constructor through an arrow expression or a single return statement. Dynamic paths and conditional
+returns do not produce route rows.
+
+Syntax follows local assignments, typed method chains, awaited results and inherited fields. It
+checks matching part directives for generated Drift tables. It can infer enum values, typed callback
+parameters and Riverpod state or notifier types from explicit provider declarations. Ambiguous types
+can leave calls unresolved.
 
 Indexed mode asks the server for definitions at candidate call sites. Saved references cover
 resolved calls and callbacks and report partial coverage. Use dynamic mode for live symbol

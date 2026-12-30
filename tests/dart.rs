@@ -351,3 +351,259 @@ fn part_shares_imports_and_private_methods() {
         ["helper", "Store._save"]
     );
 }
+
+fn inspect(source: &str, check: impl FnOnce(&codegraph::graph::Graph)) {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    fs::write(root.join("main.dart"), source).unwrap();
+    Index::refresh(&root).unwrap();
+    let idx = Index::require(&root).unwrap();
+    let graph = idx.graph().unwrap();
+    check(graph);
+}
+
+#[test]
+fn dart_initializer_calls_and_deferred_builders() {
+    inspect(
+        r#"
+class Store { Store(); void save(){} }
+class Holder { final store = Store(); static final other = Store(); }
+final db = Store();
+final provider = Provider<Store>((ref) {
+ final s = ref.watch(source);
+ s.save();
+ return Store();
+});
+final source = Provider<Store>((ref)=>Store());
+void main(){ consume(db,provider); }
+"#,
+        |g| {
+            for name in [
+                "db",
+                "Holder.store",
+                "Holder.other",
+                "provider",
+                "source",
+                "main",
+            ] {
+                let f = g.definitions().find(|(_, f)| f.label() == name).unwrap().1;
+                let calls = f
+                    .calls
+                    .iter()
+                    .filter_map(|c| Some((g.function(c.to?).label(), c.callback, c.lambda_body)))
+                    .collect::<Vec<_>>();
+                match name {
+                    "provider" => assert_eq!(
+                        calls,
+                        [
+                            ("Store.save".into(), true, true),
+                            ("Store".into(), true, true)
+                        ]
+                    ),
+                    "source" => assert_eq!(calls, [("Store".into(), true, true)]),
+                    "main" => assert!(calls.is_empty(), "{calls:?}"),
+                    _ => assert_eq!(calls, [("Store".into(), false, false)]),
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn dart_super_and_type_arguments() {
+    inspect(
+        r#"
+class Base<T> { Base(); Base.named(); void run(){} }
+class Child extends Base<int> { Child():super(); Child.named():super.named(); }
+void main(){Base<int>(); Base<int>.named(); new Base<int>.named(); Base<int>().run();}
+"#,
+        |g| {
+            for (name, expected) in [
+                ("Child", vec!["Base"]),
+                ("Child.named", vec!["Base.named"]),
+                (
+                    "main",
+                    vec!["Base", "Base.named", "Base.named", "Base.run", "Base"],
+                ),
+            ] {
+                let f = g.definitions().find(|(_, f)| f.label() == name).unwrap().1;
+                assert_eq!(
+                    f.calls
+                        .iter()
+                        .filter_map(|c| Some(g.function(c.to?).label()))
+                        .collect::<Vec<_>>(),
+                    expected,
+                    "{name}"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn dart_function_arguments_reject_shadowed_names_and_getters() {
+    inspect(
+        r#"
+class A { void save(){} int get size=>1; }
+void shadow(){}
+void run(){}
+void main(A a, int shadow){ submit(shadow,a.size,a.save,run,separatorBuilder:a.save, custom:run); }
+"#,
+        |g| {
+            let f = g
+                .definitions()
+                .find(|(_, f)| f.label() == "main")
+                .unwrap()
+                .1;
+            let calls = f
+                .calls
+                .iter()
+                .filter_map(|c| Some((g.function(c.to?).label(), c.callback)))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                calls,
+                [
+                    ("A.save".into(), true),
+                    ("run".into(), true),
+                    ("A.save".into(), true),
+                    ("run".into(), true)
+                ]
+            );
+        },
+    );
+}
+
+#[test]
+fn dart_routes_follow_only_literal_paths_and_returned_widgets() {
+    inspect(
+        r#"
+import 'package:go_router/go_router.dart';
+class Home {const Home();}
+class Profile {Profile(String id);}
+final router=GoRouter(routes:[
+ GoRoute(path:'/', builder: (_,_)=>const Home(), routes:[
+ GoRoute(path:'user/:id', builder: (_,s){return Profile(s.id);})]),
+ GoRoute(path:dynamicPath, builder: (_,_)=>const Home()),
+ GoRoute(path:'/other',builder: (_,s)=>s.ok?const Home():Profile(s.id)),
+]);
+"#,
+        |g| {
+            let routes = g
+                .files
+                .iter()
+                .flat_map(|m| &m.relations)
+                .filter(|r| r.kind == "route")
+                .map(|r| (r.symbol.as_str(), r.detail.as_str()))
+                .collect::<Vec<_>>();
+            assert_eq!(routes, [("Home", "/"), ("Profile", "user/:id")]);
+        },
+    );
+}
+
+#[test]
+fn dart_member_values_do_not_become_constructor_callbacks() {
+    inspect(
+        r#"
+class Timer {
+  final int? countdown;
+  Timer():countdown=null;
+  factory Timer.countdown()=>Timer();
+  void send(){ take(countdown); }
+}
+void submit(Timer t) { take(t.countdown, Timer.countdown, Timer); }
+"#,
+        |g| {
+            let calls = |label: &str| {
+                g.definitions()
+                    .find(|(_, f)| f.label() == label)
+                    .unwrap()
+                    .1
+                    .calls
+                    .iter()
+                    .filter_map(|c| Some(g.function(c.to?).label()))
+                    .collect::<Vec<_>>()
+            };
+            assert!(calls("Timer.send").is_empty());
+            assert_eq!(calls("submit"), ["Timer.countdown"]);
+        },
+    );
+}
+
+#[test]
+fn dart_routes_and_initializer_targets_refresh_after_edits() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    let path = root.join("main.dart");
+    let read = |base: &std::path::Path| {
+        Index::refresh(base).unwrap();
+        let idx = Index::require(base).unwrap();
+        let g = idx.graph().unwrap();
+        let route = g
+            .files
+            .iter()
+            .flat_map(|m| &m.relations)
+            .find(|r| r.kind == "route")
+            .unwrap();
+        let f = g.definitions().find(|(_, f)| f.name == "screen").unwrap().1;
+        let targets = f
+            .calls
+            .iter()
+            .filter_map(|c| Some(g.function(c.to?).label()))
+            .collect::<Vec<_>>();
+        (route.symbol.clone(), route.detail.clone(), targets)
+    };
+    let original = "import 'package:go_router/go_router.dart' as go; class Home{} final screen=go.GoRoute(path:'/',builder:(_,_)=>Home());";
+    fs::write(&path, original).unwrap();
+    assert_eq!(
+        read(&root),
+        ("Home".into(), "/".into(), vec!["Home".into()])
+    );
+    let changed = original
+        .replace("Home", "Settings")
+        .replace("'/'", "'/settings'");
+    fs::write(&path, &changed).unwrap();
+    let refreshed = read(&root);
+    assert_eq!(
+        refreshed,
+        (
+            "Settings".into(),
+            "/settings".into(),
+            vec!["Settings".into()]
+        )
+    );
+    let fresh = tempfile::tempdir().unwrap();
+    fs::write(fresh.path().join("main.dart"), changed).unwrap();
+    assert_eq!(refreshed, read(&fresh.path().canonicalize().unwrap()));
+}
+
+#[test]
+fn dart_local_functions_and_route_names_stay_scoped() {
+    inspect(
+        r#"
+class Home {}
+final first=Provider((ref){void save(){} ref.onDispose(save);});
+final second=Provider((ref){ref.onDispose(save);});
+final other=GoRoute(path:'/unknown', builder: (_,_)=>Home());
+"#,
+        |g| {
+            assert!(
+                !g.files
+                    .iter()
+                    .flat_map(|m| &m.relations)
+                    .any(|r| r.kind == "route")
+            );
+            let targets = |name: &str| {
+                g.definitions()
+                    .find(|(_, f)| f.name == name)
+                    .unwrap()
+                    .1
+                    .calls
+                    .iter()
+                    .filter_map(|c| c.to)
+                    .count()
+            };
+            assert_eq!(targets("first"), 1);
+            assert_eq!(targets("second"), 0);
+        },
+    );
+}

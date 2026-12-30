@@ -2605,3 +2605,41 @@ echo '{"version":3,"language":"python","workspaces":[{"files":["demo.py"],"parti
         "{out:?}"
     );
 }
+
+#[test]
+fn dart_index_excludes_value_arguments_as_call_targets() {
+    use std::os::unix::fs::DirBuilderExt;
+    // The test server resolves definitions to line 2, column 12.
+    for (declaration, expected) in [
+        ("final      emit = 1;", 0),
+        ("int get    emit => 1;", 0),
+        ("class      emit {}", 0),
+        ("void       emit() {}", 1),
+    ] {
+        let d = fixture();
+        let p = d.path();
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(p.join(".codegraph"))
+            .unwrap();
+        fs::write(
+            p.join("server.toml"),
+            "[dart]\nmode='indexed'\n[dart-lsp]\nenabled=true\ncommand=['python3','peer.py']",
+        )
+        .unwrap();
+        fs::write(p.join("pubspec.yaml"), "name: demo\n").unwrap();
+        fs::write(
+            p.join("main.dart"),
+            format!("// sample\n{declaration}\nvoid send(){{ use(emit); }}\n"),
+        )
+        .unwrap();
+        run(p, &["index", "--lang", "dart", "--idle", "0"]);
+        let layer = fs::read(p.join(".codegraph/cache/semantic-1-dart")).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&layer[8..]).unwrap();
+        assert_eq!(
+            data["calls"].as_array().unwrap().len(),
+            expected,
+            "{declaration}: {data}"
+        );
+    }
+}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Trace Dart calls from field and top-level initializers, including deferred provider factories.
+  Find screens returned by GoRouter builders with `codegraph relations route --lang dart`.
+- Resolve explicit super constructors, generic constructors and function arguments in Dart.
+
 ## 0.11.0 — 2026-12-25
 
 ### Added
