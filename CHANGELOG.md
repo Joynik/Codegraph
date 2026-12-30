@@ -32,6 +32,22 @@
 - Skip unrelated Dart dependency declarations during Syntax indexing. Keep export directives so that
   re-exported classes remain visible.
 
+### Fixed
+
+- Refresh Dart Native call targets after edits to imported packages. Reject watcher connections that
+  select a different Dart SDK or worker. Report partial analysis accurately and remove abandoned
+  temporary cache files.
+- Keep Dart type information across comments, class declaration line breaks and static fields named
+  like math constants. Recognize prefixed Flutter screens and ignore unrelated GoRoute classes.
+- Count immediately invoked Dart closures as direct calls. Keep ordinary Dart values out of possible
+  callbacks after live definition and reference queries.
+- Renew idle Syntax and Native clients after indexing edits in their selected language.
+- Count all omitted static references when a query limits the number of results.
+
+### Security
+
+- Keep Dart analysis in `--safe` mode inside the project input budget by skipping external packages.
+
 ## 0.11.0 — 2026-12-25
 
 ### Added

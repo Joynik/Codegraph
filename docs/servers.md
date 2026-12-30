@@ -229,7 +229,9 @@ Run `codegraph watch --lang dart` for repeated edits. The watcher starts the ana
 needs it. It reuses a saved index until a file changes. The first edit can therefore include startup
 time. Later edits refresh affected libraries and their parts. The worker sends the changed records
 and Codegraph saves small updates separately from the main index. Changing the selection or editing
-a widely imported file can require a full rebuild.
+a widely imported file can require a full rebuild. At each refresh the analyzer also checks imported
+Dart sources outside the selection for changes. A second client must select the same SDK and worker.
+Run `codegraph stop --all` before switching installations.
 
 When all clients watch only Dart in Native mode, Codegraph groups saves for 25 ms. Other sessions
 use 100 ms. These intervals exclude filesystem notification and analysis time. Codegraph can reuse

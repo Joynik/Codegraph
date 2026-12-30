@@ -24,8 +24,9 @@ effective `dynamic` policy, `--no-index` bypasses the graph. It cannot enable a 
 configured mode. With `syntax` or effective `indexed`, a server-only query fails. An indexed
 language can switch to Dynamic through [watcher fallback](servers.md#analysis-modes).
 
-Use `--safe` for an isolated, in-memory check of a named call tree. For direct Rust calls, the
-[Native worker](modules.md#optional-native-analysis) supplies a separate saved result.
+Use `--safe` for an isolated, in-memory check of a named call tree. Dart queries in this mode skip
+external packages, so calls that need external type information may be missing. For direct Rust
+calls, the [Native worker](modules.md#optional-native-analysis) supplies a separate saved result.
 
 ## Select targets
 
