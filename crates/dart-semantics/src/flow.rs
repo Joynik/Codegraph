@@ -317,6 +317,37 @@ impl<'a> Scope<'a> {
                     Expr::Associated(self.owner.clone(), name.into())
                 }
             }
+            "index_expression" => Expr::Project(
+                self.expr(text, n.child_by_field_name("object")?, facts, d)?,
+                "index".into(),
+            ),
+            "list_literal" | "set_or_map_literal" => {
+                let list = n.kind() == "list_literal";
+                if let Some(args) = children(n).find(|v| v.kind() == "type_arguments") {
+                    let types = children(args)
+                        .filter(|v| v.kind() == "type")
+                        .map(|v| ty(text, v))
+                        .collect::<Option<Vec<_>>>()?;
+                    let name = match (list, types.len()) {
+                        (true, 1) => "List",
+                        (false, 1) => "Set",
+                        (false, 2) => "Map",
+                        _ => return None,
+                    };
+                    let mut t = Ty::named(name);
+                    t.1 = types;
+                    Expr::Known(t)
+                } else if list && n.named_child_count() <= 16 {
+                    Expr::Sequence(
+                        "List".into(),
+                        children(n)
+                            .map(|v| self.expr(text, v, facts, d))
+                            .collect::<Option<_>>()?,
+                    )
+                } else {
+                    return None;
+                }
+            }
             "cascade" => return self.expr(text, n.named_child(0)?, facts, d),
             "cascade_selector" => Expr::Field(
                 self.expr(text, codegraph_dart_syntax::cascade_receiver(n)?, facts, d)?,
@@ -442,10 +473,17 @@ impl<'a> Scope<'a> {
         if n.kind() == "for_statement"
             && let Some(name) = field(text, n, "name")
             && let Some(value) = n.child_by_field_name("value")
-            && field(text, value, "property") == Some("values")
-            && let Some(owner) = field(text, value, "object")
         {
-            let key = facts.push(Expr::Unit(owner.into()));
+            let key = if field(text, value, "property") == Some("values")
+                && let Some(owner) = field(text, value, "object")
+                && owner.starts_with(char::is_uppercase)
+                && !self.bound(owner)
+            {
+                facts.push(Expr::Unit(owner.into()))
+            } else {
+                self.expr(text, value, facts, 16)
+                    .and_then(|k| facts.push(Expr::Project(k, "element".into())))
+            };
             self.locals.bind(value.end_byte(), name, key, n.end_byte());
             return;
         }
@@ -566,9 +604,23 @@ pub struct DartRules<'a> {
     pub names: &'a HashMap<String, Vec<Id>>,
 }
 impl DartRules<'_> {
+    fn self_member(&self, t: &Ty, name: &str) -> Option<Ty> {
+        let codegraph_model::dart::External::Class { members, .. } = self.external(t.2, &t.0)?
+        else {
+            return None;
+        };
+        members.iter().any(|m| m == name).then(|| t.clone())
+    }
     // External classes have no local declaration. Require a shared import
     // for the receiver and extension, except for implicitly imported core types.
-    fn external_type(&self, src: usize, ext: usize, name: &str) -> bool {
+    fn external_type(&self, src: usize, ext: usize, label: &str, name: &str) -> bool {
+        if let Some(a) = self.external(src, label) {
+            return matches!(a, codegraph_model::dart::External::Class { .. })
+                && Some(a) == self.external(ext, name);
+        }
+        if label != name {
+            return false;
+        }
         if matches!(
             name,
             "List" | "Set" | "Map" | "Iterable" | "String" | "int" | "num" | "double" | "bool"
@@ -688,7 +740,9 @@ impl inference::Rules for DartRules<'_> {
                     let compatible = if origin.is_some() {
                         expected == origin
                     } else {
-                        expected.is_none() && base == &t.0 && self.external_type(t.2, id.0, base)
+                        expected.is_none()
+                            && base.rsplit('.').next() == t.0.rsplit('.').next()
+                            && self.external_type(t.2, id.0, &t.0, base)
                     };
                     let Some(facts) = self.graph.files[id.0].facts.as_ref() else {
                         return false;
@@ -719,8 +773,79 @@ impl inference::Rules for DartRules<'_> {
     fn deref<'a>(&self, t: &'a Ty) -> &'a Ty {
         t
     }
-    fn project(&self, _: &Ty, _: &str) -> Option<Ty> {
-        None
+    fn fill_defaults(&self, t: &mut Ty, budget: &mut usize) -> Option<()> {
+        if t.1.is_empty()
+            && let Some((file, name)) = self.declaration(t)
+            && let Some(bounds) = self.graph.files[file]
+                .language
+                .dart_scope
+                .as_ref()?
+                .bounds
+                .get(&name)
+        {
+            *budget = budget.checked_sub(bounds.len())?;
+            t.1 = bounds
+                .iter()
+                .map(|name| Ty::named(name).with_origin(file))
+                .collect();
+        }
+        Some(())
+    }
+    fn project(&self, t: &Ty, op: &str) -> Option<Ty> {
+        if self.declaration(t).is_some() {
+            return None;
+        }
+        match (t.0.as_str(), op) {
+            ("List" | "Set" | "Iterable", "element" | "first" | "last" | "single")
+            | ("List", "index") => t.1.first().cloned(),
+            ("Map", "index") => t.1.get(1).cloned(),
+            ("Map", "keys" | "values") => Some(Ty(
+                "Iterable".into(),
+                vec![t.1.get(usize::from(op == "values"))?.clone()],
+                t.2,
+            )),
+            _ => None,
+        }
+    }
+    fn external_field(&self, t: &Ty, name: &str) -> Option<Ty> {
+        self.project(t, name).or_else(|| self.self_member(t, name))
+    }
+    fn callback(
+        &self,
+        from: Id,
+        c: &Call,
+        receiver: Option<&Ty>,
+        types: &[Ty],
+        pos: (usize, usize),
+    ) -> Option<Ty> {
+        if let Some(t) = receiver
+            && self.declaration(t).is_none()
+        {
+            if t.0 == "Map" && c.name == "forEach" && pos.0 == 0 {
+                return t.1.get(pos.1).cloned();
+            }
+            if pos == (0, 0)
+                && matches!(
+                    c.name.as_str(),
+                    "map"
+                        | "where"
+                        | "forEach"
+                        | "any"
+                        | "every"
+                        | "firstWhere"
+                        | "lastWhere"
+                        | "singleWhere"
+                        | "expand"
+                        | "removeWhere"
+                        | "retainWhere"
+                )
+            {
+                return self.project(t, "element");
+            }
+        }
+        let mut result = self.external_callback(from.0, c, types, pos)?;
+        self.fill_defaults(&mut result, &mut 64)?;
+        Some(result)
     }
     fn propagate(&self, t: &Ty) -> Option<Ty> {
         if matches!(t.0.as_str(), "Future" | "FutureOr") {
@@ -739,7 +864,37 @@ impl inference::Rules for DartRules<'_> {
     fn uses_argument(&self, _: &str) -> bool {
         false
     }
-    fn intrinsic(&self, _: usize, _: &Call, _: Option<&Ty>, _: Option<Ty>, _: &[Ty]) -> Option<Ty> {
-        None
+    fn intrinsic(
+        &self,
+        file: usize,
+        c: &Call,
+        object: Option<&Ty>,
+        _: Option<Ty>,
+        types: &[Ty],
+    ) -> Option<Ty> {
+        let t = object?;
+        if self.declaration(t).is_some() {
+            return None;
+        }
+        let Some(item) = self.project(t, "element") else {
+            return self.self_member(t, &c.name);
+        };
+        let (container, item) = match c.name.as_str() {
+            "firstWhere" | "lastWhere" | "singleWhere" | "elementAt" => return Some(item),
+            "toList" => ("List", item),
+            "toSet" => ("Set", item),
+            "where" | "skip" | "take" | "whereType" | "map" | "expand" | "followedBy" => {
+                let item = if matches!(c.name.as_str(), "whereType" | "map" | "expand") {
+                    types
+                        .first()?
+                        .instantiate(file, &Default::default(), &mut 64)?
+                } else {
+                    item
+                };
+                ("Iterable", item)
+            }
+            _ => return None,
+        };
+        Some(Ty(container.into(), vec![item], file))
     }
 }

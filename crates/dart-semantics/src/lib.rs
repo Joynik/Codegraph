@@ -1,4 +1,5 @@
 //! Dart syntax facts. Only link receivers supported by local type or import evidence.
+pub mod external;
 pub mod flow;
 mod libraries;
 use codegraph_api::{Frontend, Receiver, single};
@@ -97,6 +98,17 @@ pub fn collect(
             let name = raw(text, id);
             relation(m, text, id, "class", name, n.kind());
             facts.fields.entry(name.into()).or_default().0 = flow::parameters(text, n);
+            if let Some(params) = children(n).find(|p| p.kind() == "type_parameters") {
+                let bounds: Vec<_> = children(params)
+                    .filter_map(|p| p.child_by_field_name("bound"))
+                    .filter_map(|v| flow::ty(text, v))
+                    .filter(|t| t.1.is_empty())
+                    .map(|t| t.0)
+                    .collect();
+                if !bounds.is_empty() && bounds.len() == params.named_child_count() {
+                    scope.bounds.insert(name.into(), bounds);
+                }
+            }
             if let Some(mixins) = n
                 .child_by_field_name("superclass")
                 .and_then(|sc| children(sc).find(|v| v.kind() == "mixins"))

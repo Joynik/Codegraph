@@ -68,7 +68,7 @@ pub(super) fn prepare(g: &mut Graph, paths: &Paths) {
     }
 }
 
-fn symbols<'a>(g: &'a Graph, file: usize, name: &str) -> &'a [usize] {
+pub(super) fn symbols<'a>(g: &'a Graph, file: usize, name: &str) -> &'a [usize] {
     g.files[file]
         .language
         .dart_scope

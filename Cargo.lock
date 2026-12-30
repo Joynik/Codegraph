@@ -361,7 +361,10 @@ dependencies = [
  "codegraph-model",
  "codegraph-project",
  "codegraph-syntax",
+ "serde_json",
  "tree-sitter",
+ "tree-sitter-dart",
+ "url",
 ]
 
 [[package]]
