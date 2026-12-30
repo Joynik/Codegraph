@@ -42,5 +42,8 @@ pub enum Parameter {
     #[default]
     Unknown,
     Generic(usize),
-    Declared { library: String, name: String },
+    Declared {
+        library: String,
+        name: String,
+    },
 }
