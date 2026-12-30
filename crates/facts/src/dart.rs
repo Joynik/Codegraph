@@ -12,8 +12,8 @@ pub struct Import {
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Scope {
     /// Lexical block of each local function, indexed by its module-local ID.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub local_blocks: BTreeMap<usize, Block>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_blocks: Vec<(usize, Block)>,
     pub mixins: BTreeMap<String, Vec<Mixin>>,
     pub interfaces: BTreeMap<String, Vec<String>>,
     /// Fingerprint of the installed packages and the requested public names.
