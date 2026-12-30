@@ -65,6 +65,12 @@ jobs:
           cargo build --locked --release --manifest-path tools/python-native/Cargo.toml
           cargo test --locked --release --manifest-path tools/python-native/Cargo.toml
           cp tools/ty-source/LICENSE target/release/LICENSE-ty
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+        with:
+          sdk: '3.14.0'
+          cache: false
+      - name: Build and test Dart Native
+        run: sh tools/native/dart/build.sh
       - name: Package and test the standalone executable
         run: |
           binary=target/release/codegraph
@@ -76,10 +82,12 @@ jobs:
             codesign --verify --strict target/release/codegraph-native-rust
             codesign --force --sign - target/release/codegraph-native-python
             codesign --verify --strict target/release/codegraph-native-python
+            codesign --force --sign - target/release/codegraph-native-dart
+            codesign --verify --strict target/release/codegraph-native-dart
           fi
           archive="codegraph-$VERSION-$PLATFORM.tar.gz"
           ln -s codegraph target/release/cg
-          tar -czf "$archive" -C target/release codegraph cg codegraph-native-rust codegraph-native-python LICENSE-ty -C "$GITHUB_WORKSPACE" LICENSE README.md
+          tar -czf "$archive" -C target/release codegraph cg codegraph-native-rust codegraph-native-python codegraph-native-dart LICENSE-ty LICENSE-dart -C "$GITHUB_WORKSPACE" LICENSE README.md
           staging=$(mktemp -d)
           tar -xzf "$archive" -C "$staging"
           test "$("$staging/codegraph" -V)" = "codegraph $VERSION"
@@ -93,6 +101,11 @@ jobs:
           printf '[python]\nmode="native"\n' > "$staging/python.toml"
           "$staging/codegraph" index --config "$staging/python.toml" --root "$staging/python"
           "$staging/codegraph" callees caller --json --config "$staging/python.toml" --root "$staging/python" | jq -e 'any(.rows[]; .kind | contains("nativegraph"))'
+          mkdir "$staging/dart"
+          printf 'void target() {}\nvoid caller() { target(); }\n' > "$staging/dart/main.dart"
+          printf '[dart]\nmode="native"\n' > "$staging/dart.toml"
+          "$staging/codegraph" index --config "$staging/dart.toml" --root "$staging/dart"
+          "$staging/codegraph" callees caller --json --config "$staging/dart.toml" --root "$staging/dart" | jq -e 'any(.rows[]; .kind | contains("nativegraph"))'
           mkdir "$staging/example"
           echo 'fn example() {}' > "$staging/example/lib.rs"
           HOME="$staging" "$staging/codegraph" init --index-only --root "$staging/example"

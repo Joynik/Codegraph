@@ -42,8 +42,8 @@ brew install joynik/tap/codegraph
 
 On Linux, build from source or choose the `linux-x86_64` or `linux-arm64` archive from
 [Releases](https://github.com/Joynik/Codegraph/releases). Download the matching `.sha256` file and
-run `sha256sum -c <archive>.sha256` before extracting it. Keep `cg`, `codegraph-native-rust` and
-`codegraph-native-python` alongside `codegraph`.
+run `sha256sum -c <archive>.sha256` before extracting it. Keep `cg` and the included
+`codegraph-native-*` workers alongside `codegraph`.
 
 ### Install from source
 
@@ -106,7 +106,7 @@ Start with the built-in Tree-sitter parsers. You can
 | Mode | When to use it |
 | --- | --- |
 | `syntax` · Default | Explore a project immediately, with no language server setup. |
-| `native` | Use a saved worker graph. Rust and Python support this without an LSP server. |
+| `native` | Use a saved worker graph. Dart, Rust and Python support this without an LSP server. |
 | `indexed` | Use saved language server results. Refresh them with `codegraph index` or the watcher. |
 | `dynamic` | Let queries ask a language server for additional evidence and save supported results. |
 
@@ -114,6 +114,13 @@ Language servers are off by default. Set `enabled = true` and `command` in the l
 section. If the server is unavailable, the local graph remains usable. Run `cg status` to compare
 configured and effective modes. With `indexed`, set `dynamic_fallback = true` to allow live queries
 when the watcher cannot maintain that language. The default is `false`.
+
+### Dart Native
+
+Set `mode = "native"` in `[dart]` and run `cg index --lang dart`. The
+[Dart worker](tools/native/dart/README.md) uses the official Dart analyzer for Dart and Flutter
+projects. It needs a Dart SDK and the project's resolved packages. See
+[SDK selection and setup](docs/servers.md#dart-and-flutter).
 
 ### Python Native
 

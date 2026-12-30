@@ -95,7 +95,7 @@ Use `[rust-lsp].command` for the executable and arguments. The Rust LSP adapter 
 `rust-analyzer`. Changing the executable name does not change the adapter. Global and local keys
 merge separately. Explicit configuration replaces both.
 
-Rust and Python support `mode = "native"`. Each section (`[rust-native]` or `[python-native]`)
+Dart, Rust and Python support `mode = "native"`. Each of `[rust-native]` and `[python-native]`
 accepts `threads` (1–64) and `timeout` in seconds (1–86400). Set `backend = "native"` under
 `[rust-dynamic]` or `[python-dynamic]` for on-demand refresh in dynamic mode. This also applies when
 an indexed language switches to dynamic through watcher fallback. Indexed itself requires an enabled
@@ -198,7 +198,39 @@ overrides both discovery paths. Remove old `typescript-language-server` override
 
 Use the same settings for Dart packages and Flutter apps. Run from the package directory with
 `pubspec.yaml`. Restore dependencies with `flutter pub get` or `dart pub get` in a trusted project.
-The Dart SDK included with Flutter provides the language server.
+The Dart SDK included with Flutter provides the language server and SDK libraries.
+
+### Native
+
+Use the [Dart worker](../tools/native/dart/README.md) for resolved local calls and callbacks. Set
+the following values in your settings, then run `codegraph index --lang dart`. Use
+`codegraph index --status --lang dart` to check the backend and incomplete files.
+
+```toml
+[dart]
+mode = "native"
+
+[dart-native]
+timeout = 90
+```
+
+Codegraph checks `DART_SDK` first, then `FLUTTER_ROOT`, then the `dart` executable on `PATH`. Use an
+absolute SDK directory such as `/opt/flutter/bin/cache/dart-sdk`. For multiple Flutter
+installations, select the SDK that resolved the project. The worker reads package configuration and
+never fetches dependencies. The timeout is in seconds.
+
+The worker processes selected project files, including parts and generated Dart. Tree-sitter retains
+structural information such as GoRouter routes. Local calls come from the analyzer. References to
+external packages and implicit framework calls are outside the graph. Analyzer errors can leave
+files partially resolved. If the worker fails, Codegraph falls back to Syntax.
+
+An unchanged index reuses the saved graph. A changed file causes a new worker to analyze the
+project. Run `codegraph watch` to maintain it. For on-demand analysis, select `mode = "dynamic"`
+under `[dart]` and `backend = "native"` under `[dart-dynamic]`.
+
+### Indexed and Syntax
+
+Use the following settings to add language server results to Syntax.
 
 ```toml
 [dart]

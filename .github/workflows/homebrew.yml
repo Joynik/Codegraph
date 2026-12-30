@@ -75,8 +75,8 @@ jobs:
 
             def install
               bin.install "codegraph"
-              libexec.install "codegraph-native-rust", "codegraph-native-python"
-              prefix.install "LICENSE-ty"
+              libexec.install "codegraph-native-rust", "codegraph-native-python", "codegraph-native-dart"
+              prefix.install "LICENSE-ty", "LICENSE-dart"
               bin.install_symlink "codegraph" => "cg"
             end
 

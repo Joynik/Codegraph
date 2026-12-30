@@ -137,11 +137,12 @@ cargo build --locked -p codegraph --no-default-features --features rust-syntax,p
 cargo build --locked -p codegraph --no-default-features --features rust-native
 ```
 
-Each language has a syntax profile and an LSP profile. Rust also has a Native profile. The `-syntax`
-profile includes the local analyzer. The `-lsp` profile adds the language server adapter. The
-`rust-native` profile adds the worker adapter to local Rust analysis. Cargo combines these profiles
-when you select more than one. The plain language name selects the complete set of adapters for that
-language. If a build omits an LSP adapter, configuration cannot enable it. Local queries still work.
+Each language has a syntax profile and an LSP profile. Dart, Rust and Python also have Native
+profiles. The `-syntax` profile includes the local analyzer. The `-lsp` profile adds the language
+server adapter. The `rust-native` profile adds the worker adapter to local Rust analysis. Cargo
+combines these profiles when you select more than one. The plain language name selects the complete
+set of adapters for that language. If a build omits an LSP adapter, configuration cannot enable it.
+Local queries still work.
 
 The CLI and discovery use the selected grammars. Settings can still contain other known languages.
 Reindex after switching feature sets. HTML needs CSS and TypeScript enabled to analyze embedded
@@ -245,9 +246,15 @@ has a 64 MiB limit. Storage checks file stamps, analyzer and bridge versions, an
 before reuse. Missing or damaged data triggers fresh extraction. The cache never supplies Native
 call targets. Syntax-only snapshots retain their existing incremental update path.
 
-Release archives include `codegraph-native-python` and `codegraph-native-rust`. The
-[Python worker](../tools/python-native/README.md) uses ty with one Python root per invocation. The
-`python-native` feature selects its host without Python LSP.
+The [Dart worker](../tools/native/dart/README.md) uses a pinned analyzer package. Build it with
+`sh tools/native/dart/build.sh` after compiling the CLI. The `dart-native` feature selects the host
+without Dart LSP. A worker invocation accepts the file list through standard input and emits one
+NativeGraph workspace. A new SDK path, SDK metadata or changed dependency inputs invalidate the
+saved graph.
+
+Release archives include `codegraph-native-dart`, `codegraph-native-python` and
+`codegraph-native-rust`. The [Python worker](../tools/python-native/README.md) uses ty with one
+Python root per invocation. The `python-native` feature selects its host without Python LSP.
 
 For Rust source builds use Python 3.12+ and run these commands from the repository root with the
 default Cargo target directories.

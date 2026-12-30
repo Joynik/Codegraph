@@ -4,6 +4,8 @@
 
 ### Added
 
+- Index Dart and Flutter projects with the official Dart analyzer in Native mode. Use
+  `[dart-dynamic]` with `backend = "native"` for on-demand refresh without a language server.
 - Trace Dart calls from field and top-level initializers, including deferred provider factories.
   Find screens returned by GoRouter builders with `codegraph relations route --lang dart`.
 - Resolve explicit super constructors, generic constructors and function arguments in Dart.
