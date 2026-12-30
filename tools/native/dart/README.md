@@ -9,7 +9,7 @@ sh tools/native/dart/build.sh
 ```
 
 The script resolves the locked dependencies, compiles a standalone executable and runs its
-integration test. Supply a directory as the first argument to override the output location. Keep
+integration tests. Supply a directory as the first argument to override the output location. Keep
 `LICENSE-dart` with the distributed binary. Install the worker beside `codegraph` or in the adjacent
 `libexec` directory. An absolute `CODEGRAPH_NATIVE_DART` overrides discovery.
 
@@ -40,8 +40,32 @@ configuration. Only linked summaries from 4 KiB through 32 MiB including framing
 qualify. The disk cache evicts the oldest entries at 96 MiB or 2,048 files. Missing or damaged
 entries fall back to analysis. These limits do not cap the Dart heap.
 
-After five seconds without requests, the worker releases the linked library context for SDK
-consumers. This drops Flutter and Dart elements together while retaining file dependencies. A new
-request resolves the required transitive imports again. Shorter whole-context timeouts take
-precedence. The store, driver and scheduler use implementation classes from the pinned analyzer
-package. Verify those imports and the memory tests on upgrades.
+After five seconds without requests, the worker clears linked models and prepares the library from
+the last edit. A part uses its owning library. Before any edits the worker uses the first resolved
+library. This preserves file dependencies for invalidation. The worker serializes preparation with
+requests, context expiry and shutdown. The optional `Dart_NotifyDestroyed` embedder call tells the
+VM that the working set shrank. Without that export the VM uses its normal garbage collection
+schedule. Shorter whole-context timeouts take precedence.
+
+## Prepare Flutter libraries
+
+Run the compiled worker once for a trusted Flutter dependency set. Use its configured package root
+and matching Dart SDK. The worker reads the existing package map and resolves synthetic Material and
+Cupertino imports. It includes available UI, localization, web plugin, vector math and Flutter Test
+packages. It does not run Pub or index the application. The command reports the number of stored
+summaries.
+
+```sh
+export DART_SDK="$FLUTTER_ROOT/bin/cache/dart-sdk"
+target/release/codegraph-native-dart --prepare-sdk /path/to/flutter-project
+```
+
+The command creates a private directory at `$HOME/.cache/codegraph/dart-sdk`. Set
+`CODEGRAPH_DART_SDK_CACHE` to a canonical absolute path to override it for both preparation and
+watch. Existing directories must be private. The prepared store has a separate 96 MiB budget. A
+watcher checks its own project store first, then reads compatible prepared summaries. Only the
+explicit command writes to the prepared store. Run it again after replacing the worker or upgrading
+the SDK. Missing entries use normal analysis.
+
+The store, driver and scheduler use implementation classes from the pinned analyzer package. Verify
+those imports, the VM export and the memory tests on upgrades.

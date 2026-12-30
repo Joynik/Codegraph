@@ -14,9 +14,11 @@ import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/src/dart/analysis/analysis_context_collection.dart'
     show AnalysisContextCollectionImpl;
 import 'package:analyzer/src/dart/analysis/byte_store.dart'
-    show MemoryCachingByteStore, NullByteStore;
+    show ByteStore, MemoryCachingByteStore, NullByteStore;
 import 'package:path/path.dart' as p;
 
+import '../lib/idle.dart';
+import '../lib/sdk_cache.dart';
 import '../lib/summaries.dart';
 
 typedef Location = (int, int); // File index and UTF-16 offset.
@@ -333,7 +335,8 @@ Graph selection(String root, List<String> files) {
 class Workspace {
   final String root, sdk;
   AnalysisContextCollectionImpl? collection;
-  final SummaryStore? summaries;
+  final ByteStore? summaries;
+  int? recent;
   Graph? previous;
 
   Workspace(this.root, this.sdk, {this.summaries});
@@ -363,7 +366,33 @@ class Workspace {
     return count;
   }
 
+  // Keep only the last edited library's dependency chain ready for the
+  // next edit. No resolved AST or published graph is kept by this request.
+  Future<void> trim() async {
+    final contexts = collection;
+    final graph = previous;
+    if (contexts == null || graph == null) return;
+    // Prefer the owning library of an edited part. Before the first edit,
+    // retain the entry point of the first resolved library.
+    final id = recent ?? graph.libraryUnits.keys.firstOrNull;
+    final owner = graph.libraryUnits[id]?.firstOrNull;
+    if (releaseLibraries() == 0) return;
+    try {
+      if (owner != null) {
+        final path = p.join(root, graph.files[owner]);
+        final session = contexts.contextFor(path).currentSession;
+        final uri = session.uriConverter.pathToUri(path);
+        if (uri != null) await session.getLibraryByUri(uri.toString());
+      }
+    } on Exception {
+      // If speculative loading failed, rebuild on the next real request.
+      await dispose();
+    }
+    reclaimIdleMemory();
+  }
+
   Future<void> dispose() async {
+    recent = null;
     final old = collection;
     collection = null;
     previous = null;
@@ -421,6 +450,7 @@ class Workspace {
           entry.key,
     ];
     if (changes.isEmpty) return {};
+    recent = graph.ids[changes.first];
     final affected = {for (final path in changes) graph.ids[path]!};
     for (final context in contexts.contexts) {
       for (final path in changes) {
@@ -467,29 +497,36 @@ Future<void> main(List<String> args) async {
   try {
     final sdk = Platform.environment['DART_SDK'];
     if (args.length != 2 ||
-        !const {'--graph', '--watch'}.contains(args.first) ||
+        !const {'--graph', '--watch', '--prepare-sdk'}.contains(args.first) ||
         sdk == null ||
         !p.isAbsolute(sdk) ||
         !File(p.join(sdk, 'lib/core/core.dart')).existsSync()) {
       throw const FormatException();
     }
+    final root = p.canonicalize(args.last);
+    if (args.first == '--prepare-sdk') {
+      final count = await prepareSdk(sdk, root);
+      stdout.writeln(jsonEncode({'summaries': count}));
+      return;
+    }
     final deltas =
         args.first == '--watch' &&
         Platform.environment['CODEGRAPH_DART_DELTAS'] == '1';
-    final workspace = Workspace(
-      p.canonicalize(args.last),
-      sdk,
-      summaries: deltas
-          ? SummaryStore.open(
-              Platform.environment['CODEGRAPH_DART_CACHE'],
-              Platform.environment['CODEGRAPH_DART_CACHE_ID'],
-            )
-          : null,
-    );
+    ByteStore? store;
+    if (deltas) {
+      store = SummaryStore.open(
+        Platform.environment['CODEGRAPH_DART_CACHE'],
+        Platform.environment['CODEGRAPH_DART_CACHE_ID'],
+      );
+      final prepared = sdkStore(sdk);
+      if (prepared != null)
+        store = ProjectStore(store ?? NullByteStore(), prepared);
+    }
+    final workspace = Workspace(root, sdk, summaries: store);
     var revision = 0;
     var selected = <String>[];
     Timer? eviction, trim;
-    Future<void>? disposing;
+    Future<void>? maintenance;
     final idleMs =
         int.tryParse(
           Platform.environment['CODEGRAPH_DART_CONTEXT_IDLE_MS'] ?? '',
@@ -503,7 +540,7 @@ Future<void> main(List<String> args) async {
       await for (final request in requests) {
         trim?.cancel();
         eviction?.cancel();
-        await disposing;
+        await maintenance;
         final files = (jsonDecode(request) as List).cast<String>();
         if (!deltas || files.isNotEmpty) selected = files;
         final reply = await workspace.analyze(
@@ -516,26 +553,34 @@ Future<void> main(List<String> args) async {
           // Preserve rapid edits. Shorter context timeouts already reclaim
           // the whole driver and need no intermediate timer.
           if (idleMs > 5000) {
-            trim = Timer(
-              const Duration(seconds: 5),
-              workspace.releaseLibraries,
-            );
+            trim = Timer(const Duration(seconds: 5), () {
+              maintenance = workspace.trim();
+            });
           }
           // Only the selection survives eviction. The next request publishes
           // a new base even if the caller reused the same file list.
           eviction = Timer(Duration(milliseconds: idleMs), () {
-            disposing = workspace.dispose();
+            final pending = maintenance;
+            maintenance = () async {
+              await pending;
+              await workspace.dispose();
+              reclaimIdleMemory();
+            }();
           });
         }
       }
     } finally {
       trim?.cancel();
       eviction?.cancel();
-      await disposing;
+      await maintenance;
       await workspace.dispose();
     }
   } catch (_) {
-    stderr.writeln('Dart Native analysis failed');
+    stderr.writeln(
+      args.firstOrNull == '--prepare-sdk'
+          ? 'SDK preparation failed. Check DART_SDK, Flutter package configuration and private cache permissions.'
+          : 'Dart Native analysis failed',
+    );
     exitCode = 1;
   }
 }
