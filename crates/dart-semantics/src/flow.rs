@@ -45,10 +45,7 @@ fn constructor(text: &str, n: Node) -> Option<Ty> {
     }
     if f.kind() == "instantiation_expression" {
         let head = field(text, f, "function")?;
-        if matches!(
-            head,
-            "Provider" | "NotifierProvider" | "StateNotifierProvider" | "StateProvider"
-        ) {
+        if head.trim_start_matches('_').starts_with(char::is_uppercase) {
             return ty(text, f);
         }
     }
@@ -132,6 +129,9 @@ impl<'a> Scope<'a> {
             owner: self.owner.clone(),
             locals: self.locals.capture(),
         }
+    }
+    pub fn bound(&self, name: &str) -> bool {
+        self.locals.vars.contains_key(name)
     }
     fn provider_receiver(&self, obj: &str, facts: &Facts) -> bool {
         if let Some(Some(key)) = self.locals.vars.get(obj) {
@@ -294,14 +294,8 @@ impl<'a> Scope<'a> {
         }
     }
     pub fn receiver(&self, text: &str, n: Node, facts: &mut Facts, old: Receiver) -> Receiver {
-        let Some(o) = n
-            .child_by_field_name("function")
-            .or_else(|| {
-                (n.kind() == "named_argument")
-                    .then(|| n.named_child(1))
-                    .flatten()
-            })
-            .and_then(|v| v.child_by_field_name("object"))
+        let Some(o) =
+            codegraph_dart_syntax::callable(n).and_then(|v| v.child_by_field_name("object"))
         else {
             return old;
         };
@@ -433,6 +427,9 @@ impl inference::Rules for DartRules<'_> {
     fn site_method(&self, from: Id, t: &Ty, c: &Call) -> Option<Id> {
         let ids = self.names.get(&c.name)?;
         if let Some(id) = self.method(t, &c.name) {
+            if !callable_target(self.graph, id, c) {
+                return None;
+            }
             if c.name.starts_with('_')
                 && id.0 != from.0
                 && library_id(self.graph, id.0, self.paths)
@@ -444,6 +441,9 @@ impl inference::Rules for DartRules<'_> {
         }
         let origin = self.declaration(t)?;
         single(ids.iter().copied().filter(|id| {
+            if !callable_target(self.graph, *id, c) {
+                return false;
+            }
             let owner = &self.graph.function(*id).owner;
             self.graph.files[id.0]
                 .facts

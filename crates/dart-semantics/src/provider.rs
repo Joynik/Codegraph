@@ -5,10 +5,10 @@ use tree_sitter::Node;
 pub struct Provider;
 impl Analyzer for Provider {
     fn identity(&self) -> &'static str {
-        env!("CARGO_PKG_NAME")
+        "dart-rules"
     }
     fn version(&self) -> &'static str {
-        env!("CARGO_PKG_VERSION")
+        "2"
     }
     fn languages(&self) -> &'static [&'static str] {
         &["dart"]

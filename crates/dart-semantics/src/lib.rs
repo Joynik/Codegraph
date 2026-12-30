@@ -12,7 +12,9 @@ use std::{
 use tree_sitter::Node;
 
 // Keep each directive independently, including aliases of the same URI.
-use codegraph_dart_syntax::{children, is_type, signature, target};
+use codegraph_dart_syntax::{
+    children, initializer, is_type, route, signature, super_constructor, target,
+};
 pub use codegraph_model::dart::Import;
 fn relation(m: &mut Module, text: &str, n: Node, kind: &str, symbol: &str, detail: &str) {
     let (line, column) = coordinates(text, n);
@@ -24,6 +26,37 @@ fn relation(m: &mut Module, text: &str, n: Node, kind: &str, symbol: &str, detai
         column,
     });
 }
+fn call_site<'tree, 'src>(
+    text: &'src str,
+    n: Node<'tree>,
+) -> Option<(Node<'tree>, &'src str, Receiver, bool)> {
+    let Some((site, named)) = super_constructor(n) else {
+        let (site, receiver, argument) = target(text, n)?;
+        return Some((site, raw(text, site), receiver, argument));
+    };
+    let ty = ancestors(n)
+        .find(|a| is_type(*a))?
+        .child_by_field_name("superclass")?
+        .child_by_field_name("type")?;
+    let mut ids = children(ty).filter(|v| v.kind() == "type_identifier");
+    let first = ids.next()?;
+    let second = ids.next();
+    let class = raw(text, second.unwrap_or(first));
+    let prefix = second.map(|_| raw(text, first));
+    let (name, receiver) = if let Some(method) = named {
+        (
+            raw(text, method),
+            Receiver::Named(prefix.map_or_else(|| class.into(), |p| format!("{p}.{class}"))),
+        )
+    } else {
+        (
+            class,
+            prefix.map_or(Receiver::Local, |p| Receiver::Named(p.into())),
+        )
+    };
+    Some((site, name, receiver, false))
+}
+
 pub fn collect(
     m: &mut Module,
     text: &str,
@@ -34,6 +67,15 @@ pub fn collect(
     let mut facts = inference::Facts::default();
     walk(tree, |n| {
         observe(m, text, n, "dart");
+        if let Some((prefix, screen, path)) = route(text, n)
+            && m.language.dart_imports.iter().any(|i| {
+                i.uri == "package:go_router/go_router.dart"
+                    && i.alias == prefix
+                    && visible(&i.spec, "GoRoute")
+            })
+        {
+            relation(m, text, screen, "route", raw(text, screen), path);
+        }
         if is_type(n)
             && let Some(id) = n.child_by_field_name("name")
         {
@@ -101,6 +143,7 @@ pub fn collect(
                         ..Default::default()
                     },
                 );
+                relation(m, text, id, "constructor", name, name);
                 declarations.push((id, id, ""));
             }
         } else if matches!(
@@ -126,12 +169,23 @@ pub fn collect(
         } else if matches!(
             n.kind(),
             "initialized_identifier" | "static_final_declaration"
-        ) {
+        ) && n.parent().is_some_and(|v| {
+            matches!(
+                v.kind(),
+                "static_final_declaration_list" | "initialized_identifier_list"
+            )
+        }) {
             let owner = ancestors(n)
                 .find(|v| is_type(*v))
                 .and_then(|v| field(text, v, "name"))
                 .unwrap_or("");
             flow::field_type(&mut facts, text, n, owner);
+            if initializer(n)
+                && let Some(id) = n.child_by_field_name("name")
+            {
+                relation(m, text, id, "initializer", raw(text, id), owner);
+                declarations.push((id, n, owner));
+            }
         } else if signature(n)
             && let Some(id) = children(n).filter(|c| c.kind() == "identifier").last()
         {
@@ -150,26 +204,42 @@ pub fn collect(
                 .find(|v| is_type(*v))
                 .and_then(|v| field(text, v, "name"))
                 .unwrap_or("");
+            if n.kind().ends_with("constructor_signature") {
+                relation(m, text, id, "constructor", raw(text, id), owner);
+            } else if matches!(n.kind(), "getter_signature" | "setter_signature") {
+                relation(m, text, id, "accessor", raw(text, id), owner);
+            }
             flow::output(&mut facts, text, n, declarations.len(), owner);
             declarations.push((id, decl, if raw(text, id) == owner { "" } else { owner }));
         }
     });
     let test = codegraph_project::is_test_file(&m.path);
     let mut captures = HashMap::new();
-    for (id, decl, owner) in declarations {
+    for (index, (id, decl, owner)) in declarations.into_iter().enumerate() {
+        let init = initializer(decl);
         let (line, col) = coordinates(text, id);
         let mut calls = vec![];
-        let mut flow = captures
+        let (parent, mut flow) = captures
             .remove(&decl.start_byte())
-            .unwrap_or_else(|| flow::Scope::new(owner));
+            .unwrap_or_else(|| (None, flow::Scope::new(owner)));
         codegraph_syntax::walk_pruned(decl, |n| {
             flow.visit(text, n, &mut facts);
             if n != decl && n.kind() == "local_function_declaration" {
-                captures.insert(n.start_byte(), flow.capture());
+                captures.insert(n.start_byte(), (Some(index), flow.capture()));
                 return false;
             }
-            if let Some((site, receiver, callback)) = target(text, n) {
+            let candidate = call_site(text, n);
+            if let Some((site, name, receiver, argument)) = candidate {
+                if argument && receiver == Receiver::Local && flow.bound(name) {
+                    return true;
+                }
                 let receiver = flow.receiver(text, n, &mut facts, receiver);
+                // A provider factory or a route builder runs after registration.
+                let lambda_body = init
+                    && !argument
+                    && ancestors(n)
+                        .take_while(|a| *a != decl)
+                        .any(|a| a.kind() == "function_expression");
                 let (line, col) = coordinates(text, site);
                 calls.push(Call {
                     confirmed: false,
@@ -178,12 +248,12 @@ pub fn collect(
                     file_mode: None,
                     operation: None,
                     effect: None,
-                    name: raw(text, site).into(),
+                    name: name.into(),
                     line,
                     col,
                     render: false,
-                    callback,
-                    lambda_body: false,
+                    callback: argument || lambda_body,
+                    lambda_body,
                     via: None,
                     immediate: false,
                     receiver,
@@ -199,7 +269,7 @@ pub fn collect(
             col,
             end: decl.end_position().row + 1,
             test,
-            parent: None,
+            parent,
             invokes_first: false,
             flow: vec![],
             calls,
@@ -213,6 +283,8 @@ pub fn link(files: &mut [Module], configs: &BTreeMap<PathBuf, config::ConfigFile
         .iter_mut()
         .filter(|m| language(&m.path) == Some("dart"))
     {
+        // Look up declaration roles by position during resolution, including cached files.
+        m.relations.sort_by_key(|r| (r.line, r.column));
         for import in &mut m.language.dart_imports {
             import.path = None;
             let src = &import.uri;
@@ -332,6 +404,31 @@ fn library_id(g: &Graph, file: usize, paths: &HashMap<PathBuf, usize>) -> usize 
         .unwrap_or(file)
 }
 
+// Fields and getters are values even if they have executable initializers.
+// A class name in an argument position denotes a Type, not a constructor tear-off.
+fn callable_target(g: &Graph, id: Id, c: &Call) -> bool {
+    let f = g.function(id);
+    let relations = &g.files[id.0].relations;
+    let at = (f.line, f.col);
+    let start = relations.partition_point(|r| (r.line, r.column) < at);
+    for r in relations[start..]
+        .iter()
+        .take_while(|r| (r.line, r.column) == at)
+    {
+        match r.kind.as_str() {
+            "initializer" | "accessor" => return false,
+            // A named factory and an instance field can share a name. Only
+            // the explicit class receiver can denote a constructor tear-off.
+            "constructor" if c.callback && !c.lambda_body => {
+                return !f.owner.is_empty()
+                    && matches!(&c.receiver, Receiver::Named(name) if name.rsplit('.').next() == Some(f.owner.as_str()));
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 pub fn resolve(
     g: &Graph,
     from: Id,
@@ -347,8 +444,19 @@ pub fn resolve(
     let mut found = None;
     for &id in ids {
         let f = g.function(id);
-        if language(&g.files[id.0].path) != Some("dart") {
+        if language(&g.files[id.0].path) != Some("dart") || !callable_target(g, id, c) {
             continue;
+        }
+        if let Some(parent) = f.parent {
+            if id.0 != from.0 || c.receiver != Receiver::Local {
+                continue;
+            }
+            if !std::iter::successors(Some(from.1), |i| m.functions.get(*i)?.parent)
+                .take(m.functions.len())
+                .any(|i| i == parent)
+            {
+                continue;
+            }
         }
         let path = &g.files[id.0].path;
         let local = id.0 == from.0 || library_id(g, id.0, paths) == source;
@@ -386,6 +494,7 @@ pub fn resolve(
             prefix = &import.alias;
         }
         let score = match &c.receiver {
+            Receiver::Local if f.parent.is_some() => 5,
             Receiver::Named(name)
                 if (!prefix.is_empty() && name == prefix && f.owner.is_empty())
                     || (prefix.is_empty() && name == &f.owner)
