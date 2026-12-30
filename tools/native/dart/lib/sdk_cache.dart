@@ -61,7 +61,7 @@ SummaryStore? sdkStore(String sdk, {bool create = false}) {
       hash = (hash ^ byte) * 0x100000001b3;
     }
     final id = hash.toRadixString(16).replaceFirst('-', '').padLeft(16, '0');
-    return SummaryStore.open(path, id);
+    return SummaryStore.open(path, id, cleanTemporary: create);
   } on FileSystemException {
     return null;
   }

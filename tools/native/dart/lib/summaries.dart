@@ -13,6 +13,9 @@ class SummaryStore implements ByteStore {
   static const _maxFiles = 2048;
   static final _key = RegExp(r'^[0-9a-f]{16,64}\.linked$');
   static final _name = RegExp(r'^v1-[0-9a-f]{16}-[0-9a-f]{16,64}\.linked$');
+  static final _temporary = RegExp(
+    r'^v1-[0-9a-f]{16}-[0-9a-f]{16,64}\.linked\.tmp-[0-9]+$',
+  );
   static final _validator = FileByteStoreValidator();
   final Directory _dir;
   final String _prefix;
@@ -29,6 +32,7 @@ class SummaryStore implements ByteStore {
     String? path,
     String? identity, {
     int budget = 96 << 20,
+    bool cleanTemporary = true,
   }) {
     if (path == null ||
         identity == null ||
@@ -43,14 +47,16 @@ class SummaryStore implements ByteStore {
       final result = SummaryStore._(dir, 'v1-$identity-', budget);
       final entries = <({String name, int size, DateTime time})>[];
       for (final file in dir.listSync(followLinks: false)) {
-        if (file is! File || !_name.hasMatch(p.basename(file.path))) continue;
+        if (file is! File) continue;
+        final name = p.basename(file.path);
+        if (!_name.hasMatch(name)) {
+          if (cleanTemporary && _temporary.hasMatch(name))
+            _removeAbandoned(file);
+          continue;
+        }
         final stat = file.statSync();
         if (stat.type != FileSystemEntityType.file) continue;
-        entries.add((
-          name: p.basename(file.path),
-          size: stat.size,
-          time: stat.modified,
-        ));
+        entries.add((name: name, size: stat.size, time: stat.modified));
         if (entries.length > _maxFiles + 1) return null;
       }
       entries.sort((a, b) => a.time.compareTo(b.time));
@@ -61,6 +67,25 @@ class SummaryStore implements ByteStore {
       return result;
     } on FileSystemException {
       return null;
+    }
+  }
+
+  // Allow time between exclusive creation and locking. An active writer
+  // retains its exclusive lock through the atomic rename, even on slow disks.
+  static void _removeAbandoned(File file) {
+    try {
+      if (DateTime.now().difference(file.lastModifiedSync()) <
+          const Duration(minutes: 5))
+        return;
+      final handle = file.openSync();
+      try {
+        handle.lockSync(FileLock.shared);
+        file.deleteSync();
+      } finally {
+        handle.closeSync();
+      }
+    } on FileSystemException {
+      // A concurrent writer or cleaner owns this entry.
     }
   }
 
@@ -126,8 +151,14 @@ class SummaryStore implements ByteStore {
         final data = Uint8List(name.length + bytes.length)
           ..setAll(0, name.codeUnits)
           ..setAll(name.length, bytes);
-        temp.writeAsBytesSync(_validator.wrapData(data));
-        temp.renameSync(file.path);
+        final handle = temp.openSync(mode: FileMode.writeOnly);
+        try {
+          handle.lockSync(FileLock.exclusive);
+          handle.writeFromSync(_validator.wrapData(data));
+          temp.renameSync(file.path);
+        } finally {
+          handle.closeSync();
+        }
         _used -= _sizes.remove(name) ?? 0;
         _sizes[name] = size;
         _used += size;

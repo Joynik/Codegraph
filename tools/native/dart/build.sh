@@ -12,6 +12,7 @@ dart test/graph.dart "$out/codegraph-native-dart"
 dart test/incremental.dart "$out/codegraph-native-dart"
 dart test/delta.dart "$out/codegraph-native-dart"
 dart test/retention.dart
+dart test/recovery.dart
 dart test/memory.dart
 dart test/sdk.dart "$out/codegraph-native-dart"
 python3 - "$out/LICENSE-dart" <<'PY'

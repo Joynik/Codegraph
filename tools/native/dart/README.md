@@ -23,8 +23,10 @@ See [Dart and Flutter](../../../docs/servers.md#dart-and-flutter) for settings a
 
 For a project watcher, `--watch ROOT` accepts one selection per line and emits one complete graph
 per line. EOF closes the session. The worker compares selected file contents with the last resolved
-sources. It applies changes to each analysis context and revisits affected libraries and their
-parts. A different selection rebuilds the contexts and file IDs.
+sources. It checks timestamps for imported Dart files outside the selection, excluding the SDK. It
+compares their contents after a metadata change and on timestamp ties. Each context receives the
+changed paths so the worker can revisit affected libraries and their parts. A different selection
+rebuilds the contexts and file IDs.
 
 Codegraph opts into incremental replies with `CODEGRAPH_DART_DELTAS=1`. The first selection returns
 a full version 3 graph with a revision. An empty request array then reuses that selection. A patch
@@ -38,7 +40,8 @@ releases the sent call and definition records. The analyzer has a 4 MiB memory c
 private disk cache. Rust supplies the directory and a namespace for the worker, SDK and package
 configuration. Only linked summaries from 4 KiB through 32 MiB including framing at the upper limit
 qualify. The disk cache evicts the oldest entries at 96 MiB or 2,048 files. Missing or damaged
-entries fall back to analysis. These limits do not cap the Dart heap.
+entries fall back to analysis. When a writable cache opens, it removes abandoned temporary files
+after five minutes. A file lock protects concurrent writes. These limits do not cap the Dart heap.
 
 After five seconds without requests, the worker clears linked models and prepares the library from
 the last edit. A part uses its owning library. Before any edits the worker uses the first resolved

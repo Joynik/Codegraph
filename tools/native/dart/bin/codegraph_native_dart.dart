@@ -136,7 +136,7 @@ class Collector extends RecursiveAstVisitor<void> {
   Collector(this.graph, this.file);
 
   // Keep closures under their enclosing callable. A closure in a field or
-  // top-level initializer executes later, so its calls are possible edges.
+  // top-level initializer can be called immediately or saved for later.
   void scope(
     AstNode node,
     int offset,
@@ -239,7 +239,16 @@ class Collector extends RecursiveAstVisitor<void> {
   @override
   void visitFunctionExpression(FunctionExpression n) {
     final old = deferred;
-    if (initializer) deferred = true;
+    if (initializer && !deferred) {
+      AstNode expression = n;
+      while (expression.parent is ParenthesizedExpression) {
+        expression = expression.parent!;
+      }
+      final invocation = expression.parent;
+      deferred =
+          invocation is! FunctionExpressionInvocation ||
+          invocation.function != expression;
+    }
     super.visitFunctionExpression(n);
     deferred = old;
   }
@@ -338,6 +347,7 @@ class Workspace {
   final ByteStore? summaries;
   int? recent;
   Graph? previous;
+  late DateTime lastPass;
 
   Workspace(this.root, this.sdk, {this.summaries});
 
@@ -400,6 +410,7 @@ class Workspace {
   }
 
   Future<Map<String, Object>> analyze(List<String> files, int? revision) async {
+    final started = DateTime.now();
     Set<int>? changed;
     var graph = previous;
     if (graph == null ||
@@ -426,6 +437,7 @@ class Workspace {
       if (revision != null) changed = affected;
     }
     await resolve(graph, collection!);
+    lastPass = started;
     return {
       'version': 3,
       'language': 'dart',
@@ -440,7 +452,7 @@ class Workspace {
 
   Future<Set<int>> refresh(
     Graph graph,
-    AnalysisContextCollection contexts,
+    AnalysisContextCollectionImpl contexts,
   ) async {
     // Compare contents, including same-size writes and atomic replacements.
     final changes = [
@@ -449,9 +461,38 @@ class Workspace {
             File(entry.key).readAsStringSync())
           entry.key,
     ];
+    // The driver's import graph also includes unselected barrels, parts and
+    // path dependencies. Check only files it actually loaded, excluding the
+    // SDK. Compare contents on timestamp ties and after atomic replacement.
+    final checked = <String>{};
+    final sdkPrefix = '$sdk${Platform.pathSeparator}';
+    final since = lastPass.millisecondsSinceEpoch;
+    for (final context in contexts.contexts) {
+      for (final known in context.driver.knownFiles) {
+        final path = known.path;
+        if (known.uri.scheme == 'dart' ||
+            path.startsWith(sdkPrefix) ||
+            !path.endsWith('.dart') ||
+            graph.ids.containsKey(path) ||
+            !checked.add(path))
+          continue;
+        final stat = FileStat.statSync(path);
+        final exists = stat.type == FileSystemEntityType.file;
+        if (exists != known.exists ||
+            (exists &&
+                (stat.modified.millisecondsSinceEpoch >= since ||
+                    stat.changed.millisecondsSinceEpoch >= since) &&
+                File(path).readAsStringSync() != known.content)) {
+          changes.add(path);
+        }
+      }
+    }
     if (changes.isEmpty) return {};
     recent = graph.ids[changes.first];
-    final affected = {for (final path in changes) graph.ids[path]!};
+    final affected = changes
+        .map((path) => graph.ids[path])
+        .whereType<int>()
+        .toSet();
     for (final context in contexts.contexts) {
       for (final path in changes) {
         context.changeFile(path);
