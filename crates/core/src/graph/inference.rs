@@ -58,6 +58,13 @@ pub trait Rules {
     }
     fn deref<'a>(&self, ty: &'a Ty) -> &'a Ty;
     fn project(&self, ty: &Ty, operation: &str) -> Option<Ty>;
+    fn binary(&self, _left: &Ty, _operator: &str, _right: Option<&Ty>) -> Option<Ty> {
+        None
+    }
+    /// Resolve inherited method parameters in the declaring class's type environment.
+    fn inherited_receiver(&self, _receiver: &Ty, _target: Id) -> Option<Ty> {
+        None
+    }
     fn borrowed_projection(&self, ty: &Ty, operation: &str) -> Option<Ty> {
         self.project(ty, operation)
     }
@@ -421,9 +428,13 @@ impl Engine<'_> {
                     .get(*parameter)?;
                 let mut env = Bindings::new();
                 if let Some(sig) = self.graph.files[id.0].facts.as_ref()?.returns.get(&id.1) {
+                    let receiver = receiver.as_ref().map(|r| self.rules.deref(r));
+                    let inherited = receiver
+                        .filter(|_| !sig.owner_generics.is_empty())
+                        .and_then(|r| self.rules.inherited_receiver(r, id));
                     env = sig.substitutions(
                         (from.0, id.0),
-                        receiver.as_ref().map(|r| self.rules.deref(r)),
+                        inherited.as_ref().or(receiver),
                         types,
                         args,
                         Some(*argument),
@@ -461,6 +472,11 @@ impl Engine<'_> {
                     );
                 }
                 sig.output.instantiate(target.0, &env, &mut 64)
+            }
+            Expr::Binary(a, op, b) => {
+                let left = eval(*a)?;
+                let right = b.and_then(eval);
+                self.rules.binary(&left, op, right.as_ref())
             }
             Expr::Join(a, b) => {
                 let left = eval(*a)?;
@@ -636,7 +652,17 @@ impl Engine<'_> {
                     .as_ref()
                     .filter(|_| self.graph.function(id).name == call.name)
                     .map(|r| self.rules.deref(r));
-                let env = sig.substitutions((from.0, id.0), receiver, types, args, None, eval)?;
+                let inherited = receiver
+                    .filter(|_| !sig.owner_generics.is_empty())
+                    .and_then(|r| self.rules.inherited_receiver(r, id));
+                let env = sig.substitutions(
+                    (from.0, id.0),
+                    inherited.as_ref().or(receiver),
+                    types,
+                    args,
+                    None,
+                    eval,
+                )?;
                 sig.output.instantiate(id.0, &env, &mut 64)
             }
         }?;
