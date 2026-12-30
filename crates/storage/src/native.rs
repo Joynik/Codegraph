@@ -379,6 +379,7 @@ impl Batch {
     }
 }
 pub(crate) fn names(m: &mut Module, text: &str) -> Result<()> {
+    let dart = language(&m.path) == Some("dart");
     let lines: Vec<_> = text.lines().collect();
     for f in &mut m.functions {
         ensure!(f.end <= lines.len(), "Native definition outside source");
@@ -394,7 +395,7 @@ pub(crate) fn names(m: &mut Module, text: &str) -> Result<()> {
             c.name = line[start..]
                 .trim_start_matches("r#")
                 .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .take_while(|c| c.is_alphanumeric() || *c == '_' || (dart && *c == '$'))
                 .collect();
             ensure!(!c.name.is_empty(), "invalid Native call name");
         }
