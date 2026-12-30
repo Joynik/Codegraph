@@ -146,7 +146,18 @@ pub(super) fn output(facts: &mut Facts, text: &str, sig: Node, index: usize, own
         .map(|p| {
             children(p)
                 .find(|v| v.kind() == "type")
-                .and_then(|v| ty(text, v))
+                .and_then(|v| {
+                    if let Some(fun) = v.named_child(0).filter(|f| f.kind() == "function_type")
+                        && children(fun).any(|n| {
+                            n.kind() == "parameter_type_list" && n.named_child_count() == 0
+                        })
+                    {
+                        let mut t = Ty::named("Function");
+                        t.1.push(ty(text, fun.named_child(0)?)?);
+                        return Some(t);
+                    }
+                    ty(text, v)
+                })
                 .unwrap_or_default()
         })
         .collect();
@@ -326,6 +337,35 @@ impl<'a> Scope<'a> {
                     Expr::Associated(self.owner.clone(), name.into())
                 }
             }
+            "type_cast_expression" => Expr::Known(promotions::cast_type(text, n)?),
+            "decimal_floating_point_literal" | "double_literal" => Expr::Known(Ty::named("double")),
+            "decimal_integer_literal" | "hex_integer_literal" => Expr::Known(Ty::named("int")),
+            "multiplicative_expression" | "additive_expression" => {
+                let op = field(text, n, "operator")?;
+                if !matches!(op, "+" | "-" | "*" | "/" | "%") {
+                    return None;
+                }
+                Expr::Project(
+                    self.expr(text, n.named_child(0)?, facts, d)?,
+                    format!("operator {op}"),
+                )
+            }
+            "constructor_tearoff" => {
+                let name = raw(text, n).strip_suffix(".new")?;
+                let mut t = Ty::named("Function");
+                t.1.push(Ty::named(name));
+                Expr::Known(t)
+            }
+            "function_expression"
+                if n.child_by_field_name("parameters")?.named_child_count() == 0 =>
+            {
+                let body = n.child_by_field_name("body")?;
+                if !raw(text, body).trim_start().starts_with("=>") {
+                    return None;
+                }
+                let value = self.expr(text, body.named_child(0)?, facts, d)?;
+                Expr::Project(value, "factory".into())
+            }
             "if_null_expression" => Expr::Join(
                 self.expr(text, n.named_child(0)?, facts, d)?,
                 self.expr(text, n.named_child(1)?, facts, d)?,
@@ -490,6 +530,13 @@ impl<'a> Scope<'a> {
     }
     pub fn visit(&mut self, text: &'a str, n: Node, facts: &mut Facts) {
         self.locals.advance(n.start_byte());
+        promotions::at(text, n, |name, ty, end, declared| {
+            if declared || self.bound(name) {
+                let key = facts.push(Expr::Known(ty));
+                self.locals.bind(n.start_byte(), name, key, end);
+                self.locals.advance(n.start_byte());
+            }
+        });
         if n.kind() == "for_statement"
             && let Some(name) = field(text, n, "name")
             && let Some(value) = n.child_by_field_name("value")
@@ -620,7 +667,7 @@ impl<'a> Scope<'a> {
 
 pub struct DartRules<'a> {
     pub graph: &'a Graph,
-    pub(super) apis: Vec<Option<&'a external::Api>>,
+    pub(super) apis: external::Summaries<'a>,
     pub paths: &'a HashMap<PathBuf, usize>,
     pub names: &'a HashMap<String, Vec<Id>>,
 }
@@ -644,7 +691,10 @@ impl DartRules<'_> {
         else {
             return None;
         };
-        (library == target).then(|| Ty::named(result).with_origin(t.2))
+        // Flutter libraries can re-export both the receiver and its result
+        // from distinct source files (for example a gesture and its offset).
+        let shared = self.apis.shared(t.2, library, target, &t.0, result);
+        (library == target || shared).then(|| Ty::named(result).with_origin(t.2))
     }
     // External classes have no local declaration. Require a shared import
     // for the receiver and extension, except for implicitly imported core types.
@@ -878,8 +928,17 @@ impl inference::Rules for DartRules<'_> {
         Some(())
     }
     fn project(&self, t: &Ty, op: &str) -> Option<Ty> {
+        if op == "factory" {
+            return Some(Ty("Function".into(), vec![t.clone()], t.2));
+        }
         if self.declaration(t).is_some() {
             return None;
+        }
+        if op.starts_with("operator ") {
+            if t.0 == "double" || (op == "operator /" && matches!(t.0.as_str(), "int" | "num")) {
+                return Some(Ty::named("double").with_origin(t.2));
+            }
+            return self.external_member(t, op);
         }
         match (t.0.as_str(), op) {
             ("List" | "Set" | "Iterable", "element" | "first" | "last" | "single")
@@ -904,6 +963,7 @@ impl inference::Rules for DartRules<'_> {
         receiver: Option<&Ty>,
         types: &[Ty],
         pos: (usize, usize),
+        argument: &mut dyn FnMut(usize) -> Option<Ty>,
     ) -> Option<Ty> {
         if let Some(t) = receiver
             && self.declaration(t).is_none()
@@ -930,7 +990,7 @@ impl inference::Rules for DartRules<'_> {
                 return self.project(t, "element");
             }
         }
-        let mut result = self.external_callback(from.0, c, types, pos)?;
+        let mut result = self.external_callback(from.0, c, types, pos, argument)?;
         self.fill_defaults(&mut result, &mut 64)?;
         Some(result)
     }

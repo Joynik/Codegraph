@@ -87,7 +87,7 @@ impl Packages {
         // Refuse evidence that the same bounded snapshot cannot validate.
         let mut budget = 16384;
         roots.retain(|name, dir| {
-            name.hash(h);
+            (name.as_str(), dir.as_path()).hash(h);
             dir.canonicalize().ok().as_ref() == Some(dir)
                 && stamp_dir(dir, h, &mut budget, 32).is_some()
         });
@@ -136,7 +136,16 @@ fn stamp_dir(dir: &Path, h: &mut DefaultHasher, budget: &mut usize, depth: usize
             stamp_dir(&entry.path(), h, budget, depth - 1)?;
         } else if kind.is_file() && entry.path().extension().is_some_and(|e| e == "dart") {
             let meta = entry.metadata().ok()?;
-            (name, meta.len(), meta.modified().ok()?).hash(h);
+            use std::os::unix::fs::MetadataExt;
+            (
+                name,
+                meta.len(),
+                meta.ino(),
+                meta.ctime(),
+                meta.ctime_nsec(),
+                meta.modified().ok()?,
+            )
+                .hash(h);
         }
     }
     Some(())

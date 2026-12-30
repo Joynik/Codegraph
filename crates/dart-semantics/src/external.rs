@@ -4,6 +4,7 @@ use codegraph_model::dart::{External, Parameter};
 use inference::{Expr, Ty};
 use std::{
     collections::{BTreeSet, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     path::Path,
 };
 mod packages;
@@ -21,7 +22,13 @@ fn manifest(g: &Graph, path: &Path) -> Option<PathBuf> {
 }
 
 /// A package owns one summary, shared by every file in its library namespace.
-pub(super) fn summaries(g: &Graph) -> Vec<Option<&Api>> {
+pub(super) struct Summaries<'a> {
+    by_file: Vec<Option<&'a Api>>,
+    names: HashSet<&'a str>,
+    resolved: std::cell::RefCell<HashMap<(usize, String), Option<&'a External>>>,
+}
+
+pub(super) fn summaries(g: &Graph) -> Summaries<'_> {
     let by_package: HashMap<_, _> = g
         .files
         .iter()
@@ -33,7 +40,13 @@ pub(super) fn summaries(g: &Graph) -> Vec<Option<&Api>> {
             Some((manifest(g, &m.path)?, api))
         })
         .collect();
-    g.files
+    let names = by_package
+        .values()
+        .flat_map(|api| api.values())
+        .flat_map(|s| s.keys().map(String::as_str))
+        .collect();
+    let by_file = g
+        .files
         .iter()
         .map(|m| {
             if by_package.is_empty() || m.language.dart_scope.is_none() {
@@ -41,7 +54,12 @@ pub(super) fn summaries(g: &Graph) -> Vec<Option<&Api>> {
             }
             by_package.get(&manifest(g, &m.path)?).copied()
         })
-        .collect()
+        .collect();
+    Summaries {
+        by_file,
+        names,
+        resolved: Default::default(),
+    }
 }
 #[derive(Default)]
 struct Unit {
@@ -71,6 +89,18 @@ fn requested(m: &Module, wanted: &mut BTreeSet<String>) {
             .values()
             .filter_map(|s| s.rsplit('.').next().map(str::to_owned)),
     );
+    // A member chain may start on an SDK class with no local extension.
+    for e in &facts.expressions {
+        if let Expr::Field(key, _) = e
+            && let Some(Expr::Known(ty)) = facts.expressions.get(*key as usize)
+            && let Some(name) =
+                ty.0.rsplit('.')
+                    .next()
+                    .filter(|n| n.starts_with(char::is_uppercase))
+        {
+            wanted.insert(name.to_owned());
+        }
+    }
     let sites: HashSet<_> = facts
         .expressions
         .iter()
@@ -96,7 +126,9 @@ fn requested(m: &Module, wanted: &mut BTreeSet<String>) {
 fn relevant(text: &str, wanted: &BTreeSet<String>) -> bool {
     text.lines().any(|l| {
         let line = l.trim_start();
-        if line.starts_with("export ") || line.starts_with("part ") {
+        if line.starts_with("export ")
+            || (line.starts_with("part ") && !line.starts_with("part of "))
+        {
             return true;
         }
         if line.starts_with('/') {
@@ -161,70 +193,87 @@ fn lookup(
         queue.extend(unit.exports.iter().map(|(link, _)| link.clone()));
         units.insert(uri, unit);
     }
-    let mut result = BTreeMap::new();
-    for original in uris {
-        let Some(start) = resolve_uri("", original) else {
-            continue;
-        };
-        let mut symbols = Symbols::new();
-        for name in wanted {
-            let mut stack = vec![&start];
-            let mut visited = HashSet::new();
-            while let Some(uri) = stack.pop() {
-                if !visited.insert(uri) {
-                    continue;
-                }
-                let Some(unit) = units.get(uri) else { continue };
-                if let Some(symbol) = unit.symbols.get(name) {
-                    if symbols.get(name).is_some_and(|v| v != symbol) {
-                        symbols.remove(name);
-                        break;
-                    }
-                    symbols.insert(name.clone(), symbol.clone());
-                } else {
-                    stack.extend(
-                        unit.exports
-                            .iter()
-                            .filter(|(_, spec)| visible(spec, name))
-                            .map(|(u, _)| u),
-                    );
-                }
-            }
+    // Propagate only declarations that actually exist. Searching each barrel
+    // separately for every missing name is expensive on the Flutter SDK.
+    let mut reverse = HashMap::<_, Vec<_>>::new();
+    let mut pending = Vec::new();
+    for (uri, unit) in &units {
+        for (export, spec) in &unit.exports {
+            reverse.entry(export).or_default().push((uri, spec));
         }
-        if !symbols.is_empty() {
-            result.insert(original.clone(), symbols);
+        for (name, symbol) in &unit.symbols {
+            pending.push((uri, name, symbol));
         }
     }
-    result
+    let mut exported = HashMap::<_, BTreeMap<_, Option<&External>>>::new();
+    while let Some((uri, name, symbol)) = pending.pop() {
+        let table = exported.entry(uri).or_default();
+        if let Some(known) = table.get_mut(name) {
+            if known.is_none() || *known == Some(symbol) {
+                continue;
+            }
+            *known = None;
+        } else {
+            table.insert(name, Some(symbol));
+        }
+        for &(parent, spec) in reverse.get(uri).into_iter().flatten() {
+            if !units[parent].symbols.contains_key(name) && visible(spec, name) {
+                pending.push((parent, name, symbol));
+            }
+        }
+    }
+    uris.iter()
+        .filter_map(|original| {
+            let start = resolve_uri("", original)?;
+            let table = exported.get(&start)?;
+            let symbols = table
+                .iter()
+                .filter_map(|(&k, v)| Some((k.clone(), (*v)?.clone())))
+                .collect::<Symbols>();
+            (!symbols.is_empty()).then(|| (original.clone(), symbols))
+        })
+        .collect()
 }
 
-pub fn dependencies(root: &Path, g: &mut Graph) -> BTreeSet<PathBuf> {
+pub fn has_cache(m: &Module) -> bool {
+    m.language
+        .dart_scope
+        .as_ref()
+        .is_some_and(|s| s.external_key.is_some())
+}
+
+pub fn dependencies(
+    root: &Path,
+    g: &mut Graph,
+    stamps: &BTreeMap<PathBuf, u64>,
+    mut replaced: Vec<Module>,
+) -> BTreeSet<PathBuf> {
     let mut derived = BTreeSet::new();
+    let mut cache = HashMap::new();
+    for m in g.files.iter_mut().chain(&mut replaced) {
+        if let Some(scope) = m.language.dart_scope.as_mut() {
+            let api = std::mem::take(&mut scope.external);
+            if let Some(key) = scope.external_key.take() {
+                cache.insert(key, api);
+            }
+        }
+    }
     let mut groups = BTreeMap::<_, Vec<usize>>::new();
-    for (i, m) in g.files.iter_mut().enumerate() {
-        let Some(scope) = m.language.dart_scope.as_mut() else {
-            continue;
-        };
-        scope.external.clear();
-        if let Some(path) = m
-            .path
-            .ancestors()
-            .skip(1)
-            .map(|p| p.join("pubspec.yaml"))
-            .find(|p| g.configs.contains_key(p))
+    for (i, m) in g.files.iter().enumerate() {
+        if m.language.dart_scope.is_some()
+            && let Some(path) = manifest(g, &m.path)
         {
             groups.entry(path).or_default().push(i);
         }
     }
     for (file, files) in groups {
-        let Some(packages) = Packages::load(root, &file, &mut Default::default()) else {
-            continue;
-        };
         let mut wanted = BTreeSet::new();
         let mut uris = BTreeSet::new();
+
         for &i in &files {
             let m = &g.files[i];
             requested(m, &mut wanted);
+
             uris.extend(
                 m.language
                     .dart_imports
@@ -233,29 +282,59 @@ pub fn dependencies(root: &Path, g: &mut Graph) -> BTreeSet<PathBuf> {
                     .filter(|u| u.starts_with("package:") || u == "dart:ui"),
             );
         }
-        // Keep one stable owner. An edit in another file can change the set
-        // of requested symbols, so this module must also be in the overlay.
+        if wanted.is_empty() || wanted.len() > 1024 || uris.len() > 2048 {
+            continue;
+        }
         let owner = *files.iter().min_by_key(|&&i| &g.files[i].path).unwrap();
         let m = &mut g.files[owner];
-        derived.insert(m.path.clone());
-        if !wanted.is_empty()
-            && wanted.len() <= 1024
-            && uris.len() <= 2048
-            && let Some(scope) = m.language.dart_scope.as_mut()
-        {
+        let Some(scope) = m.language.dart_scope.as_mut() else {
+            continue;
+        };
+        // Snapshot stamps include pubspec, package mapping and library metadata.
+        // Keep the summary inside the checksummed index, including negative results.
+        let mut h = DefaultHasher::new();
+        (&file, stamps.get(&file), &wanted, &uris).hash(&mut h);
+        let key = h.finish();
+        if let Some(api) = cache.remove(&key) {
+            scope.external = api;
+        } else if let Some(packages) = Packages::load(root, &file, &mut Default::default()) {
             scope.external = lookup(&packages, &uris, &wanted);
+        } else {
+            continue;
         }
+        scope.external_key = Some(key);
+        derived.insert(m.path.clone());
     }
     derived
 }
 
-impl flow::DartRules<'_> {
-    // Follow local barrels as well as package exports. Compare declaring libraries,
-    // never just the spelling of a class or the import prefix.
-    pub(super) fn external(&self, file: usize, label: &str) -> Option<&External> {
-        let symbols = self.apis[file]?;
+impl<'a> flow::DartRules<'a> {
+    pub(super) fn external(&self, file: usize, label: &str) -> Option<&'a External> {
         let (alias, name) = label.split_once('.').unwrap_or(("", label));
+        if !self.apis.names.contains(name) {
+            return None;
+        }
+        let symbols = self.apis.by_file[file]?;
         let lib = library_id(self.graph, file, self.paths);
+        let key = (lib, label.to_owned());
+        if let Some(hit) = self.apis.resolved.borrow().get(&key) {
+            return *hit;
+        }
+        let result = self.find_external(symbols, lib, alias, name);
+        let mut resolved = self.apis.resolved.borrow_mut();
+        if resolved.len() < 16384 {
+            resolved.insert(key, result);
+        }
+        result
+    }
+
+    fn find_external(
+        &self,
+        symbols: &'a Api,
+        lib: usize,
+        alias: &str,
+        name: &str,
+    ) -> Option<&'a External> {
         let mut stack = vec![lib];
         let mut visited = HashSet::new();
         let mut found = None;
@@ -291,6 +370,7 @@ impl flow::DartRules<'_> {
         call: &Call,
         types: &[Ty],
         pos: (usize, usize),
+        argument: &mut dyn FnMut(usize) -> Option<Ty>,
     ) -> Option<Ty> {
         let label = match &call.receiver {
             Receiver::Local => call.name.clone(),
@@ -301,10 +381,41 @@ impl flow::DartRules<'_> {
             return None;
         };
         match callbacks.iter().find(|(i, _)| *i == pos.0)?.1.get(pos.1)? {
-            Parameter::Generic(i) => types
-                .get(*i)?
-                .instantiate(file, &Default::default(), &mut 64),
+            Parameter::Generic { index, inputs } => {
+                use codegraph_model::dart::Input;
+                if !types.is_empty() {
+                    return types
+                        .get(*index)?
+                        .instantiate(file, &Default::default(), &mut 64);
+                }
+                let mut inferred = None;
+                for arg in inputs {
+                    let t = match *arg {
+                        Input::Value(i) => argument(i)?,
+                        Input::Factory(i) => {
+                            let factory = argument(i)?;
+                            if factory.0 != "Function" {
+                                return None;
+                            }
+                            factory.1.into_iter().next()?
+                        }
+                    };
+                    if inferred.as_ref().is_some_and(|v| v != &t) {
+                        return None;
+                    }
+                    inferred = Some(t);
+                }
+                inferred
+            }
             Parameter::Declared { library, name } => {
+                let prefix = label.split_once('.').map(|(prefix, _)| prefix);
+                let qualified = prefix.map_or_else(|| name.clone(), |a| format!("{a}.{name}"));
+                if let Some(External::Class { library: decl, .. }) = self.external(file, &qualified)
+                    && decl == library
+                    && libraries::declaration(self.graph, self.paths, file, &qualified).is_none()
+                {
+                    return Some(Ty::named(&qualified).with_origin(file));
+                }
                 let (key, path) = library.strip_prefix("package:")?.split_once('/')?;
                 let root = self.graph.files[file]
                     .path
@@ -325,5 +436,25 @@ impl flow::DartRules<'_> {
             }
             Parameter::Unknown => None,
         }
+    }
+}
+
+impl Summaries<'_> {
+    pub(super) fn shared(
+        &self,
+        file: usize,
+        left: &str,
+        right: &str,
+        owner: &str,
+        result: &str,
+    ) -> bool {
+        let Some(api) = self.by_file[file] else {
+            return false;
+        };
+        let class = owner.rsplit('.').next().unwrap_or(owner);
+        api.values().any(|s| {
+            matches!(s.get(class),Some(External::Class{library,..}) if library==left)
+                && matches!(s.get(result),Some(External::Class{library,..}) if library==right)
+        })
     }
 }

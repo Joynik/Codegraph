@@ -2,6 +2,7 @@
 pub mod external;
 pub mod flow;
 mod libraries;
+mod promotions;
 use codegraph_api::{Frontend, Receiver, single};
 use codegraph_core::graph::*;
 use codegraph_project::language;

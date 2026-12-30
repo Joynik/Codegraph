@@ -1,6 +1,6 @@
 //! Extract declarations only. Bodies never become indexed definitions.
 use super::*;
-use codegraph_model::dart::Parameter;
+use codegraph_model::dart::Input;
 
 fn callback_types(text: &str, node: Node) -> Option<Vec<String>> {
     let fun = node
@@ -39,6 +39,14 @@ fn class_members(text: &str, class: Node, name: &str) -> BTreeMap<String, String
                     members.insert(raw(text, id).into(), name.into());
                 }
             }
+            "operator_signature" => {
+                if let (Some(op), Some(result)) =
+                    (field(text, n, "operator"), field(text, n, "return_type"))
+                {
+                    members.insert(format!("operator {op}"), result.to_owned());
+                }
+                return false;
+            }
             "function_signature" | "getter_signature" => {
                 if let Some(id) = field(text, n, "name") {
                     members.insert(
@@ -76,6 +84,15 @@ fn class_members(text: &str, class: Node, name: &str) -> BTreeMap<String, String
     members
 }
 
+fn factory_result<'a>(text: &'a str, t: Node) -> Option<&'a str> {
+    let fun = t.named_child(0).filter(|n| n.kind() == "function_type")?;
+    let list = children(fun).find(|n| n.kind() == "parameter_type_list")?;
+    if list.named_child_count() != 0 {
+        return None;
+    }
+    Some(raw(text, children(fun).find(|n| n.kind() == "type")?))
+}
+
 pub(super) fn parse(
     text: &str,
     root: Node,
@@ -86,6 +103,7 @@ pub(super) fn parse(
     let mut unit = Unit::default();
     let mut imports = vec![];
     let mut aliases = HashMap::new();
+    let mut factories = HashMap::new();
     for n in children(root) {
         match n.kind() {
             "import_or_export" | "part_directive" => {
@@ -130,7 +148,16 @@ pub(super) fn parse(
                         .find(|n| n.kind() == "type")
                         .and_then(|t| callback_types(text, t))
                 {
-                    aliases.insert(raw(text, id), (flow::parameters(text, n), args));
+                    let vars = flow::parameters(text, n);
+                    if args.is_empty()
+                        && let Some(out) = children(n)
+                            .find(|c| c.kind() == "type")
+                            .and_then(|t| factory_result(text, t))
+                        && let Some(i) = vars.iter().position(|v| v == out)
+                    {
+                        factories.insert(raw(text, id), i);
+                    }
+                    aliases.insert(raw(text, id), (vars, args));
                 }
             }
             "class_declaration" => {
@@ -159,6 +186,32 @@ pub(super) fn parse(
         let Some(args) = children(sig).find(|v| v.kind() == "formal_parameter_list") else {
             continue;
         };
+        let mut inputs = HashMap::<String, Vec<Input>>::new();
+        for (i, p) in children(args)
+            .filter(|p| p.kind() == "formal_parameter")
+            .take(8)
+            .enumerate()
+        {
+            let Some(t) = children(p).find(|c| c.kind() == "type") else {
+                continue;
+            };
+            let (name, input) = if let Some(ret) = factory_result(text, t) {
+                (ret.to_owned(), Input::Factory(i))
+            } else if let Some(ty) = flow::ty(text, t) {
+                if let Some(arg) = factories.get(ty.0.as_str()).and_then(|&j| ty.1.get(j)) {
+                    (arg.0.clone(), Input::Factory(i))
+                } else if ty.1.is_empty() {
+                    (ty.0, Input::Value(i))
+                } else {
+                    continue;
+                }
+            } else {
+                continue;
+            };
+            if generics.contains(&name) {
+                inputs.entry(name).or_default().push(input);
+            }
+        }
         for (index, p) in children(args)
             .filter(|v| v.kind() == "formal_parameter")
             .take(32)
@@ -190,9 +243,20 @@ pub(super) fn parse(
                 .into_iter()
                 .map(|param| {
                     if let Some(i) = generics.iter().position(|g| g == &param) {
-                        return Parameter::Generic(i);
+                        return Parameter::Generic {
+                            index: i,
+                            inputs: inputs.get(&param).cloned().unwrap_or_default(),
+                        };
                     }
                     let (prefix, name) = param.split_once('.').unwrap_or(("", &param));
+                    if prefix.is_empty()
+                        && matches!(unit.symbols.get(name), Some(External::Class { .. }))
+                    {
+                        return Parameter::Declared {
+                            library: uri.to_owned(),
+                            name: name.to_owned(),
+                        };
+                    }
                     let Some((_, lib, _)) = single(
                         imports
                             .iter()
