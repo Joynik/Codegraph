@@ -66,6 +66,20 @@ pub trait Rules {
     fn expected_argument(&self, _: &Ty, _: &str, _: usize) -> Option<Ty> {
         None
     }
+    /// Context from a callable outside the indexed graph.
+    fn callback(
+        &self,
+        _from: Id,
+        _call: &Call,
+        _receiver: Option<&Ty>,
+        _types: &[Ty],
+        _position: (usize, usize),
+    ) -> Option<Ty> {
+        None
+    }
+    fn external_field(&self, _receiver: &Ty, _name: &str) -> Option<Ty> {
+        None
+    }
     fn uses_argument(&self, method: &str) -> bool;
     fn intrinsic(
         &self,
@@ -380,8 +394,17 @@ impl Engine<'_> {
                 };
                 let c = self.call_at(from, *site)?;
                 let receiver = object.and_then(&mut eval);
-                let id =
-                    c.to.or_else(|| self.rules.site_method(from, receiver.as_ref()?, c))?;
+                let Some(id) =
+                    c.to.or_else(|| self.rules.site_method(from, receiver.as_ref()?, c))
+                else {
+                    return self.rules.callback(
+                        from,
+                        c,
+                        receiver.as_ref(),
+                        types,
+                        (*argument, *parameter),
+                    );
+                };
                 let param = self.graph.files[id.0]
                     .facts
                     .as_ref()?
@@ -560,7 +583,9 @@ impl Engine<'_> {
                 if ty.is_tuple() {
                     return ty.1.get(name.parse::<usize>().ok()?).cloned();
                 }
-                let (file, owner) = self.rules.field_declaration(ty, name)?;
+                let Some((file, owner)) = self.rules.field_declaration(ty, name) else {
+                    return self.rules.external_field(ty, name);
+                };
                 let facts = self.graph.files[file].facts.as_ref()?;
                 let (vars, fields) = facts.fields.get(&owner)?;
                 let env = vars.iter().cloned().zip(ty.1.iter().cloned()).collect();
