@@ -21,7 +21,7 @@ indexing.
 
 See [Dart and Flutter](../../../docs/servers.md#dart-and-flutter) for settings and limits.
 
-For a project watcher, `--watch ROOT` accepts one selection per line and emits one complete
-graph per line. EOF closes the session. The worker compares selected file contents with the
-last resolved sources. It applies changes to each analysis context and revisits affected
-libraries and their parts. A different selection rebuilds the contexts and file IDs.
+For a project watcher, `--watch ROOT` accepts one selection per line and emits one complete graph
+per line. EOF closes the session. The worker compares selected file contents with the last resolved
+sources. It applies changes to each analysis context and revisits affected libraries and their
+parts. A different selection rebuilds the contexts and file IDs.
