@@ -1,13 +1,13 @@
 # Analysis modes
 # syntax  - Build and query the graph with Tree-sitter alone.
-# native  - Build a saved graph with the language worker, without LSP (Rust and Python).
+# native  - Build a saved graph with the language worker, without LSP (Rust, Python and Dart).
 # indexed - Add LSP results during indexing and watching. Queries use the saved graph.
 # dynamic - Also ask LSP when a query needs more information. Save verified links for reuse.
 # LSP modes use syntax when LSP is disabled, unconfigured or unavailable.
 # Dynamic with a native backend refreshes a missing or stale graph on demand.
 
 # Codegraph manages this version. Do not change it manually.
-config_version = 12
+config_version = 13
 
 [global]
 # Include source excerpts in compact impact, callers and callees results.
@@ -183,9 +183,9 @@ dynamic_fallback = false
 # idle_timeout = 30
 
 [dart]
-# Choose syntax, indexed or dynamic. For indexed and dynamic, uncomment
-# both enabled and command in [dart-lsp]. If LSP is disabled, the command
-# is missing or the server is unavailable, Codegraph uses syntax.
+# Choose syntax, native, indexed or dynamic. Native uses codegraph-native-dart.
+# For LSP, uncomment both enabled and command in [dart-lsp].
+# If the worker or server is unavailable, Codegraph uses syntax.
 mode = "syntax"
 
 # In indexed mode, use dynamic queries when the watcher is unavailable.
@@ -193,6 +193,14 @@ dynamic_fallback = false
 
 # Select the syntax parser.
 # syntax = "tree-sitter"
+
+[dart-native]
+# Total worker time budget in seconds.
+# timeout = 300
+
+[dart-dynamic]
+# Choose lsp (default) or native for dynamic mode and dynamic_fallback.
+# backend = "lsp"
 
 [dart-lsp]
 # Use the Dart SDK language server for Dart and Flutter projects.
