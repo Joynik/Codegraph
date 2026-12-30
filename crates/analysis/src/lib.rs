@@ -54,8 +54,11 @@ impl codegraph_storage::Backend for graph::Graph {
         codegraph_dart_semantics::external::manifest_stamp(root, file, stamp)
     }
     #[cfg(feature = "dart")]
-    fn dependencies(root: &std::path::Path, graph: &mut codegraph_core::graph::Graph) {
-        codegraph_dart_semantics::external::dependencies(root, graph);
+    fn dependencies(
+        root: &std::path::Path,
+        graph: &mut codegraph_core::graph::Graph,
+    ) -> std::collections::BTreeSet<std::path::PathBuf> {
+        codegraph_dart_semantics::external::dependencies(root, graph)
     }
     fn configuration(path: &std::path::Path) -> bool {
         graph::config::supported(path)
