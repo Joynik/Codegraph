@@ -2672,3 +2672,42 @@ fn dart_index_keeps_explicit_constructor_arguments() {
         serde_json::json!([[["main.dart", 3, 23], ["main.dart", 2, 12]]])
     );
 }
+
+#[test]
+fn review_regression_dynamic_dart_value_references_are_not_callbacks() {
+    let d = fixture();
+    let p = d.path();
+    fs::write(
+        p.join("server.toml"),
+        "[dart]\nmode='dynamic'\n[dart-lsp]\nenabled=true\ncommand=['python3','peer.py']",
+    )
+    .unwrap();
+    fs::write(p.join("pubspec.yaml"), "name: demo\n").unwrap();
+    fs::write(
+        p.join("main.dart"),
+        "void use(int i){}\nfinal int  emit=1;\nvoid send(){use(emit);}\n",
+    )
+    .unwrap();
+    let query = |op: &str, target: &str| {
+        run(
+            p,
+            &[
+                op,
+                target,
+                "--lang",
+                "dart",
+                "--idle",
+                "0",
+                "--include-possible",
+                "--json",
+            ],
+        )
+    };
+    let def = query("def", "main.dart:3:17");
+    assert!(def.contains("main.dart:2:12"), "{def}");
+    let calls = query("callees", "send");
+    assert!(
+        calls.contains("use") && !calls.contains("callback"),
+        "{calls}"
+    );
+}

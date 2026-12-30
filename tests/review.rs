@@ -531,3 +531,15 @@ fn snapshot_keeps_parent_and_nested_ignore_rules_across_branches() {
     let next = p.text(&["index", "--syntax-only"]);
     assert!(next.contains("updated=2"), "{next}");
 }
+
+#[test]
+fn review_regression_static_refs_count_every_omitted_site() {
+    let project = Project::new();
+    project.write(
+        "calls.py",
+        "def target(): pass\ndef caller():\n    target()\n    target()\n    target()\n    target()\n    target()\n",
+    );
+    let report = project.json(&["refs", "target", "--max-results", "1"]);
+    assert_eq!(report["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(report["omitted"], 4);
+}

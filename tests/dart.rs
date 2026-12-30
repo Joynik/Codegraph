@@ -1504,3 +1504,130 @@ void main(List<Item> list, Iterator<Other> items) {
     )];
     assert_eq!(links(&files, "main"), ["Item.save", "Other.save"]);
 }
+
+#[test]
+fn review_regression_route_uses_the_screen_after_an_import_prefix() {
+    inspect(
+        r#"
+import 'package:go_router/go_router.dart';
+import 'screens.dart' as screens;
+final route = GoRoute(path: '/home', builder: (_, _) => const screens.Home());
+"#,
+        |g| {
+            let routes = g
+                .files
+                .iter()
+                .flat_map(|m| &m.relations)
+                .filter(|r| r.kind == "route")
+                .map(|r| (r.symbol.as_str(), r.detail.as_str()))
+                .collect::<Vec<_>>();
+            assert_eq!(routes, [("Home", "/home")]);
+        },
+    );
+}
+
+fn external_point_package(declaration: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = base.join("app");
+    fs::create_dir_all(root.join(".dart_tool")).unwrap();
+    fs::create_dir_all(base.join("helper/lib")).unwrap();
+    fs::write(
+        root.join("pubspec.yaml"),
+        "name: app\ndependencies:\n  helper: any\n",
+    )
+    .unwrap();
+    fs::write(root.join(".dart_tool/package_config.json"),
+        r#"{"configVersion":2,"packages":[{"name":"helper","rootUri":"../../helper","packageUri":"lib/"}]}"#).unwrap();
+    fs::write(base.join("helper/pubspec.yaml"), "name: helper\n").unwrap();
+    fs::write(base.join("helper/lib/api.dart"), declaration).unwrap();
+    fs::write(root.join("main.dart"),
+        "import 'package:helper/api.dart'; extension Pretty on Point {void draw(){}} void main(Point p){p.next().draw();}").unwrap();
+    (dir, root)
+}
+
+fn resolves_draw(index: &Index) -> bool {
+    let graph = index.graph().unwrap();
+    graph.definitions().any(|(_, f)| {
+        f.name == "main"
+            && f.calls.iter().any(|c| {
+                c.to.is_some_and(|id| graph.function(id).label() == "Pretty.draw")
+            })
+    })
+}
+
+#[test]
+fn review_regression_isolated_index_does_not_resolve_external_packages() {
+    let (_dir, root) = external_point_package("class Point { Point next() => this; }");
+    Index::refresh(&root).unwrap();
+    assert!(resolves_draw(&Index::require(&root).unwrap()));
+    assert!(!resolves_draw(&Index::isolated(&root).unwrap()));
+}
+
+#[test]
+fn review_regression_comments_preserve_dart_type_promotions() {
+    let src = r#"
+class A { void go(){} }
+class B { void go(){} }
+void main(Object x, Object y) {
+ if (x is! A) return;
+ // Keep the promoted type.
+ /* another comment */
+ x.go();
+ y as B;
+ // Cast confirmed.
+ y.go();
+}
+"#;
+    assert_eq!(links(&[("a.dart", src)], "main"), ["A.go", "B.go"]);
+}
+
+#[test]
+fn review_regression_math_constants_do_not_hide_static_fields() {
+    let src = "class A {void run(){}} class B {static final A e = A();} void main(){ B.e.run(); }";
+    assert_eq!(links(&[("a.dart", src)], "main"), ["A.run"]);
+}
+
+#[test]
+fn review_regression_immediate_initializer_closures_keep_direct_edges() {
+    let src =
+        "int load()=>1; final value = (() => load())(); final later = () => (() => load())();";
+    let files = [("a.dart", src)];
+    assert_eq!(links(&files, "value"), ["load"]);
+    assert_eq!(links(&files, "later"), ["callback load"]);
+}
+
+#[test]
+fn review_regression_local_router_is_not_a_go_router_import() {
+    for directive in ["export", "import"] {
+        inspect(
+            &format!(
+                r#"
+{directive} 'package:go_router/go_router.dart';
+class GoRoute {{ GoRoute({{required String path, required Object builder}}); }}
+class Home {{}}
+final page=GoRoute(path:'/',builder:(_,_)=>Home());
+"#
+            ),
+            |g| {
+                assert!(
+                    !g.files
+                        .iter()
+                        .flat_map(|m| &m.relations)
+                        .any(|r| r.kind == "route"),
+                    "{directive}"
+                )
+            },
+        );
+    }
+}
+#[test]
+fn review_regression_external_types_accept_whitespace() {
+    for separator in ["  ", "\t", "\n"] {
+        let (_dir, root) = external_point_package(&format!(
+            "class{separator}Point\n {{ Point next() => this; }}"
+        ));
+        Index::refresh(&root).unwrap();
+        assert!(resolves_draw(&Index::require(&root).unwrap()));
+    }
+}
