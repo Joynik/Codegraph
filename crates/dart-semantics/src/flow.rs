@@ -2,7 +2,50 @@
 use super::*;
 use inference::{Expr, Facts, Key, Signature, Ty};
 
-fn ty(text: &str, n: Node) -> Option<Ty> {
+pub(super) fn parameters(text: &str, n: Node) -> Vec<String> {
+    children(n)
+        .find(|p| p.kind() == "type_parameters")
+        .into_iter()
+        .flat_map(children)
+        .filter_map(|p| field(text, p, "name").map(str::to_owned))
+        .collect()
+}
+
+pub(super) fn primary_fields(facts: &mut Facts, text: &str, params: Node, owner: &str) {
+    codegraph_syntax::walk_pruned(params, |n| {
+        if n.kind() != "formal_parameter" {
+            return true;
+        }
+        if let Some(name) = field(text, n, "name")
+            && let Some(t) = children(n)
+                .find(|v| v.kind() == "type")
+                .and_then(|v| ty(text, v))
+            && raw(text, n)
+                .split_whitespace()
+                .any(|w| matches!(w, "var" | "final"))
+        {
+            facts
+                .fields
+                .entry(owner.into())
+                .or_default()
+                .1
+                .insert(name.into(), t);
+        }
+        false
+    });
+}
+
+pub(super) fn ty(text: &str, n: Node) -> Option<Ty> {
+    parse_ty(text, n, 12)
+}
+fn parse_ty(text: &str, n: Node, depth: u8) -> Option<Ty> {
+    let depth = depth.checked_sub(1)?;
+    if n.kind() == "comment"
+        || n.named_child(0)
+            .is_some_and(|v| v.kind() == "function_type")
+    {
+        return None;
+    }
     let label = raw(text, n).split(['<', '?', ' ']).next()?;
     if label.is_empty() || matches!(label, "void" | "dynamic" | "var") {
         return None;
@@ -10,7 +53,9 @@ fn ty(text: &str, n: Node) -> Option<Ty> {
     let mut t = Ty::named(label);
     if let Some(args) = children(n).find(|c| c.kind() == "type_arguments") {
         for arg in children(args) {
-            t.1.push(Ty::named(raw(text, arg).trim_end_matches('?')));
+            if arg.kind() == "type" {
+                t.1.push(parse_ty(text, arg, depth).unwrap_or_default());
+            }
         }
     }
     Some(t)
@@ -22,15 +67,91 @@ pub(super) fn output(facts: &mut Facts, text: &str, sig: Node, index: usize, own
         sig.child_by_field_name("return_type")
             .and_then(|t| ty(text, t))
     };
-    if let Some(output) = result {
-        facts.returns.insert(
-            index,
-            Signature {
-                output,
-                ..Default::default()
-            },
+    let extension = ancestors(sig)
+        .find(|n| is_type(*n))
+        .and_then(|v| v.child_by_field_name("class"))
+        .and_then(|t| ty(text, t));
+    let mut callbacks = BTreeMap::new();
+    for (i, param) in children(sig)
+        .find(|v| v.kind() == "formal_parameter_list")
+        .into_iter()
+        .flat_map(children)
+        .enumerate()
+    {
+        let Some(list) = children(param)
+            .find(|v| v.kind() == "type")
+            .and_then(|t| t.named_child(0))
+            .filter(|t| t.kind() == "function_type")
+            .and_then(|t| children(t).find(|p| p.kind() == "parameter_type_list"))
+        else {
+            continue;
+        };
+        callbacks.insert(
+            i,
+            children(list)
+                .map(|v| {
+                    children(v)
+                        .find(|c| c.kind() == "type")
+                        .and_then(|t| ty(text, t))
+                        .unwrap_or_default()
+                })
+                .collect(),
         );
     }
+    if result.is_none() && callbacks.is_empty() && extension.is_none() {
+        return;
+    }
+    if !callbacks.is_empty() {
+        facts.callbacks.insert(index, callbacks);
+    }
+    let output = result.unwrap_or_default();
+    if sig.kind() == "getter_signature"
+        && let Some(id) = children(sig).find(|c| c.kind() == "identifier")
+    {
+        facts
+            .fields
+            .entry(owner.into())
+            .or_default()
+            .1
+            .insert(raw(text, id).into(), output.clone());
+    }
+    let generics = parameters(text, sig);
+    let owner_generics = facts
+        .fields
+        .get(owner)
+        .map(|v| v.0.clone())
+        .unwrap_or_default();
+    let pattern = if let Some(pattern) = extension {
+        Some(pattern)
+    } else if owner_generics.is_empty() {
+        None
+    } else {
+        let mut pattern = Ty::named(owner);
+        pattern.1 = owner_generics.iter().map(|n| Ty::named(n)).collect();
+        Some(pattern)
+    };
+    let parameters = children(sig)
+        .find(|v| v.kind() == "formal_parameter_list")
+        .into_iter()
+        .flat_map(children)
+        .map(|p| {
+            children(p)
+                .find(|v| v.kind() == "type")
+                .and_then(|v| ty(text, v))
+                .unwrap_or_default()
+        })
+        .collect();
+    facts.returns.insert(
+        index,
+        Signature {
+            output,
+            generics,
+            owner: pattern,
+            owner_generics,
+            parameters,
+            ..Default::default()
+        },
+    );
 }
 fn constructor(text: &str, n: Node) -> Option<Ty> {
     if let Some(t) = n.child_by_field_name("type") {
@@ -43,14 +164,30 @@ fn constructor(text: &str, n: Node) -> Option<Ty> {
     {
         return Some(Ty::named("ProviderContainer"));
     }
+    if f.kind() == "member_expression"
+        && f.child_by_field_name("object")?.kind() == "identifier"
+        && field(text, f, "property")?
+            .trim_start_matches(['_', '$'])
+            .starts_with(char::is_uppercase)
+    {
+        return Some(Ty::named(name));
+    }
     if f.kind() == "instantiation_expression" {
         let head = field(text, f, "function")?;
-        if head.trim_start_matches('_').starts_with(char::is_uppercase) {
+        if head
+            .rsplit('.')
+            .next()?
+            .trim_start_matches(['_', '$'])
+            .starts_with(char::is_uppercase)
+        {
             return ty(text, f);
         }
     }
-    (f.kind() == "identifier" && name.trim_start_matches('_').starts_with(char::is_uppercase))
-        .then(|| Ty::named(name))
+    (f.kind() == "identifier"
+        && name
+            .trim_start_matches(['_', '$'])
+            .starts_with(char::is_uppercase))
+    .then(|| Ty::named(name))
 }
 pub(super) fn field_type(facts: &mut Facts, text: &str, n: Node, owner: &str) {
     let Some(name) = field(text, n, "name") else {
@@ -133,9 +270,26 @@ impl<'a> Scope<'a> {
     pub fn bound(&self, name: &str) -> bool {
         self.locals.vars.contains_key(name)
     }
+    pub fn callable_receiver(&self, name: &str) -> Receiver {
+        self.locals
+            .vars
+            .get(name)
+            .copied()
+            .flatten()
+            .map_or(Receiver::Unknown, |k| {
+                Receiver::Inferred(k, Frontend::named("Dart"))
+            })
+    }
     fn provider_receiver(&self, obj: &str, facts: &Facts) -> bool {
         if let Some(Some(key)) = self.locals.vars.get(obj) {
-            return matches!(facts.expressions.get(*key as usize),Some(Expr::Known(t)) if matches!(t.0.as_str(),"ProviderContainer"|"Ref"|"WidgetRef"));
+            return match facts.expressions.get(*key as usize) {
+                Some(Expr::Known(t)) => {
+                    matches!(t.0.as_str(), "ProviderContainer" | "Ref" | "WidgetRef")
+                }
+                // A deferred callback parameter still has no declared type here.
+                Some(Expr::Callback { .. }) => obj == "ref",
+                _ => false,
+            };
         }
         matches!(obj, "ref" | "widget.ref")
     }
@@ -154,12 +308,31 @@ impl<'a> Scope<'a> {
                     .or_else(|| facts.fields.get("").and_then(|(_, fs)| fs.get(name)))
                 {
                     Expr::Known(t.clone())
-                } else if name.trim_start_matches('_').starts_with(char::is_uppercase) {
+                } else if name
+                    .trim_start_matches(['_', '$'])
+                    .starts_with(char::is_uppercase)
+                {
                     Expr::Known(Ty::named(name))
                 } else {
-                    return None;
+                    Expr::Associated(self.owner.clone(), name.into())
                 }
             }
+            "cascade" => return self.expr(text, n.named_child(0)?, facts, d),
+            "cascade_selector" => Expr::Field(
+                self.expr(text, codegraph_dart_syntax::cascade_receiver(n)?, facts, d)?,
+                raw(text, n).into(),
+            ),
+            "cascade_call_expression" => {
+                let object = self.expr(text, codegraph_dart_syntax::cascade_receiver(n)?, facts, d);
+                let site = codegraph_dart_syntax::target(text, n)?.0;
+                Expr::Invoke {
+                    site: coordinates(text, site),
+                    object,
+                    args: vec![],
+                    types: vec![],
+                }
+            }
+            "this" if !self.owner.is_empty() => Expr::Known(Ty::named(&self.owner)),
             "conditional_expression" => Expr::Join(
                 self.expr(text, n.child_by_field_name("consequence")?, facts, d)?,
                 self.expr(text, n.child_by_field_name("alternative")?, facts, d)?,
@@ -175,7 +348,9 @@ impl<'a> Scope<'a> {
                     let key = facts.push(Expr::Known(Ty::named(&self.owner)))?;
                     return facts.push(Expr::Field(key, name.into()));
                 }
-                if name.trim_start_matches('_').starts_with(char::is_uppercase)
+                if name
+                    .trim_start_matches(['_', '$'])
+                    .starts_with(char::is_uppercase)
                     && obj.kind() == "identifier"
                 {
                     Expr::Known(Ty::named(raw(text, n)))
@@ -183,11 +358,15 @@ impl<'a> Scope<'a> {
                     Expr::Field(self.expr(text, obj, facts, d)?, name.into())
                 }
             }
-            "call_expression" | "new_expression" | "const_object_expression" => {
+            "call_expression"
+            | "new_expression"
+            | "const_object_expression"
+            | "constructor_invocation" => {
                 if let Some(t) = constructor(text, n) {
                     Expr::Known(t)
                 } else {
-                    let f = n.child_by_field_name("function")?;
+                    let function = n.child_by_field_name("function")?;
+                    let f = codegraph_dart_syntax::untyped(function)?;
                     let site = f.child_by_field_name("property").unwrap_or(f);
                     if matches!(raw(text, site), "read" | "watch")
                         && field(text, f, "object")
@@ -209,11 +388,24 @@ impl<'a> Scope<'a> {
                         let object = f
                             .child_by_field_name("object")
                             .and_then(|o| self.expr(text, o, facts, d));
+                        let types = function
+                            .child_by_field_name("type_arguments")
+                            .into_iter()
+                            .flat_map(children)
+                            .map(|v| ty(text, v).unwrap_or_default())
+                            .collect();
+                        let args = n
+                            .child_by_field_name("arguments")
+                            .into_iter()
+                            .flat_map(children)
+                            .take(8)
+                            .map(|v| self.expr(text, v, facts, d.min(3)))
+                            .collect();
                         Expr::Invoke {
                             site: coordinates(text, site),
                             object,
-                            args: vec![],
-                            types: vec![],
+                            args,
+                            types,
                         }
                     }
                 }
@@ -221,6 +413,29 @@ impl<'a> Scope<'a> {
             _ => return None,
         };
         facts.push(expr)
+    }
+    fn callback_parameter(&self, text: &str, n: Node, facts: &mut Facts) -> Option<Key> {
+        let params = n.parent()?;
+        let closure = params.parent()?;
+        let args = closure.parent()?;
+        if closure.kind() != "function_expression" || args.kind() != "arguments" {
+            return None;
+        }
+        let argument = children(args)
+            .filter(|v| v.kind() != "comment")
+            .position(|v| v == closure)?;
+        let parameter = children(params)
+            .filter(|v| v.kind() == "formal_parameter")
+            .position(|v| v == n)?;
+        let call = self.expr(text, args.parent()?, facts, 6)?;
+        if !matches!(facts.expressions.get(call as usize)?, Expr::Invoke { .. }) {
+            return None;
+        }
+        facts.push(Expr::Callback {
+            call,
+            argument,
+            parameter,
+        })
     }
     pub fn visit(&mut self, text: &'a str, n: Node, facts: &mut Facts) {
         self.locals.advance(n.start_byte());
@@ -259,6 +474,8 @@ impl<'a> Scope<'a> {
             .or_else(|| callback(text, n, facts));
         let key = if let Some(t) = declared {
             facts.push(Expr::Known(t))
+        } else if n.kind() == "formal_parameter" {
+            self.callback_parameter(text, n, facts)
         } else {
             n.child_by_field_name(if assign { "right" } else { "value" })
                 .and_then(|v| self.expr(text, v, facts, 20))
@@ -293,7 +510,24 @@ impl<'a> Scope<'a> {
             self.locals.bind(n.end_byte(), name, key, end);
         }
     }
-    pub fn receiver(&self, text: &str, n: Node, facts: &mut Facts, old: Receiver) -> Receiver {
+    pub fn receiver(
+        &self,
+        text: &str,
+        n: Node,
+        facts: &mut Facts,
+        old: Receiver,
+        imports: &[Import],
+    ) -> Receiver {
+        if let Some(obj) = codegraph_dart_syntax::cascade_receiver(n) {
+            return self
+                .expr(text, obj, facts, 20)
+                .map_or(Receiver::Unknown, |k| {
+                    Receiver::Inferred(k, Frontend::named("Dart"))
+                });
+        }
+        if matches!(&old,Receiver::Named(name) if name.contains('.')) {
+            return old;
+        }
         let Some(o) =
             codegraph_dart_syntax::callable(n).and_then(|v| v.child_by_field_name("object"))
         else {
@@ -304,6 +538,10 @@ impl<'a> Scope<'a> {
         }
         if o.kind() == "identifier"
             && !self.locals.vars.contains_key(raw(text, o))
+            && (raw(text, o)
+                .trim_start_matches(['_', '$'])
+                .starts_with(char::is_uppercase)
+                || imports.iter().any(|i| i.alias == raw(text, o)))
             && !facts
                 .fields
                 .get(&self.owner)
@@ -328,40 +566,62 @@ pub struct DartRules<'a> {
     pub names: &'a HashMap<String, Vec<Id>>,
 }
 impl DartRules<'_> {
+    // External classes have no local declaration. Require a shared import
+    // for the receiver and extension, except for implicitly imported core types.
+    fn external_type(&self, src: usize, ext: usize, name: &str) -> bool {
+        if matches!(
+            name,
+            "List" | "Set" | "Map" | "Iterable" | "String" | "int" | "num" | "double" | "bool"
+        ) {
+            return true;
+        }
+        let imports = |file| {
+            &self.graph.files[library_id(self.graph, file, self.paths)]
+                .language
+                .dart_imports
+        };
+        let allowed = |v: &&Import| {
+            v.alias.is_empty()
+                && v.path.is_none()
+                && v.spec.starts_with("import_specification ")
+                && (v.uri.starts_with("package:") || v.uri.starts_with("dart:"))
+                && visible(&v.spec, name)
+        };
+        imports(src)
+            .iter()
+            .filter(allowed)
+            .any(|a| imports(ext).iter().filter(allowed).any(|b| a.uri == b.uri))
+    }
     fn candidates(&self, file: usize, prefix: &str, name: &str) -> Vec<usize> {
-        let file = library_id(self.graph, file, self.paths);
-        let m = &self.graph.files[file];
-        let mut files = vec![];
-        if prefix.is_empty() {
-            files.push(file);
-        }
-        for import in &m.language.dart_imports {
-            let Some(path) = &import.path else { continue };
-            let (alias, spec) = (&import.alias, &import.spec);
-            if prefix != alias || spec.starts_with("import_specification ") && !visible(spec, name)
-            {
-                continue;
-            }
-            if let Some(&i) = self.paths.get(path) {
-                files.push(i);
-                let lib = &self.graph.files[i];
-                for part in &lib.language.dart_imports {
-                    if let Some(path) = &part.path
-                        && part.spec.starts_with("part_directive ")
-                        && let Some(&j) = self.paths.get(path)
-                        && library(self.graph, &self.graph.files[j], self.paths) == Some(&lib.path)
-                    {
-                        files.push(j);
-                    }
-                }
-            }
-        }
-        files.sort_unstable();
-        files.dedup();
-        files
+        libraries::sources(self.graph, self.paths, file, prefix, name)
     }
 }
 impl inference::Rules for DartRules<'_> {
+    fn associated(&self, file: usize, owner: &str, name: &str) -> Option<Ty> {
+        let mut child = Ty::named(owner).with_origin(file);
+        for _ in 0..24 {
+            let Some((i, ty)) = self.declaration(&child) else {
+                break;
+            };
+            let facts = self.graph.files[i].facts.as_ref()?;
+            let (vars, fields) = facts.fields.get(&ty)?;
+            let env = vars.iter().cloned().zip(child.1).collect();
+            if let Some(field) = fields.get(name) {
+                if name.starts_with('_')
+                    && library_id(self.graph, file, self.paths)
+                        != library_id(self.graph, i, self.paths)
+                {
+                    return None;
+                }
+                return field.instantiate(i, &env, &mut 64);
+            }
+            let Some(base) = facts.field_bases.get(&ty) else {
+                break;
+            };
+            child = base.instantiate(i, &env, &mut 64)?;
+        }
+        self.imported(file, "field", name)
+    }
     fn imported(&self, file: usize, mode: &str, name: &str) -> Option<Ty> {
         let (file, ty) = single(self.candidates(file, "", name).into_iter().filter_map(|i| {
             Some((
@@ -375,6 +635,9 @@ impl inference::Rules for DartRules<'_> {
                     .get(name)?,
             ))
         }))?;
+        if mode == "field" {
+            return ty.instantiate(file, &Default::default(), &mut 64);
+        }
         let arg = match (ty.0.as_str(), mode) {
             ("Provider" | "StateProvider", "value")
             | ("NotifierProvider" | "StateNotifierProvider", "notifier") => 0,
@@ -384,45 +647,16 @@ impl inference::Rules for DartRules<'_> {
         Some(ty.1.get(arg)?.clone().with_origin(file))
     }
     fn declaration(&self, t: &Ty) -> Option<(usize, String)> {
-        let (alias, name) = t.0.split_once('.').unwrap_or(("", &t.0));
-        let declares = |i: usize| {
-            self.graph.files[i]
-                .facts
-                .as_ref()
-                .is_some_and(|f| f.fields.contains_key(name))
-        };
-        let file = if alias.is_empty() && declares(t.2) {
-            t.2
-        } else {
-            single(
-                self.candidates(t.2, alias, name)
-                    .into_iter()
-                    .filter(|i| declares(*i)),
-            )?
-        };
-        Some((file, name.into()))
+        libraries::declaration(self.graph, self.paths, t.2, &t.0)
     }
     fn method(&self, t: &Ty, name: &str) -> Option<Id> {
-        let ids = self.names.get(name)?;
-        let (mut file, mut owner) = self.declaration(t)?;
-        for _ in 0..12 {
-            let mut found = ids
-                .iter()
-                .copied()
-                .filter(|id| id.0 == file && self.graph.function(*id).owner == owner)
-                .peekable();
-            if found.peek().is_some() {
-                return single(found);
-            }
-            let Some(base) = self.graph.files[file].bases.get(&owner) else {
-                break;
-            };
-            let Some(next) = self.declaration(&Ty::named(base).with_origin(file)) else {
-                break;
-            };
-            (file, owner) = next;
-        }
-        None
+        libraries::member(
+            self.graph,
+            self.paths,
+            self.declaration(t)?,
+            false,
+            self.names.get(name)?,
+        )
     }
     fn site_method(&self, from: Id, t: &Ty, c: &Call) -> Option<Id> {
         let ids = self.names.get(&c.name)?;
@@ -439,7 +673,7 @@ impl inference::Rules for DartRules<'_> {
             }
             return Some(id);
         }
-        let origin = self.declaration(t)?;
+        let origin = self.declaration(t);
         single(ids.iter().copied().filter(|id| {
             if !callable_target(self.graph, *id, c) {
                 return false;
@@ -450,7 +684,34 @@ impl inference::Rules for DartRules<'_> {
                 .as_ref()
                 .and_then(|f| f.extensions.get(owner))
                 .is_some_and(|base| {
-                    self.declaration(&Ty::named(base).with_origin(id.0)) == Some(origin.clone())
+                    let expected = self.declaration(&Ty::named(base).with_origin(id.0));
+                    let compatible = if origin.is_some() {
+                        expected == origin
+                    } else {
+                        expected.is_none() && base == &t.0 && self.external_type(t.2, id.0, base)
+                    };
+                    let Some(facts) = self.graph.files[id.0].facts.as_ref() else {
+                        return false;
+                    };
+                    let matches_types = facts
+                        .returns
+                        .get(&id.1)
+                        .and_then(|s| s.owner.as_ref())
+                        .is_none_or(|pattern| {
+                            if pattern.1.is_empty() {
+                                return true;
+                            }
+                            let Some((vars, _)) = facts.fields.get(owner) else {
+                                return false;
+                            };
+                            pattern.1.len() == t.1.len()
+                                && pattern.1.iter().zip(&t.1).all(|(param, arg)| {
+                                    vars.contains(&param.0)
+                                        || self.compatible(&param.clone().with_origin(id.0), arg)
+                                })
+                        });
+                    compatible
+                        && matches_types
                         && self.candidates(from.0, "", owner).contains(&id.0)
                 })
         }))

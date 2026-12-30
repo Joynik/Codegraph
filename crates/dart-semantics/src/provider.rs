@@ -8,7 +8,7 @@ impl Analyzer for Provider {
         "dart-rules"
     }
     fn version(&self) -> &'static str {
-        "2"
+        "3"
     }
     fn languages(&self) -> &'static [&'static str] {
         &["dart"]
@@ -25,8 +25,9 @@ impl Analyzer for Provider {
         crate::collect(&mut module, text, tree, hooks.interop);
         module
     }
-    fn prepare(&self, graph: &mut Graph, _paths: &Paths) {
+    fn prepare(&self, graph: &mut Graph, paths: &Paths) {
         crate::link(&mut graph.files, &graph.configs);
+        crate::libraries::prepare(graph, paths);
     }
     fn resolve(
         &self,

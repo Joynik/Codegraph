@@ -1,5 +1,6 @@
 //! Dart syntax facts. Only link receivers supported by local type or import evidence.
 pub mod flow;
+mod libraries;
 use codegraph_api::{Frontend, Receiver, single};
 use codegraph_core::graph::*;
 use codegraph_project::language;
@@ -30,6 +31,18 @@ fn call_site<'tree, 'src>(
     text: &'src str,
     n: Node<'tree>,
 ) -> Option<(Node<'tree>, &'src str, Receiver, bool)> {
+    if let Some((site, class, prefix)) = codegraph_dart_syntax::unnamed_reference(n) {
+        let name = raw(text, class);
+        let owner = prefix.map_or_else(|| name.to_owned(), |p| format!("{}.{name}", raw(text, p)));
+        return Some((site, name, Receiver::Named(owner), true));
+    }
+    if let Some((site, named)) = codegraph_dart_syntax::redirect(n) {
+        let class = field(text, ancestors(n).find(|a| is_type(*a))?, "name")?;
+        return Some(match named {
+            Some(id) => (site, raw(text, id), Receiver::Named(class.into()), false),
+            None => (site, class, Receiver::Local, false),
+        });
+    }
     let Some((site, named)) = super_constructor(n) else {
         let (site, receiver, argument) = target(text, n)?;
         return Some((site, raw(text, site), receiver, argument));
@@ -64,6 +77,8 @@ pub fn collect(
     mut observe: impl FnMut(&mut Module, &str, Node, &str),
 ) {
     let mut declarations = vec![];
+    let mut primary_parameters = HashMap::new();
+    let mut scope = codegraph_model::dart::Scope::default();
     let mut facts = inference::Facts::default();
     walk(tree, |n| {
         observe(m, text, n, "dart");
@@ -81,27 +96,49 @@ pub fn collect(
         {
             let name = raw(text, id);
             relation(m, text, id, "class", name, n.kind());
-            facts.fields.entry(name.into()).or_default();
+            facts.fields.entry(name.into()).or_default().0 = flow::parameters(text, n);
+            if let Some(mixins) = n
+                .child_by_field_name("superclass")
+                .and_then(|sc| children(sc).find(|v| v.kind() == "mixins"))
+            {
+                scope.mixins.insert(
+                    name.into(),
+                    children(mixins)
+                        .filter_map(|v| flow::ty(text, v).map(|t| t.0))
+                        .collect(),
+                );
+            }
+            if n.kind() == "mixin_declaration" {
+                let on: Vec<_> = children(n)
+                    .filter(|v| v.kind() == "type")
+                    .filter_map(|v| flow::ty(text, v).map(|t| t.0))
+                    .collect();
+                if let Some(first) = on.first() {
+                    m.bases.insert(name.into(), first.clone());
+                    scope.interfaces.insert(name.into(), on[1..].to_vec());
+                }
+            }
             if n.kind() == "enum_declaration" {
                 facts.units.push(name.into());
             }
             if n.kind() == "extension_declaration"
-                && let Some(base) = field(text, n, "class")
+                && let Some(base) = n
+                    .child_by_field_name("class")
+                    .and_then(|v| flow::ty(text, v))
             {
-                facts.extensions.insert(name.into(), base.into());
+                facts.extensions.insert(name.into(), base.0);
             }
             if let Some(base) = n
                 .child_by_field_name("superclass")
                 .and_then(|v| v.child_by_field_name("type"))
-                .and_then(|v| v.named_child(0))
+                && let Some(base_ty) = flow::ty(text, base)
             {
-                m.bases.insert(name.into(), raw(text, base).into());
+                m.bases.insert(name.into(), base_ty.0.clone());
                 if matches!(
-                    raw(text, base),
+                    base_ty.0.as_str(),
                     "Notifier" | "StateNotifier" | "AutoDisposeNotifier"
-                ) && let Some(arg) = base
-                    .next_named_sibling()
-                    .filter(|a| a.kind() == "type_arguments")
+                ) && let Some(arg) = children(base)
+                    .find(|a| a.kind() == "type_arguments")
                     .and_then(|a| a.named_child(0))
                 {
                     facts
@@ -111,31 +148,50 @@ pub fn collect(
                         .1
                         .insert("state".into(), inference::Ty::named(raw(text, arg)));
                 }
-                facts
-                    .field_bases
-                    .insert(name.into(), inference::Ty::named(raw(text, base)));
+                facts.field_bases.insert(name.into(), base_ty);
                 relation(m, text, base, "extends", name, raw(text, base));
             }
             if let Some(list) = n.child_by_field_name("interfaces") {
+                scope
+                    .interfaces
+                    .entry(name.into())
+                    .or_default()
+                    .extend(children(list).filter_map(|v| flow::ty(text, v).map(|t| t.0)));
                 for t in children(list) {
                     relation(m, text, t, "implements", name, raw(text, t));
                 }
             }
+            let primary = children(n).find(|v| v.kind() == "primary_constructor");
             if n.kind() == "class_declaration"
-                && !n.child_by_field_name("body").is_some_and(|b| {
-                    children(b).any(|member| {
-                        children(member).any(|decl| {
-                            children(decl).any(|sig| {
-                                sig.kind().contains("constructor_signature")
-                                    || sig.kind() == "method_signature"
-                                        && sig.named_child(0).is_some_and(|s| {
-                                            s.kind().contains("constructor_signature")
-                                        })
+                && (primary.is_some()
+                    || !n.child_by_field_name("body").is_some_and(|b| {
+                        children(b).any(|member| {
+                            children(member).any(|decl| {
+                                children(decl).any(|sig| {
+                                    sig.kind().contains("constructor_signature")
+                                        || sig.kind() == "method_signature"
+                                            && sig.named_child(0).is_some_and(|s| {
+                                                s.kind().contains("constructor_signature")
+                                            })
+                                })
                             })
                         })
-                    })
-                })
+                    }))
             {
+                let named = primary
+                    .and_then(|v| v.child_by_field_name("name"))
+                    .filter(|v| raw(text, *v) != "new");
+                let site = named.unwrap_or(id);
+                let decl = primary
+                    .and_then(|_| codegraph_dart_syntax::primary_body(n))
+                    .or(primary)
+                    .unwrap_or(id);
+                if let Some(params) = primary.and_then(|v| v.child_by_field_name("parameters")) {
+                    if decl.kind() != "primary_constructor" {
+                        primary_parameters.insert(declarations.len(), params);
+                    }
+                    flow::primary_fields(&mut facts, text, params, name);
+                }
                 facts.returns.insert(
                     declarations.len(),
                     inference::Signature {
@@ -143,17 +199,37 @@ pub fn collect(
                         ..Default::default()
                     },
                 );
-                relation(m, text, id, "constructor", name, name);
-                declarations.push((id, id, ""));
+                relation(m, text, site, "constructor", raw(text, site), name);
+                declarations.push((site, decl, if named.is_some() { name } else { "" }));
             }
         } else if matches!(
             n.kind(),
-            "import_specification" | "part_directive" | "part_of_directive"
+            "import_specification" | "library_export" | "part_directive" | "part_of_directive"
         ) {
             if let Some(uri) = n.child_by_field_name("uri").or_else(|| n.named_child(0)) {
+                let uri = if uri.kind() == "configurable_uri" {
+                    // A conditional directive cannot select a platform statically.
+                    if uri.named_child_count() != 1 {
+                        return;
+                    }
+                    uri.named_child(0).unwrap_or(uri)
+                } else {
+                    uri
+                };
                 let src = raw(text, uri).trim_matches(['\'', '"']);
                 let alias = field(text, n, "alias").unwrap_or("");
-                relation(m, text, uri, "import", src, alias);
+                relation(
+                    m,
+                    text,
+                    uri,
+                    if n.kind() == "library_export" {
+                        "export"
+                    } else {
+                        "import"
+                    },
+                    src,
+                    alias,
+                );
                 let filters = children(n)
                     .filter(|c| c.kind() == "combinator")
                     .map(|v| raw(text, v))
@@ -186,8 +262,10 @@ pub fn collect(
                 relation(m, text, id, "initializer", raw(text, id), owner);
                 declarations.push((id, n, owner));
             }
-        } else if signature(n)
-            && let Some(id) = children(n).filter(|c| c.kind() == "identifier").last()
+        } else if (signature(n) || n.kind() == "operator_signature")
+            && let Some(id) = n
+                .child_by_field_name("operator")
+                .or_else(|| children(n).filter(|c| c.kind() == "identifier").last())
         {
             let Some(decl) = ancestors(n).find(|c| {
                 matches!(
@@ -213,55 +291,73 @@ pub fn collect(
             declarations.push((id, decl, if raw(text, id) == owner { "" } else { owner }));
         }
     });
+    m.language.dart_scope = Some(Box::new(scope));
     let test = codegraph_project::is_test_file(&m.path);
     let mut captures = HashMap::new();
     for (index, (id, decl, owner)) in declarations.into_iter().enumerate() {
         let init = initializer(decl);
         let (line, col) = coordinates(text, id);
         let mut calls = vec![];
+        let context = if owner.is_empty() {
+            ancestors(decl)
+                .find(|v| is_type(*v))
+                .and_then(|v| field(text, v, "name"))
+                .unwrap_or("")
+        } else {
+            owner
+        };
         let (parent, mut flow) = captures
             .remove(&decl.start_byte())
-            .unwrap_or_else(|| (None, flow::Scope::new(owner)));
-        codegraph_syntax::walk_pruned(decl, |n| {
-            flow.visit(text, n, &mut facts);
-            if n != decl && n.kind() == "local_function_declaration" {
-                captures.insert(n.start_byte(), (Some(index), flow.capture()));
-                return false;
-            }
-            let candidate = call_site(text, n);
-            if let Some((site, name, receiver, argument)) = candidate {
-                if argument && receiver == Receiver::Local && flow.bound(name) {
-                    return true;
+            .unwrap_or_else(|| (None, flow::Scope::new(context)));
+        for section in primary_parameters.remove(&index).into_iter().chain([decl]) {
+            codegraph_syntax::walk_pruned(section, |n| {
+                flow.visit(text, n, &mut facts);
+                if n != decl && n.kind() == "local_function_declaration" {
+                    captures.insert(n.start_byte(), (Some(index), flow.capture()));
+                    return false;
                 }
-                let receiver = flow.receiver(text, n, &mut facts, receiver);
-                // A provider factory or a route builder runs after registration.
-                let lambda_body = init
-                    && !argument
-                    && ancestors(n)
-                        .take_while(|a| *a != decl)
-                        .any(|a| a.kind() == "function_expression");
-                let (line, col) = coordinates(text, site);
-                calls.push(Call {
-                    confirmed: false,
-                    displaced: None,
-                    context_manager: false,
-                    file_mode: None,
-                    operation: None,
-                    effect: None,
-                    name: name.into(),
-                    line,
-                    col,
-                    render: false,
-                    callback: argument || lambda_body,
-                    lambda_body,
-                    via: None,
-                    immediate: false,
-                    receiver,
-                    to: None,
-                });
-            }
-            true
-        });
+                let candidate = call_site(text, n);
+                if let Some((site, name, receiver, argument)) = candidate {
+                    let (name, receiver) = if receiver == Receiver::Local && flow.bound(name) {
+                        if argument {
+                            return true;
+                        }
+                        ("call", flow.callable_receiver(name))
+                    } else {
+                        (
+                            name,
+                            flow.receiver(text, n, &mut facts, receiver, &m.language.dart_imports),
+                        )
+                    };
+                    // A provider factory or a route builder runs after registration.
+                    let lambda_body = init
+                        && !argument
+                        && ancestors(n)
+                            .take_while(|a| *a != decl)
+                            .any(|a| a.kind() == "function_expression");
+                    let (line, col) = coordinates(text, site);
+                    calls.push(Call {
+                        confirmed: false,
+                        displaced: None,
+                        context_manager: false,
+                        file_mode: None,
+                        operation: None,
+                        effect: None,
+                        name: name.into(),
+                        line,
+                        col,
+                        render: false,
+                        callback: argument || lambda_body,
+                        lambda_body,
+                        via: None,
+                        immediate: false,
+                        receiver,
+                        to: None,
+                    });
+                }
+                true
+            });
+        }
         m.functions.push(Function {
             name: raw(text, id).into(),
             owner: owner.into(),
@@ -420,8 +516,12 @@ fn callable_target(g: &Graph, id: Id, c: &Call) -> bool {
             // A named factory and an instance field can share a name. Only
             // the explicit class receiver can denote a constructor tear-off.
             "constructor" if c.callback && !c.lambda_body => {
-                return !f.owner.is_empty()
-                    && matches!(&c.receiver, Receiver::Named(name) if name.rsplit('.').next() == Some(f.owner.as_str()));
+                let class = if f.owner.is_empty() {
+                    &f.name
+                } else {
+                    &f.owner
+                };
+                return matches!(&c.receiver,Receiver::Named(name) if name.rsplit('.').next()==Some(class.as_str()));
             }
             _ => {}
         }
@@ -436,93 +536,75 @@ pub fn resolve(
     ids: &[Id],
     paths: &HashMap<PathBuf, usize>,
 ) -> Option<Id> {
-    let m = &g.files[from.0];
-    let source = library_id(g, from.0, paths);
-    let owner = &g.function(from).owner;
-    let base = m.bases.get(owner);
-    let mut best = 0;
-    let mut found = None;
-    for &id in ids {
-        let f = g.function(id);
-        if language(&g.files[id.0].path) != Some("dart") || !callable_target(g, id, c) {
-            continue;
-        }
-        if let Some(parent) = f.parent {
-            if id.0 != from.0 || c.receiver != Receiver::Local {
-                continue;
+    let src = &g.files[from.0];
+    let caller = g.function(from);
+    let local = |id: Id| library_id(g, id.0, paths) == library_id(g, from.0, paths);
+    let allow = |id: Id| callable_target(g, id, c) && (!c.name.starts_with('_') || local(id));
+    if c.receiver == Receiver::Local {
+        for parent in std::iter::successors(Some(from.1), |i| src.functions.get(*i)?.parent)
+            .take(src.functions.len())
+        {
+            let mut children = ids
+                .iter()
+                .copied()
+                .filter(|&id| id.0 == from.0 && g.function(id).parent == Some(parent))
+                .peekable();
+            if children.peek().is_some() {
+                return single(children);
             }
-            if !std::iter::successors(Some(from.1), |i| m.functions.get(*i)?.parent)
-                .take(m.functions.len())
-                .any(|i| i == parent)
-            {
-                continue;
-            }
-        }
-        let path = &g.files[id.0].path;
-        let local = id.0 == from.0 || library_id(g, id.0, paths) == source;
-        let mut prefix = "";
-        if !local {
-            let lib = library(g, &g.files[id.0], paths);
-            let Some(import) = g.files[source].language.dart_imports.iter().find(|v| {
-                let Some(dest) = v.path.as_ref() else {
-                    return false;
-                };
-                if dest != path && Some(dest) != lib {
-                    return false;
-                }
-                if v.spec.starts_with("import_specification ")
-                    && (f.name.starts_with('_')
-                        || !visible(
-                            &v.spec,
-                            if f.owner.is_empty() {
-                                &f.name
-                            } else {
-                                &f.owner
-                            },
-                        ))
-                {
-                    return false;
-                }
-                match &c.receiver {
-                    Receiver::Named(name) if f.owner.is_empty() => name == &v.alias,
-                    Receiver::Named(name) => name.split_once('.').map_or("", |s| s.0) == v.alias,
-                    _ => v.alias.is_empty(),
-                }
-            }) else {
-                continue;
-            };
-            prefix = &import.alias;
-        }
-        let score = match &c.receiver {
-            Receiver::Local if f.parent.is_some() => 5,
-            Receiver::Named(name)
-                if (!prefix.is_empty() && name == prefix && f.owner.is_empty())
-                    || (prefix.is_empty() && name == &f.owner)
-                    || (!prefix.is_empty()
-                        && name.split_once('.') == Some((prefix, f.owner.as_str()))) =>
-            {
-                3
-            }
-            _ if !prefix.is_empty() => continue,
-            Receiver::This | Receiver::Local if !owner.is_empty() && &f.owner == owner => 4,
-            Receiver::This | Receiver::Local | Receiver::Super if base == Some(&f.owner) => 3,
-            Receiver::Local if f.owner.is_empty() => {
-                if local {
-                    2
-                } else {
-                    1
-                }
-            }
-            _ => continue,
-        };
-        if score > best {
-            found = Some(id);
-            best = score;
-        } else if score == best {
-            found = None;
         }
     }
-    found
+    if matches!(
+        c.receiver,
+        Receiver::This | Receiver::Local | Receiver::Super
+    ) {
+        let owner =
+            if caller.owner.is_empty() && src.facts.as_ref()?.fields.contains_key(&caller.name) {
+                &caller.name
+            } else {
+                &caller.owner
+            };
+        if !owner.is_empty()
+            && let Some(id) = libraries::member(
+                g,
+                paths,
+                (from.0, owner.clone()),
+                c.receiver == Receiver::Super,
+                ids,
+            )
+        {
+            return allow(id).then_some(id);
+        }
+        if c.receiver != Receiver::Local {
+            return None;
+        }
+    }
+    let (prefix, owner) = match &c.receiver {
+        Receiver::Local => ("", ""),
+        Receiver::Named(label) => {
+            let (prefix, ty) = label.split_once('.').unwrap_or(("", label));
+            if c.callback && !c.lambda_body && ty == c.name {
+                (prefix, "")
+            } else if prefix.is_empty()
+                && g.files[library_id(g, from.0, paths)]
+                    .language
+                    .dart_imports
+                    .iter()
+                    .any(|v| v.alias == *label && !label.is_empty())
+            {
+                (label.as_str(), "")
+            } else {
+                (prefix, ty)
+            }
+        }
+        _ => return None,
+    };
+    let symbol = if owner.is_empty() { &c.name } else { owner };
+    let sources = libraries::sources(g, paths, from.0, prefix, symbol);
+    single(ids.iter().copied().filter(|&id| {
+        let f = g.function(id);
+        f.parent.is_none() && f.owner == owner && sources.contains(&id.0) && allow(id)
+    }))
 }
 
 mod provider;
