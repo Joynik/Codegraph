@@ -129,6 +129,18 @@ pub fn super_constructor(n: Node) -> Option<(Node, Option<Node>)> {
     Some((name.unwrap_or(n.child(0)?), name))
 }
 
+/// Ignore grouping parentheses around a closure invoked at its declaration.
+pub fn immediately_invoked(mut expression: Node) -> bool {
+    while let Some(parent) = expression.parent() {
+        if parent.kind() != "parenthesized_expression" {
+            return parent.kind() == "call_expression"
+                && parent.child_by_field_name("function") == Some(expression);
+        }
+        expression = parent;
+    }
+    false
+}
+
 /// Match a literal GoRoute path and the outer constructor returned by its builder.
 /// Paths stay relative for nested routes. Never pick a widget from a nested argument.
 pub fn route<'a, 't>(text: &'a str, n: Node<'t>) -> Option<(&'a str, Node<'t>, &'a str)> {
@@ -184,7 +196,9 @@ pub fn route<'a, 't>(text: &'a str, n: Node<'t>) -> Option<(&'a str, Node<'t>, &
     };
     let id = match class.kind() {
         "identifier" | "type_identifier" => class,
-        "type" => children(class).find(|v| v.kind() == "type_identifier")?,
+        "type" => children(class)
+            .filter(|v| v.kind() == "type_identifier")
+            .last()?,
         "member_expression" => class.child_by_field_name("property")?,
         _ => return None,
     };
