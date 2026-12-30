@@ -78,7 +78,17 @@ pub fn collect(
     m: &mut Module,
     text: &str,
     tree: Node,
+    observe: impl FnMut(&mut Module, &str, Node, &str),
+) {
+    scan(m, text, tree, observe, false);
+}
+
+fn scan(
+    m: &mut Module,
+    text: &str,
+    tree: Node,
     mut observe: impl FnMut(&mut Module, &str, Node, &str),
+    structural_only: bool,
 ) {
     let aliases = flow::aliases(tree, text);
     let mut declarations = vec![];
@@ -341,6 +351,11 @@ pub fn collect(
             declarations.push((id, decl, if raw(text, id) == owner { "" } else { owner }));
         }
     });
+    // Native provides its own declarations and calls. Keep structural relations
+    // and imports, without scheduling Syntax inference or dependency parsing.
+    if structural_only {
+        return;
+    }
     m.language.dart_scope = Some(Box::new(scope));
     let test = codegraph_project::is_test_file(&m.path);
     let mut captures = HashMap::new();

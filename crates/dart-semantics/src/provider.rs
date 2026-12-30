@@ -25,6 +25,15 @@ impl Analyzer for Provider {
         crate::collect(&mut module, text, tree, hooks.interop);
         module
     }
+    fn supplement(
+        &self,
+        module: &mut Module,
+        text: &str,
+        tree: Node,
+        observe: codegraph_frontend::Observer,
+    ) {
+        crate::scan(module, text, tree, observe, true);
+    }
     fn prepare(&self, graph: &mut Graph, paths: &Paths) {
         crate::link(&mut graph.files, &graph.configs);
         crate::libraries::prepare(graph, paths);
