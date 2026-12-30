@@ -23,6 +23,7 @@ macro_rules! slots {
 slots! {
  "dom" => dom:Option<Box<crate::dom::Data>>, "Option::is_none";
  "dart" => dart_imports:Vec<crate::dart::Import>, "Vec::is_empty";
+ "dart" => dart_scope:Option<Box<crate::dart::Scope>>, "Option::is_none";
  "swift" => swift:Option<Box<crate::swift::Data>>, "Option::is_none";
 }
 pub mod config;
