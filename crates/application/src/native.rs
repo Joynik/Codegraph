@@ -119,6 +119,13 @@ pub(crate) struct Watch {
     dart: Option<(u64, dart::Worker)>,
 }
 impl Watch {
+    #[cfg(feature = "dart-native")]
+    pub fn expire(&self, now: std::time::Instant) {
+        if let Some((_, worker)) = &self.dart {
+            worker.expire(now);
+        }
+    }
+
     pub fn select(
         &mut self,
         base: &Path,
@@ -191,13 +198,22 @@ fn select(
                 && let Some(watch) = watch.as_deref_mut()
             {
                 let identity = h.finish();
-                if watch.dart.as_ref().is_some_and(|(key, _)| *key != identity) {
+                let idle = std::time::Duration::from_secs(
+                    options.idle_timeout.get(lang).copied().unwrap_or_else(|| {
+                        codegraph_languages::provider(lang).map_or(300, |p| p.idle_seconds)
+                    }),
+                );
+                if watch
+                    .dart
+                    .as_ref()
+                    .is_some_and(|(key, worker)| *key != identity || worker.idle != idle)
+                {
                     watch.dart = None;
                 }
                 Some(
                     watch
                         .dart
-                        .get_or_insert_with(|| (identity, dart::Worker::default()))
+                        .get_or_insert_with(|| (identity, dart::Worker::new(idle)))
                         .1
                         .clone(),
                 )

@@ -220,6 +220,8 @@ pub fn serve() -> Result<()> {
         // Server timeouts run every tick, while leases are checked less often.
         // Use one instant so a server cannot expire between the scan and step.
         let tick = Instant::now();
+        #[cfg(feature = "dart-native")]
+        native_watch.expire(tick);
         expiring |= idle.is_some()
             && slots
                 .iter()

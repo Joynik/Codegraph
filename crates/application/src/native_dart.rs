@@ -1,4 +1,6 @@
 //! Locate the same Dart SDK for analysis, snapshot identity and doctor.
+#[path = "native_dart/revisions.rs"]
+mod revisions;
 use anyhow::{Context, Result};
 use codegraph_native_client::session::Session;
 use codegraph_semantic_layer::LIMIT;
@@ -7,6 +9,7 @@ use std::{
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 fn sdk_at(path: &Path) -> Option<PathBuf> {
@@ -50,7 +53,7 @@ pub(super) const fn driver() -> super::Driver {
                 "Set DART_SDK to the SDK root or FLUTTER_ROOT to the Flutter installation.",
             )]
         }),
-        version: "dart-graph-1",
+        version: "dart-graph-2",
         run: |root, bin, _, files, timeout, _, _| {
             codegraph_native_client::graph_files(bin, root, files, timeout, LIMIT, &environment()?)
         },
@@ -65,10 +68,37 @@ fn environment() -> Result<[(&'static str, String); 1]> {
     )])
 }
 
-#[derive(Clone, Default)]
-pub(super) struct Worker(Arc<Mutex<Option<(u64, Session)>>>);
+struct Live {
+    stamp: u64,
+    session: Session,
+    revisions: revisions::Revisions,
+    used: Instant,
+}
+
+#[derive(Clone)]
+pub(super) struct Worker {
+    live: Arc<Mutex<Option<Live>>>,
+    pub idle: Duration,
+}
 
 impl Worker {
+    pub fn new(idle: Duration) -> Self {
+        Self {
+            live: Arc::default(),
+            idle,
+        }
+    }
+
+    pub fn expire(&self, now: Instant) {
+        if let Ok(mut slot) = self.live.try_lock()
+            && slot
+                .as_ref()
+                .is_some_and(|s| now.saturating_duration_since(s.used) >= self.idle)
+        {
+            *slot = None;
+        }
+    }
+
     pub fn graph(
         &self,
         root: &Path,
@@ -90,15 +120,36 @@ impl Worker {
         }
         let stamp = hash.finish();
         let mut slot = self
-            .0
+            .live
             .lock()
             .map_err(|_| anyhow::anyhow!("Dart worker unavailable"))?;
-        let worker = match slot.take().filter(|(key, _)| *key == stamp) {
-            Some((_, worker)) => worker,
-            None => Session::start(bin, root, &environment()?)?,
+        let (worker, mut revisions) = match slot.take().filter(|s| s.stamp == stamp) {
+            Some(s) => (s.session, s.revisions),
+            None => {
+                let mut env = environment()?.to_vec();
+                env.push(("CODEGRAPH_DART_DELTAS", "1".into()));
+                let context_ms = (self.idle.as_millis() / 2).clamp(1, 60_000);
+                env.push(("CODEGRAPH_DART_CONTEXT_IDLE_MS", context_ms.to_string()));
+                (
+                    Session::start(bin, root, &env)?,
+                    revisions::Revisions::default(),
+                )
+            }
         };
-        let (worker, graph) = worker.graph(files, LIMIT)?;
-        *slot = Some((stamp, worker));
+        let selection = if revisions.reusable(files) {
+            &[][..]
+        } else {
+            files
+        };
+        let (session, graph) = worker.exchange(selection, LIMIT, |frame| {
+            revisions.apply(files, frame, LIMIT)
+        })?;
+        *slot = Some(Live {
+            stamp,
+            session,
+            revisions,
+            used: Instant::now(),
+        });
         Ok(graph)
     }
 }
