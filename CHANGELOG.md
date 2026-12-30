@@ -16,11 +16,15 @@
   and trace chained Flutter fields and operators to project extensions.
 - Distinguish same-named Dart functions in nested blocks. Follow numeric expressions, nested SDK
   fields, generic bounds and type arguments passed to inherited methods.
+- Infer Dart callback parameters by argument name. Follow inherited package members and collection
+  chains such as `entries.map((e) => e.value).first`.
 
 ### Changed
 
 - Reuse Dart dependency signatures when edits preserve the requested names, imports and package
   inputs. Refresh the signatures when those inputs change.
+- Skip unrelated Dart dependency declarations during Syntax indexing. Keep export directives so that
+  re-exported classes remain visible.
 
 ## 0.11.0 — 2026-12-25
 

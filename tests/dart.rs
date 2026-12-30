@@ -1352,3 +1352,155 @@ fn dart_record_extensions_keep_their_library() {
     ];
     assert_eq!(links(&files, "main"), ["Sample.pick"]);
 }
+
+#[test]
+fn dart_named_closures_use_the_exact_parameter_and_callable() {
+    let files = [
+        (
+            "lib.dart",
+            r#"
+class A { void run() {} }
+class B { void run() {} }
+typedef Visit<T> = void Function(T value);
+void walk({required Visit<A> first, required Visit<B> second}) {}
+class Screen({required final void Function(A)? _ready});
+class Page<T> { void visit({required Visit<T> ready}) {} }
+"#,
+        ),
+        (
+            "app.dart",
+            r#"
+import 'lib.dart';
+void main(Page<B> page) {
+ walk(second:(b) {b.run();}, first:(a){a.run();});
+ Screen(ready:(a){a.run();});
+ page.visit(ready:(b){b.run();});
+ unknown(ready:(x){x.run();});
+}
+"#,
+        ),
+    ];
+    let targets = links(&files, "main");
+    assert_eq!(
+        targets
+            .iter()
+            .filter(|s| s.ends_with(".run"))
+            .collect::<Vec<_>>(),
+        ["B.run", "A.run", "A.run", "B.run"],
+        "{targets:?}"
+    );
+}
+
+#[test]
+fn dart_collection_projections_keep_elements_across_generic_bases() {
+    let files = [(
+        "main.dart",
+        r#"
+class Item { void save() {} }
+abstract class Batch<T> extends Iterable<T> {}
+abstract class Items extends Batch<Item> {}
+void main(Items batch, List<Item> list, Map<int,Item> map) {
+ for(final item in batch) {item.save();}
+ batch.where((item)=>true).take(2).first.save();
+ list.removeLast().save();
+ map.entries.map((e)=>e.value).toList().first.save();
+ map.entries.forEach((e){e.value.save();});
+ list.reversed.first.save();
+}
+"#,
+    )];
+    assert_eq!(links(&files, "main"), ["Item.save"; 6]);
+}
+
+#[test]
+fn dart_external_bases_bind_members_and_named_callbacks_across_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap().join("app");
+    let lib = root.parent().unwrap().join("support");
+    fs::create_dir_all(lib.join("lib")).unwrap();
+    fs::create_dir_all(root.join(".dart_tool")).unwrap();
+    fs::write(
+        root.join("pubspec.yaml"),
+        "name: app\ndependencies:\n  support: any\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".dart_tool/package_config.json"),
+        r#"{"configVersion":2,"packages":[
+      {"name":"support","rootUri":"../../support","packageUri":"lib/"}
+    ]}"#,
+    )
+    .unwrap();
+    fs::write(lib.join("pubspec.yaml"), "name: support\n").unwrap();
+    fs::write(
+        lib.join("lib/api.dart"),
+        "export 'page.dart';\nexport 'base.dart';",
+    )
+    .unwrap();
+    fs::write(
+        lib.join("lib/page.dart"),
+        "import 'base.dart';\nexport 'api.dart';\nclass Page<T> extends Base<T> {}",
+    )
+    .unwrap();
+    let base = lib.join("lib/base.dart");
+    let content = r#"
+typedef Verify<T> = void Function(T item);
+class Base<T> {
+ late T widget;
+ T current() => widget;
+ void test({required Verify<T> verify}) {}
+}
+"#;
+    fs::write(&base, content).unwrap();
+    fs::write(
+        root.join("main.dart"),
+        r#"
+import 'package:support/api.dart' as sdk;
+class Item { void use() {} }
+class State extends sdk.Page<Item> {
+ void render() { widget.use(); current().use(); }
+}
+void main(sdk.Page<Item> p) {
+ p.test(verify:(v){v.use();});
+ p.current().use();
+ p.widget.use();
+}
+"#,
+    )
+    .unwrap();
+    let read = || {
+        Index::refresh(&root).unwrap();
+        let index = Index::require(&root).unwrap();
+        let graph = index.graph().unwrap();
+        graph
+            .definitions()
+            .flat_map(|(_, f)| &f.calls)
+            .filter_map(|c| c.to)
+            .filter(|id| graph.function(*id).label() == "Item.use")
+            .count()
+    };
+    assert_eq!(read(), 5);
+    fs::write(
+        base,
+        content.replace("Verify<T> verify", "Verify<String> verify"),
+    )
+    .unwrap();
+    assert_eq!(read(), 4);
+}
+
+#[test]
+fn dart_iterator_current_tracks_the_iterable_element() {
+    let files = [(
+        "main.dart",
+        r#"
+class Item { void save() {} }
+class Other { void save() {} }
+void main(List<Item> list, Iterator<Other> items) {
+ final cursor = list.iterator;
+ if (cursor.moveNext()) cursor.current.save();
+ if (items.moveNext()) items.current.save();
+}
+"#,
+    )];
+    assert_eq!(links(&files, "main"), ["Item.save", "Other.save"]);
+}

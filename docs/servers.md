@@ -235,7 +235,13 @@ Syntax follows assignments, generic method results, awaited results and inherite
 up members in the class, applied mixins and base classes. Visible extensions can resolve a method
 when the receiver type is known. It can infer enum values, typed callback parameters and Riverpod
 state or notifier types from explicit provider declarations. It also follows typed collection
-lookups, loops and chains such as `items.where(...).toList().first`.
+lookups, loops and chains such as `items.where(...).toList().first`. It tracks elements of
+`Iterable<T>` subclasses, `iterator.current` and simple mappings such as
+`entries.map((e) => e.value).first`.
+
+For named callback arguments, Syntax looks up the parameter by name. For example, if a method
+declares `required void Function(Task) onSave`, Syntax can resolve `task.save()` inside
+`onSave: (task) => task.save()` regardless of the argument order.
 
 Syntax narrows local types after a cast, inside a matching `is` branch or switch case, and after
 guards such as `if (item is! Task) return;`. It can infer a generic callback parameter from a value,
@@ -249,11 +255,13 @@ extends `Base<Entry>`, a method on `Base<T>` that returns `T` yields an `Entry` 
 If `.dart_tool/package_config.json` exists, Syntax can read Dart source under the `lib` directories
 of direct dependencies and Flutter's UI library. These directories can be outside the project. The
 package name must match its manifest. Codegraph neither runs Pub nor launches a Dart process for
-this step. It uses the signatures to infer positional callback parameters and to distinguish
-external class members from project extensions. Only project definitions become graph targets. For
-example, Syntax can follow `event.velocity.pixelsPerSecond` through multiple SDK declarations to a
-project extension on `Offset`. It reuses saved signatures when the package inputs, imports,
-requested names and intermediate fields stay the same. A new index reads the dependencies again.
+this step. Syntax reads export directives and selects declarations by the names the project uses. It
+follows inherited fields and methods across package files. It uses the signatures to infer callback
+parameters and distinguish external members from project extensions. Only project definitions become
+graph targets. For example, Syntax can follow `event.velocity.pixelsPerSecond` through multiple SDK
+declarations to a project extension on `Offset`. It reuses saved signatures when the package inputs,
+imports, requested names and intermediate fields stay the same. A new index reads the dependencies
+again.
 
 Run `flutter pub get` or `dart pub get` in a trusted project to refresh package mappings. Syntax
 still works without them. Conditional imports, ambiguous types, complex aliases and implicit type
