@@ -1,0 +1,338 @@
+// Complete graph worker. The host selects paths and enforces the process budget.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
+import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/type.dart';
+import 'package:path/path.dart' as p;
+
+typedef Location = (int, int); // File index and UTF-16 offset.
+
+class Source {
+  final String text;
+  final List<int> starts;
+  Source(this.text)
+    : starts = [0, for (final m in '\n'.allMatches(text)) m.end];
+
+  int line(int offset) {
+    var lo = 0, hi = starts.length;
+    while (lo + 1 < hi) {
+      final mid = (lo + hi) ~/ 2;
+      if (starts[mid] <= offset) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  List<int> point(Location at) {
+    final i = line(at.$2);
+    return [at.$1, i + 1, 1 + text.substring(starts[i], at.$2).runes.length];
+  }
+}
+
+class Graph {
+  final List<String> files;
+  final Map<String, int> ids;
+  final sources = <int, Source>{};
+  final definitions = <Location, Map<String, Object>>{};
+  final calls = <Location, ({Location from, Location target, bool callback})>{};
+  final partial = <int>{};
+
+  Graph(this.files, String root)
+    : ids = {for (var i = 0; i < files.length; ++i) p.join(root, files[i]): i};
+
+  List<int> point(Location at) => sources[at.$1]!.point(at);
+
+  Map<String, Object> finish() {
+    final sites = <Object>[], callbacks = <Object>[];
+    for (final entry in calls.entries) {
+      final call = entry.value;
+      if (!definitions.containsKey(call.target)) {
+        partial.add(entry.key.$1);
+        continue;
+      }
+      final site = point(entry.key);
+      sites.add([point(call.from), site, point(call.target)]);
+      if (call.callback) callbacks.add(site);
+    }
+    return {
+      'files': files,
+      'definitions': definitions.values.toList(),
+      'sites': sites,
+      'callbacks': callbacks,
+      'partial': false,
+      'partial_files': partial.toList()..sort(),
+    };
+  }
+}
+
+class Collector extends RecursiveAstVisitor<void> {
+  final Graph graph;
+  final int file;
+  Location? caller;
+  bool initializer = false, deferred = false;
+
+  Collector(this.graph, this.file);
+
+  // Keep closures under their enclosing callable. A closure in a field or
+  // top-level initializer executes later, so its calls are possible edges.
+  void scope(
+    AstNode node,
+    int offset,
+    String name,
+    String owner, {
+    bool init = false,
+  }) {
+    final saved = (caller, initializer, deferred);
+    final key = (file, offset);
+    caller = key;
+    initializer = init;
+    deferred = false;
+    final source = graph.sources[file]!;
+    if (offset < 0 || offset >= source.text.length || name.isEmpty) {
+      graph.partial.add(file);
+      caller = null;
+    } else {
+      graph.definitions[key] = {
+        'at': source.point(key),
+        'name': name,
+        'owner': owner,
+        'end': 1 + source.line(node.end - 1),
+        'test': graph.files[file].endsWith('_test.dart'),
+      };
+    }
+    node.visitChildren(this);
+    caller = saved.$1;
+    initializer = saved.$2;
+    deferred = saved.$3;
+  }
+
+  void type(AstNode node, InterfaceElement? element) {
+    if (element != null) {
+      for (final ctor in element.constructors) {
+        if (!ctor.isPrimary && !ctor.isOriginImplicitDefault) continue;
+        final name = ctor.name;
+        final named = name != null && name != 'new';
+        scope(
+          node,
+          ctor.firstFragment.offset,
+          named ? name : element.displayName,
+          named ? element.displayName : '',
+        );
+        return;
+      }
+    }
+    node.visitChildren(this);
+  }
+
+  @override
+  void visitClassDeclaration(ClassDeclaration n) =>
+      type(n, n.declaredFragment?.element);
+  @override
+  void visitEnumDeclaration(EnumDeclaration n) =>
+      type(n, n.declaredFragment?.element);
+  @override
+  void visitExtensionTypeDeclaration(ExtensionTypeDeclaration n) =>
+      type(n, n.declaredFragment?.element);
+
+  @override
+  void visitConstructorDeclaration(ConstructorDeclaration n) {
+    final f = n.declaredFragment;
+    if (f == null) return super.visitConstructorDeclaration(n);
+    final owner = f.element.enclosingElement.displayName;
+    final name = f.element.name;
+    final named = name != null && name != 'new';
+    scope(n, f.offset, named ? name : owner, named ? owner : '');
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration n) {
+    final f = n.declaredFragment;
+    scope(
+      n,
+      f?.offset ?? n.name.offset,
+      n.name.lexeme,
+      f?.element.enclosingElement?.displayName ?? '',
+    );
+  }
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration n) {
+    scope(n, n.declaredFragment?.offset ?? n.name.offset, n.name.lexeme, '');
+  }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration n) {
+    final list = n.parent?.parent;
+    if (n.initializer != null &&
+        (list is FieldDeclaration || list is TopLevelVariableDeclaration)) {
+      final owner = list is FieldDeclaration
+          ? n.declaredFragment?.element.enclosingElement?.displayName ?? ''
+          : '';
+      scope(n, n.name.offset, n.name.lexeme, owner, init: true);
+    } else {
+      super.visitVariableDeclaration(n);
+    }
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression n) {
+    final old = deferred;
+    if (initializer) deferred = true;
+    super.visitFunctionExpression(n);
+    deferred = old;
+  }
+
+  void add(int offset, Element? element, {bool argument = false}) {
+    if (element is! ExecutableElement || element is PropertyAccessorElement)
+      return;
+    final fragment = element.baseElement.firstFragment;
+    final target = graph.ids[fragment.libraryFragment.source.fullName];
+    if (target == null) return;
+    final from = caller;
+    if (from == null || offset < from.$2) {
+      graph.partial.add(file);
+      return;
+    }
+    graph.calls[(file, offset)] = (
+      from: from,
+      target: (target, fragment.offset),
+      callback: argument || deferred,
+    );
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation n) {
+    add(n.methodName.offset, n.methodName.element);
+    super.visitMethodInvocation(n);
+  }
+
+  @override
+  void visitFunctionExpressionInvocation(FunctionExpressionInvocation n) {
+    add(n.function.offset, n.element);
+    super.visitFunctionExpressionInvocation(n);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression n) {
+    final c = n.constructorName;
+    add(c.name?.offset ?? c.type.name.offset, c.element);
+    super.visitInstanceCreationExpression(n);
+  }
+
+  @override
+  void visitSuperConstructorInvocation(SuperConstructorInvocation n) {
+    add(n.constructorName?.offset ?? n.superKeyword.offset, n.element);
+    super.visitSuperConstructorInvocation(n);
+  }
+
+  @override
+  void visitRedirectingConstructorInvocation(
+    RedirectingConstructorInvocation n,
+  ) {
+    add(n.constructorName?.offset ?? n.thisKeyword.offset, n.element);
+    super.visitRedirectingConstructorInvocation(n);
+  }
+
+  @override
+  void visitArgumentList(ArgumentList n) {
+    for (final arg in n.arguments) {
+      final expr = arg.argumentExpression;
+      if (expr is ConstructorReference) {
+        final c = expr.constructorName;
+        add(c.name?.offset ?? c.type.name.offset, c.element, argument: true);
+      } else if (expr.staticType is FunctionType) {
+        final name = switch (expr) {
+          SimpleIdentifier id => id,
+          PrefixedIdentifier p => p.identifier,
+          PropertyAccess p => p.propertyName,
+          _ => null,
+        };
+        if (name != null) add(name.offset, name.element, argument: true);
+      }
+    }
+    super.visitArgumentList(n);
+  }
+}
+
+Future<Map<String, Object>> analyze(
+  String root,
+  List<String> files,
+  String sdk,
+) async {
+  for (final name in files) {
+    if (p.isAbsolute(name) ||
+        !name.endsWith('.dart') ||
+        p.normalize(name) != name ||
+        !p.isWithin(root, p.join(root, name))) {
+      throw const FormatException();
+    }
+  }
+  final graph = Graph(files, root);
+  if (files.isEmpty || graph.ids.length != files.length)
+    throw const FormatException();
+  final contexts = AnalysisContextCollection(
+    includedPaths: [root],
+    sdkPath: sdk,
+  );
+  try {
+    for (final entry in graph.ids.entries) {
+      if (graph.sources.containsKey(entry.value)) continue;
+      final session = contexts.contextFor(entry.key).currentSession;
+      final library = await session.getResolvedLibraryContaining(entry.key);
+      if (library is! ResolvedLibraryResult) {
+        graph.partial.add(entry.value);
+        continue;
+      }
+      for (final unit in library.units) {
+        final id = graph.ids[unit.path];
+        if (id == null || graph.sources.containsKey(id)) continue;
+        graph.sources[id] = Source(unit.content);
+        if (unit.diagnostics.any((d) => d.severity.name == 'error'))
+          graph.partial.add(id);
+        unit.unit.accept(Collector(graph, id));
+      }
+    }
+    if (graph.sources.isEmpty) throw StateError('No resolved libraries');
+    for (final id in graph.ids.values) {
+      if (!graph.sources.containsKey(id)) graph.partial.add(id);
+    }
+    return graph.finish();
+  } finally {
+    await contexts.dispose();
+  }
+}
+
+Future<void> main(List<String> args) async {
+  try {
+    final sdk = Platform.environment['DART_SDK'];
+    if (args.length != 2 ||
+        args.first != '--graph' ||
+        sdk == null ||
+        !p.isAbsolute(sdk) ||
+        !File(p.join(sdk, 'lib/core/core.dart')).existsSync()) {
+      throw const FormatException();
+    }
+    final files =
+        (jsonDecode(await stdin.transform(utf8.decoder).join()) as List)
+            .cast<String>();
+    final workspace = await analyze(p.canonicalize(args.last), files, sdk);
+    stdout.writeln(
+      jsonEncode({
+        'version': 3,
+        'language': 'dart',
+        'workspaces': [workspace],
+      }),
+    );
+  } catch (_) {
+    stderr.writeln('Dart Native analysis failed');
+    exitCode = 1;
+  }
+}

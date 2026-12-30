@@ -1,0 +1,7 @@
+name: codegraph_native_dart
+publish_to: none
+environment:
+  sdk: ^3.11.0
+dependencies:
+  analyzer: 14.3.0
+  path: 1.9.1

@@ -1,0 +1,22 @@
+# Dart Native
+
+Build the optional worker with a Dart 3.14 SDK and Python 3. The Dart SDK in Flutter also works.
+From the Codegraph root, run the following commands.
+
+```sh
+cargo build --locked --release
+sh tools/native/dart/build.sh
+```
+
+The script resolves the locked dependencies, compiles a standalone executable and runs its
+integration test. Supply a directory as the first argument to override the output location. Keep
+`LICENSE-dart` with the distributed binary. Install the worker beside `codegraph` or in the adjacent
+`libexec` directory. An absolute `CODEGRAPH_NATIVE_DART` overrides discovery.
+
+Codegraph passes the SDK root in `DART_SDK` and the selected project-relative paths as a JSON array
+on standard input. The worker accepts `--graph ROOT` and returns NativeGraph v3 on standard output.
+It visits resolved libraries once, including parts, and keeps targets inside the selected files. An
+analysis error marks the file as partial. The worker does not run Pub or an LSP server during
+indexing.
+
+See [Dart and Flutter](../../../docs/servers.md#dart-and-flutter) for settings and limits.
