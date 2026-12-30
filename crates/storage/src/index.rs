@@ -852,10 +852,10 @@ impl<G: Backend> Index<G> {
                     filters.extend_from_slice(&filter);
                     continue;
                 };
-                let native = batch.modules.get_mut(path);
-                let has_provider = native.is_some();
-                if let Some(m) = native {
-                    native::names(m, &text).context(native::Failure)?;
+                let has_provider = batch
+                    .validate_names(path, *stamp, &text)
+                    .context(native::Failure)?;
+                if has_provider {
                     supplied.insert(path.clone());
                 }
                 for bit in bits(text.as_bytes()) {
@@ -887,6 +887,11 @@ impl<G: Backend> Index<G> {
             // This optional accelerator is independent of the atomic graph publication.
             let _ = cache.save(&slots);
         }
+        let validated = if skipped.is_empty() {
+            batch.stage(&snapshot.files)
+        } else {
+            None
+        };
         graph.files.reserve_exact(updated);
         for ((path, stamp), slot) in snapshot.files.iter().zip(slots) {
             if previous.get(path).is_some_and(|(s, _)| *s == stamp) || skipped.contains(path) {
@@ -920,6 +925,9 @@ impl<G: Backend> Index<G> {
             Snapshot::read::<G>(root)?
         };
         ensure!(snapshot == current, "sources changed during indexing");
+        if let Some(commit) = validated {
+            commit();
+        }
         batch.link(&mut graph, &supplied);
         let edges = G::link_bridges(&facts, &snapshot.apps);
         Ok((

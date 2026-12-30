@@ -1,7 +1,9 @@
 //! Complete graph providers for the current indexing or query scope.
+mod dart;
 use super::*;
 use codegraph_core::graph::{Call, Function, Module};
 use codegraph_core::{GRAPH_PROTOCOL, NativeGraph, Receiver};
+pub use dart::DartCache;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -30,6 +32,7 @@ pub(crate) fn report(root: &Path, e: &anyhow::Error) {
     }
 }
 struct Plan {
+    dart_cache: Option<DartCache>,
     on_error: fn(&anyhow::Error),
     root: PathBuf,
     providers: Vec<Provider>,
@@ -42,8 +45,17 @@ impl Drop for Scope {
     }
 }
 pub fn select(root: &Path, providers: Vec<Provider>, on_error: fn(&anyhow::Error)) -> Scope {
+    select_cached(root, providers, on_error, None)
+}
+pub fn select_cached(
+    root: &Path,
+    providers: Vec<Provider>,
+    on_error: fn(&anyhow::Error),
+    dart_cache: Option<DartCache>,
+) -> Scope {
     let plan = (!providers.is_empty()).then(|| {
         Arc::new(Plan {
+            dart_cache,
             root: root.to_owned(),
             providers,
             on_error,
@@ -127,6 +139,7 @@ pub fn probe(root: &Path, files: &[PathBuf]) -> Result<usize> {
 pub(crate) struct Batch {
     pub modules: BTreeMap<PathBuf, Module>,
     paths: Vec<PathBuf>,
+    draft: Option<dart::Draft>,
 }
 impl Batch {
     pub fn run<'a>(root: &Path, files: impl Iterator<Item = &'a PathBuf>) -> Result<Self> {
@@ -180,7 +193,27 @@ impl Batch {
                     offset += ws.files.len();
                 }
             }
-            for ws in graph.workspaces {
+            let single = plan.providers.len() == 1 && graph.workspaces.len() == 1;
+            for mut ws in graph.workspaces {
+                // Fall back to the generic validator for peers, partial graphs,
+                // larger inputs and providers with different workspace layouts.
+                if let Some(cache) = &plan.dart_cache
+                    && single
+                    && lang == "dart"
+                    && graph.version == GRAPH_PROTOCOL
+                    && !ws.partial
+                    && ws.partial_files.is_empty()
+                    && ws.external.is_empty()
+                    && ws.conditional.is_empty()
+                    && ws.files == inputs
+                    && ws.files.len() <= 4096
+                    && ws.definitions.len() <= 32768
+                    && ws.sites.len() <= 65536
+                    && ws.callbacks.len() <= ws.sites.len()
+                    && ws.deferred.len() <= ws.callbacks.len()
+                {
+                    out.draft = Some(dart::Draft::prepare(cache, &mut ws)?);
+                }
                 let mut defs = HashMap::new();
                 let mut modules = Vec::new();
                 let start = out.paths.len();
@@ -199,6 +232,13 @@ impl Batch {
                         "invalid Native path"
                     );
                     out.paths.push(path.clone());
+                    if let Some(m) = out.draft.as_ref().and_then(|d| d.reused(id)) {
+                        for (n, f) in m.functions.iter().enumerate() {
+                            defs.insert((id, f.line, f.col), (start + id, n));
+                        }
+                        modules.push(m.clone());
+                        continue;
+                    }
                     modules.push(Module {
                         path,
                         links_incomplete: ws.partial || partial_files.contains(&id),
@@ -339,6 +379,24 @@ impl Batch {
         }
         Ok(out)
     }
+    pub fn validate_names(&mut self, path: &Path, stamp: u64, text: &str) -> Result<bool> {
+        let Some(module) = self.modules.get_mut(path) else {
+            return Ok(false);
+        };
+        if !self
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.valid_source(path, stamp))
+        {
+            names(module, text)?;
+        }
+        Ok(true)
+    }
+
+    pub fn stage(&mut self, stamps: &BTreeMap<PathBuf, u64>) -> Option<impl FnOnce() + use<>> {
+        self.draft.take()?.stage(&self.paths, &self.modules, stamps)
+    }
+
     pub fn link<G: Backend>(&self, g: &mut G, native: &BTreeSet<PathBuf>) {
         if native.is_empty() {
             g.link();
