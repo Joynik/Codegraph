@@ -49,6 +49,14 @@ impl codegraph_storage::Backend for graph::Graph {
     ) -> Vec<bridges::Link> {
         bridges::link(facts, apps)
     }
+    #[cfg(feature = "dart")]
+    fn manifest_stamp(root: &std::path::Path, file: &std::path::Path, stamp: u64) -> u64 {
+        codegraph_dart_semantics::external::manifest_stamp(root, file, stamp)
+    }
+    #[cfg(feature = "dart")]
+    fn dependencies(root: &std::path::Path, graph: &mut codegraph_core::graph::Graph) {
+        codegraph_dart_semantics::external::dependencies(root, graph);
+    }
     fn configuration(path: &std::path::Path) -> bool {
         graph::config::supported(path)
     }
