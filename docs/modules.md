@@ -153,7 +153,7 @@ server.
 
 Run `python3 scripts/check-language-matrix.py` with Python 3.11 or later to check the CLI with every
 nonempty subset of default languages. It also checks the resolved Cargo tree for missing or
-unexpected providers. It includes 17 additional checks for split profiles and mixed builds. Use
+unexpected providers. It includes 19 additional checks for split profiles and mixed builds. Use
 `cargo test --test selection` with the same feature flags for runtime coverage of discovery and
 snapshot versions.
 

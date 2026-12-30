@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.12.0 — 2026-12-30
+
 ### Added
 
 - Reuse the Dart Native analyzer during `codegraph watch`. Group Dart saves for 25 ms in Dart-only
