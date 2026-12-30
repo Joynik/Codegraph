@@ -17,6 +17,7 @@ import 'package:analyzer/src/dart/analysis/byte_store.dart'
     show ByteStore, MemoryCachingByteStore, NullByteStore;
 import 'package:path/path.dart' as p;
 
+import '../lib/dependencies.dart';
 import '../lib/idle.dart';
 import '../lib/sdk_cache.dart';
 import '../lib/summaries.dart';
@@ -461,32 +462,9 @@ class Workspace {
             File(entry.key).readAsStringSync())
           entry.key,
     ];
-    // The driver's import graph also includes unselected barrels, parts and
-    // path dependencies. Check only files it actually loaded, excluding the
-    // SDK. Compare contents on timestamp ties and after atomic replacement.
-    final checked = <String>{};
-    final sdkPrefix = '$sdk${Platform.pathSeparator}';
-    final since = lastPass.millisecondsSinceEpoch;
-    for (final context in contexts.contexts) {
-      for (final known in context.driver.knownFiles) {
-        final path = known.path;
-        if (known.uri.scheme == 'dart' ||
-            path.startsWith(sdkPrefix) ||
-            !path.endsWith('.dart') ||
-            graph.ids.containsKey(path) ||
-            !checked.add(path))
-          continue;
-        final stat = FileStat.statSync(path);
-        final exists = stat.type == FileSystemEntityType.file;
-        if (exists != known.exists ||
-            (exists &&
-                (stat.modified.millisecondsSinceEpoch >= since ||
-                    stat.changed.millisecondsSinceEpoch >= since) &&
-                File(path).readAsStringSync() != known.content)) {
-          changes.add(path);
-        }
-      }
-    }
+    changes.addAll(
+      await changedDependencies(contexts, graph.ids, sdk, lastPass),
+    );
     if (changes.isEmpty) return {};
     recent = graph.ids[changes.first];
     final affected = changes
@@ -588,6 +566,14 @@ Future<void> main(List<String> args) async {
           selected,
           deltas ? ++revision : null,
         );
+        // Linking Flutter from source can retain the whole framework until
+        // the idle timer fires. Release it once, before the first edit.
+        if (deltas &&
+            !reply.containsKey('base') &&
+            ProcessInfo.currentRss > 384 * 1024 * 1024) {
+          await workspace.collection!.scheduler.waitForIdle();
+          await workspace.trim();
+        }
         stdout.writeln(jsonEncode(reply));
         await stdout.flush();
         if (deltas) {

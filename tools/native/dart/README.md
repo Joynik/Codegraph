@@ -1,7 +1,8 @@
 # Dart Native
 
-Build the optional worker with a Dart 3.14 SDK and Python 3. The Dart SDK in Flutter also works.
-From the Codegraph root, run the following commands.
+Release builds use Dart 3.14.4 and analyzer 14.8.0. To build locally, use a compatible Dart SDK
+(3.13 or later in the 3.x series) and Python 3. The Dart SDK in Flutter also works. From the
+Codegraph root, run the following commands.
 
 ```sh
 cargo build --locked --release
@@ -24,9 +25,10 @@ See [Dart and Flutter](../../../docs/servers.md#dart-and-flutter) for settings a
 For a project watcher, `--watch ROOT` accepts one selection per line and emits one complete graph
 per line. EOF closes the session. The worker compares selected file contents with the last resolved
 sources. It checks timestamps for imported Dart files outside the selection, excluding the SDK. It
-compares their contents after a metadata change and on timestamp ties. Each context receives the
-changed paths so the worker can revisit affected libraries and their parts. A different selection
-rebuilds the contexts and file IDs.
+compares their contents after a metadata change and on timestamp ties. For at least 1,024 existing
+external paths it splits metadata checks across three isolates. Only paths cross isolate boundaries.
+Each context receives the changed paths so the worker can revisit affected libraries and their
+parts. A different selection rebuilds the contexts and file IDs.
 
 Codegraph opts into incremental replies with `CODEGRAPH_DART_DELTAS=1`. The first selection returns
 a full version 3 graph with a revision. An empty request array then reuses that selection. A patch
@@ -42,6 +44,11 @@ configuration. Only linked summaries from 4 KiB through 32 MiB including framing
 qualify. The disk cache evicts the oldest entries at 96 MiB or 2,048 files. Missing or damaged
 entries fall back to analysis. When a writable cache opens, it removes abandoned temporary files
 after five minutes. A file lock protects concurrent writes. These limits do not cap the Dart heap.
+
+When a full incremental-mode reply leaves the worker above 384 MiB of resident memory, the worker
+waits for the analyzer scheduler to finish and clears linked models before sending the reply. This
+threshold triggers cleanup once per full reply. It does not limit peak memory during linking. The
+next edit may need to reload libraries from summaries.
 
 After five seconds without requests, the worker clears linked models and prepares the library from
 the last edit. A part uses its owning library. Before any edits the worker uses the first resolved
