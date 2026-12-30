@@ -784,11 +784,14 @@ impl<G: Backend> Index<G> {
         }
         let mut graph = G::default();
         let mut facts = Vec::new();
+        let mut replaced = Vec::new();
         if let Some(index) = old {
             let modules = index.modules()?;
             for module in modules.into_files() {
                 if snapshot.files.get(&module.path) == index.snapshot.files.get(&module.path) {
                     graph.files.push(module);
+                } else if G::has_dependency_cache(&module) {
+                    replaced.push(module);
                 }
             }
             for fact in &index.facts {
@@ -901,7 +904,7 @@ impl<G: Backend> Index<G> {
             G::bridge_config(root, file, &info, &mut facts);
             graph.configs.insert(file.clone(), info);
         }
-        let derived = G::dependencies(root, &mut graph);
+        let derived = G::dependencies(root, &mut graph, &snapshot.configs, replaced);
         let current = if isolated {
             Snapshot::isolated::<G>(root)?
         } else {

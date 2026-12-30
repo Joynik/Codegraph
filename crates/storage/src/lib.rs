@@ -38,10 +38,16 @@ pub trait Backend:
     fn manifest_stamp(_root: &Path, _file: &Path, stamp: u64) -> u64 {
         stamp
     }
+    /// A reparsed module may own package data independent of its source text.
+    fn has_dependency_cache(_module: &graph::Module) -> bool {
+        false
+    }
     /// Return modules whose summaries can change when another source changes.
     fn dependencies(
         _root: &Path,
         _graph: &mut codegraph_core::graph::Graph,
+        _stamps: &std::collections::BTreeMap<PathBuf, u64>,
+        _replaced: Vec<graph::Module>,
     ) -> std::collections::BTreeSet<PathBuf> {
         std::collections::BTreeSet::new()
     }
