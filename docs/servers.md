@@ -236,14 +236,27 @@ use 100 ms. These intervals exclude filesystem notification and analysis time. C
 validated calls when the file records and target definitions match. Changes to the source still
 require a fresh check of call names.
 
-After five seconds without requests, the worker can release the loaded Dart and Flutter library
-models. It keeps the file dependency graph. The Dart VM can keep the released memory until a later
-collection. The next edit can take longer while the analyzer reloads the libraries it needs.
+After five seconds without requests, the worker can release library models while keeping the file
+dependency graph. It prepares the library from the last edit and asks the Dart VM to reclaim memory
+when the runtime supports it. An edit that arrives during this work waits for it to finish.
 
 A private `dart-summaries` directory in the project cache stores up to 96 MiB of linked summaries
 for reuse across sessions. If the directory is unavailable, analysis continues in memory. Codegraph
 tunes garbage collection only for the Dart worker in watch mode. An existing `DART_VM_OPTIONS`
 setting takes precedence.
+
+To reuse Flutter libraries on a first index, prepare the SDK once with a trusted project that has a
+current `.dart_tool/package_config.json`. Use the same worker and SDK as the watcher.
+
+```sh
+export DART_SDK="$FLUTTER_ROOT/bin/cache/dart-sdk"
+codegraph-native-dart --prepare-sdk /path/to/flutter-project
+```
+
+The [worker](../tools/native/dart/README.md#prepare-flutter-libraries) stores up to 96 MiB in
+`$HOME/.cache/codegraph/dart-sdk`. Set `CODEGRAPH_DART_SDK_CACHE` to use a different private
+directory. Watchers read compatible summaries automatically. Only preparation updates this shared
+cache. Other entries stay in the project cache.
 
 The analyzer releases its analysis contexts after 60 seconds of inactivity or half of
 `idle_timeout`, whichever comes first. The next edit rebuilds them. After `idle_timeout` seconds
