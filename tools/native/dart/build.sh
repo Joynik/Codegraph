@@ -10,6 +10,7 @@ dart analyze
 dart compile exe bin/codegraph_native_dart.dart -o "$out/codegraph-native-dart"
 dart test/graph.dart "$out/codegraph-native-dart"
 dart test/incremental.dart "$out/codegraph-native-dart"
+dart test/delta.dart "$out/codegraph-native-dart"
 python3 - "$out/LICENSE-dart" <<'PY'
 import json, pathlib, sys, urllib.parse
 config = pathlib.Path(".dart_tool/package_config.json").resolve()

@@ -1,4 +1,5 @@
 // Complete graph worker. The host selects paths and enforces the process budget.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -70,9 +71,11 @@ class Graph {
 
   List<int> point(Location at) => sources[at.$1]!.point(at);
 
-  Map<String, Object> finish() {
+  Map<String, Object> finish(Set<int>? changed) {
+    bool include(int file) => changed == null || changed.contains(file);
     final sites = <Object>[], callbacks = <Object>[], delayed = <Object>[];
     for (final entry in calls.entries) {
+      if (!include(entry.key.$1)) continue;
       final call = entry.value;
       if (!definitions.containsKey(call.target)) {
         partial.add(entry.key.$1);
@@ -84,13 +87,16 @@ class Graph {
       if (call.inClosure) delayed.add(site);
     }
     return {
-      'files': files,
-      'definitions': definitions.values.toList(),
+      'files': changed == null ? files : const <String>[],
+      'definitions': [
+        for (final d in definitions.entries)
+          if (include(d.key.$1)) d.value,
+      ],
       'sites': sites,
       'callbacks': callbacks,
       'deferred': delayed,
       'partial': false,
-      'partial_files': partial.toList()..sort(),
+      'partial_files': partial.where(include).toList()..sort(),
     };
   }
 }
@@ -307,9 +313,15 @@ class Workspace {
 
   Workspace(this.root, this.sdk);
 
-  Future<void> dispose() async => await collection?.dispose();
+  Future<void> dispose() async {
+    final old = collection;
+    collection = null;
+    previous = null;
+    await old?.dispose();
+  }
 
-  Future<Map<String, Object>> analyze(List<String> files) async {
+  Future<Map<String, Object>> analyze(List<String> files, int? revision) async {
+    Set<int>? changed;
     var graph = previous;
     if (graph == null ||
         files.length != graph.files.length ||
@@ -317,17 +329,32 @@ class Workspace {
       graph = selection(root, files);
       await dispose();
       collection = AnalysisContextCollection(
-        includedPaths: [root],
+        // Avoid constructing contexts for excluded packages and examples.
+        includedPaths: graph.ids.keys.toList(),
         sdkPath: sdk,
       );
       previous = graph;
     } else {
-      await refresh(graph, collection!);
+      final affected = await refresh(graph, collection!);
+      if (revision != null) changed = affected;
     }
-    return resolve(graph, collection!);
+    await resolve(graph, collection!);
+    return {
+      'version': 3,
+      'language': 'dart',
+      if (revision != null) 'revision': revision,
+      if (revision != null && changed != null) ...{
+        'base': revision - 1,
+        'replace': changed.toList()..sort(),
+      },
+      'workspaces': [graph.finish(changed)],
+    };
   }
 
-  Future<void> refresh(Graph graph, AnalysisContextCollection contexts) async {
+  Future<Set<int>> refresh(
+    Graph graph,
+    AnalysisContextCollection contexts,
+  ) async {
     // Compare contents, including same-size writes and atomic replacements.
     final changes = [
       for (final entry in graph.ids.entries)
@@ -335,7 +362,7 @@ class Workspace {
             File(entry.key).readAsStringSync())
           entry.key,
     ];
-    if (changes.isEmpty) return;
+    if (changes.isEmpty) return {};
     final affected = {for (final path in changes) graph.ids[path]!};
     for (final context in contexts.contexts) {
       for (final path in changes) {
@@ -345,12 +372,10 @@ class Workspace {
       affected.addAll(paths.map((path) => graph.ids[path]).whereType<int>());
     }
     graph.invalidate(affected);
+    return affected;
   }
 
-  Future<Map<String, Object>> resolve(
-    Graph graph,
-    AnalysisContextCollection contexts,
-  ) async {
+  Future<void> resolve(Graph graph, AnalysisContextCollection contexts) async {
     for (final entry in graph.ids.entries) {
       if (graph.sources.containsKey(entry.value)) continue;
       final session = contexts.contextFor(entry.key).currentSession;
@@ -377,7 +402,6 @@ class Workspace {
     for (final id in graph.ids.values) {
       if (!graph.sources.containsKey(id)) graph.partial.add(id);
     }
-    return graph.finish();
   }
 }
 
@@ -392,24 +416,45 @@ Future<void> main(List<String> args) async {
       throw const FormatException();
     }
     final workspace = Workspace(p.canonicalize(args.last), sdk);
+    final deltas =
+        args.first == '--watch' &&
+        Platform.environment['CODEGRAPH_DART_DELTAS'] == '1';
+    var revision = 0;
+    var selected = <String>[];
+    Timer? eviction;
+    Future<void>? disposing;
+    final idleMs =
+        int.tryParse(
+          Platform.environment['CODEGRAPH_DART_CONTEXT_IDLE_MS'] ?? '',
+        ) ??
+        60000;
     try {
       final input = stdin.transform(utf8.decoder);
       final requests = args.first == '--watch'
           ? input.transform(const LineSplitter())
           : Stream.value(await input.join());
       await for (final request in requests) {
+        eviction?.cancel();
+        await disposing;
         final files = (jsonDecode(request) as List).cast<String>();
-        final graph = await workspace.analyze(files);
-        stdout.writeln(
-          jsonEncode({
-            'version': 3,
-            'language': 'dart',
-            'workspaces': [graph],
-          }),
+        if (!deltas || files.isNotEmpty) selected = files;
+        final reply = await workspace.analyze(
+          selected,
+          deltas ? ++revision : null,
         );
+        stdout.writeln(jsonEncode(reply));
         await stdout.flush();
+        if (deltas) {
+          // Only the selection survives eviction. The next request publishes
+          // a new base even if the caller reused the same file list.
+          eviction = Timer(Duration(milliseconds: idleMs), () {
+            disposing = workspace.dispose();
+          });
+        }
       }
     } finally {
+      eviction?.cancel();
+      await disposing;
       await workspace.dispose();
     }
   } catch (_) {

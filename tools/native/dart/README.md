@@ -25,3 +25,10 @@ For a project watcher, `--watch ROOT` accepts one selection per line and emits o
 per line. EOF closes the session. The worker compares selected file contents with the last resolved
 sources. It applies changes to each analysis context and revisits affected libraries and their
 parts. A different selection rebuilds the contexts and file IDs.
+
+Codegraph opts into incremental replies with `CODEGRAPH_DART_DELTAS=1`. The first selection returns
+a full version 3 graph with a revision. An empty request array then reuses that selection. A patch
+names the base revision and the indices of all files to replace, including callers and files whose
+last definition disappeared. The workspace omits the file list and keeps the original indices. A new
+selection or an expired context produces another full reply. Legacy clients and single requests keep
+the full graph protocol.
