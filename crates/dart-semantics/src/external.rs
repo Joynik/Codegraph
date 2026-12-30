@@ -11,6 +11,38 @@ mod signatures;
 use packages::Packages;
 pub use packages::manifest_stamp;
 type Symbols = BTreeMap<String, External>;
+pub(super) type Api = BTreeMap<String, Symbols>;
+
+fn manifest(g: &Graph, path: &Path) -> Option<PathBuf> {
+    path.parent()?
+        .ancestors()
+        .map(|p| p.join("pubspec.yaml"))
+        .find(|p| g.configs.contains_key(p))
+}
+
+/// A package owns one summary, shared by every file in its library namespace.
+pub(super) fn summaries(g: &Graph) -> Vec<Option<&Api>> {
+    let by_package: HashMap<_, _> = g
+        .files
+        .iter()
+        .filter_map(|m| {
+            let api = &m.language.dart_scope.as_ref()?.external;
+            if api.is_empty() {
+                return None;
+            }
+            Some((manifest(g, &m.path)?, api))
+        })
+        .collect();
+    g.files
+        .iter()
+        .map(|m| {
+            if by_package.is_empty() || m.language.dart_scope.is_none() {
+                return None;
+            }
+            by_package.get(&manifest(g, &m.path)?).copied()
+        })
+        .collect()
+}
 #[derive(Default)]
 struct Unit {
     exports: Vec<(String, String)>,
@@ -63,15 +95,29 @@ fn requested(m: &Module, wanted: &mut BTreeSet<String>) {
 
 fn relevant(text: &str, wanted: &BTreeSet<String>) -> bool {
     text.lines().any(|l| {
-        let l = l.trim_start();
-        if l.starts_with("export ") || l.starts_with("part ") {
+        let line = l.trim_start();
+        if line.starts_with("export ") || line.starts_with("part ") {
             return true;
         }
-        if l.starts_with('/') {
+        if line.starts_with('/') {
             return false;
         }
-        let head = l.split(['(', '<', '{', '=']).next().unwrap_or("");
-        head.split_whitespace().any(|word| wanted.contains(word))
+        // A fast negative filter. Only the AST can supply positive type evidence.
+        if let Some((_, decl)) = line.split_once("class ") {
+            return decl
+                .split([' ', '<', '(', '{'])
+                .next()
+                .is_some_and(|name| wanted.contains(name));
+        }
+        if l != line {
+            return false;
+        }
+        let Some((head, _)) = line.split_once(['(', '<']) else {
+            return false;
+        };
+        head.split_whitespace()
+            .next_back()
+            .is_some_and(|word| wanted.contains(word))
     })
 }
 
@@ -152,7 +198,8 @@ fn lookup(
     result
 }
 
-pub fn dependencies(root: &Path, g: &mut Graph) {
+pub fn dependencies(root: &Path, g: &mut Graph) -> BTreeSet<PathBuf> {
+    let mut derived = BTreeSet::new();
     let mut groups = BTreeMap::<_, Vec<usize>>::new();
     for (i, m) in g.files.iter_mut().enumerate() {
         let Some(scope) = m.language.dart_scope.as_mut() else {
@@ -186,28 +233,27 @@ pub fn dependencies(root: &Path, g: &mut Graph) {
                     .filter(|u| u.starts_with("package:") || u == "dart:ui"),
             );
         }
-        if wanted.is_empty() || wanted.len() > 1024 {
-            continue;
-        }
-        let symbols = lookup(&packages, &uris, &wanted);
-        for i in files {
-            let m = &mut g.files[i];
-            let Some(scope) = m.language.dart_scope.as_mut() else {
-                continue;
-            };
-            for import in &m.language.dart_imports {
-                if let Some(s) = symbols.get(&import.uri) {
-                    scope.external.insert(import.uri.clone(), s.clone());
-                }
-            }
+        // Keep one stable owner. An edit in another file can change the set
+        // of requested symbols, so this module must also be in the overlay.
+        let owner = *files.iter().min_by_key(|&&i| &g.files[i].path).unwrap();
+        let m = &mut g.files[owner];
+        derived.insert(m.path.clone());
+        if !wanted.is_empty()
+            && wanted.len() <= 1024
+            && uris.len() <= 2048
+            && let Some(scope) = m.language.dart_scope.as_mut()
+        {
+            scope.external = lookup(&packages, &uris, &wanted);
         }
     }
+    derived
 }
 
 impl flow::DartRules<'_> {
     // Follow local barrels as well as package exports. Compare declaring libraries,
     // never just the spelling of a class or the import prefix.
     pub(super) fn external(&self, file: usize, label: &str) -> Option<&External> {
+        let symbols = self.apis[file]?;
         let (alias, name) = label.split_once('.').unwrap_or(("", label));
         let lib = library_id(self.graph, file, self.paths);
         let mut stack = vec![lib];
@@ -229,14 +275,7 @@ impl flow::DartRules<'_> {
                 }
                 if let Some(&j) = v.path.as_ref().and_then(|p| self.paths.get(p)) {
                     stack.push(j);
-                } else if let Some(api) = m
-                    .language
-                    .dart_scope
-                    .as_ref()?
-                    .external
-                    .get(&v.uri)
-                    .and_then(|s| s.get(name))
-                {
+                } else if let Some(api) = symbols.get(&v.uri).and_then(|s| s.get(name)) {
                     if found.is_some_and(|old| old != api) {
                         return None;
                     }

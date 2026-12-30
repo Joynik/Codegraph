@@ -21,46 +21,58 @@ fn callback_types(text: &str, node: Node) -> Option<Vec<String>> {
     )
 }
 
-fn class_members(text: &str, class: Node, name: &str) -> Vec<String> {
-    let mut members = Vec::new();
+fn class_members(text: &str, class: Node, name: &str) -> BTreeMap<String, String> {
+    let mut members = BTreeMap::new();
     let Some(body) = class.child_by_field_name("body") else {
         return members;
     };
     codegraph_syntax::walk_pruned(body, |n| {
+        if members.len() >= 256 {
+            return false;
+        }
         match n.kind() {
             "function_body" | "function_expression" => return false,
             "constructor_signature"
             | "factory_constructor_signature"
             | "constant_constructor_signature" => {
-                if let Some(id) = children(n).filter(|n| n.kind() == "identifier").nth(1) {
-                    members.push(raw(text, id).into());
+                if let Some(id) = children(n).filter(|v| v.kind() == "identifier").nth(1) {
+                    members.insert(raw(text, id).into(), name.into());
                 }
             }
-            "function_signature" | "getter_signature"
-                if field(text, n, "return_type") == Some(name) =>
-            {
-                if let Some(id) = field(text, n, "name").or_else(|| {
-                    children(n)
-                        .find(|n| n.kind() == "identifier")
-                        .map(|n| raw(text, n))
-                }) {
-                    members.push(id.to_owned());
-                }
-            }
-            "declaration" if children(n).any(|n| n.kind() == "type" && raw(text, n) == name) => {
-                if let Some(list) =
-                    children(n).find(|n| n.kind() == "static_final_declaration_list")
-                {
-                    members.extend(
-                        children(list).filter_map(|n| field(text, n, "name").map(str::to_owned)),
+            "function_signature" | "getter_signature" => {
+                if let Some(id) = field(text, n, "name") {
+                    members.insert(
+                        id.into(),
+                        field(text, n, "return_type")
+                            .unwrap_or_default()
+                            .trim_end_matches('?')
+                            .into(),
                     );
+                }
+                return false;
+            }
+            "declaration" => {
+                if let Some(list) = children(n).find(|v| {
+                    matches!(
+                        v.kind(),
+                        "static_final_declaration_list" | "initialized_identifier_list"
+                    )
+                }) {
+                    let ty = children(n)
+                        .find(|v| v.kind() == "type")
+                        .map_or("", |t| raw(text, t).trim_end_matches('?'));
+                    for id in children(list)
+                        .filter_map(|n| field(text, n, "name"))
+                        .take(64)
+                    {
+                        members.insert(id.into(), ty.into());
+                    }
                 }
             }
             _ => (),
         }
-        members.len() < 128
+        true
     });
-    members.truncate(128);
     members
 }
 

@@ -47,6 +47,7 @@ impl Analyzer for Provider {
     ) -> Option<Box<dyn Rules + 'a>> {
         Some(Box::new(crate::flow::DartRules {
             graph,
+            apis: crate::external::summaries(graph),
             paths,
             names,
         }))

@@ -78,9 +78,19 @@ pub(super) fn output(facts: &mut Facts, text: &str, sig: Node, index: usize, own
         .flat_map(children)
         .enumerate()
     {
-        let Some(list) = children(param)
-            .find(|v| v.kind() == "type")
-            .and_then(|t| t.named_child(0))
+        let Some(outer) = children(param).find(|v| v.kind() == "type") else {
+            continue;
+        };
+        let inner = if outer.named_child(0).is_some_and(|v| raw(text, v) == "Map") {
+            children(outer)
+                .find(|v| v.kind() == "type_arguments")
+                .and_then(|args| args.named_child(1))
+                .unwrap_or(outer)
+        } else {
+            outer
+        };
+        let Some(list) = inner
+            .named_child(0)
             .filter(|t| t.kind() == "function_type")
             .and_then(|t| children(t).find(|p| p.kind() == "parameter_type_list"))
         else {
@@ -90,9 +100,8 @@ pub(super) fn output(facts: &mut Facts, text: &str, sig: Node, index: usize, own
             i,
             children(list)
                 .map(|v| {
-                    children(v)
-                        .find(|c| c.kind() == "type")
-                        .and_then(|t| ty(text, t))
+                    v.named_child(0)
+                        .and_then(|t| ty(text, t.child_by_field_name("type").unwrap_or(t)))
                         .unwrap_or_default()
                 })
                 .collect(),
@@ -317,6 +326,10 @@ impl<'a> Scope<'a> {
                     Expr::Associated(self.owner.clone(), name.into())
                 }
             }
+            "if_null_expression" => Expr::Join(
+                self.expr(text, n.named_child(0)?, facts, d)?,
+                self.expr(text, n.named_child(1)?, facts, d)?,
+            ),
             "index_expression" => Expr::Project(
                 self.expr(text, n.child_by_field_name("object")?, facts, d)?,
                 "index".into(),
@@ -448,13 +461,20 @@ impl<'a> Scope<'a> {
     fn callback_parameter(&self, text: &str, n: Node, facts: &mut Facts) -> Option<Key> {
         let params = n.parent()?;
         let closure = params.parent()?;
-        let args = closure.parent()?;
+        let arg = if let Some(entry) = closure.parent().filter(|p| {
+            p.kind() == "map_element" && p.child_by_field_name("value") == Some(closure)
+        }) {
+            entry.parent()?
+        } else {
+            closure
+        };
+        let args = arg.parent()?;
         if closure.kind() != "function_expression" || args.kind() != "arguments" {
             return None;
         }
         let argument = children(args)
             .filter(|v| v.kind() != "comment")
-            .position(|v| v == closure)?;
+            .position(|v| v == arg)?;
         let parameter = children(params)
             .filter(|v| v.kind() == "formal_parameter")
             .position(|v| v == n)?;
@@ -600,16 +620,31 @@ impl<'a> Scope<'a> {
 
 pub struct DartRules<'a> {
     pub graph: &'a Graph,
+    pub(super) apis: Vec<Option<&'a external::Api>>,
     pub paths: &'a HashMap<PathBuf, usize>,
     pub names: &'a HashMap<String, Vec<Id>>,
 }
 impl DartRules<'_> {
-    fn self_member(&self, t: &Ty, name: &str) -> Option<Ty> {
+    fn external_member(&self, t: &Ty, name: &str) -> Option<Ty> {
         let codegraph_model::dart::External::Class { members, .. } = self.external(t.2, &t.0)?
         else {
             return None;
         };
-        members.iter().any(|m| m == name).then(|| t.clone())
+        let result = members.get(name)?;
+        if result == t.0.rsplit('.').next()? {
+            return Some(t.clone());
+        }
+        let codegraph_model::dart::External::Class { library, .. } = self.external(t.2, &t.0)?
+        else {
+            return None;
+        };
+        let codegraph_model::dart::External::Class {
+            library: target, ..
+        } = self.external(t.2, result)?
+        else {
+            return None;
+        };
+        (library == target).then(|| Ty::named(result).with_origin(t.2))
     }
     // External classes have no local declaration. Require a shared import
     // for the receiver and extension, except for implicitly imported core types.
@@ -701,6 +736,42 @@ impl inference::Rules for DartRules<'_> {
     fn declaration(&self, t: &Ty) -> Option<(usize, String)> {
         libraries::declaration(self.graph, self.paths, t.2, &t.0)
     }
+    fn field_declaration(&self, t: &Ty, name: &str) -> Option<(usize, String)> {
+        let (file, owner) = self.declaration(t)?;
+        let module = &self.graph.files[file];
+        if !module
+            .facts
+            .as_ref()?
+            .fields
+            .get(&owner)?
+            .1
+            .contains_key(name)
+        {
+            for mixin in module
+                .language
+                .dart_scope
+                .as_ref()?
+                .mixins
+                .get(&owner)
+                .into_iter()
+                .flatten()
+                .rev()
+            {
+                if let Some((i, mix)) = libraries::declaration(self.graph, self.paths, file, mixin)
+                    && self.graph.files[i]
+                        .facts
+                        .as_ref()?
+                        .fields
+                        .get(&mix)?
+                        .1
+                        .contains_key(name)
+                {
+                    return Some((i, mix));
+                }
+            }
+        }
+        Some((file, owner))
+    }
     fn method(&self, t: &Ty, name: &str) -> Option<Id> {
         libraries::member(
             self.graph,
@@ -725,7 +796,22 @@ impl inference::Rules for DartRules<'_> {
             }
             return Some(id);
         }
+        if !ids.iter().any(|&id| {
+            self.graph.files[id.0]
+                .facts
+                .as_ref()
+                .is_some_and(|f| f.extensions.contains_key(&self.graph.function(id).owner))
+        }) {
+            return None;
+        }
         let origin = self.declaration(t);
+        if origin.is_none()
+            && let Some(codegraph_model::dart::External::Class { members, .. }) =
+                self.external(t.2, &t.0)
+            && members.contains_key(&c.name)
+        {
+            return None;
+        }
         single(ids.iter().copied().filter(|id| {
             if !callable_target(self.graph, *id, c) {
                 return false;
@@ -808,7 +894,8 @@ impl inference::Rules for DartRules<'_> {
         }
     }
     fn external_field(&self, t: &Ty, name: &str) -> Option<Ty> {
-        self.project(t, name).or_else(|| self.self_member(t, name))
+        self.project(t, name)
+            .or_else(|| self.external_member(t, name))
     }
     fn callback(
         &self,
@@ -877,7 +964,7 @@ impl inference::Rules for DartRules<'_> {
             return None;
         }
         let Some(item) = self.project(t, "element") else {
-            return self.self_member(t, &c.name);
+            return self.external_member(t, &c.name);
         };
         let (container, item) = match c.name.as_str() {
             "firstWhere" | "lastWhere" | "singleWhere" | "elementAt" => return Some(item),

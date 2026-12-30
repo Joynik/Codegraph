@@ -70,7 +70,7 @@ impl Packages {
                 .as_str()
                 .and_then(|v| base.join(v).ok())
                 .filter(|u| u.scheme() == "file" && u.host().is_none())
-                .and_then(|u| u.to_file_path().ok())
+                .and_then(|u| u.to_file_path().ok()?.canonicalize().ok())
             else {
                 continue;
             };
@@ -84,6 +84,13 @@ impl Packages {
                 roots.insert(key.to_owned(), dir.join("lib"));
             }
         }
+        // Refuse evidence that the same bounded snapshot cannot validate.
+        let mut budget = 16384;
+        roots.retain(|name, dir| {
+            name.hash(h);
+            dir.canonicalize().ok().as_ref() == Some(dir)
+                && stamp_dir(dir, h, &mut budget, 32).is_some()
+        });
         Some(Self {
             name: name.into(),
             roots,
@@ -140,14 +147,6 @@ pub fn manifest_stamp(root: &Path, file: &Path, stamp: u64) -> u64 {
         return stamp;
     }
     let mut h = DefaultHasher::new();
-    if let Some(packages) = Packages::load(root, file, &mut h) {
-        let mut budget = 16384;
-        for (name, dir) in packages.roots {
-            name.hash(&mut h);
-            if dir.canonicalize().ok().as_ref() == Some(&dir) {
-                stamp_dir(&dir, &mut h, &mut budget, 32).hash(&mut h);
-            }
-        }
-    }
+    Packages::load(root, file, &mut h);
     stamp ^ h.finish()
 }
