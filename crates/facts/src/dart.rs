@@ -11,7 +11,7 @@ pub struct Import {
 /// Ordered supertypes and the library namespace for this graph generation.
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Scope {
-    pub mixins: BTreeMap<String, Vec<String>>,
+    pub mixins: BTreeMap<String, Vec<Mixin>>,
     pub interfaces: BTreeMap<String, Vec<String>>,
     /// Fingerprint of the installed packages and the requested public names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,4 +59,11 @@ pub enum Parameter {
 pub enum Input {
     Value(usize),
     Factory(usize),
+}
+
+/// Arguments refer to names in the applying library, including host generics.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Mixin {
+    pub name: String,
+    pub arguments: Vec<String>,
 }
