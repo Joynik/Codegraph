@@ -68,6 +68,37 @@ fn environment() -> Result<[(&'static str, String); 1]> {
     )])
 }
 
+// Give the standalone worker shorter idle collection opportunities and
+// less growth headroom. The VM remains free to grow for larger workspaces.
+const WATCH_VM_OPTIONS: &str = concat!(
+    "--old_gen_growth_space_ratio=10,--old_gen_growth_rate=128,",
+    "--new_gen_semi_max_size=16,--idle_timeout_micros=500000,",
+    "--idle_duration_micros=25000"
+);
+
+fn summary_directory(root: &Path) -> Option<String> {
+    let cache = codegraph::Index::existing_cache_dir(root).ok()??;
+    let path = cache.join("dart-summaries");
+    crate::settings::private_dir(&path).ok()?;
+    path.to_str().map(str::to_owned)
+}
+
+fn memory_options(root: &Path, stamp: u64, custom_vm: bool) -> Vec<(&'static str, String)> {
+    // Never inherit a cache path from outside the active project. An empty
+    // value tells the worker to keep using just its bounded memory store.
+    let mut options = vec![
+        (
+            "CODEGRAPH_DART_CACHE",
+            summary_directory(root).unwrap_or_default(),
+        ),
+        ("CODEGRAPH_DART_CACHE_ID", format!("{stamp:016x}")),
+    ];
+    if !custom_vm {
+        options.push(("DART_VM_OPTIONS", WATCH_VM_OPTIONS.to_owned()));
+    }
+    options
+}
+
 struct Live {
     stamp: u64,
     session: Session,
@@ -78,15 +109,17 @@ struct Live {
 #[derive(Clone)]
 pub(super) struct Worker {
     live: Arc<Mutex<Option<Live>>>,
+    identity: u64,
     pub idle: Duration,
     pub validated: codegraph::native::DartCache,
 }
 
 impl Worker {
-    pub fn new(idle: Duration) -> Self {
+    pub fn new(idle: Duration, identity: u64) -> Self {
         Self {
             live: Arc::default(),
             validated: Default::default(),
+            identity,
             idle,
         }
     }
@@ -111,6 +144,7 @@ impl Worker {
         // Root configuration, SDK and binary are in the provider identity.
         // Nested packages can change their resolution independently.
         let mut hash = xxhash_rust::xxh3::Xxh3::new();
+        self.identity.hash(&mut hash);
         let mut dirs = BTreeSet::new();
         for file in files {
             for dir in file.ancestors().skip(1) {
@@ -131,6 +165,11 @@ impl Worker {
             None => {
                 self.validated.clear();
                 let mut env = environment()?.to_vec();
+                env.extend(memory_options(
+                    root,
+                    stamp,
+                    std::env::var_os("DART_VM_OPTIONS").is_some(),
+                ));
                 env.push(("CODEGRAPH_DART_DELTAS", "1".into()));
                 let context_ms = (self.idle.as_millis() / 2).clamp(1, 60_000);
                 env.push(("CODEGRAPH_DART_CONTEXT_IDLE_MS", context_ms.to_string()));
@@ -156,4 +195,28 @@ impl Worker {
         });
         Ok(graph)
     }
+}
+
+#[test]
+fn only_use_private_summary_storage_and_preserve_explicit_vm_options() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let state = root.join(".codegraph");
+    crate::settings::private_dir(&state).unwrap();
+    let cache = codegraph::Index::cache_dir(&root).unwrap();
+    let folder = cache.join("dart-summaries");
+    let vars = |custom| {
+        memory_options(&root, 255, custom)
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let options = vars(false);
+    assert_eq!(Path::new(&options["CODEGRAPH_DART_CACHE"]), folder);
+    assert_eq!(options["CODEGRAPH_DART_CACHE_ID"], "00000000000000ff");
+    assert!(options["DART_VM_OPTIONS"].contains("--idle_timeout_micros="));
+    assert!(!vars(true).contains_key("DART_VM_OPTIONS"));
+    std::fs::remove_dir(&folder).unwrap();
+    symlink(&state, &folder).unwrap();
+    assert!(vars(false)["CODEGRAPH_DART_CACHE"].is_empty());
 }

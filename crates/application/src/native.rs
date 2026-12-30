@@ -213,7 +213,7 @@ fn select(
                 Some(
                     watch
                         .dart
-                        .get_or_insert_with(|| (identity, dart::Worker::new(idle)))
+                        .get_or_insert_with(|| (identity, dart::Worker::new(idle, identity)))
                         .1
                         .clone(),
                 )
