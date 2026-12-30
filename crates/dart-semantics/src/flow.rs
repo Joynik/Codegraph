@@ -60,7 +60,47 @@ fn parse_ty(text: &str, n: Node, depth: u8) -> Option<Ty> {
     }
     Some(t)
 }
-pub(super) fn output(facts: &mut Facts, text: &str, sig: Node, index: usize, owner: &str) {
+/// Local typedefs retain their declared parameter types, including arguments
+/// substituted by an inherited method's class or method type variables.
+pub(super) type CallbackAliases = HashMap<String, (Vec<String>, Vec<Ty>)>;
+
+fn callback_types(t: Node, text: &str) -> Option<Vec<Ty>> {
+    let fun = t.named_child(0).filter(|n| n.kind() == "function_type")?;
+    let list = children(fun).find(|n| n.kind() == "parameter_type_list")?;
+    Some(
+        children(list)
+            .filter(|v| v.kind() == "normal_parameter_type")
+            .map(|v| {
+                v.named_child(0)
+                    .and_then(|p| ty(text, p.child_by_field_name("type").unwrap_or(p)))
+                    .unwrap_or_default()
+            })
+            .collect(),
+    )
+}
+
+pub(super) fn aliases(tree: Node, text: &str) -> CallbackAliases {
+    children(tree)
+        .filter(|n| n.kind() == "type_alias")
+        .filter_map(|n| {
+            let id = n.named_child(0)?;
+            let t = children(n).find(|c| c.kind() == "type")?;
+            Some((
+                raw(text, id).to_owned(),
+                (parameters(text, n), callback_types(t, text)?),
+            ))
+        })
+        .collect()
+}
+
+pub(super) fn output(
+    facts: &mut Facts,
+    text: &str,
+    sig: Node,
+    index: usize,
+    owner: &str,
+    aliases: &CallbackAliases,
+) {
     let result = if sig.kind().ends_with("constructor_signature") {
         Some(Ty::named(owner))
     } else {
@@ -89,23 +129,23 @@ pub(super) fn output(facts: &mut Facts, text: &str, sig: Node, index: usize, own
         } else {
             outer
         };
-        let Some(list) = inner
-            .named_child(0)
-            .filter(|t| t.kind() == "function_type")
-            .and_then(|t| children(t).find(|p| p.kind() == "parameter_type_list"))
-        else {
-            continue;
-        };
-        callbacks.insert(
-            i,
-            children(list)
-                .map(|v| {
-                    v.named_child(0)
-                        .and_then(|t| ty(text, t.child_by_field_name("type").unwrap_or(t)))
-                        .unwrap_or_default()
-                })
-                .collect(),
-        );
+        if let Some(params) = callback_types(inner, text) {
+            callbacks.insert(i, params);
+        } else if !aliases.is_empty()
+            && let Some(t) = ty(text, inner)
+            && let Some((vars, params)) = aliases.get(&t.0)
+            && vars.len() == t.1.len()
+        {
+            let env = vars.iter().cloned().zip(t.1).collect();
+            let mut room = 64;
+            if let Some(values) = params
+                .iter()
+                .map(|arg| arg.instantiate(0, &env, &mut room))
+                .collect::<Option<Vec<_>>>()
+            {
+                callbacks.insert(i, values);
+            }
+        }
     }
     if result.is_none() && callbacks.is_empty() && extension.is_none() {
         return;
@@ -282,6 +322,7 @@ fn callback(text: &str, n: Node, facts: &Facts) -> Option<Ty> {
 #[derive(Default)]
 pub(super) struct Scope<'a> {
     owner: String,
+    bounds: inference::Bindings,
     locals: inference::LexicalScope<'a>,
 }
 impl<'a> Scope<'a> {
@@ -296,8 +337,61 @@ impl<'a> Scope<'a> {
     pub fn capture(&self) -> Self {
         Self {
             owner: self.owner.clone(),
+            bounds: self.bounds.clone(),
             locals: self.locals.capture(),
         }
+    }
+    pub fn bind_bounds(&mut self, text: &str, decl: Node) {
+        let class = ancestors(decl).find(|a| is_type(*a));
+        let sig = children(decl)
+            .find(|n| matches!(n.kind(), "method_signature" | "function_signature"))
+            .and_then(|n| {
+                if n.kind() == "method_signature" {
+                    n.named_child(0)
+                } else {
+                    Some(n)
+                }
+            });
+        for node in class.into_iter().chain(sig) {
+            if let Some(params) = children(node).find(|p| p.kind() == "type_parameters") {
+                for param in children(params) {
+                    let Some(name) = field(text, param, "name") else {
+                        continue;
+                    };
+                    self.bounds.remove(name);
+                    if let Some(base) = param
+                        .child_by_field_name("bound")
+                        .and_then(|b| ty(text, b))
+                        .and_then(|t| t.instantiate(0, &self.bounds, &mut 64))
+                    {
+                        self.bounds.insert(name.into(), base);
+                    }
+                }
+            }
+        }
+    }
+    pub fn initializer_parameters(&mut self, text: &'a str, params: Node, facts: &mut Facts) {
+        codegraph_syntax::walk_pruned(params, |n| {
+            if n.kind() != "formal_parameter" {
+                return true;
+            }
+            if let Some(name) = field(text, n, "name") {
+                let key = children(n)
+                    .find(|c| c.kind() == "type")
+                    .and_then(|v| ty(text, v))
+                    .and_then(|t| self.known(t, facts));
+                self.locals.vars.insert(name, key);
+            }
+            false
+        });
+    }
+    fn known(&self, t: Ty, facts: &mut Facts) -> Option<Key> {
+        let t = if self.bounds.is_empty() {
+            t
+        } else {
+            t.instantiate(0, &self.bounds, &mut 64)?
+        };
+        facts.push(Expr::Known(t))
     }
     pub fn bound(&self, name: &str) -> bool {
         self.locals.vars.contains_key(name)
@@ -339,7 +433,7 @@ impl<'a> Scope<'a> {
                     .and_then(|(_, fs)| fs.get(name))
                     .or_else(|| facts.fields.get("").and_then(|(_, fs)| fs.get(name)))
                 {
-                    Expr::Known(t.clone())
+                    return self.known(t.clone(), facts);
                 } else if name
                     .trim_start_matches(['_', '$'])
                     .starts_with(char::is_uppercase)
@@ -354,13 +448,12 @@ impl<'a> Scope<'a> {
             "decimal_integer_literal" | "hex_integer_literal" => Expr::Known(Ty::named("int")),
             "multiplicative_expression" | "additive_expression" => {
                 let op = field(text, n, "operator")?;
-                if !matches!(op, "+" | "-" | "*" | "/" | "%") {
+                if !matches!(op, "+" | "-" | "*" | "/" | "%" | "~/") {
                     return None;
                 }
-                Expr::Project(
-                    self.expr(text, n.named_child(0)?, facts, d)?,
-                    format!("operator {op}"),
-                )
+                let left = self.expr(text, n.named_child(0)?, facts, d)?;
+                let right = self.expr(text, children(n).last()?, facts, d);
+                Expr::Binary(left, op.into(), right)
             }
             "constructor_tearoff" => {
                 let name = raw(text, n).strip_suffix(".new")?;
@@ -433,13 +526,33 @@ impl<'a> Scope<'a> {
                 self.expr(text, n.child_by_field_name("consequence")?, facts, d)?,
                 self.expr(text, n.child_by_field_name("alternative")?, facts, d)?,
             ),
-            "parenthesized_expression" | "unary_expression" | "null_assertion_expression" => {
+            "unary_expression" if field(text, n, "operator") == Some("-") => {
+                return self.expr(text, children(n).last()?, facts, d);
+            }
+            "unary_expression" if n.named_child_count() == 1 => {
+                return self.expr(text, n.named_child(0)?, facts, d);
+            }
+            "parenthesized_expression" | "null_assertion_expression" => {
                 return self.expr(text, n.named_child(0)?, facts, d);
             }
             "await_expression" => Expr::Propagate(self.expr(text, n.named_child(0)?, facts, d)?),
             "member_expression" | "null_aware_member_expression" => {
                 let obj = n.child_by_field_name("object")?;
                 let name = field(text, n, "property")?;
+                if obj.kind() == "identifier" && !self.bound(raw(text, obj)) {
+                    let label = raw(text, obj);
+                    if label == "double"
+                        && matches!(
+                            name,
+                            "infinity" | "negativeInfinity" | "nan" | "maxFinite" | "minPositive"
+                        )
+                    {
+                        return facts.push(Expr::Known(Ty::named("double")));
+                    }
+                    if math_constant(name) {
+                        return facts.push(Expr::Imported("math".into(), raw(text, n).into()));
+                    }
+                }
                 if raw(text, obj) == "this" && !self.owner.is_empty() {
                     let key = facts.push(Expr::Known(Ty::named(&self.owner)))?;
                     return facts.push(Expr::Field(key, name.into()));
@@ -590,12 +703,22 @@ impl<'a> Scope<'a> {
             .and_then(|v| ty(text, v))
             .or_else(|| callback(text, n, facts));
         let key = if let Some(t) = declared {
-            facts.push(Expr::Known(t))
+            self.known(t, facts)
         } else if n.kind() == "formal_parameter" {
             self.callback_parameter(text, n, facts)
         } else {
-            n.child_by_field_name(if assign { "right" } else { "value" })
-                .and_then(|v| self.expr(text, v, facts, 20))
+            let value = n.child_by_field_name(if assign { "right" } else { "value" });
+            let rhs = value.and_then(|v| self.expr(text, v, facts, 20));
+            match field(text, n, "operator").and_then(|op| op.strip_suffix('=')) {
+                Some(op @ ("+" | "-" | "*" | "/" | "%" | "~/")) if assign => self
+                    .locals
+                    .vars
+                    .get(name)
+                    .copied()
+                    .flatten()
+                    .and_then(|k| facts.push(Expr::Binary(k, op.into(), rhs))),
+                _ => rhs,
+            }
         };
         let end = ancestors(n)
             .find(|a| {
@@ -773,6 +896,14 @@ impl DartRules<'_> {
         result
     }
 
+    fn math_import(&self, file: usize, prefix: &str, name: &str) -> bool {
+        self.graph.files[library_id(self.graph, file, self.paths)]
+            .language
+            .dart_imports
+            .iter()
+            .any(|i| i.uri == "dart:math" && i.alias == prefix && visible(&i.spec, name))
+            && self.candidates(file, prefix, name).is_empty()
+    }
     fn external_member(&self, t: &Ty, name: &str) -> Option<Ty> {
         let codegraph_model::dart::External::Class { members, .. } = self.external(t.2, &t.0)?
         else {
@@ -834,12 +965,36 @@ impl DartRules<'_> {
         libraries::sources(self.graph, self.paths, file, prefix, name)
     }
 }
+fn math_constant(name: &str) -> bool {
+    matches!(
+        name,
+        "e" | "ln2" | "ln10" | "log2e" | "log10e" | "pi" | "sqrt1_2" | "sqrt2"
+    )
+}
 impl inference::Rules for DartRules<'_> {
     fn associated(&self, file: usize, owner: &str, name: &str) -> Option<Ty> {
         self.field_value(&Ty::named(owner).with_origin(file), name)
+            .or_else(|| {
+                let base = self.graph.files[file]
+                    .facts
+                    .as_ref()?
+                    .extensions
+                    .get(owner)?;
+                self.external_member(&Ty::named(base).with_origin(file), name)
+            })
             .or_else(|| self.imported(file, "field", name))
+            .or_else(|| {
+                math_constant(name)
+                    .then(|| self.imported(file, "math", name))
+                    .flatten()
+            })
     }
     fn imported(&self, file: usize, mode: &str, name: &str) -> Option<Ty> {
+        if mode == "math" {
+            let (prefix, key) = name.split_once('.').unwrap_or(("", name));
+            return (math_constant(key) && self.math_import(file, prefix, key))
+                .then(|| Ty::named("double").with_origin(file));
+        }
         let (file, ty) = single(self.candidates(file, "", name).into_iter().filter_map(|i| {
             Some((
                 i,
@@ -978,18 +1133,55 @@ impl inference::Rules for DartRules<'_> {
         }
         Some(())
     }
+    fn inherited_receiver(&self, receiver: &Ty, target: Id) -> Option<Ty> {
+        let name = &self.graph.function(target).owner;
+        let mut current = receiver.clone();
+        for _ in 0..24 {
+            let (file, class) = self.declaration(&current)?;
+            if file == target.0 && &class == name {
+                return Some(current);
+            }
+            let facts = self.graph.files[file].facts.as_ref()?;
+            let (vars, _) = facts.fields.get(&class)?;
+            let env = vars.iter().cloned().zip(current.1).collect();
+            current = facts
+                .field_bases
+                .get(&class)?
+                .instantiate(file, &env, &mut 64)?;
+            self.fill_defaults(&mut current, &mut 64)?;
+        }
+        None
+    }
+    fn binary(&self, left: &Ty, op: &str, right: Option<&Ty>) -> Option<Ty> {
+        if self.declaration(left).is_some() {
+            return None;
+        }
+        let result = match left.0.as_str() {
+            "double" => {
+                if op == "~/" {
+                    "int"
+                } else {
+                    "double"
+                }
+            }
+            "int" | "num" if op == "/" => "double",
+            "int" | "num" if op == "~/" => "int",
+            "int" | "num" => match right?.0.as_str() {
+                "double" => "double",
+                "int" if left.0 == "int" => "int",
+                "int" | "num" => "num",
+                _ => return None,
+            },
+            _ => return self.external_member(left, &format!("operator {op}")),
+        };
+        Some(Ty::named(result).with_origin(left.2))
+    }
     fn project(&self, t: &Ty, op: &str) -> Option<Ty> {
         if op == "factory" {
             return Some(Ty("Function".into(), vec![t.clone()], t.2));
         }
         if self.declaration(t).is_some() {
             return None;
-        }
-        if op.starts_with("operator ") {
-            if t.0 == "double" || (op == "operator /" && matches!(t.0.as_str(), "int" | "num")) {
-                return Some(Ty::named("double").with_origin(t.2));
-            }
-            return self.external_member(t, op);
         }
         match (t.0.as_str(), op) {
             ("List" | "Set" | "Iterable", "element" | "first" | "last" | "single")
@@ -1073,6 +1265,19 @@ impl inference::Rules for DartRules<'_> {
         _: Option<Ty>,
         types: &[Ty],
     ) -> Option<Ty> {
+        if matches!(
+            c.name.as_str(),
+            "acos" | "asin" | "atan" | "atan2" | "cos" | "exp" | "log" | "sin" | "sqrt" | "tan"
+        ) {
+            let prefix = match &c.receiver {
+                Receiver::Local => Some(""),
+                Receiver::Named(prefix) => Some(prefix.as_str()),
+                _ => None,
+            };
+            if prefix.is_some_and(|p| self.math_import(file, p, &c.name)) {
+                return Some(Ty::named("double").with_origin(file));
+            }
+        }
         let t = object?;
         if self.declaration(t).is_some() {
             return None;

@@ -78,6 +78,7 @@ pub fn collect(
     tree: Node,
     mut observe: impl FnMut(&mut Module, &str, Node, &str),
 ) {
+    let aliases = flow::aliases(tree, text);
     let mut declarations = vec![];
     let mut primary_parameters = HashMap::new();
     let mut scope = codegraph_model::dart::Scope::default();
@@ -224,6 +225,16 @@ pub fn collect(
                 relation(m, text, site, "constructor", raw(text, site), name);
                 declarations.push((site, decl, if named.is_some() { name } else { "" }));
             }
+        } else if n.kind() == "type_alias"
+            && let Some(name) = n.named_child(0)
+            && children(n).any(|v| {
+                v.kind() == "type" && v.named_child(0).is_some_and(|t| t.kind() == "record_type")
+            })
+        {
+            // A named record used by an extension must retain its library identity.
+            let label = raw(text, name);
+            relation(m, text, name, "type_alias", label, "record");
+            facts.fields.entry(label.into()).or_default().0 = flow::parameters(text, n);
         } else if matches!(
             n.kind(),
             "import_specification" | "library_export" | "part_directive" | "part_of_directive"
@@ -293,6 +304,7 @@ pub fn collect(
                 matches!(
                     c.kind(),
                     "function_declaration"
+                        | "getter_declaration"
                         | "method_declaration"
                         | "declaration"
                         | "local_function_declaration"
@@ -309,7 +321,19 @@ pub fn collect(
             } else if matches!(n.kind(), "getter_signature" | "setter_signature") {
                 relation(m, text, id, "accessor", raw(text, id), owner);
             }
-            flow::output(&mut facts, text, n, declarations.len(), owner);
+            if decl.kind() == "local_function_declaration"
+                && let Some(block) = ancestors(decl).find(|a| a.kind() == "block")
+                && let Some(last) = block.child(block.child_count().saturating_sub(1) as _)
+            {
+                scope.local_blocks.push((
+                    declarations.len(),
+                    codegraph_model::dart::Block {
+                        start: coordinates(text, block),
+                        end: coordinates(text, last),
+                    },
+                ));
+            }
+            flow::output(&mut facts, text, n, declarations.len(), owner, &aliases);
             declarations.push((id, decl, if raw(text, id) == owner { "" } else { owner }));
         }
     });
@@ -331,7 +355,21 @@ pub fn collect(
         let (parent, mut flow) = captures
             .remove(&decl.start_byte())
             .unwrap_or_else(|| (None, flow::Scope::new(context)));
-        for section in primary_parameters.remove(&index).into_iter().chain([decl]) {
+        flow.bind_bounds(text, decl);
+        // Initializers see primary parameters even when they do not declare fields.
+        let params = primary_parameters.remove(&index).or_else(|| {
+            if !init {
+                return None;
+            }
+            let class = ancestors(decl).find(|a| is_type(*a))?;
+            children(class)
+                .find(|a| a.kind() == "primary_constructor")?
+                .child_by_field_name("parameters")
+        });
+        if init && let Some(params) = params {
+            flow.initializer_parameters(text, params, &mut facts);
+        }
+        for section in params.filter(|_| !init).into_iter().chain([decl]) {
             codegraph_syntax::walk_pruned(section, |n| {
                 flow.visit(text, n, &mut facts);
                 if n != decl && n.kind() == "local_function_declaration" {
@@ -566,13 +604,20 @@ pub fn resolve(
         for parent in std::iter::successors(Some(from.1), |i| src.functions.get(*i)?.parent)
             .take(src.functions.len())
         {
-            let mut children = ids
-                .iter()
-                .copied()
-                .filter(|&id| id.0 == from.0 && g.function(id).parent == Some(parent))
-                .peekable();
-            if children.peek().is_some() {
-                return single(children);
+            // Anonymous closures share a caller ID. Disambiguate their local
+            // functions by the innermost enclosing lexical block at this site.
+            let blocks = &src.language.dart_scope.as_ref()?.local_blocks;
+            let at = (c.line, c.col);
+            let candidates = ids.iter().copied().filter_map(|id| {
+                if id.0 != from.0 || g.function(id).parent != Some(parent) {
+                    return None;
+                }
+                let i = blocks.binary_search_by_key(&id.1, |(key, _)| *key).ok()?;
+                let block = blocks[i].1;
+                (block.start <= at && at < block.end).then_some((block.start, id))
+            });
+            if let Some(start) = candidates.clone().map(|(start, _)| start).max() {
+                return single(candidates.filter_map(|(s, id)| (s == start).then_some(id)));
             }
         }
     }

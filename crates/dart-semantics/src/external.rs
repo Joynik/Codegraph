@@ -79,7 +79,9 @@ fn resolve_uri(base: &str, target: &str) -> Option<String> {
     Some(format!("{package}/{}", path.to_str()?))
 }
 
-fn requested(m: &Module, wanted: &mut BTreeSet<String>) {
+// An empty owner denotes an intermediate or inferred receiver.
+type Steps = BTreeMap<String, BTreeSet<String>>;
+fn requested(m: &Module, wanted: &mut BTreeSet<String>, steps: &mut Steps) {
     let Some(facts) = m.facts.as_ref() else {
         return;
     };
@@ -91,6 +93,19 @@ fn requested(m: &Module, wanted: &mut BTreeSet<String>) {
     );
     // A member chain may start on an SDK class with no local extension.
     for e in &facts.expressions {
+        // Only follow a result type if the program reads another member from it.
+        if let Expr::Field(key, _) = e
+            && let Some(Expr::Field(base, field)) = facts.expressions.get(*key as usize)
+        {
+            let owner = match facts.expressions.get(*base as usize) {
+                Some(Expr::Known(ty)) => ty.0.rsplit('.').next().unwrap_or(""),
+                _ => "",
+            };
+            steps
+                .entry(owner.to_owned())
+                .or_default()
+                .insert(field.clone());
+        }
         if let Expr::Field(key, _) = e
             && let Some(Expr::Known(ty)) = facts.expressions.get(*key as usize)
             && let Some(name) =
@@ -157,16 +172,51 @@ fn lookup(
     packages: &Packages,
     uris: &BTreeSet<String>,
     wanted: &BTreeSet<String>,
+    steps: &Steps,
 ) -> BTreeMap<String, Symbols> {
+    let mut wanted = wanted.clone();
+    let mut candidates = HashMap::<String, BTreeSet<String>>::new();
+    let mut round = 0;
     let mut queue: Vec<_> = uris.iter().filter_map(|u| resolve_uri("", u)).collect();
     let mut seen = HashSet::new();
-    let mut units = HashMap::new();
+    let mut units = HashMap::<String, Unit>::new();
     let mut budget = 32usize << 20;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
-    while !queue.is_empty() {
+    loop {
+        if queue.is_empty() {
+            // Expand through the previously visited export graph only. Keep
+            // the same byte budget for initial reads and deferred lookups.
+            if steps.is_empty() || round >= 8 {
+                break;
+            }
+            round += 1;
+            for unit in units.values() {
+                for (owner, symbol) in &unit.symbols {
+                    if let External::Class { members, .. } = symbol {
+                        for (field, result) in members {
+                            if (steps.get(owner).is_some_and(|names| names.contains(field))
+                                || steps.get("").is_some_and(|names| names.contains(field)))
+                                && let Some(files) = candidates.remove(result)
+                            {
+                                if wanted.len() >= 1024 {
+                                    return BTreeMap::new();
+                                }
+                                wanted.insert(result.clone());
+                                queue.extend(files);
+                            }
+                        }
+                    }
+                }
+            }
+            if queue.is_empty() {
+                break;
+            }
+            queue.sort_unstable();
+            queue.dedup();
+        }
         let mut batch = Vec::new();
         for uri in queue.drain(..) {
-            if !seen.insert(uri.clone()) {
+            if round == 0 && !seen.insert(uri.clone()) {
                 continue;
             }
             if seen.len() > 2048 {
@@ -179,7 +229,28 @@ fn lookup(
                 return BTreeMap::new();
             };
             budget = left;
-            if relevant(&text, wanted) {
+            if round == 0 && !steps.is_empty() {
+                // A text match schedules a parse. Only a class declaration in
+                // the syntax tree can provide member types.
+                for name in text
+                    .lines()
+                    .filter_map(|l| {
+                        let l = l.trim_start();
+                        if l.starts_with('/') || l.starts_with('*') {
+                            return None;
+                        }
+                        let (_, decl) = l.split_once("class ")?;
+                        decl.split([' ', '<', '(', '{']).next()
+                    })
+                    .filter(|s| s.starts_with(char::is_uppercase) && !wanted.contains(*s))
+                {
+                    candidates
+                        .entry(name.to_owned())
+                        .or_default()
+                        .insert(uri.clone());
+                }
+            }
+            if round > 0 || relevant(&text, &wanted) {
                 batch.push((uri, text));
             }
         }
@@ -206,7 +277,7 @@ fn lookup(
                 };
                 if let Some(tree) = parser.parse(&text, None) {
                     let unit =
-                        signatures::parse(&text, tree.root_node(), &uri, wanted, &packages.name);
+                        signatures::parse(&text, tree.root_node(), &uri, &wanted, &packages.name);
                     results.push((uri, unit));
                 }
             }
@@ -223,7 +294,9 @@ fn lookup(
             results
         });
         for (uri, unit) in parsed {
-            queue.extend(unit.exports.iter().map(|(link, _)| link.clone()));
+            if round == 0 {
+                queue.extend(unit.exports.iter().map(|(link, _)| link.clone()));
+            }
             units.insert(uri, unit);
         }
     }
@@ -303,11 +376,12 @@ pub fn dependencies(
     }
     for (file, files) in groups {
         let mut wanted = BTreeSet::new();
+        let mut steps = Steps::new();
         let mut uris = BTreeSet::new();
 
         for &i in &files {
             let m = &g.files[i];
-            requested(m, &mut wanted);
+            requested(m, &mut wanted, &mut steps);
 
             uris.extend(
                 m.language
@@ -328,12 +402,12 @@ pub fn dependencies(
         // Snapshot stamps include pubspec, package mapping and library metadata.
         // Keep the summary inside the checksummed index, including negative results.
         let mut h = DefaultHasher::new();
-        (&file, stamps.get(&file), &wanted, &uris).hash(&mut h);
+        (&file, stamps.get(&file), &wanted, &uris, &steps).hash(&mut h);
         let key = h.finish();
         if let Some(api) = cache.remove(&key) {
             scope.external = api;
         } else if let Some(packages) = Packages::load(root, &file, &mut Default::default()) {
-            scope.external = lookup(&packages, &uris, &wanted);
+            scope.external = lookup(&packages, &uris, &wanted, &steps);
         } else {
             continue;
         }

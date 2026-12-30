@@ -13,7 +13,7 @@ pub(super) fn prepare(g: &mut Graph, paths: &Paths) {
         let lib = library_id(g, file, paths);
         let names = local.entry(lib).or_default();
         for r in &m.relations {
-            if r.kind == "class" {
+            if matches!(r.kind.as_str(), "class" | "type_alias") {
                 names.entry(&r.symbol).or_default().push(file);
             }
         }

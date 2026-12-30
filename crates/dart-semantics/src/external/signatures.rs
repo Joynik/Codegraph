@@ -21,7 +21,12 @@ fn callback_types(text: &str, node: Node) -> Option<Vec<String>> {
     )
 }
 
-fn class_members(text: &str, class: Node, name: &str) -> BTreeMap<String, String> {
+fn class_members(
+    text: &str,
+    class: Node,
+    name: &str,
+    constructors: bool,
+) -> BTreeMap<String, String> {
     let mut members = BTreeMap::new();
     let Some(body) = class.child_by_field_name("body") else {
         return members;
@@ -34,7 +39,9 @@ fn class_members(text: &str, class: Node, name: &str) -> BTreeMap<String, String
             "function_body" | "function_expression" => return false,
             "constructor_signature"
             | "factory_constructor_signature"
-            | "constant_constructor_signature" => {
+            | "constant_constructor_signature"
+                if constructors =>
+            {
                 if let Some(id) = children(n).filter(|v| v.kind() == "identifier").nth(1) {
                     members.insert(raw(text, id).into(), name.into());
                 }
@@ -101,6 +108,10 @@ pub(super) fn parse(
     project: &str,
 ) -> Unit {
     let mut unit = Unit::default();
+    let classes: HashMap<_, _> = children(root)
+        .filter(|c| c.kind() == "class_declaration")
+        .filter_map(|c| Some((field(text, c, "name")?, c)))
+        .collect();
     let mut imports = vec![];
     let mut aliases = HashMap::new();
     let mut factories = HashMap::new();
@@ -162,11 +173,38 @@ pub(super) fn parse(
             }
             "class_declaration" => {
                 if let Some(name) = field(text, n, "name").filter(|s| wanted.contains(*s)) {
+                    let mut members = class_members(text, n, name, true);
+                    let mut class = n;
+                    // Only inherit from verified declarations in this unit.
+                    // Constructors are not inherited.
+                    let mut seen = HashSet::from([name]);
+                    for _ in 0..12 {
+                        let Some(base) = class
+                            .child_by_field_name("superclass")
+                            .and_then(|s| s.child_by_field_name("type"))
+                            .map(|t| raw(text, t).split('<').next().unwrap_or(""))
+                        else {
+                            break;
+                        };
+                        let Some(&parent) = classes.get(base) else {
+                            break;
+                        };
+                        if !seen.insert(base) {
+                            break;
+                        }
+                        for (k, v) in class_members(text, parent, base, false) {
+                            if members.len() >= 256 {
+                                break;
+                            }
+                            members.entry(k).or_insert(v);
+                        }
+                        class = parent;
+                    }
                     unit.symbols.insert(
                         name.into(),
                         External::Class {
                             library: uri.into(),
-                            members: class_members(text, n, name),
+                            members,
                         },
                     );
                 }
