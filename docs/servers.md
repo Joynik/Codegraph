@@ -224,9 +224,17 @@ structural information such as GoRouter routes. Local calls come from the analyz
 external packages and implicit framework calls are outside the graph. Analyzer errors can leave
 files partially resolved. If the worker fails, Codegraph falls back to Syntax.
 
-An unchanged index reuses the saved graph. A changed file causes a new worker to analyze the
-project. Run `codegraph watch` to maintain it. For on-demand analysis, select `mode = "dynamic"`
-under `[dart]` and `backend = "native"` under `[dart-dynamic]`.
+Run `codegraph watch --lang dart` for repeated edits. The watcher starts an analyzer on the first
+required build and keeps it in memory until the session ends or its configuration changes. An
+unchanged index reuses the saved graph, so the first edit after opening an existing index may still
+pay the startup cost. Later edits refresh affected Dart libraries and their parts. A change to the
+selected files rebuilds the analysis contexts. A widely imported file can affect most of the
+project.
+
+Use `codegraph stop` to disconnect. The last client releases the worker and its memory. Standalone
+`codegraph index` runs and on-demand queries do not retain an analyzer between commands. For
+on-demand analysis, select `mode = "dynamic"` under `[dart]` and `backend = "native"` under
+`[dart-dynamic]`.
 
 ### Indexed and Syntax
 
