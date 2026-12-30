@@ -231,6 +231,11 @@ time. Later edits refresh affected libraries and their parts. The worker sends t
 and Codegraph saves small updates separately from the main index. Changing the selection or editing
 a widely imported file can require a full rebuild.
 
+When all clients watch only Dart in Native mode, Codegraph groups saves for 25 ms. Other sessions
+use 100 ms. These intervals exclude filesystem notification and analysis time. Codegraph can reuse
+validated calls when the file records and target definitions match. Changes to the source still
+require a fresh check of call names.
+
 The analyzer releases its analysis contexts after 60 seconds of inactivity or half of
 `idle_timeout`, whichever comes first. The next edit rebuilds them. After `idle_timeout` seconds
 (300 by default), the watcher stops the worker. The saved graph remains available. The next edit

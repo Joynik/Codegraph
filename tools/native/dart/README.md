@@ -33,8 +33,8 @@ last definition disappeared. The workspace omits the file list and keeps the ori
 selection or an expired context produces another full reply. Legacy clients and single requests keep
 the full graph protocol.
 
-In incremental mode, the worker keeps source positions and declaration offsets for later patches.
-It releases the sent call and definition records. The analyzer's serialized summary cache uses
-an 8 MiB budget. This limit applies only to that cache. The analyzer also retains resolved types,
-SDK data and active library state. The byte-store configuration uses implementation classes from
-the pinned analyzer package. Verify those imports and the retention test on upgrades.
+In incremental mode, the worker keeps source positions and declaration offsets for later patches. It
+releases the sent call and definition records. The analyzer's serialized summary cache uses an 8 MiB
+budget. This limit applies only to that cache. The analyzer also retains resolved types, SDK data
+and active library state. The byte-store configuration uses implementation classes from the pinned
+analyzer package. Verify those imports and the retention test on upgrades.
