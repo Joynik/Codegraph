@@ -173,6 +173,7 @@ impl Snapshot {
         // Native provider selection is scoped to the calling thread.
         let (files, mut configs) = stamps;
         for (path, stamp) in &mut configs {
+            *stamp = G::manifest_stamp(root, path, *stamp);
             *stamp = native::manifest_stamp(root, &root.join(path), *stamp);
         }
         Ok((files, configs, apps))
@@ -897,6 +898,7 @@ impl<G: Backend> Index<G> {
             G::bridge_config(root, file, &info, &mut facts);
             graph.configs.insert(file.clone(), info);
         }
+        G::dependencies(root, &mut graph);
         let current = if isolated {
             Snapshot::isolated::<G>(root)?
         } else {

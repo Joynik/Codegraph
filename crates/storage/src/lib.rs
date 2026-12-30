@@ -34,6 +34,11 @@ pub trait Backend:
         facts: &[bridges::Fact],
         apps: &std::collections::BTreeSet<PathBuf>,
     ) -> Vec<bridges::Link>;
+    /// Additional inputs that invalidate a manifest without becoming graph nodes.
+    fn manifest_stamp(_root: &Path, _file: &Path, stamp: u64) -> u64 {
+        stamp
+    }
+    fn dependencies(_root: &Path, _graph: &mut codegraph_core::graph::Graph) {}
     fn configuration(path: &Path) -> bool;
     fn config(root: &Path, file: &Path) -> codegraph_core::graph::config::ConfigFile;
 
