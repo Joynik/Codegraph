@@ -48,6 +48,22 @@ class Graph {
         ({Location from, Location target, bool callback, bool inClosure})
       >{};
   final partial = <int>{};
+  final libraryUnits = <int, Set<int>>{};
+
+  // Analyzer invalidation follows imports. Also refresh every part of an
+  // affected library, including parts detached by the latest edit.
+  void invalidate(Set<int> affected) {
+    for (final id in affected.toList()) {
+      affected.addAll(libraryUnits[id] ?? const {});
+    }
+    for (final id in affected) {
+      sources.remove(id);
+      partial.remove(id);
+      libraryUnits.remove(id);
+    }
+    definitions.removeWhere((key, _) => affected.contains(key.$1));
+    calls.removeWhere((key, _) => affected.contains(key.$1));
+  }
 
   Graph(this.files, String root)
     : ids = {for (var i = 0; i < files.length; ++i) p.join(root, files[i]): i};
@@ -269,11 +285,7 @@ class Collector extends RecursiveAstVisitor<void> {
   }
 }
 
-Future<Map<String, Object>> analyze(
-  String root,
-  List<String> files,
-  String sdk,
-) async {
+Graph selection(String root, List<String> files) {
   for (final name in files) {
     if (p.isAbsolute(name) ||
         !name.endsWith('.dart') ||
@@ -285,11 +297,60 @@ Future<Map<String, Object>> analyze(
   final graph = Graph(files, root);
   if (files.isEmpty || graph.ids.length != files.length)
     throw const FormatException();
-  final contexts = AnalysisContextCollection(
-    includedPaths: [root],
-    sdkPath: sdk,
-  );
-  try {
+  return graph;
+}
+
+class Workspace {
+  final String root, sdk;
+  AnalysisContextCollection? collection;
+  Graph? previous;
+
+  Workspace(this.root, this.sdk);
+
+  Future<void> dispose() async => await collection?.dispose();
+
+  Future<Map<String, Object>> analyze(List<String> files) async {
+    var graph = previous;
+    if (graph == null ||
+        files.length != graph.files.length ||
+        files.indexed.any((item) => graph!.files[item.$1] != item.$2)) {
+      graph = selection(root, files);
+      await dispose();
+      collection = AnalysisContextCollection(
+        includedPaths: [root],
+        sdkPath: sdk,
+      );
+      previous = graph;
+    } else {
+      await refresh(graph, collection!);
+    }
+    return resolve(graph, collection!);
+  }
+
+  Future<void> refresh(Graph graph, AnalysisContextCollection contexts) async {
+    // Compare contents, including same-size writes and atomic replacements.
+    final changes = [
+      for (final entry in graph.ids.entries)
+        if (graph.sources[entry.value]?.text !=
+            File(entry.key).readAsStringSync())
+          entry.key,
+    ];
+    if (changes.isEmpty) return;
+    final affected = {for (final path in changes) graph.ids[path]!};
+    for (final context in contexts.contexts) {
+      for (final path in changes) {
+        context.changeFile(path);
+      }
+      final paths = await context.applyPendingFileChanges();
+      affected.addAll(paths.map((path) => graph.ids[path]).whereType<int>());
+    }
+    graph.invalidate(affected);
+  }
+
+  Future<Map<String, Object>> resolve(
+    Graph graph,
+    AnalysisContextCollection contexts,
+  ) async {
     for (final entry in graph.ids.entries) {
       if (graph.sources.containsKey(entry.value)) continue;
       final session = contexts.contextFor(entry.key).currentSession;
@@ -298,9 +359,14 @@ Future<Map<String, Object>> analyze(
         graph.partial.add(entry.value);
         continue;
       }
+      final members = {
+        for (final unit in library.units)
+          if (graph.ids[unit.path] case final int id) id,
+      };
       for (final unit in library.units) {
         final id = graph.ids[unit.path];
         if (id == null || graph.sources.containsKey(id)) continue;
+        graph.libraryUnits[id] = members;
         graph.sources[id] = Source(unit.content);
         if (unit.diagnostics.any((d) => d.severity.name == 'error'))
           graph.partial.add(id);
@@ -312,8 +378,6 @@ Future<Map<String, Object>> analyze(
       if (!graph.sources.containsKey(id)) graph.partial.add(id);
     }
     return graph.finish();
-  } finally {
-    await contexts.dispose();
   }
 }
 
@@ -321,23 +385,33 @@ Future<void> main(List<String> args) async {
   try {
     final sdk = Platform.environment['DART_SDK'];
     if (args.length != 2 ||
-        args.first != '--graph' ||
+        !const {'--graph', '--watch'}.contains(args.first) ||
         sdk == null ||
         !p.isAbsolute(sdk) ||
         !File(p.join(sdk, 'lib/core/core.dart')).existsSync()) {
       throw const FormatException();
     }
-    final files =
-        (jsonDecode(await stdin.transform(utf8.decoder).join()) as List)
-            .cast<String>();
-    final workspace = await analyze(p.canonicalize(args.last), files, sdk);
-    stdout.writeln(
-      jsonEncode({
-        'version': 3,
-        'language': 'dart',
-        'workspaces': [workspace],
-      }),
-    );
+    final workspace = Workspace(p.canonicalize(args.last), sdk);
+    try {
+      final input = stdin.transform(utf8.decoder);
+      final requests = args.first == '--watch'
+          ? input.transform(const LineSplitter())
+          : Stream.value(await input.join());
+      await for (final request in requests) {
+        final files = (jsonDecode(request) as List).cast<String>();
+        final graph = await workspace.analyze(files);
+        stdout.writeln(
+          jsonEncode({
+            'version': 3,
+            'language': 'dart',
+            'workspaces': [graph],
+          }),
+        );
+        await stdout.flush();
+      }
+    } finally {
+      await workspace.dispose();
+    }
   } catch (_) {
     stderr.writeln('Dart Native analysis failed');
     exitCode = 1;
