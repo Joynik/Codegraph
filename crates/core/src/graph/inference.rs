@@ -85,6 +85,15 @@ pub trait Rules {
     ) -> Option<Ty> {
         None
     }
+    fn named_callback(
+        &self,
+        _receiver: &Ty,
+        _call: &Call,
+        _label: &str,
+        _parameter: usize,
+    ) -> Option<Ty> {
+        None
+    }
     fn external_field(&self, _receiver: &Ty, _name: &str) -> Option<Ty> {
         None
     }
@@ -386,6 +395,52 @@ impl Engine<'_> {
                 Some(ty)
             }
             Expr::Borrow(key, _) => eval(*key),
+            Expr::NamedCallback {
+                call,
+                label,
+                parameter,
+            } => {
+                let Expr::Invoke {
+                    site,
+                    object,
+                    args,
+                    types,
+                } = module.facts.as_ref()?.expressions.get(*call as usize)?
+                else {
+                    return None;
+                };
+                let c = self.call_at(from, *site)?;
+                let receiver = object.and_then(&mut eval);
+                let Some(id) =
+                    c.to.or_else(|| self.rules.site_method(from, receiver.as_ref()?, c))
+                else {
+                    return self
+                        .rules
+                        .named_callback(receiver.as_ref()?, c, label, *parameter);
+                };
+                let target = self.graph.files[id.0].facts.as_ref()?;
+                let param = target
+                    .callback_labels
+                    .get(&id.1)?
+                    .get(label)?
+                    .get(*parameter)?;
+                let mut env = Bindings::new();
+                if let Some(sig) = target.returns.get(&id.1) {
+                    let inherited = receiver
+                        .as_ref()
+                        .filter(|_| !sig.owner_generics.is_empty())
+                        .and_then(|r| self.rules.inherited_receiver(r, id));
+                    env = sig.substitutions(
+                        (from.0, id.0),
+                        inherited.as_ref().or(receiver.as_ref()),
+                        types,
+                        args,
+                        None,
+                        eval,
+                    )?;
+                }
+                param.instantiate(id.0, &env, &mut 64)
+            }
             Expr::Callback {
                 call,
                 argument,
