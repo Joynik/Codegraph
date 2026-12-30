@@ -72,9 +72,21 @@ impl Changes {
         expiring: bool,
         poll: impl FnOnce(&mut Option<u64>) -> bool,
     ) -> bool {
+        self.ready_after(idle, expiring, Duration::from_millis(100), poll)
+    }
+
+    /// Coalesce a burst from its first event. Subsequent writes must not
+    /// postpone a pending refresh, even when the editor keeps saving.
+    pub fn ready_after(
+        &mut self,
+        idle: Option<Duration>,
+        expiring: bool,
+        delay: Duration,
+        poll: impl FnOnce(&mut Option<u64>) -> bool,
+    ) -> bool {
         let now = std::time::Instant::now();
         if self.events.try_recv().is_ok() {
-            self.due.get_or_insert(now + Duration::from_millis(100));
+            self.due.get_or_insert(now + delay);
         }
         if self.due.is_some_and(|t| expiring || t <= now) {
             self.due = None;
@@ -156,4 +168,33 @@ fn fallback_polls_before_short_idle_and_flushes_at_expiry() {
     tx.send(()).unwrap();
     assert!(changes.ready_for_idle(idle, true, |_| panic!("queued write")));
     assert!(changes.due.is_none());
+}
+
+#[test]
+fn burst_uses_first_event_deadline_and_flushes_once() {
+    let (tx, events) = mpsc::sync_channel(1);
+    let now = std::time::Instant::now();
+    let mut changes = Changes {
+        settings_path: || None,
+        settings: None,
+        settings_at: now + Duration::from_secs(60),
+        watcher: None,
+        events,
+        last: None,
+        last_poll: now,
+        poll_interval: Duration::from_secs(60),
+        due: None,
+    };
+    let delay = Duration::from_secs(30);
+    tx.send(()).unwrap();
+    assert!(!changes.ready_after(None, false, delay, |_| panic!("unexpected poll")));
+    let deadline = changes.due.unwrap();
+    assert!(deadline >= now + delay);
+    tx.send(()).unwrap();
+    assert!(!changes.ready_after(None, false, delay, |_| panic!("unexpected poll")));
+    assert_eq!(changes.due, Some(deadline));
+    changes.due = Some(now);
+    tx.send(()).unwrap();
+    assert!(changes.ready_after(None, false, delay, |_| panic!("unexpected poll")));
+    assert!(!changes.ready_after(None, false, delay, |_| panic!("unexpected poll")));
 }
