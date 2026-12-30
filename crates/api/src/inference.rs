@@ -192,6 +192,8 @@ pub enum Expr {
         types: Vec<Ty>,
     },
     Propagate(Key),
+    /// The right operand may be unknown for receiver-defined operators.
+    Binary(Key, String, Option<Key>),
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Variants {
