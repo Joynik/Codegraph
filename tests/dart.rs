@@ -1163,3 +1163,192 @@ void main(Object x, Object y) {
         ["A.read", "B.read", "A.read", "B.read"]
     );
 }
+
+#[test]
+fn dart_numeric_extensions_use_both_operands_and_visible_constants() {
+    let source = r#"
+import 'dart:math' as math;
+extension Real on double { void mark() {} }
+extension Whole on int { void mark() {} }
+void main(int n, double x, dynamic unknown) {
+ (n + 1).mark();
+ (n * x).mark();
+ (n / 2).mark();
+ (-math.pi).mark();
+ double.infinity.mark();
+ (n + unknown).mark();
+}
+"#;
+    assert_eq!(
+        links(&[("main.dart", source)], "main"),
+        [
+            "Whole.mark",
+            "Real.mark",
+            "Real.mark",
+            "Real.mark",
+            "Real.mark"
+        ]
+    );
+    let shadow = source.replace("int n,", "int n, Object math,");
+    assert_eq!(links(&[("main.dart", &shadow)], "main").len(), 4);
+}
+
+#[test]
+fn dart_local_function_targets_follow_the_innermost_block() {
+    let source = r#"
+void main() {
+ { void check() {} check(); }
+ { void check() {} check();
+   { void check() {} check(); }
+   check();
+ }
+ check();
+}
+"#;
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    fs::write(root.join("main.dart"), source).unwrap();
+    Index::refresh(&root).unwrap();
+    let index = Index::require(&root).unwrap();
+    let g = index.graph().unwrap();
+    let f = g.definitions().find(|(_, f)| f.name == "main").unwrap().1;
+    let lines: Vec<_> = f
+        .calls
+        .iter()
+        .map(|c| c.to.map(|id| g.function(id).line))
+        .collect();
+    assert_eq!(lines, [Some(3), Some(4), Some(5), Some(4), None]);
+}
+
+#[test]
+fn dart_type_bounds_and_instantiated_ancestors_supply_signatures() {
+    let source = r#"
+class Item { void use() {} }
+class Holder<T> { late T item; T getItem() => item; }
+class Middle<X> extends Holder<X> {}
+class Leaf extends Middle<Item> {}
+class Client<T extends Item, H extends Holder<T>> {
+  late H holder;
+  void run(T value) { value.use(); holder.item.use(); }
+}
+void apply<U extends Item>(U item) { item.use(); }
+void main(Leaf leaf) { leaf.item.use(); leaf.getItem().use(); }
+"#;
+    let files = [("main.dart", source)];
+    assert_eq!(links(&files, "Client.run"), ["Item.use", "Item.use"]);
+    assert_eq!(links(&files, "apply"), ["Item.use"]);
+    assert_eq!(
+        links(&files, "main"),
+        ["Item.use", "Item.use", "Holder.getItem"]
+    );
+}
+
+#[test]
+fn dart_external_fields_follow_intermediate_types_across_exports() {
+    let d = tempfile::tempdir().unwrap();
+    let base = d.path().canonicalize().unwrap();
+    let root = base.join("app");
+    let dep = base.join("gesture");
+    fs::create_dir_all(root.join(".dart_tool")).unwrap();
+    fs::create_dir_all(dep.join("lib")).unwrap();
+    fs::write(
+        root.join("pubspec.yaml"),
+        "name: app\ndependencies:\n  gesture: any\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".dart_tool/package_config.json"),
+        r#"{"configVersion":2,"packages":[
+      {"name":"gesture","rootUri":"../../gesture","packageUri":"lib/"}
+    ]}"#,
+    )
+    .unwrap();
+    fs::write(dep.join("pubspec.yaml"), "name: gesture\n").unwrap();
+    fs::write(
+        dep.join("lib/api.dart"),
+        "export 'event.dart';\nexport 'velocity.dart';\nexport 'offset.dart';",
+    )
+    .unwrap();
+    fs::write(
+        dep.join("lib/event.dart"),
+        "import 'velocity.dart';\nclass Base { late Velocity velocity; }\nclass Event extends Base {}",
+    )
+    .unwrap();
+    let path = dep.join("lib/velocity.dart");
+    fs::write(
+        &path,
+        "import 'offset.dart';\nclass Velocity { Offset get pixels => Offset(); }",
+    )
+    .unwrap();
+    fs::write(dep.join("lib/offset.dart"), "class Offset {}").unwrap();
+    fs::write(
+        root.join("main.dart"),
+        r#"
+import 'package:gesture/api.dart';
+extension Screen on Offset { void draw() {} }
+void main(Event event) { event.velocity.pixels.draw(); }
+"#,
+    )
+    .unwrap();
+    let read = || {
+        Index::refresh(&root).unwrap();
+        let idx = Index::require(&root).unwrap();
+        let g = idx.graph().unwrap();
+        let f = g.definitions().find(|(_, f)| f.name == "main").unwrap().1;
+        f.calls
+            .iter()
+            .filter_map(|c| c.to.map(|id| g.function(id).label()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(), ["Screen.draw"]);
+    // Changing only the intermediate field must invalidate the package summary.
+    fs::write(path, "class Velocity { String get pixels => ''; }").unwrap();
+    assert!(read().is_empty());
+}
+
+#[test]
+fn dart_inherited_callbacks_bind_the_declaring_class_parameter() {
+    let files = [(
+        "main.dart",
+        r#"
+class Entry { void show() {} }
+typedef Action<T> = void Function(T item);
+class Base<T> { void visit(Action<T> action) {} }
+class Page extends Base<Entry> {}
+void main(Page p) { p.visit((e) { e.show(); }); }
+"#,
+    )];
+    assert_eq!(links(&files, "main"), ["Base.visit", "Entry.show"]);
+}
+
+#[test]
+fn dart_math_functions_require_visible_imports() {
+    let text = r#"
+import 'dart:math' as m show atan2, pi;
+extension Angle on double { void display() {} }
+void main() {
+ (m.atan2(1, 1) + m.pi).display();
+ m.sin(0).display();
+}
+"#;
+    assert_eq!(links(&[("main.dart", text)], "main"), ["Angle.display"]);
+}
+
+#[test]
+fn dart_record_extensions_keep_their_library() {
+    let files = [
+        (
+            "range.dart",
+            "typedef Range = (double, double); extension Sample on Range { void pick() {} }",
+        ),
+        (
+            "model.dart",
+            "import 'range.dart'; class Settings { late Range range; }",
+        ),
+        (
+            "app.dart",
+            "import 'range.dart'; import 'model.dart'; void main(Settings s) { s.range.pick(); }",
+        ),
+    ];
+    assert_eq!(links(&files, "main"), ["Sample.pick"]);
+}

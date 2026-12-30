@@ -14,6 +14,8 @@
   project extensions on Flutter types in Syntax mode.
 - Follow Dart casts, type checks and switch patterns. Infer generic callback types from arguments
   and trace chained Flutter fields and operators to project extensions.
+- Distinguish same-named Dart functions in nested blocks. Follow numeric expressions, nested SDK
+  fields, generic bounds and type arguments passed to inherited methods.
 
 ### Changed
 
