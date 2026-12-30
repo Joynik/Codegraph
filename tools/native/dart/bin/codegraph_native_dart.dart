@@ -9,12 +9,20 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
+// The public collection factory does not expose a byte-store budget.
+// Check these two implementation imports when upgrading the pinned analyzer.
+import 'package:analyzer/src/dart/analysis/analysis_context_collection.dart'
+    show AnalysisContextCollectionImpl;
+import 'package:analyzer/src/dart/analysis/byte_store.dart'
+    show MemoryCachingByteStore, NullByteStore;
 import 'package:path/path.dart' as p;
 
 typedef Location = (int, int); // File index and UTF-16 offset.
 
 class Source {
   final String text;
+  // A later patch can call a declaration in an unchanged file.
+  final targets = <int>{};
   final List<int> starts;
   Source(this.text)
     : starts = [0, for (final m in '\n'.allMatches(text)) m.end];
@@ -71,13 +79,22 @@ class Graph {
 
   List<int> point(Location at) => sources[at.$1]!.point(at);
 
-  Map<String, Object> finish(Set<int>? changed) {
+  Map<String, Object> finish(Set<int>? changed, {required bool compact}) {
+    if (compact) {
+      for (final (file, offset) in definitions.keys) {
+        sources[file]!.targets.add(offset);
+      }
+    }
     bool include(int file) => changed == null || changed.contains(file);
     final sites = <Object>[], callbacks = <Object>[], delayed = <Object>[];
     for (final entry in calls.entries) {
       if (!include(entry.key.$1)) continue;
       final call = entry.value;
-      if (!definitions.containsKey(call.target)) {
+      final target = call.target;
+      final known = compact
+          ? sources[target.$1]?.targets.contains(target.$2) ?? false
+          : definitions.containsKey(target);
+      if (!known) {
         partial.add(entry.key.$1);
         continue;
       }
@@ -86,7 +103,7 @@ class Graph {
       if (call.callback) callbacks.add(site);
       if (call.inClosure) delayed.add(site);
     }
-    return {
+    final records = <String, Object>{
       'files': changed == null ? files : const <String>[],
       'definitions': [
         for (final d in definitions.entries)
@@ -98,6 +115,11 @@ class Graph {
       'partial': false,
       'partial_files': partial.where(include).toList()..sort(),
     };
+    if (compact) {
+      definitions.clear();
+      calls.clear();
+    }
+    return records;
   }
 }
 
@@ -328,7 +350,12 @@ class Workspace {
         files.indexed.any((item) => graph!.files[item.$1] != item.$2)) {
       graph = selection(root, files);
       await dispose();
-      collection = AnalysisContextCollection(
+      collection = AnalysisContextCollectionImpl(
+        // Discard older serialized summaries instead of retaining every
+        // previous revision for the lifetime of the analysis context.
+        byteStore: revision == null
+            ? null
+            : MemoryCachingByteStore(NullByteStore(), 8 * 1024 * 1024),
         // Avoid constructing contexts for excluded packages and examples.
         includedPaths: graph.ids.keys.toList(),
         sdkPath: sdk,
@@ -347,7 +374,7 @@ class Workspace {
         'base': revision - 1,
         'replace': changed.toList()..sort(),
       },
-      'workspaces': [graph.finish(changed)],
+      'workspaces': [graph.finish(changed, compact: revision != null)],
     };
   }
 
