@@ -33,7 +33,17 @@ impl Session {
     }
 
     /// Use the caller's process scope for both deadline and cancellation.
-    pub fn graph(mut self, files: &[&Path], limit: u64) -> Result<(Self, NativeGraph)> {
+    pub fn graph(self, files: &[&Path], limit: u64) -> Result<(Self, NativeGraph)> {
+        self.exchange(files, limit, |frame| Ok(serde_json::from_slice(frame)?))
+    }
+
+    /// Decode one bounded response before allowing the session to be reused.
+    pub fn exchange<T>(
+        mut self,
+        files: &[&Path],
+        limit: u64,
+        decode: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<(Self, T)> {
         let mut frame = serde_json::to_vec(files)?;
         frame.push(b'\n');
         let input = self.0.stdin.as_mut().context("missing Native input")?;
@@ -54,7 +64,7 @@ impl Session {
             frame.extend_from_slice(&chunk[..count]);
             if chunk[..count].contains(&b'\n') {
                 ensure!(frame.last() == Some(&b'\n'), "invalid Native frame");
-                let graph = serde_json::from_slice(&frame)?;
+                let graph = decode(&frame)?;
                 process::check()?;
                 return Ok((self, graph));
             }
