@@ -219,7 +219,19 @@ pub(super) fn field_type(facts: &mut Facts, text: &str, n: Node, owner: &str) {
     let t = children(decl).find(|v| v.kind() == "type");
     let result = t
         .and_then(|v| ty(text, v))
-        .or_else(|| constructor(text, n.child_by_field_name("value")?));
+        .or_else(|| constructor(text, n.child_by_field_name("value")?))
+        .or_else(|| {
+            // Infer a singleton only from a verified named constructor of
+            // the enclosing class. A static function can return another type.
+            let f = n
+                .child_by_field_name("value")?
+                .child_by_field_name("function")?;
+            let class = ancestors(n).find(|v| is_type(*v))?;
+            let primary = children(class).find(|v| v.kind() == "primary_constructor")?;
+            let named = field(text, primary, "name")?;
+            (field(text, f, "object") == Some(owner) && field(text, f, "property") == Some(named))
+                .then(|| Ty::named(owner))
+        });
     if let Some(t) = result {
         facts
             .fields
@@ -672,6 +684,94 @@ pub struct DartRules<'a> {
     pub names: &'a HashMap<String, Vec<Id>>,
 }
 impl DartRules<'_> {
+    fn field_value(&self, t: &Ty, name: &str) -> Option<Ty> {
+        use inference::Rules;
+        let mut child = t.clone();
+        for _ in 0..24 {
+            let (i, owner) = self.declaration(&child)?;
+            let module = &self.graph.files[i];
+            let facts = module.facts.as_ref()?;
+            let (vars, fields) = facts.fields.get(&owner)?;
+            let env = vars.iter().cloned().zip(child.1).collect();
+            let read = |file, field: &Ty, env: &inference::Bindings| {
+                if name.starts_with('_')
+                    && library_id(self.graph, t.2, self.paths)
+                        != library_id(self.graph, file, self.paths)
+                {
+                    return None;
+                }
+                field.instantiate(file, env, &mut 64)
+            };
+            if let Some(field) = fields.get(name) {
+                return read(i, field, &env);
+            }
+            for mix in module
+                .language
+                .dart_scope
+                .as_ref()?
+                .mixins
+                .get(&owner)
+                .into_iter()
+                .flatten()
+                .rev()
+            {
+                if let Some((j, base)) = libraries::declaration(self.graph, self.paths, i, mix)
+                    && let Some(field) = self.graph.files[j]
+                        .facts
+                        .as_ref()?
+                        .fields
+                        .get(&base)?
+                        .1
+                        .get(name)
+                {
+                    return read(j, field, &Default::default());
+                }
+            }
+            child = facts
+                .field_bases
+                .get(&owner)?
+                .instantiate(i, &env, &mut 64)?;
+            self.fill_defaults(&mut child, &mut 64)?;
+        }
+        None
+    }
+
+    // An extension may target an external superclass or implemented interface.
+    fn external_bases(&self, t: &Ty) -> Vec<Ty> {
+        use inference::Rules;
+        let mut result = vec![];
+        let mut child = t.clone();
+        for _ in 0..24 {
+            let Some((i, owner)) = self.declaration(&child) else {
+                result.push(child);
+                break;
+            };
+            let module = &self.graph.files[i];
+            if let Some(interfaces) = module
+                .language
+                .dart_scope
+                .as_ref()
+                .and_then(|s| s.interfaces.get(&owner))
+            {
+                for interface in interfaces.iter().take(16) {
+                    let ty = Ty::named(interface).with_origin(i);
+                    if self.declaration(&ty).is_none() {
+                        result.push(ty);
+                    }
+                }
+            }
+            let Some(base) = module
+                .facts
+                .as_ref()
+                .and_then(|f| f.field_bases.get(&owner))
+            else {
+                break;
+            };
+            child = base.clone().with_origin(i);
+        }
+        result
+    }
+
     fn external_member(&self, t: &Ty, name: &str) -> Option<Ty> {
         let codegraph_model::dart::External::Class { members, .. } = self.external(t.2, &t.0)?
         else {
@@ -735,29 +835,8 @@ impl DartRules<'_> {
 }
 impl inference::Rules for DartRules<'_> {
     fn associated(&self, file: usize, owner: &str, name: &str) -> Option<Ty> {
-        let mut child = Ty::named(owner).with_origin(file);
-        for _ in 0..24 {
-            let Some((i, ty)) = self.declaration(&child) else {
-                break;
-            };
-            let facts = self.graph.files[i].facts.as_ref()?;
-            let (vars, fields) = facts.fields.get(&ty)?;
-            let env = vars.iter().cloned().zip(child.1).collect();
-            if let Some(field) = fields.get(name) {
-                if name.starts_with('_')
-                    && library_id(self.graph, file, self.paths)
-                        != library_id(self.graph, i, self.paths)
-                {
-                    return None;
-                }
-                return field.instantiate(i, &env, &mut 64);
-            }
-            let Some(base) = facts.field_bases.get(&ty) else {
-                break;
-            };
-            child = base.instantiate(i, &env, &mut 64)?;
-        }
-        self.imported(file, "field", name)
+        self.field_value(&Ty::named(owner).with_origin(file), name)
+            .or_else(|| self.imported(file, "field", name))
     }
     fn imported(&self, file: usize, mode: &str, name: &str) -> Option<Ty> {
         let (file, ty) = single(self.candidates(file, "", name).into_iter().filter_map(|i| {
@@ -788,39 +867,14 @@ impl inference::Rules for DartRules<'_> {
     }
     fn field_declaration(&self, t: &Ty, name: &str) -> Option<(usize, String)> {
         let (file, owner) = self.declaration(t)?;
-        let module = &self.graph.files[file];
-        if !module
+        self.graph.files[file]
             .facts
             .as_ref()?
             .fields
             .get(&owner)?
             .1
             .contains_key(name)
-        {
-            for mixin in module
-                .language
-                .dart_scope
-                .as_ref()?
-                .mixins
-                .get(&owner)
-                .into_iter()
-                .flatten()
-                .rev()
-            {
-                if let Some((i, mix)) = libraries::declaration(self.graph, self.paths, file, mixin)
-                    && self.graph.files[i]
-                        .facts
-                        .as_ref()?
-                        .fields
-                        .get(&mix)?
-                        .1
-                        .contains_key(name)
-                {
-                    return Some((i, mix));
-                }
-            }
-        }
-        Some((file, owner))
+            .then_some((file, owner))
     }
     fn method(&self, t: &Ty, name: &str) -> Option<Id> {
         libraries::member(
@@ -855,13 +909,8 @@ impl inference::Rules for DartRules<'_> {
             return None;
         }
         let origin = self.declaration(t);
-        if origin.is_none()
-            && let Some(codegraph_model::dart::External::Class { members, .. }) =
-                self.external(t.2, &t.0)
-            && members.contains_key(&c.name)
-        {
-            return None;
-        }
+        let bases = self.external_bases(t);
+        if bases.iter().any(|ty| matches!(self.external(ty.2,&ty.0),Some(codegraph_model::dart::External::Class{members,..}) if members.contains_key(&c.name))) {return None;}
         single(ids.iter().copied().filter(|id| {
             if !callable_target(self.graph, *id, c) {
                 return false;
@@ -873,12 +922,13 @@ impl inference::Rules for DartRules<'_> {
                 .and_then(|f| f.extensions.get(owner))
                 .is_some_and(|base| {
                     let expected = self.declaration(&Ty::named(base).with_origin(id.0));
-                    let compatible = if origin.is_some() {
+                    let compatible = if expected.is_some() {
                         expected == origin
                     } else {
-                        expected.is_none()
-                            && base.rsplit('.').next() == t.0.rsplit('.').next()
-                            && self.external_type(t.2, id.0, &t.0, base)
+                        bases.iter().any(|ty| {
+                            base.rsplit('.').next() == ty.0.rsplit('.').next()
+                                && self.external_type(ty.2, id.0, &ty.0, base)
+                        })
                     };
                     let Some(facts) = self.graph.files[id.0].facts.as_ref() else {
                         return false;
@@ -953,6 +1003,9 @@ impl inference::Rules for DartRules<'_> {
         }
     }
     fn external_field(&self, t: &Ty, name: &str) -> Option<Ty> {
+        if self.declaration(t).is_some() {
+            return self.field_value(t, name);
+        }
         self.project(t, name)
             .or_else(|| self.external_member(t, name))
     }

@@ -158,40 +158,74 @@ fn lookup(
     uris: &BTreeSet<String>,
     wanted: &BTreeSet<String>,
 ) -> BTreeMap<String, Symbols> {
-    let mut parser = tree_sitter::Parser::new();
-    if parser
-        .set_language(&tree_sitter_dart::LANGUAGE.into())
-        .is_err()
-    {
-        return BTreeMap::new();
-    }
     let mut queue: Vec<_> = uris.iter().filter_map(|u| resolve_uri("", u)).collect();
     let mut seen = HashSet::new();
     let mut units = HashMap::new();
     let mut budget = 32usize << 20;
-    while let Some(uri) = queue.pop() {
-        if !seen.insert(uri.clone()) {
-            continue;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    while !queue.is_empty() {
+        let mut batch = Vec::new();
+        for uri in queue.drain(..) {
+            if !seen.insert(uri.clone()) {
+                continue;
+            }
+            if seen.len() > 2048 {
+                return BTreeMap::new();
+            }
+            let Some(text) = packages.read(&uri) else {
+                continue;
+            };
+            let Some(left) = budget.checked_sub(text.len()) else {
+                return BTreeMap::new();
+            };
+            budget = left;
+            if relevant(&text, wanted) {
+                batch.push((uri, text));
+            }
         }
-        if seen.len() > 2048 {
-            return BTreeMap::new();
+        if batch.is_empty() {
+            break;
         }
-        let Some(text) = packages.read(&uri) else {
-            continue;
+        // Parse independent exports in one wave. Start the largest files
+        // first and keep at most four syntax trees alive at a time.
+        batch.sort_unstable_by_key(|(_, text)| text.len());
+        let count = threads.min(batch.len());
+        let work = std::sync::Mutex::new(batch);
+        let parse = || {
+            let mut parser = tree_sitter::Parser::new();
+            let mut results = Vec::new();
+            if parser
+                .set_language(&tree_sitter_dart::LANGUAGE.into())
+                .is_err()
+            {
+                return results;
+            }
+            loop {
+                let Some((uri, text)) = work.lock().unwrap().pop() else {
+                    break;
+                };
+                if let Some(tree) = parser.parse(&text, None) {
+                    let unit =
+                        signatures::parse(&text, tree.root_node(), &uri, wanted, &packages.name);
+                    results.push((uri, unit));
+                }
+            }
+            results
         };
-        let Some(left) = budget.checked_sub(text.len()) else {
-            return BTreeMap::new();
-        };
-        budget = left;
-        if !relevant(&text, wanted) {
-            continue;
+        let parsed = std::thread::scope(|scope| {
+            let workers: Vec<_> = (1..count)
+                .filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, parse).ok())
+                .collect();
+            let mut results = parse();
+            for worker in workers {
+                results.extend(worker.join().unwrap());
+            }
+            results
+        });
+        for (uri, unit) in parsed {
+            queue.extend(unit.exports.iter().map(|(link, _)| link.clone()));
+            units.insert(uri, unit);
         }
-        let Some(tree) = parser.parse(&text, None) else {
-            continue;
-        };
-        let unit = signatures::parse(&text, tree.root_node(), &uri, wanted, &packages.name);
-        queue.extend(unit.exports.iter().map(|(link, _)| link.clone()));
-        units.insert(uri, unit);
     }
     // Propagate only declarations that actually exist. Searching each barrel
     // separately for every missing name is expensive on the Flutter SDK.
