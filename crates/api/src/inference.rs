@@ -194,6 +194,11 @@ pub enum Expr {
     Propagate(Key),
     /// The right operand may be unknown for receiver-defined operators.
     Binary(Key, String, Option<Key>),
+    NamedCallback {
+        call: Key,
+        label: String,
+        parameter: usize,
+    },
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Variants {
@@ -259,6 +264,9 @@ pub struct Facts {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub alias_parameters: BTreeMap<String, Vec<String>>,
     pub callbacks: BTreeMap<usize, BTreeMap<usize, Vec<Ty>>>,
+    /// Named closure arguments belong to the resolved declaration, independent of argument order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub callback_labels: BTreeMap<usize, BTreeMap<String, Vec<Ty>>>,
     pub returns: BTreeMap<usize, Signature>,
     pub fields: BTreeMap<String, (Vec<String>, BTreeMap<String, Ty>)>,
 }
