@@ -33,7 +33,7 @@ pub enum External {
     Function {
         library: String,
         /// Positional argument, closure parameter, then its type.
-        callbacks: BTreeMap<usize, Vec<Parameter>>,
+        callbacks: Vec<(usize, Vec<Parameter>)>,
     },
 }
 
