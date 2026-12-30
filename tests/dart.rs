@@ -607,3 +607,230 @@ final other=GoRoute(path:'/unknown', builder: (_,_)=>Home());
         },
     );
 }
+
+#[test]
+fn dart_stage_two_barrels_respect_filters_cycles_and_ambiguity() {
+    let files = [
+        (
+            "impl.dart",
+            "class Visible { void go() {} } void hidden() {} void other() {} void _secret() {}",
+        ),
+        (
+            "mid.dart",
+            "export 'api.dart'; export 'impl.dart' hide hidden;",
+        ),
+        (
+            "api.dart",
+            "export 'mid.dart' show Visible, hidden, _secret;",
+        ),
+        (
+            "main.dart",
+            "import 'api.dart' as api; void main(){ api.Visible v = api.Visible(); v.go(); api.other(); api.hidden(); api._secret(); }",
+        ),
+    ];
+    assert_eq!(links(&files, "main"), ["Visible", "Visible.go"]);
+    let ambiguous = [
+        ("a.dart", "class A { void go() {} }"),
+        ("b.dart", "class A { void go() {} }"),
+        ("both.dart", "export 'a.dart'; export 'b.dart';"),
+        (
+            "main.dart",
+            "import 'both.dart'; void main(A a){ A(); a.go(); }",
+        ),
+    ];
+    assert!(links(&ambiguous, "main").is_empty());
+}
+
+#[test]
+fn dart_stage_two_cascades_keep_the_original_receiver() {
+    let files = [(
+        "main.dart",
+        "class X { X chain()=>this; void a() {} void b() {} } void main(X? x){ x?..a()..b(); final y=X()..chain().a()..b(); y.a(); }",
+    )];
+    let l = links(&files, "main");
+    assert_eq!(l.iter().filter(|s| *s == "X.a").count(), 3, "{l:?}");
+    assert_eq!(l.iter().filter(|s| *s == "X.b").count(), 2, "{l:?}");
+    assert!(l.contains(&"X.chain".into()));
+}
+
+#[test]
+fn dart_stage_two_primary_and_redirecting_constructors() {
+    let files = [(
+        "main.dart",
+        r#"
+class Base(int a) {}
+class Child(final int value) extends Base {
+  this : super(value) { start(); }
+  Child.zero() : this(0);
+  Child.blank() : this.zero();
+  void start() {}
+}
+class Named.make(int n) {}
+void main(){ Child(1); Named.make(1); }
+"#,
+    )];
+    assert_eq!(links(&files, "main"), ["Child", "Named.make"]);
+    assert_eq!(links(&files, "Child"), ["Base", "Child.start"]);
+    assert_eq!(links(&files, "Child.zero"), ["Child"]);
+    assert_eq!(links(&files, "Child.blank"), ["Child.zero"]);
+}
+
+#[test]
+fn dart_stage_two_mixin_precedence_and_inherited_methods() {
+    let files = [
+        (
+            "base.dart",
+            "class Root { void go(){} void fromRoot(){} } mixin First on Root { void go(){} } mixin Last on Root { void go(){} }",
+        ),
+        (
+            "child.dart",
+            "import 'base.dart'; class Mid extends Root with First, Last {} class Child extends Mid { void run(){ super.go(); fromRoot(); } }",
+        ),
+        (
+            "main.dart",
+            "import 'child.dart'; void main(Child c){ c.go(); c.fromRoot(); }",
+        ),
+    ];
+    assert_eq!(links(&files, "main"), ["Last.go", "Root.fromRoot"]);
+    assert_eq!(links(&files, "Child.run"), ["Last.go", "Root.fromRoot"]);
+}
+
+#[test]
+fn dart_stage_two_generic_results_fields_and_extensions() {
+    let files = [
+        (
+            "types.dart",
+            "class Box<T> { final T item; Box(this.item); T read()=>item; } extension Ops<T> on Box<T> { T first()=>item; } T keep<T>(T t)=>t;",
+        ),
+        ("api.dart", "export 'types.dart';"),
+        (
+            "main.dart",
+            "import 'api.dart'; class A { void run(){} } void main(Box<A> box){ box.item.run(); box.read().run(); box.first().run(); keep<A>(A()).run(); }",
+        ),
+    ];
+    let l = links(&files, "main");
+    assert_eq!(l.iter().filter(|s| *s == "A.run").count(), 4, "{l:?}");
+    assert!(l.contains(&"Ops.first".into()));
+}
+
+#[test]
+fn dart_stage_two_constructor_arguments_and_callable_objects() {
+    let files = [
+        (
+            "types.dart",
+            "class Work { Work(); Work.named(); void call(){} }",
+        ),
+        (
+            "main.dart",
+            "import 'types.dart' as p; void main(p.Work task, void Function() build){ use(p.Work.new); use(p.Work.named); task(); build(); } void build(){}",
+        ),
+    ];
+    assert_eq!(
+        links(&files, "main"),
+        ["callback Work", "callback Work.named", "Work.call"]
+    );
+}
+
+#[test]
+fn dart_stage_two_generic_callback_and_imported_values() {
+    let files = [
+        (
+            "types.dart",
+            "class A { void run() {} } final a=A(); void apply<T>(T value, void Function(T) use){ use(value); }",
+        ),
+        (
+            "main.dart",
+            "import 'types.dart'; void main(){ a.run(); apply(A(),(v)=>v.run()); }",
+        ),
+    ];
+    let l = links(&files, "main");
+    assert_eq!(l.iter().filter(|s| *s == "A.run").count(), 2, "{l:?}");
+}
+
+#[test]
+fn dart_stage_two_specialized_extensions_and_inherited_fields() {
+    let files = [(
+        "main.dart",
+        r#"
+class Box<T> {}
+class A {void run(){}}
+extension OnlyInt on Box<int> {void execute() {}}
+class Parent { late A item; }
+class Child extends Parent { void test(Box<String> b){ item.run(); b.execute(); } }
+"#,
+    )];
+    assert_eq!(links(&files, "Child.test"), ["A.run"]);
+}
+
+#[test]
+fn dart_stage_two_primary_defaults_and_operator_bodies() {
+    let files = [(
+        "main.dart",
+        r#"
+class Value {const Value();}
+class Row({final Value item=const Value()}) {
+  this { init(); }
+  void init(){}
+  Row operator +(Row other) => make();
+  Row make()=>this;
+}
+"#,
+    )];
+    assert_eq!(links(&files, "Row"), ["Value", "Row.init"]);
+    assert_eq!(links(&files, "Row.+"), ["Row.make"]);
+}
+
+#[test]
+fn dart_stage_two_barrel_edit_invalidates_dependent_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a.dart"), "class X {void run(){}}").unwrap();
+    fs::write(root.join("b.dart"), "class X {void run(){}}").unwrap();
+    fs::write(
+        root.join("main.dart"),
+        "import 'api.dart'; void main(X x){x.run();}",
+    )
+    .unwrap();
+    for path in ["a.dart", "b.dart"] {
+        fs::write(root.join("api.dart"), format!("export '{path}';")).unwrap();
+        Index::refresh(&root).unwrap();
+        let idx = Index::require(&root).unwrap();
+        let graph = idx.graph().unwrap();
+        let (_, main) = graph.definitions().find(|(_, f)| f.name == "main").unwrap();
+        let id = main.calls[0].to.unwrap();
+        assert_eq!(graph.files[id.0].path.to_str(), Some(path));
+    }
+}
+
+#[test]
+fn dart_stage_two_generated_static_owners_and_external_extensions() {
+    let files = [
+        (
+            "extra.dart",
+            "import 'package:other/api.dart'; extension Draw on Canvas { void draw(){} }",
+        ),
+        (
+            "main.dart",
+            "import 'package:other/api.dart'; import 'extra.dart'; class $$Refs {static void helper(){}} void main(Canvas c){ $$Refs.helper(); c.draw(); }",
+        ),
+        (
+            "foreign.dart",
+            "import 'package:another/api.dart'; import 'extra.dart'; void unrelated(Canvas c){ c.draw(); }",
+        ),
+    ];
+    assert_eq!(links(&files, "main"), ["$$Refs.helper", "Draw.draw"]);
+    assert!(links(&files, "unrelated").is_empty());
+}
+
+#[test]
+fn dart_stage_two_generic_closure_keeps_provider_family_types() {
+    let files = [(
+        "main.dart",
+        r#"
+class Repo { void watchRecent(String id){} }
+final repo = Provider<Repo>((ref)=>Repo());
+final recent = StreamProvider.family<void, String>((ref, id) => ref.watch(repo).watchRecent(id));
+"#,
+    )];
+    assert_eq!(links(&files, "recent"), ["callback Repo.watchRecent"]);
+}

@@ -2643,3 +2643,32 @@ fn dart_index_excludes_value_arguments_as_call_targets() {
         );
     }
 }
+
+#[test]
+fn dart_index_keeps_explicit_constructor_arguments() {
+    use std::os::unix::fs::DirBuilderExt;
+    let dir = fixture();
+    let p = dir.path();
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(p.join(".codegraph"))
+        .unwrap();
+    fs::write(
+        p.join("server.toml"),
+        "[dart]\nmode='indexed'\n[dart-lsp]\nenabled=true\ncommand=['python3','peer.py']",
+    )
+    .unwrap();
+    fs::write(p.join("pubspec.yaml"), "name: demo\n").unwrap();
+    fs::write(
+        p.join("main.dart"),
+        "// sample\nclass      Emit {}\nvoid send(){ use(Emit.new, Emit); }\n",
+    )
+    .unwrap();
+    run(p, &["index", "--lang", "dart", "--idle", "0"]);
+    let layer = fs::read(p.join(".codegraph/cache/semantic-1-dart")).unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&layer[8..]).unwrap();
+    assert_eq!(
+        data["calls"],
+        serde_json::json!([[["main.dart", 3, 23], ["main.dart", 2, 12]]])
+    );
+}

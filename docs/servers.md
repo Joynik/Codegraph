@@ -225,10 +225,18 @@ construction site. Nested paths stay relative. The builder must return a recogni
 constructor through an arrow expression or a single return statement. Dynamic paths and conditional
 returns do not produce route rows.
 
-Syntax follows local assignments, typed method chains, awaited results and inherited fields. It
-checks matching part directives for generated Drift tables. It can infer enum values, typed callback
-parameters and Riverpod state or notifier types from explicit provider declarations. Ambiguous types
-can leave calls unresolved.
+Syntax follows local imports and re-exports, including prefixes and `show` and `hide` filters. It
+checks matching part directives for generated Drift tables. A cascade such as
+`store..open()..save()` uses the original receiver for both calls. Primary and redirecting
+constructors, constructor arguments such as `Store.new` and typed objects with a `call` method also
+participate in the graph.
+
+Syntax follows assignments, generic method results, awaited results and inherited fields. It looks
+up members in the class, applied mixins and base classes. Visible extensions can resolve a method
+when the receiver type is known. It can infer enum values, typed callback parameters and Riverpod
+state or notifier types from explicit provider declarations. Conditional imports, ambiguous types
+and callbacks inferred from external packages can leave calls unresolved. Use Indexed or Dynamic
+when a call requires the Dart SDK's type information.
 
 Indexed mode asks the server for definitions at candidate call sites. Saved references cover
 resolved calls and callbacks and report partial coverage. Use dynamic mode for live symbol
