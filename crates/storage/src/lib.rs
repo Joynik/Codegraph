@@ -38,7 +38,10 @@ pub trait Backend:
     fn manifest_stamp(_root: &Path, _file: &Path, stamp: u64) -> u64 {
         stamp
     }
-    fn dependencies(_root: &Path, _graph: &mut codegraph_core::graph::Graph) {}
+    /// Return modules whose summaries can change when another source changes.
+    fn dependencies(_root: &Path, _graph: &mut codegraph_core::graph::Graph) -> BTreeSet<PathBuf> {
+        BTreeSet::new()
+    }
     fn configuration(path: &Path) -> bool;
     fn config(root: &Path, file: &Path) -> codegraph_core::graph::config::ConfigFile;
 

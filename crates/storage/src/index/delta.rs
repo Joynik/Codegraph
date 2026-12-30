@@ -90,7 +90,10 @@ impl<G: Backend> Index<G> {
         }
         let mut changes = BTreeMap::new();
         for (n, (path, &stamp)) in s.files.iter().enumerate() {
-            if self.snapshot.files.get(path) == Some(&stamp) && !self.changes.contains_key(path) {
+            if self.snapshot.files.get(path) == Some(&stamp)
+                && !self.changes.contains_key(path)
+                && !h.derived.contains(path)
+            {
                 continue;
             }
             if changes.len() >= 64 {

@@ -181,6 +181,8 @@ impl Snapshot {
 }
 #[derive(Serialize, Deserialize)]
 struct Header {
+    #[serde(skip)]
+    derived: BTreeSet<PathBuf>,
     analyzers: Vec<(String, String)>,
     rules: Vec<(u16, u16)>,
     version: u32,
@@ -450,6 +452,7 @@ impl<G: Backend> Index<G> {
             .position(|&x| x == b'\n')
             .context("missing header")?;
         let Header {
+            derived: _,
             analyzers,
             rules,
             incomplete,
@@ -898,7 +901,7 @@ impl<G: Backend> Index<G> {
             G::bridge_config(root, file, &info, &mut facts);
             graph.configs.insert(file.clone(), info);
         }
-        G::dependencies(root, &mut graph);
+        let derived = G::dependencies(root, &mut graph);
         let current = if isolated {
             Snapshot::isolated::<G>(root)?
         } else {
@@ -909,6 +912,7 @@ impl<G: Backend> Index<G> {
         let edges = G::link_bridges(&facts, &snapshot.apps);
         Ok((
             Header {
+                derived,
                 analyzers: G::analyzer_versions()
                     .into_iter()
                     .map(|(n, v)| (n.into(), v.into()))
