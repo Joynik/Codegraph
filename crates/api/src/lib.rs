@@ -143,7 +143,7 @@ pub struct NativeGraph {
     pub language: String,
     pub workspaces: Vec<NativeWorkspace>,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NativeWorkspace {
     pub files: Vec<std::path::PathBuf>,
     pub definitions: Vec<NativeDefinition>,
@@ -166,7 +166,7 @@ pub struct NativeWorkspace {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external: Vec<(Point, std::path::PathBuf, usize, usize)>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NativeDefinition {
     pub at: Point,
     pub name: String,
