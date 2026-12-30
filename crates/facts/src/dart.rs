@@ -13,6 +13,9 @@ pub struct Import {
 pub struct Scope {
     pub mixins: BTreeMap<String, Vec<String>>,
     pub interfaces: BTreeMap<String, Vec<String>>,
+    /// Fingerprint of the installed packages and the requested public names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_key: Option<u64>,
     /// Public signatures, keyed by import URI and symbol. Never store host paths.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub external: BTreeMap<String, BTreeMap<String, External>>,
@@ -41,9 +44,19 @@ pub enum External {
 pub enum Parameter {
     #[default]
     Unknown,
-    Generic(usize),
+    Generic {
+        index: usize,
+        inputs: Vec<Input>,
+    },
     Declared {
         library: String,
         name: String,
     },
+}
+
+/// A formal parameter that supplies a generic argument for a callback.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Input {
+    Value(usize),
+    Factory(usize),
 }
