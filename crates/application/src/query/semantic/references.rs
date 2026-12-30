@@ -287,8 +287,12 @@ pub(super) fn collect(
                 (u.as_str(), pos["line"].as_u64(), pos["character"].as_u64())
                 && let Some(target) = defs.get(&(u.to_owned(), row as usize, col as usize))
             {
+                // A bare Dart class argument is a Type. For Foo.new the
+                // constructor reference has both Foo as name and as receiver.
                 if c.callback
                     && !c.lambda_body
+                    && !matches!(&c.receiver, codegraph_api::Receiver::Named(owner)
+                        if owner.rsplit('.').next()==Some(c.name.as_str()))
                     && classes.contains(&(target.0.as_path(), target.1, target.2))
                 {
                     continue;

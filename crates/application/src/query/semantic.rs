@@ -48,7 +48,7 @@ fn settings(base: &Path, root: &Path, lang: &str, args: &Args, index: &Index) ->
         .identity(lang, root)
         .context("server identity unavailable")?;
     if lang == "dart" {
-        "dart-callable-sites-v2".hash(&mut hash);
+        "dart-callable-sites-v3".hash(&mut hash);
     }
     if crate::profiles::policy(lang).offline {
         "membership-v1".hash(&mut hash);
