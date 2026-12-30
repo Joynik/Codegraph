@@ -1,5 +1,7 @@
 //! Local package_config v2 inputs. No pub invocation, network or SDK process.
+mod snapshot;
 use codegraph_project::source;
+use snapshot::Snapshot;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -85,12 +87,30 @@ impl Packages {
             }
         }
         // Refuse evidence that the same bounded snapshot cannot validate.
+        // Some asset-only packages have no lib directory. Recheck these
+        // roots on every call without discarding the other package walks.
+        let excluded: BTreeSet<_> = roots
+            .iter()
+            .filter(|(_, dir)| dir.canonicalize().ok().as_ref() != Some(*dir))
+            .map(|(key, _)| key.clone())
+            .collect();
+        if Snapshot::reuse(&roots, &excluded, h) {
+            roots.retain(|name, _| !excluded.contains(name));
+            return Some(Self {
+                name: name.into(),
+                roots,
+            });
+        }
+        let mut snapshot = Snapshot::new(&roots, &excluded, h);
+        let count = roots.len() - excluded.len();
         let mut budget = 16384;
         roots.retain(|name, dir| {
             (name.as_str(), dir.as_path()).hash(h);
-            dir.canonicalize().ok().as_ref() == Some(dir)
-                && stamp_dir(dir, h, &mut budget, 32).is_some()
+            !excluded.contains(name) && stamp_dir(dir, h, &mut budget, 32, &mut snapshot).is_some()
         });
+        if roots.len() == count {
+            snapshot.publish(h);
+        }
         Some(Self {
             name: name.into(),
             roots,
@@ -118,10 +138,21 @@ fn package_name(text: &str) -> Option<&str> {
 }
 
 // Snapshot checks use directory metadata, never a second parse of the SDK.
-fn stamp_dir(dir: &Path, h: &mut DefaultHasher, budget: &mut usize, depth: usize) -> Option<()> {
+fn stamp_dir(
+    dir: &Path,
+    h: &mut DefaultHasher,
+    budget: &mut usize,
+    depth: usize,
+    snapshot: &mut Snapshot,
+) -> Option<()> {
     if depth == 0 {
         return None;
     }
+    let meta = dir.symlink_metadata().ok()?;
+    if !meta.is_dir() {
+        return None;
+    }
+    snapshot.record(dir, &meta);
     let mut entries = Vec::new();
     for entry in fs::read_dir(dir).ok()? {
         *budget = budget.checked_sub(1)?;
@@ -133,9 +164,13 @@ fn stamp_dir(dir: &Path, h: &mut DefaultHasher, budget: &mut usize, depth: usize
         let kind = entry.file_type().ok()?;
         if kind.is_dir() {
             name.hash(h);
-            stamp_dir(&entry.path(), h, budget, depth - 1)?;
+            stamp_dir(&entry.path(), h, budget, depth - 1, snapshot)?;
         } else if kind.is_file() && entry.path().extension().is_some_and(|e| e == "dart") {
             let meta = entry.metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            snapshot.record(&entry.path(), &meta);
             use std::os::unix::fs::MetadataExt;
             (
                 name,

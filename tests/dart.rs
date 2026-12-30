@@ -1631,3 +1631,36 @@ fn review_regression_external_types_accept_whitespace() {
         assert!(resolves_draw(&Index::require(&root).unwrap()));
     }
 }
+
+#[test]
+fn dart_package_snapshot_rechecks_nested_entries_and_replacements() {
+    let (_dir, root) = external_point_package("export 'nested/point.dart';");
+    let lib = root.parent().unwrap().join("helper/lib");
+    let nested = lib.join("nested");
+    fs::create_dir(&nested).unwrap();
+    // Exercise the parallel validation path with a real package tree.
+    for id in 0..1024 {
+        fs::write(lib.join(format!("unit_{id}.dart")), "").unwrap();
+    }
+    let file = nested.join("point.dart");
+    let valid = "class Point { Point next() => this; }";
+    let check = |expected| {
+        Index::refresh(&root).unwrap();
+        assert_eq!(resolves_draw(&Index::current(&root).unwrap()), expected);
+    };
+    check(false);
+    fs::write(&file, valid).unwrap();
+    check(true);
+    fs::write(&file, "class Point { Point prev() => this; }").unwrap();
+    check(false);
+    fs::write(lib.join("temp"), valid).unwrap();
+    fs::rename(lib.join("temp"), &file).unwrap();
+    check(true);
+    fs::remove_file(&file).unwrap();
+    check(false);
+    fs::write(&file, valid).unwrap();
+    check(true);
+    fs::rename(&nested, lib.join("other")).unwrap();
+    std::os::unix::fs::symlink("other", &nested).unwrap();
+    check(false);
+}
