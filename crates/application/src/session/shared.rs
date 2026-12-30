@@ -271,6 +271,8 @@ fn signature(args: &Args) -> Result<u64> {
     std::env::var_os("HOME").hash(&mut hash);
     std::env::var_os("CODEX_SANDBOX_NETWORK_DISABLED").hash(&mut hash);
     workspace::hash_environment(&mut hash);
+    #[cfg(feature = "dart-native")]
+    crate::native::hash_dart_tools(&mut hash);
     args.parent_workspace.hash(&mut hash);
     let base = args.root.as_deref().context("missing project")?;
     let cfg = Config::load(base, args.config.as_deref())?;

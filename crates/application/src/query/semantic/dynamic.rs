@@ -89,18 +89,18 @@ impl Evidence {
             .map(|m| &m.path)
             .collect();
         let touched: HashSet<_> = self.links.iter().map(|(s, _)| &s.0).collect();
-        let mut defs: HashSet<_> = g
+        let mut defs: HashMap<_, _> = g
             .definitions()
             .filter(|(id, _)| files.contains(&g.files[id.0].path))
-            .map(|(id, f)| (&g.files[id.0].path, f.line, f.col))
+            .map(|(id, f)| ((&g.files[id.0].path, f.line, f.col), Some(id)))
             .collect();
-        let mut sites: HashSet<_> = g
+        let mut sites: HashMap<_, _> = g
             .definitions()
             .filter(|(id, _)| touched.contains(&g.files[id.0].path))
             .flat_map(|(id, f)| {
                 f.calls
                     .iter()
-                    .map(move |c| (&g.files[id.0].path, c.line, c.col))
+                    .map(move |c| ((&g.files[id.0].path, c.line, c.col), Some(c)))
             })
             .collect();
         if codegraph::graph::resources::supports(lang) {
@@ -109,17 +109,17 @@ impl Evidence {
                     let key = (&m.path, r.line, r.column);
                     match r.kind.as_str() {
                         "custom-property" | "selector" | "dom-id" => {
-                            defs.insert(key);
+                            defs.insert(key, None);
                         }
                         "property-use" | "dom-class" => {
-                            sites.insert(key);
+                            sites.insert(key, None);
                         }
                         _ => {}
                     }
                 }
             }
         }
-        let known = |d: &Point| defs.contains(&(&d.0, d.1, d.2));
+        let known = |d: &Point| defs.contains_key(&(&d.0, d.1, d.2));
         let mut covered: HashSet<_> = self.covered.into_iter().filter(known).collect();
         for (s, d, _) in &self.refs {
             if !files.contains(&s.0) {
@@ -128,7 +128,11 @@ impl Evidence {
         }
         let mut links = HashMap::new();
         for (s, d) in self.links {
-            if files.contains(&s.0) && known(&d) && sites.contains(&(&s.0, s.1, s.2)) {
+            if files.contains(&s.0)
+                && let Some(&target) = defs.get(&(&d.0, d.1, d.2))
+                && let Some(&site) = sites.get(&(&s.0, s.1, s.2))
+                && (lang != "dart" || target.is_some_and(|id| dart_callable(g, id, site)))
+            {
                 links
                     .entry(s)
                     .and_modify(|other: &mut Option<Point>| {

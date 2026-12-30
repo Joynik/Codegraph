@@ -441,6 +441,9 @@ impl Project {
         if exact.next().is_some() || (self.evidence.is_none() && f.name != call.name) {
             return None;
         }
+        if self.lang == "dart" && !semantic::dart_callable(g, id, Some(call)) {
+            return None;
+        }
         if let Some(evidence) = &mut self.evidence {
             evidence.probe(g, from, call.line, call.col, id);
         }

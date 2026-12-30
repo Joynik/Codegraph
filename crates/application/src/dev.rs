@@ -202,7 +202,11 @@ impl Inventory {
                 }
             }
             if module.links_incomplete {
-                diagnostic("relation_limit", "relation limit reached".into());
+                if language(&module.path).is_some_and(codegraph::native::active) {
+                    diagnostic("native_incomplete", "Native analysis incomplete".into());
+                } else {
+                    diagnostic("relation_limit", "relation limit reached".into());
+                }
             }
             for r in &module.relations {
                 *result

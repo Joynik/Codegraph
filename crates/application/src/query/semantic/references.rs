@@ -13,26 +13,7 @@ pub(super) fn collect(
     let language = p.lang.clone();
     let lang = language.as_str();
     let g = index.graph()?;
-    // Dart records field initializers as callers. A definition lookup on a
-    // value passed to a widget must not turn the field into a callback.
-    let mut values = HashSet::new();
-    let mut classes = HashSet::new();
-    if lang == "dart" {
-        for m in &g.files {
-            for r in &m.relations {
-                let set = match r.kind.as_str() {
-                    "initializer" | "accessor" => &mut values,
-                    "class" => &mut classes,
-                    _ => continue,
-                };
-                set.insert((m.path.as_path(), r.line, r.column));
-            }
-        }
-    }
-    let callable = |id: Id| {
-        let f = g.function(id);
-        local(id) && !values.contains(&(g.files[id.0].path.as_path(), f.line, f.col))
-    };
+    let callable = |id: Id| local(id) && (lang != "dart" || dart_callable(g, id, None));
     let names: HashSet<_> = g
         .definitions()
         .filter(|(id, _)| callable(*id))
@@ -159,7 +140,7 @@ pub(super) fn collect(
                     charge(site, &target)?;
                     refs.push(((*site).clone(), target.clone(), *test));
                 }
-                defs.insert((uri, f.line - 1, ch), target);
+                defs.insert((uri, f.line - 1, ch), (target, id));
                 continue;
             }
             let loc = location(&uri, &json!({"line":f.line-1,"character":ch}));
@@ -195,7 +176,7 @@ pub(super) fn collect(
                 return Err(e);
             }
         }
-        defs.insert((uri, f.line - 1, ch), target);
+        defs.insert((uri, f.line - 1, ch), (target, id));
     }
     if let Some(uri) = opened_here {
         p.server
@@ -285,16 +266,9 @@ pub(super) fn collect(
             let (u, pos) = definition_site(d);
             if let (Some(u), Some(row), Some(col)) =
                 (u.as_str(), pos["line"].as_u64(), pos["character"].as_u64())
-                && let Some(target) = defs.get(&(u.to_owned(), row as usize, col as usize))
+                && let Some((target, id)) = defs.get(&(u.to_owned(), row as usize, col as usize))
             {
-                // A bare Dart class argument is a Type. For Foo.new the
-                // constructor reference has both Foo as name and as receiver.
-                if c.callback
-                    && !c.lambda_body
-                    && !matches!(&c.receiver, codegraph_api::Receiver::Named(owner)
-                        if owner.rsplit('.').next()==Some(c.name.as_str()))
-                    && classes.contains(&(target.0.as_path(), target.1, target.2))
-                {
+                if lang == "dart" && !dart_callable(g, *id, Some(c)) {
                     continue;
                 }
                 // Servers can omit calls through re-exported aliases from references.

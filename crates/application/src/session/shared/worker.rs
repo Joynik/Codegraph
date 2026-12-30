@@ -284,20 +284,22 @@ pub fn serve() -> Result<()> {
                 wanted.contains(lang) && (slot.cache.is_some() || !warm.contains(lang))
             });
             let was_failed = state.failed;
-            let (changed, skipped) = match Index::refresh_summary(&base, false, false) {
-                Ok(n) => {
-                    state.failed = false;
-                    n
-                }
-                Err(e) => {
-                    logging::error("index_refresh", &e);
-                    state.failed = true;
-                    if first {
-                        return Err(e);
+            let mut refreshed = std::collections::BTreeSet::new();
+            let (changed, skipped) =
+                match Index::refresh_tracking(&base, false, false, Some(&mut refreshed)) {
+                    Ok(n) => {
+                        state.failed = false;
+                        n
                     }
-                    (None, 0)
-                }
-            };
+                    Err(e) => {
+                        logging::error("index_refresh", &e);
+                        state.failed = true;
+                        if first {
+                            return Err(e);
+                        }
+                        (None, 0)
+                    }
+                };
             if (changed.is_some() || policy_changed || state.failed)
                 && let Some(cache) = &mut graph_cache
             {
@@ -339,7 +341,8 @@ pub fn serve() -> Result<()> {
                     }
                 }
             }
-            let mut refreshed = std::collections::BTreeSet::new();
+            // Live servers renew only on successful semantic refresh.
+            refreshed.retain(|lang| !state.failed && !args.live(lang));
             for ((root, lang), slot) in &mut slots {
                 // A failed first publication still has the current syntax generation.
                 if retry_due && slot.partial {

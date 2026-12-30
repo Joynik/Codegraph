@@ -53,7 +53,7 @@ pub(super) const fn driver() -> super::Driver {
                 "Set DART_SDK to the SDK root or FLUTTER_ROOT to the Flutter installation.",
             )]
         }),
-        version: "dart-graph-2",
+        version: "dart-graph-3",
         run: |root, bin, _, files, timeout, _, _| {
             codegraph_native_client::graph_files(bin, root, files, timeout, LIMIT, &environment()?)
         },

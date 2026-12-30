@@ -25,6 +25,33 @@ pub(crate) use swift::refresh_swift;
 pub(crate) use codegraph_semantic_layer::Layer;
 use codegraph_semantic_layer::Point;
 use codegraph_semantic_layer::{LIMIT, decode};
+// Dart stores value initializers and accessors as graph definitions. Only
+// constructor tear-offs (Foo.new), not bare Type arguments, are callbacks.
+pub(super) fn dart_callable(g: &Graph, id: Id, site: Option<&codegraph::graph::Call>) -> bool {
+    let f = g.function(id);
+    let at = (f.line, f.col);
+    let relations = &g.files[id.0].relations;
+    let start = relations.partition_point(|r| (r.line, r.column) < at);
+    for r in relations[start..]
+        .iter()
+        .take_while(|r| (r.line, r.column) == at)
+    {
+        match r.kind.as_str() {
+            "initializer" | "accessor" => return false,
+            "class"
+                if let Some(c) = site
+                    && c.callback
+                    && !c.lambda_body =>
+            {
+                return matches!(&c.receiver, codegraph_api::Receiver::Named(owner)
+                    if owner.rsplit('.').next() == Some(c.name.as_str()));
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 pub(crate) fn path(base: &Path, root: &Path, lang: &str) -> Result<PathBuf> {
     layer_path(base, root, lang, "semantic")
 }
@@ -898,16 +925,17 @@ pub fn static_lookup(
         };
         layer.calls.push((Point(path, line, col), def.clone()));
     }
+    let mut omitted = 0;
     if args.mode == Mode::Refs {
-        layer.references = Some(
+        let mut references = graph.incoming(id).chain(
             graph
-                .incoming(id)
-                .chain(
-                    graph
-                        .callbacks_to(id)
-                        .filter(|_| crate::profiles::policy(ws.1.as_str()).call_sites),
-                )
-                .take(args.max_results as usize + 1)
+                .callbacks_to(id)
+                .filter(|_| crate::profiles::policy(ws.1.as_str()).call_sites),
+        );
+        layer.references = Some(
+            references
+                .by_ref()
+                .take(args.max_results as usize)
                 .map(|(from, c)| {
                     (
                         Point(graph.files[from.0].path.clone(), c.line, c.col),
@@ -917,8 +945,10 @@ pub fn static_lookup(
                 })
                 .collect(),
         );
+        omitted = references.count();
     }
     let mut out = layer.answer(index, base, ws, target, args)?;
+    out.omitted += omitted;
     if args.mode == Mode::Refs {
         out.rows.retain(|r| r.kind != "none");
         out.errors.push(format!(

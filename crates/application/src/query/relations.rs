@@ -121,8 +121,13 @@ pub fn relations(base: &Path, args: &Args) -> Result<Report> {
                 .as_deref()
                 .is_none_or(|l| language(&m.path) == Some(l))
     }) {
+        let reason = if language(&m.path).is_some_and(codegraph::native::active) {
+            "Native analysis incomplete"
+        } else {
+            "relation limit reached"
+        };
         report.errors.push(format!(
-            "{}: relation limit reached, results may be incomplete",
+            "{}: {reason}, results may be incomplete",
             m.path.display()
         ));
     }

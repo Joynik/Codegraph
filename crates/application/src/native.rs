@@ -90,6 +90,11 @@ pub fn known(lang: &str) -> bool {
         || (lang == "dart" && !cfg!(feature = "dart-native"))
         || (lang == "python" && !cfg!(feature = "python-native"))
 }
+#[cfg(feature = "dart-native")]
+pub(crate) fn hash_dart_tools(hash: &mut impl Hasher) {
+    dart::sdk().hash(hash);
+    binary("dart").hash(hash);
+}
 pub fn binary(lang: &str) -> Option<PathBuf> {
     driver(lang)?;
     let name = format!("codegraph-native-{lang}");
