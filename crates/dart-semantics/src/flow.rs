@@ -1231,7 +1231,7 @@ impl inference::Rules for DartRules<'_> {
         for _ in 0..16 {
             if matches!(
                 base.0.as_str(),
-                "Iterable" | "List" | "Set" | "Map" | "MapEntry"
+                "Iterable" | "List" | "Set" | "Map" | "MapEntry" | "Iterator"
             ) {
                 break;
             }
@@ -1251,6 +1251,10 @@ impl inference::Rules for DartRules<'_> {
             ("List" | "Set" | "Iterable", "element" | "first" | "last" | "single")
             | ("List", "index") => t.1.first().cloned(),
             ("Map", "index") => t.1.get(1).cloned(),
+            ("List" | "Set" | "Iterable", "iterator") => {
+                Some(Ty("Iterator".into(), vec![t.1.first()?.clone()], t.2))
+            }
+            ("Iterator", "current") => t.1.first().cloned(),
             ("List", "reversed") => Some(Ty("Iterable".into(), vec![t.1.first()?.clone()], t.2)),
             ("Map", "entries") if t.1.len() == 2 => Some(Ty(
                 "Iterable".into(),
