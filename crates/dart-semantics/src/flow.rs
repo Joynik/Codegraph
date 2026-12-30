@@ -715,16 +715,17 @@ impl DartRules<'_> {
                 .flatten()
                 .rev()
             {
-                if let Some((j, base)) = libraries::declaration(self.graph, self.paths, i, mix)
-                    && let Some(field) = self.graph.files[j]
-                        .facts
-                        .as_ref()?
-                        .fields
-                        .get(&base)?
-                        .1
-                        .get(name)
+                if let Some((j, base)) =
+                    libraries::declaration(self.graph, self.paths, i, &mix.name)
+                    && let Some((params, fields)) =
+                        self.graph.files[j].facts.as_ref()?.fields.get(&base)
+                    && let Some(field) = fields.get(name)
                 {
-                    return read(j, field, &Default::default());
+                    let mut args = inference::Bindings::new();
+                    for (param, arg) in params.iter().zip(&mix.arguments) {
+                        args.insert(param.clone(), Ty::named(arg).instantiate(i, &env, &mut 64)?);
+                    }
+                    return read(j, field, &args);
                 }
             }
             child = facts

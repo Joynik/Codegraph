@@ -160,7 +160,7 @@ pub(super) fn member(
         let m = &g.files[file];
         let scope = m.language.dart_scope.as_ref()?;
         for mixin in scope.mixins.get(&owner).into_iter().flatten().rev() {
-            if let Some((i, mix)) = declaration(g, paths, file, mixin)
+            if let Some((i, mix)) = declaration(g, paths, file, &mixin.name)
                 && let Some(id) = find(i, &mix)
             {
                 return Some(id);

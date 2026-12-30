@@ -117,7 +117,16 @@ pub fn collect(
                 scope.mixins.insert(
                     name.into(),
                     children(mixins)
-                        .filter_map(|v| flow::ty(text, v).map(|t| t.0))
+                        .filter_map(|v| {
+                            flow::ty(text, v).map(|t| codegraph_model::dart::Mixin {
+                                name: t.0,
+                                arguments: t
+                                    .1
+                                    .into_iter()
+                                    .map(|a| if a.1.is_empty() { a.0 } else { String::new() })
+                                    .collect(),
+                            })
+                        })
                         .collect(),
                 );
             }

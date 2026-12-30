@@ -289,6 +289,7 @@ pub fn dependencies(
             let api = std::mem::take(&mut scope.external);
             if let Some(key) = scope.external_key.take() {
                 cache.insert(key, api);
+                derived.insert(m.path.clone());
             }
         }
     }
