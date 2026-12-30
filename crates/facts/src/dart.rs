@@ -35,6 +35,13 @@ pub enum External {
         library: String,
         /// Member names and declared result types, including named constructors.
         members: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        parameters: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<Mixin>,
+        /// Method name, named argument and the positional types of its closure.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        callbacks: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     },
     Function {
         library: String,
@@ -65,7 +72,7 @@ pub enum Input {
 }
 
 /// Arguments refer to names in the applying library, including host generics.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Mixin {
     pub name: String,
     pub arguments: Vec<String>,
