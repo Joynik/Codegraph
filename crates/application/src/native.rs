@@ -38,7 +38,13 @@ struct Driver {
     version: &'static str,
     run: Analyze,
 }
+#[cfg(feature = "dart-native")]
+#[path = "native_dart.rs"]
+mod dart;
+
 const DRIVERS: &[Driver] = &[
+    #[cfg(feature = "dart-native")]
+    dart::driver(),
     #[cfg(feature = "python-native")]
     Driver {
         members: None,
@@ -81,6 +87,7 @@ pub fn known(lang: &str) -> bool {
     driver(lang).is_some()
         || codegraph_languages::provider(lang).is_some_and(|p| p.native)
         || (lang == "rust" && !cfg!(feature = "rust-native"))
+        || (lang == "dart" && !cfg!(feature = "dart-native"))
         || (lang == "python" && !cfg!(feature = "python-native"))
 }
 pub fn binary(lang: &str) -> Option<PathBuf> {
@@ -133,6 +140,18 @@ pub fn scope(base: &Path, args: &Args, options: &settings::Options) -> codegraph
                 workspace::dependency_stamp(base, lang),
             )
                 .hash(&mut h);
+            #[cfg(feature = "dart-native")]
+            if lang == "dart" {
+                let sdk = dart::sdk();
+                sdk.hash(&mut h);
+                if let Some(path) = sdk {
+                    for file in ["version", "lib/libraries.json", "lib/core/core.dart"] {
+                        if let Ok(meta) = path.join(file).metadata() {
+                            (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()).hash(&mut h);
+                        }
+                    }
+                }
+            }
             workspace::hash_environment(&mut h);
             let dynamic = options.configured.get(lang) != Some(&Policy::Native);
             let mut request = args.clone();
