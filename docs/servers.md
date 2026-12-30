@@ -237,11 +237,18 @@ when the receiver type is known. It can infer enum values, typed callback parame
 state or notifier types from explicit provider declarations. It also follows typed collection
 lookups, loops and chains such as `items.where(...).toList().first`.
 
+Syntax narrows local types after a cast, inside a matching `is` branch or switch case, and after
+guards such as `if (item is! Task) return;`. It can infer a generic callback parameter from a value,
+a constructor reference such as `Task.new` or a factory such as `() => Task()`.
+
 If `.dart_tool/package_config.json` exists, Syntax can read Dart source under the `lib` directories
 of direct dependencies and Flutter's UI library. These directories can be outside the project. The
 package name must match its manifest. Codegraph neither runs Pub nor launches a Dart process for
 this step. It uses the signatures to infer positional callback parameters and to distinguish
-external class members from project extensions. Only project definitions become graph targets.
+external class members from project extensions. Only project definitions become graph targets. For
+example, Syntax can follow a pointer event through its `position` field to a project extension on
+the field type. It reuses saved signatures on edits when the package inputs, imports and requested
+names stay the same. A new index reads the dependencies again.
 
 Run `flutter pub get` or `dart pub get` in a trusted project to refresh package mappings. Syntax
 still works without them. Conditional imports, ambiguous types, complex aliases and implicit type

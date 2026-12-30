@@ -12,6 +12,13 @@
   objects.
 - Infer Dart callback parameters from local dependency sources. Follow typed collections and resolve
   project extensions on Flutter types in Syntax mode.
+- Follow Dart casts, type checks and switch patterns. Infer generic callback types from arguments
+  and trace chained Flutter fields and operators to project extensions.
+
+### Changed
+
+- Reuse Dart dependency signatures when edits preserve the requested names, imports and package
+  inputs. Refresh the signatures when those inputs change.
 
 ## 0.11.0 — 2026-12-25
 

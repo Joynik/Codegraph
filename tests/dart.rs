@@ -1015,3 +1015,151 @@ void main(Box box) { box.value.use(); box.item.use(); }
     )];
     assert_eq!(links(&files, "main"), ["Item.use", "Item.use"]);
 }
+
+#[test]
+fn dart_promotions_are_scoped() {
+    let files = [(
+        "a.dart",
+        r#"
+class A { void go(){} }
+class B { void go(){} }
+void main(Object x) {
+ (x as A).go();
+ if(x is B){ x.go(); } else { (x as dynamic).go(); }
+ switch(x){case A(): x.go(); case B b: b.go(); default: break;}
+ if(x is! A) return;
+ x.go();
+}
+"#,
+    )];
+    assert_eq!(
+        links(&files, "main"),
+        ["A.go", "B.go", "A.go", "B.go", "A.go"]
+    );
+    let shadow = [(
+        "a.dart",
+        r#"
+class A { void go(){} }
+void main(dynamic x, dynamic y) {
+ if(x is A){ x=y; x.go(); }
+ x.go();
+ if(x is A || y is A){ x.go(); }
+ switch(x){ case A(): break; default: x.go(); }
+}
+"#,
+    )];
+    assert!(links(&shadow, "main").is_empty());
+}
+
+#[test]
+fn dart_external_generics_and_chains_refresh_after_dependency_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = &base.join("app");
+    let dep = base.join("tools");
+    fs::create_dir_all(root.join(".dart_tool")).unwrap();
+    fs::create_dir_all(dep.join("lib")).unwrap();
+    fs::write(
+        root.join("pubspec.yaml"),
+        "name: app\ndependencies:\n  tools: any\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".dart_tool/package_config.json"),
+        r#"{"configVersion":2,"packages":[
+            {"name":"tools","rootUri":"../../tools","packageUri":"lib/"}
+        ]}"#,
+    )
+    .unwrap();
+    fs::write(dep.join("pubspec.yaml"), "name: tools\n").unwrap();
+    let api = dep.join("lib/tools.dart");
+    let source = r#"
+typedef Create<T> = T Function();
+typedef Action<T> = void Function(T value);
+void run<T>(Create<T> create, Action<T> body) {}
+void visit<T>(T item, void Function(T) body) {}
+void combine<T>(T one, T two, Action<T> body) {}
+class Pointer { final Vector position; Pointer(this.position); }
+class Vector { Vector operator /(double n) => this; }
+void frame(Action<Pointer> body) {}
+"#;
+    fs::write(&api, source).unwrap();
+    let app = root.join("main.dart");
+    let code = r#"
+import 'package:tools/tools.dart';
+class Item { Item(); void save() {} }
+extension Screen on Vector { void draw(){} }
+void main(Item item, Pointer p) {
+ run(Item.new,(v){v.save();});
+ run(()=>Item(),(v){v.save();});
+ visit(item,(v){v.save();});
+ combine(item,p,(v){v.save();});
+ frame((e){e.position.draw();});
+ (p.position / 2.0).draw();
+}
+"#;
+    fs::write(&app, code).unwrap();
+    let read = || {
+        Index::refresh(root).unwrap();
+        let idx = Index::require(root).unwrap();
+        let g = idx.graph().unwrap();
+        let f = g.definitions().find(|(_, f)| f.name == "main").unwrap().1;
+        f.calls
+            .iter()
+            .filter_map(|c| c.to.map(|id| g.function(id).label()))
+            .filter(|n| n == "Item.save" || n == "Screen.draw")
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        "Item.save",
+        "Item.save",
+        "Item.save",
+        "Screen.draw",
+        "Screen.draw",
+    ];
+    assert_eq!(read(), expected);
+    fs::write(&app, format!("{code}\n// edit\n")).unwrap();
+    assert_eq!(read(), expected);
+    // Change the dependency without changing its byte length or the application.
+    fs::write(&api, source.replace("Vector position", "String position")).unwrap();
+    assert_eq!(read(), ["Item.save"; 3]);
+}
+
+#[test]
+fn dart_infers_applied_mixin_and_local_generic_callback_types() {
+    let source = r#"
+class Item { Item(); void save(){} }
+mixin HasParent<T> { late T parent; }
+class Holder with HasParent<Item> {}
+class Derived extends Holder {}
+void apply<T>(T Function() create, void Function(T value) body) {}
+void main(Derived d) {
+ d.parent.save();
+ apply(Item.new, (item) { item.save(); });
+}
+"#;
+    let calls = links(&[("main.dart", source)], "main");
+    assert_eq!(
+        calls.iter().filter(|s| *s == "Item.save").count(),
+        2,
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn dart_switch_expression_and_guard_refine_only_the_matching_value() {
+    let source = r#"
+class A { int read() => 0; }
+class B { int read() => 1; }
+void main(Object x, Object y) {
+ final value = switch(x) { A() => x.read(), B b => b.read(), _ => 0 };
+ if (y is! A) {} else { y.read(); }
+ x as B;
+ x.read();
+}
+"#;
+    assert_eq!(
+        links(&[("main.dart", source)], "main"),
+        ["A.read", "B.read", "A.read", "B.read"]
+    );
+}
