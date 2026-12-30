@@ -1,7 +1,9 @@
 //! Dart syntax facts. Only link receivers supported by local type or import evidence.
+mod callbacks;
 pub mod external;
 pub mod flow;
 mod libraries;
+mod members;
 mod promotions;
 use codegraph_api::{Frontend, Receiver, single};
 use codegraph_core::graph::*;
@@ -214,11 +216,13 @@ pub fn collect(
                         primary_parameters.insert(declarations.len(), params);
                     }
                     flow::primary_fields(&mut facts, text, params, name);
+                    callbacks::primary(&mut facts, declarations.len(), text, params, &aliases);
                 }
                 facts.returns.insert(
                     declarations.len(),
                     inference::Signature {
                         output: inference::Ty::named(name),
+                        generics: flow::parameters(text, n),
                         ..Default::default()
                     },
                 );

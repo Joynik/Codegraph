@@ -93,6 +93,26 @@ pub(super) fn aliases(tree: Node, text: &str) -> CallbackAliases {
         .collect()
 }
 
+pub(super) fn closure_types(text: &str, t: Node, aliases: &CallbackAliases) -> Option<Vec<Ty>> {
+    if let Some(args) = callback_types(t, text) {
+        return Some(args);
+    }
+    if aliases.is_empty() {
+        return None;
+    }
+    let t = ty(text, t)?;
+    let (vars, params) = aliases.get(&t.0)?;
+    if vars.len() != t.1.len() {
+        return None;
+    }
+    let env = vars.iter().cloned().zip(t.1).collect();
+    let mut room = 64;
+    params
+        .iter()
+        .map(|arg| arg.instantiate(0, &env, &mut room))
+        .collect()
+}
+
 pub(super) fn output(
     facts: &mut Facts,
     text: &str,
@@ -129,25 +149,18 @@ pub(super) fn output(
         } else {
             outer
         };
-        if let Some(params) = callback_types(inner, text) {
+        if let Some(params) = closure_types(text, inner, aliases) {
             callbacks.insert(i, params);
-        } else if !aliases.is_empty()
-            && let Some(t) = ty(text, inner)
-            && let Some((vars, params)) = aliases.get(&t.0)
-            && vars.len() == t.1.len()
-        {
-            let env = vars.iter().cloned().zip(t.1).collect();
-            let mut room = 64;
-            if let Some(values) = params
-                .iter()
-                .map(|arg| arg.instantiate(0, &env, &mut room))
-                .collect::<Option<Vec<_>>>()
-            {
-                callbacks.insert(i, values);
-            }
         }
     }
-    if result.is_none() && callbacks.is_empty() && extension.is_none() {
+    if let Some(params) = children(sig).find(|n| n.kind() == "formal_parameter_list") {
+        callbacks::primary(facts, index, text, params, aliases);
+    }
+    if result.is_none()
+        && callbacks.is_empty()
+        && extension.is_none()
+        && !facts.callback_labels.contains_key(&index)
+    {
         return;
     }
     if !callbacks.is_empty() {
@@ -413,7 +426,7 @@ impl<'a> Scope<'a> {
                     matches!(t.0.as_str(), "ProviderContainer" | "Ref" | "WidgetRef")
                 }
                 // A deferred callback parameter still has no declared type here.
-                Some(Expr::Callback { .. }) => obj == "ref",
+                Some(Expr::Callback { .. } | Expr::NamedCallback { .. }) => obj == "ref",
                 _ => false,
             };
         }
@@ -594,9 +607,17 @@ impl<'a> Scope<'a> {
                             raw(text, key).into(),
                         )
                     } else {
-                        let object = f
-                            .child_by_field_name("object")
-                            .and_then(|o| self.expr(text, o, facts, d));
+                        let object = if let Some(o) = f.child_by_field_name("object") {
+                            self.expr(text, o, facts, d)
+                        } else if (facts.field_bases.contains_key(&self.owner)
+                            || facts.extensions.contains_key(&self.owner))
+                            && f.kind() == "identifier"
+                            && !self.bound(raw(text, f))
+                        {
+                            facts.push(Expr::Known(Ty::named(&self.owner)))
+                        } else {
+                            None
+                        };
                         let types = function
                             .child_by_field_name("type_arguments")
                             .into_iter()
@@ -608,7 +629,12 @@ impl<'a> Scope<'a> {
                             .into_iter()
                             .flat_map(children)
                             .take(8)
-                            .map(|v| self.expr(text, v, facts, d.min(3)))
+                            .map(|v| {
+                                if raw(text, site) == "map" && v.kind() == "function_expression" {
+                                    return self.mapped(text, v, object?, facts, d);
+                                }
+                                self.expr(text, v, facts, d.min(3))
+                            })
                             .collect();
                         Expr::Invoke {
                             site: coordinates(text, site),
@@ -623,6 +649,22 @@ impl<'a> Scope<'a> {
         };
         facts.push(expr)
     }
+    // Evaluate a simple map closure against the input element. Do not
+    // evaluate its enclosing call again while resolving the callback.
+    fn mapped(&self, text: &str, n: Node, object: Key, facts: &mut Facts, d: u8) -> Option<Key> {
+        let params = n.child_by_field_name("parameters")?;
+        let body = n.child_by_field_name("body")?;
+        if params.named_child_count() != 1 || !raw(text, body).trim_start().starts_with("=>") {
+            return None;
+        }
+        let param = params.named_child(0)?;
+        let name = field(text, param, "name").or_else(|| Some(raw(text, param.named_child(0)?)))?;
+        let mut scope = Scope::new(&self.owner);
+        let item = facts.push(Expr::Project(object, "element".into()));
+        scope.locals.vars.insert(name, item);
+        let value = scope.expr(text, body.named_child(0)?, facts, d.min(5))?;
+        facts.push(Expr::Project(value, "factory".into()))
+    }
     fn callback_parameter(&self, text: &str, n: Node, facts: &mut Facts) -> Option<Key> {
         let params = n.parent()?;
         let closure = params.parent()?;
@@ -633,7 +675,35 @@ impl<'a> Scope<'a> {
         } else {
             closure
         };
-        let args = arg.parent()?;
+        let parent = arg.parent()?;
+        if parent.kind() == "named_argument" && closure.kind() == "function_expression" {
+            let label = raw(text, parent.named_child(0)?)
+                .trim_end_matches(':')
+                .trim();
+            let parameter = children(params)
+                .filter(|p| p.kind() == "formal_parameter")
+                .position(|p| p == n)?;
+            let invocation = parent.parent()?.parent()?;
+            let call = if let Some(t) = constructor(text, invocation) {
+                let site = codegraph_dart_syntax::target(text, invocation)?.0;
+                let types = t.1.clone();
+                let object = facts.push(Expr::Known(t));
+                facts.push(Expr::Invoke {
+                    site: coordinates(text, site),
+                    object,
+                    args: vec![],
+                    types,
+                })?
+            } else {
+                self.expr(text, invocation, facts, 8)?
+            };
+            return facts.push(Expr::NamedCallback {
+                call,
+                label: label.to_owned(),
+                parameter,
+            });
+        }
+        let args = parent;
         if closure.kind() != "function_expression" || args.kind() != "arguments" {
             return None;
         }
@@ -811,7 +881,9 @@ impl DartRules<'_> {
         use inference::Rules;
         let mut child = t.clone();
         for _ in 0..24 {
-            let (i, owner) = self.declaration(&child)?;
+            let Some((i, owner)) = self.declaration(&child) else {
+                return self.external_member(&child, name);
+            };
             let module = &self.graph.files[i];
             let facts = module.facts.as_ref()?;
             let (vars, fields) = facts.fields.get(&owner)?;
@@ -905,28 +977,7 @@ impl DartRules<'_> {
             && self.candidates(file, prefix, name).is_empty()
     }
     fn external_member(&self, t: &Ty, name: &str) -> Option<Ty> {
-        let codegraph_model::dart::External::Class { members, .. } = self.external(t.2, &t.0)?
-        else {
-            return None;
-        };
-        let result = members.get(name)?;
-        if result == t.0.rsplit('.').next()? {
-            return Some(t.clone());
-        }
-        let codegraph_model::dart::External::Class { library, .. } = self.external(t.2, &t.0)?
-        else {
-            return None;
-        };
-        let codegraph_model::dart::External::Class {
-            library: target, ..
-        } = self.external(t.2, result)?
-        else {
-            return None;
-        };
-        // Flutter libraries can re-export both the receiver and its result
-        // from distinct source files (for example a gesture and its offset).
-        let shared = self.apis.shared(t.2, library, target, &t.0, result);
-        (library == target || shared).then(|| Ty::named(result).with_origin(t.2))
+        self.sdk_member(t, name, None)
     }
     // External classes have no local declaration. Require a shared import
     // for the receiver and extension, except for implicitly imported core types.
@@ -1141,16 +1192,12 @@ impl inference::Rules for DartRules<'_> {
             if file == target.0 && &class == name {
                 return Some(current);
             }
-            let facts = self.graph.files[file].facts.as_ref()?;
-            let (vars, _) = facts.fields.get(&class)?;
-            let env = vars.iter().cloned().zip(current.1).collect();
-            current = facts
-                .field_bases
-                .get(&class)?
-                .instantiate(file, &env, &mut 64)?;
-            self.fill_defaults(&mut current, &mut 64)?;
+            current = self.parent_type(&current)?;
         }
         None
+    }
+    fn named_callback(&self, t: &Ty, call: &Call, label: &str, parameter: usize) -> Option<Ty> {
+        self.sdk_member(t, &call.name, Some((label, parameter)))
     }
     fn binary(&self, left: &Ty, op: &str, right: Option<&Ty>) -> Option<Ty> {
         if self.declaration(left).is_some() {
@@ -1180,6 +1227,23 @@ impl inference::Rules for DartRules<'_> {
         if op == "factory" {
             return Some(Ty("Function".into(), vec![t.clone()], t.2));
         }
+        let mut base = t.clone();
+        for _ in 0..16 {
+            if matches!(
+                base.0.as_str(),
+                "Iterable" | "List" | "Set" | "Map" | "MapEntry"
+            ) {
+                break;
+            }
+            if !matches!(
+                op,
+                "element" | "first" | "last" | "single" | "index" | "reversed" | "iterator"
+            ) {
+                return None;
+            }
+            base = self.parent_type(&base)?;
+        }
+        let t = &base;
         if self.declaration(t).is_some() {
             return None;
         }
@@ -1187,6 +1251,13 @@ impl inference::Rules for DartRules<'_> {
             ("List" | "Set" | "Iterable", "element" | "first" | "last" | "single")
             | ("List", "index") => t.1.first().cloned(),
             ("Map", "index") => t.1.get(1).cloned(),
+            ("List", "reversed") => Some(Ty("Iterable".into(), vec![t.1.first()?.clone()], t.2)),
+            ("Map", "entries") if t.1.len() == 2 => Some(Ty(
+                "Iterable".into(),
+                vec![Ty("MapEntry".into(), t.1.clone(), t.2)],
+                t.2,
+            )),
+            ("MapEntry", "key" | "value") => t.1.get(usize::from(op == "value")).cloned(),
             ("Map", "keys" | "values") => Some(Ty(
                 "Iterable".into(),
                 vec![t.1.get(usize::from(op == "values"))?.clone()],
@@ -1197,7 +1268,7 @@ impl inference::Rules for DartRules<'_> {
     }
     fn external_field(&self, t: &Ty, name: &str) -> Option<Ty> {
         if self.declaration(t).is_some() {
-            return self.field_value(t, name);
+            return self.field_value(t, name).or_else(|| self.project(t, name));
         }
         self.project(t, name)
             .or_else(|| self.external_member(t, name))
@@ -1211,9 +1282,7 @@ impl inference::Rules for DartRules<'_> {
         pos: (usize, usize),
         argument: &mut dyn FnMut(usize) -> Option<Ty>,
     ) -> Option<Ty> {
-        if let Some(t) = receiver
-            && self.declaration(t).is_none()
-        {
+        if let Some(t) = receiver {
             if t.0 == "Map" && c.name == "forEach" && pos.0 == 0 {
                 return t.1.get(pos.1).cloned();
             }
@@ -1254,15 +1323,15 @@ impl inference::Rules for DartRules<'_> {
                     .declaration(a)
                     .is_some_and(|id| Some(id) == self.declaration(b)))
     }
-    fn uses_argument(&self, _: &str) -> bool {
-        false
+    fn uses_argument(&self, name: &str) -> bool {
+        name == "map"
     }
     fn intrinsic(
         &self,
         file: usize,
         c: &Call,
         object: Option<&Ty>,
-        _: Option<Ty>,
+        argument: Option<Ty>,
         types: &[Ty],
     ) -> Option<Ty> {
         if matches!(
@@ -1279,18 +1348,21 @@ impl inference::Rules for DartRules<'_> {
             }
         }
         let t = object?;
-        if self.declaration(t).is_some() {
-            return None;
-        }
         let Some(item) = self.project(t, "element") else {
             return self.external_member(t, &c.name);
         };
         let (container, item) = match c.name.as_str() {
-            "firstWhere" | "lastWhere" | "singleWhere" | "elementAt" => return Some(item),
+            "firstWhere" | "lastWhere" | "singleWhere" | "elementAt" | "removeAt"
+            | "removeLast" | "reduce" => return Some(item),
+            "map" if types.is_empty() => {
+                let closure = argument.filter(|v| v.0 == "Function")?;
+                ("Iterable", closure.1.into_iter().next()?)
+            }
             "toList" => ("List", item),
             "toSet" => ("Set", item),
-            "where" | "skip" | "take" | "whereType" | "map" | "expand" | "followedBy" => {
-                let item = if matches!(c.name.as_str(), "whereType" | "map" | "expand") {
+            "where" | "skip" | "take" | "whereType" | "map" | "expand" | "followedBy"
+            | "skipWhile" | "takeWhile" | "cast" => {
+                let item = if matches!(c.name.as_str(), "whereType" | "map" | "expand" | "cast") {
                     types
                         .first()?
                         .instantiate(file, &Default::default(), &mut 64)?

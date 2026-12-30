@@ -21,12 +21,7 @@ fn callback_types(text: &str, node: Node) -> Option<Vec<String>> {
     )
 }
 
-fn class_members(
-    text: &str,
-    class: Node,
-    name: &str,
-    constructors: bool,
-) -> BTreeMap<String, String> {
+fn class_members(text: &str, class: Node, name: &str) -> BTreeMap<String, String> {
     let mut members = BTreeMap::new();
     let Some(body) = class.child_by_field_name("body") else {
         return members;
@@ -39,9 +34,7 @@ fn class_members(
             "function_body" | "function_expression" => return false,
             "constructor_signature"
             | "factory_constructor_signature"
-            | "constant_constructor_signature"
-                if constructors =>
-            {
+            | "constant_constructor_signature" => {
                 if let Some(id) = children(n).filter(|v| v.kind() == "identifier").nth(1) {
                     members.insert(raw(text, id).into(), name.into());
                 }
@@ -108,11 +101,37 @@ pub(super) fn parse(
     project: &str,
 ) -> Unit {
     let mut unit = Unit::default();
+    let local_aliases = flow::aliases(root, text);
+    // Keep parents declared in the same file while its AST is resident.
     let classes: HashMap<_, _> = children(root)
         .filter(|c| c.kind() == "class_declaration")
         .filter_map(|c| Some((field(text, c, "name")?, c)))
         .collect();
+    let mut inherited = HashSet::new();
+    for (&name, &node) in &classes {
+        if !wanted.contains(name) {
+            continue;
+        }
+        let mut current = node;
+        for _ in 0..12 {
+            let Some(base) = current
+                .child_by_field_name("superclass")
+                .and_then(|s| s.child_by_field_name("type"))
+                .and_then(|v| raw(text, v).split('<').next())
+            else {
+                break;
+            };
+            let Some(parent) = classes.get(base) else {
+                break;
+            };
+            if !inherited.insert(base) {
+                break;
+            }
+            current = *parent;
+        }
+    }
     let mut imports = vec![];
+    let mut collection_alias = None;
     let mut aliases = HashMap::new();
     let mut factories = HashMap::new();
     for n in children(root) {
@@ -142,6 +161,9 @@ pub(super) fn parse(
                         .join(" ")
                 );
                 if d.kind() == "import_specification" {
+                    if label == "dart:collection" && visible(&spec, "IterableBase") {
+                        collection_alias = Some(field(text, d, "alias").unwrap_or(""));
+                    }
                     if label
                         .strip_prefix("package:")
                         .and_then(|s| s.split_once('/'))
@@ -172,39 +194,79 @@ pub(super) fn parse(
                 }
             }
             "class_declaration" => {
-                if let Some(name) = field(text, n, "name").filter(|s| wanted.contains(*s)) {
-                    let mut members = class_members(text, n, name, true);
-                    let mut class = n;
-                    // Only inherit from verified declarations in this unit.
-                    // Constructors are not inherited.
-                    let mut seen = HashSet::from([name]);
-                    for _ in 0..12 {
-                        let Some(base) = class
-                            .child_by_field_name("superclass")
-                            .and_then(|s| s.child_by_field_name("type"))
-                            .map(|t| raw(text, t).split('<').next().unwrap_or(""))
-                        else {
-                            break;
-                        };
-                        let Some(&parent) = classes.get(base) else {
-                            break;
-                        };
-                        if !seen.insert(base) {
-                            break;
-                        }
-                        for (k, v) in class_members(text, parent, base, false) {
-                            if members.len() >= 256 {
-                                break;
+                if let Some(name) =
+                    field(text, n, "name").filter(|s| wanted.contains(*s) || inherited.contains(*s))
+                {
+                    let members = class_members(text, n, name);
+                    let parameters = flow::parameters(text, n);
+                    let base = n
+                        .child_by_field_name("superclass")
+                        .and_then(|s| s.child_by_field_name("type"))
+                        .and_then(|v| flow::ty(text, v))
+                        .map(|ty| codegraph_model::dart::Mixin {
+                            name: if collection_alias.is_some_and(|a| {
+                                ty.0.split_once('.').unwrap_or(("", &ty.0)) == (a, "IterableBase")
+                            }) {
+                                "Iterable".to_owned()
+                            } else {
+                                ty.0
+                            },
+                            arguments: ty
+                                .1
+                                .into_iter()
+                                .map(|a| if a.1.is_empty() { a.0 } else { String::new() })
+                                .collect(),
+                        });
+                    let mut callbacks = BTreeMap::new();
+                    if !parameters.is_empty()
+                        && let Some(body) = n.child_by_field_name("body")
+                    {
+                        codegraph_syntax::walk_pruned(body, |sig| {
+                            if sig.kind() == "function_body" || sig.kind() == "function_expression"
+                            {
+                                return false;
                             }
-                            members.entry(k).or_insert(v);
-                        }
-                        class = parent;
+                            if sig.kind() == "function_signature" {
+                                if let Some(method) = field(text, sig, "name")
+                                    && let Some(params) = sig.child_by_field_name("parameters")
+                                {
+                                    let named = callbacks::declared(text, params, &local_aliases);
+                                    if !named.is_empty() {
+                                        callbacks.insert(
+                                            method.to_owned(),
+                                            named
+                                                .into_iter()
+                                                .map(|(k, v)| {
+                                                    (
+                                                        k,
+                                                        v.into_iter()
+                                                            .map(|t| {
+                                                                if t.1.is_empty() {
+                                                                    t.0
+                                                                } else {
+                                                                    String::new()
+                                                                }
+                                                            })
+                                                            .collect(),
+                                                    )
+                                                })
+                                                .collect(),
+                                        );
+                                    }
+                                }
+                                return false;
+                            }
+                            true
+                        });
                     }
                     unit.symbols.insert(
                         name.into(),
                         External::Class {
                             library: uri.into(),
                             members,
+                            parameters,
+                            base,
+                            callbacks,
                         },
                     );
                 }

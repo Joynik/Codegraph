@@ -81,7 +81,7 @@ fn resolve_uri(base: &str, target: &str) -> Option<String> {
 
 // An empty owner denotes an intermediate or inferred receiver.
 type Steps = BTreeMap<String, BTreeSet<String>>;
-fn requested(m: &Module, wanted: &mut BTreeSet<String>, steps: &mut Steps) {
+fn requested(m: &Module, wanted: &mut BTreeSet<String>, steps: &mut Steps, extensions: bool) {
     let Some(facts) = m.facts.as_ref() else {
         return;
     };
@@ -91,8 +91,63 @@ fn requested(m: &Module, wanted: &mut BTreeSet<String>, steps: &mut Steps) {
             .values()
             .filter_map(|s| s.rsplit('.').next().map(str::to_owned)),
     );
+    let named = facts
+        .expressions
+        .iter()
+        .any(|e| matches!(e, Expr::NamedCallback { .. }));
+    // An external generic superclass or method can supply a local receiver.
+    for t in facts
+        .field_bases
+        .values()
+        .chain(facts.returns.values().filter(|_| named).map(|s| &s.output))
+        .chain(facts.expressions.iter().filter_map(|e| {
+            if let Expr::Known(t) = e {
+                Some(t)
+            } else {
+                None
+            }
+        }))
+    {
+        if !t.1.is_empty()
+            && let Some(name) =
+                t.0.rsplit('.')
+                    .next()
+                    .filter(|s| s.starts_with(char::is_uppercase))
+            && !matches!(
+                name,
+                "Iterable" | "Map" | "Set" | "List" | "Future" | "Function" | "Stream" | "FutureOr"
+            )
+        {
+            wanted.insert(name.to_owned());
+        }
+    }
+    // Request intermediate method results consumed by a collection operation.
+    if extensions {
+        let sites: HashSet<_> = facts
+            .expressions
+            .iter()
+            .filter_map(|e| {
+                let Expr::Project(k, op) = e else { return None };
+                if op != "element" {
+                    return None;
+                }
+                let Expr::Invoke { site, .. } = facts.expressions.get(*k as usize)? else {
+                    return None;
+                };
+                Some(*site)
+            })
+            .collect();
+        for call in m.functions.iter().flat_map(|f| &f.calls) {
+            if sites.contains(&(call.line, call.col)) {
+                steps
+                    .entry(String::new())
+                    .or_default()
+                    .insert(call.name.clone());
+            }
+        }
+    }
     // A member chain may start on an SDK class with no local extension.
-    for e in &facts.expressions {
+    for e in facts.expressions.iter().filter(|_| extensions) {
         // Only follow a result type if the program reads another member from it.
         if let Expr::Field(key, _) = e
             && let Some(Expr::Field(base, field)) = facts.expressions.get(*key as usize)
@@ -138,13 +193,22 @@ fn requested(m: &Module, wanted: &mut BTreeSet<String>, steps: &mut Steps) {
     }
 }
 
-fn relevant(text: &str, wanted: &BTreeSet<String>) -> bool {
-    text.lines().any(|l| {
+// Parse just the directive prefix of a barrel when none of the requested
+// declarations occurs in it. Multiline directives conservatively keep the file.
+fn relevant(text: &str, wanted: &BTreeSet<String>) -> usize {
+    let mut end = 0;
+    let mut offset = 0;
+    let found = text.split_inclusive('\n').any(|l| {
+        offset += l.len();
         let line = l.trim_start();
         if line.starts_with("export ")
             || (line.starts_with("part ") && !line.starts_with("part of "))
         {
-            return true;
+            if !line.trim_end().ends_with(';') {
+                return true;
+            }
+            end = offset;
+            return false;
         }
         if line.starts_with('/') {
             return false;
@@ -165,7 +229,8 @@ fn relevant(text: &str, wanted: &BTreeSet<String>) -> bool {
         head.split_whitespace()
             .next_back()
             .is_some_and(|word| wanted.contains(word))
-    })
+    });
+    if found { text.len() } else { end }
 }
 
 fn lookup(
@@ -175,6 +240,7 @@ fn lookup(
     steps: &Steps,
 ) -> BTreeMap<String, Symbols> {
     let mut wanted = wanted.clone();
+    let mut steps = steps.clone();
     let mut candidates = HashMap::<String, BTreeSet<String>>::new();
     let mut round = 0;
     let mut queue: Vec<_> = uris.iter().filter_map(|u| resolve_uri("", u)).collect();
@@ -186,13 +252,41 @@ fn lookup(
         if queue.is_empty() {
             // Expand through the previously visited export graph only. Keep
             // the same byte budget for initial reads and deferred lookups.
-            if steps.is_empty() || round >= 8 {
+            if round >= 8 {
                 break;
             }
             round += 1;
+            // A field can be declared on an ancestor of the receiver.
+            for _ in 0..8 {
+                let mut changed = false;
+                for (name, symbol) in units.values().flat_map(|unit| &unit.symbols) {
+                    if let External::Class {
+                        base: Some(base), ..
+                    } = symbol
+                        && let Some(fields) = steps.get(name).cloned()
+                    {
+                        let dst = steps.entry(base.name.clone()).or_default();
+                        let old = dst.len();
+                        dst.extend(fields);
+                        changed |= dst.len() != old;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
             for unit in units.values() {
                 for (owner, symbol) in &unit.symbols {
-                    if let External::Class { members, .. } = symbol {
+                    if let External::Class { members, base, .. } = symbol {
+                        if let Some(base) = base
+                            && let Some(files) = candidates.remove(&base.name)
+                        {
+                            if wanted.len() >= 1024 {
+                                return BTreeMap::new();
+                            }
+                            wanted.insert(base.name.clone());
+                            queue.extend(files);
+                        }
                         for (field, result) in members {
                             if (steps.get(owner).is_some_and(|names| names.contains(field))
                                 || steps.get("").is_some_and(|names| names.contains(field)))
@@ -229,7 +323,7 @@ fn lookup(
                 return BTreeMap::new();
             };
             budget = left;
-            if round == 0 && !steps.is_empty() {
+            if round == 0 {
                 // A text match schedules a parse. Only a class declaration in
                 // the syntax tree can provide member types.
                 for name in text
@@ -250,12 +344,21 @@ fn lookup(
                         .insert(uri.clone());
                 }
             }
-            if round > 0 || relevant(&text, &wanted) {
-                batch.push((uri, text));
+            let end = if round > 0 {
+                text.len()
+            } else {
+                relevant(&text, &wanted)
+            };
+            if end > 0 {
+                let mut source = text;
+                source.truncate(end);
+                batch.push((uri, source));
             }
         }
         if batch.is_empty() {
-            break;
+            // The final export wave may consist only of already visited files.
+            // Still expand superclass and intermediate field requests.
+            continue;
         }
         // Parse independent exports in one wave. Start the largest files
         // first and keep at most four syntax trees alive at a time.
@@ -294,6 +397,12 @@ fn lookup(
             results
         });
         for (uri, unit) in parsed {
+            // Do not schedule a second parse when the same unit provided the superclass.
+            for name in unit.symbols.keys() {
+                if let Some(files) = candidates.get_mut(name) {
+                    files.remove(&uri);
+                }
+            }
             if round == 0 {
                 queue.extend(unit.exports.iter().map(|(link, _)| link.clone()));
             }
@@ -379,9 +488,17 @@ pub fn dependencies(
         let mut steps = Steps::new();
         let mut uris = BTreeSet::new();
 
+        let extensions = files.iter().any(|&i| {
+            g.files[i].facts.as_ref().is_some_and(|facts| {
+                facts
+                    .extensions
+                    .values()
+                    .any(|name| !facts.fields.contains_key(name))
+            })
+        });
         for &i in &files {
             let m = &g.files[i];
-            requested(m, &mut wanted, &mut steps);
+            requested(m, &mut wanted, &mut steps, extensions);
 
             uris.extend(
                 m.language
@@ -565,5 +682,25 @@ impl Summaries<'_> {
             matches!(s.get(class),Some(External::Class{library,..}) if library==left)
                 && matches!(s.get(result),Some(External::Class{library,..}) if library==right)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selective_parsing_keeps_exports_and_requested_declarations() {
+        let wanted = BTreeSet::from(["Page".to_owned()]);
+        let prefix = "export 'page.dart';\n";
+        let source = format!("{prefix}class Unrelated {{}}\n");
+        assert_eq!(relevant(&source, &wanted), prefix.len());
+        for text in [
+            "export 'page.dart'\n  show Page;\nclass Unrelated {}",
+            "export 'base.dart';\nabstract class Page<T> {}",
+        ] {
+            assert_eq!(relevant(text, &wanted), text.len());
+        }
+        assert_eq!(relevant("class Unrelated {}", &wanted), 0);
     }
 }
