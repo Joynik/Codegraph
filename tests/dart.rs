@@ -834,3 +834,184 @@ final recent = StreamProvider.family<void, String>((ref, id) => ref.watch(repo).
     )];
     assert_eq!(links(&files, "recent"), ["callback Repo.watchRecent"]);
 }
+
+#[test]
+fn dart_collections_propagate_elements_and_respect_shadowing() {
+    let got = links(
+        &[(
+            "a.dart",
+            r#"
+class Item { void use() {} }
+void main(List<Item> items, Map<String, Item> byId) {
+  items[0].use();
+  byId['k']?.use();
+  items.where((v) => true).toList().first.use();
+  items.forEach((v) { v.use(); });
+  for (final v in byId.values) { v.use(); }
+  final more = <Item>[];
+  more.last.use();
+  items.map<Item>((v) => v).single.use();
+}
+"#,
+        )],
+        "main",
+    );
+    assert_eq!(got, vec!["Item.use"; 7]);
+    assert!(links(&[("a.dart", "class List<T> {} class Item { void use() {} } void main(List<Item> xs) { xs.first.use(); }")],"main").is_empty());
+}
+
+#[test]
+fn dart_package_signatures_extensions_and_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = &base.join("app");
+    let dep = base.join("dep space");
+    for path in [
+        root.join("lib"),
+        root.join(".dart_tool"),
+        dep.join("lib/src"),
+    ] {
+        fs::create_dir_all(path).unwrap();
+    }
+    fs::write(
+        root.join("pubspec.yaml"),
+        "name: app\ndev_dependencies:\n  helper: any\n",
+    )
+    .unwrap();
+    fs::write(dep.join("pubspec.yaml"), "name: helper\n").unwrap();
+    let config = root.join(".dart_tool/package_config.json");
+    fs::write(&config, r#"{"configVersion":2,"packages":[{"name":"helper","rootUri":"../../dep%20space","packageUri":"lib/"}]}"#).unwrap();
+    fs::write(
+        dep.join("lib/test.dart"),
+        "export 'src/api.dart' hide hidden;",
+    )
+    .unwrap();
+    fs::write(
+        dep.join("lib/view.dart"),
+        "export 'src/api.dart' show Point;",
+    )
+    .unwrap();
+    let api = dep.join("lib/src/api.dart");
+    let initial = r#"
+import 'package:app/types.dart' as a;
+typedef Action<T> = void Function(T item);
+void run(Action<a.Item> cb) {}
+void another(Action<a.Other> cb) {}
+void hidden(Action<a.Item> cb) {}
+void apply<T>(void Function(T) cb) {}
+class Point { Point.zero(); Point next() => this; void move() {} }
+"#;
+    fs::write(&api, initial).unwrap();
+    fs::write(
+        root.join("lib/types.dart"),
+        "class Item { void use() {} } class Other { void use() {} }",
+    )
+    .unwrap();
+    fs::write(root.join("lib/ext.dart"), "import 'package:helper/view.dart'; extension Pretty on Point { void draw() {} void move() {} }").unwrap();
+    fs::write(
+        root.join("lib/main.dart"),
+        r#"
+import 'package:helper/test.dart' as h;
+import 'ext.dart';
+class Mine { void use() {} }
+void main(h.Point p) {
+  h.run((x) { x.use(); });
+  h.hidden((x) { x.use(); });
+  h.apply<Mine>((x) { x.use(); });
+  p.next().draw();
+  h.Point.zero().draw();
+  p.move();
+}
+"#,
+    )
+    .unwrap();
+    // Force the incremental overlay path. The first file owns the shared
+    // summary and does not import the dependency itself.
+    for i in 0..128 {
+        fs::write(
+            root.join(format!("lib/aux{i}.dart")),
+            format!("void aux{i}() {{}}"),
+        )
+        .unwrap();
+    }
+    let read = || {
+        Index::refresh(root).unwrap();
+        let idx = Index::require(root).unwrap();
+        let g = idx.graph().unwrap();
+        assert_eq!(g.files.len(), 131);
+        g.definitions()
+            .find(|(_, f)| f.label() == "main")
+            .unwrap()
+            .1
+            .calls
+            .iter()
+            .filter_map(|c| c.to.map(|id| g.function(id).label()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        read(),
+        ["Item.use", "Mine.use", "Pretty.draw", "Pretty.draw"]
+    );
+    let main = root.join("lib/main.dart");
+    let source = fs::read_to_string(&main).unwrap();
+    fs::write(&main, source.replace("h.run(", "h.another(")).unwrap();
+    assert_eq!(
+        read(),
+        ["Other.use", "Mine.use", "Pretty.draw", "Pretty.draw"]
+    );
+    fs::write(&main, source).unwrap();
+    assert_eq!(
+        read(),
+        ["Item.use", "Mine.use", "Pretty.draw", "Pretty.draw"]
+    );
+    fs::write(&api, initial.replace("a.Item", "a.Other")).unwrap();
+    assert_eq!(
+        read(),
+        ["Other.use", "Mine.use", "Pretty.draw", "Pretty.draw"]
+    );
+    fs::write(dep.join("pubspec.yaml"), "name: unrelated\n").unwrap();
+    assert!(read().is_empty());
+    fs::write(dep.join("pubspec.yaml"), "name: helper\n").unwrap();
+    let outside = base.join("outside.dart");
+    fs::rename(&api, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &api).unwrap();
+    assert!(read().is_empty());
+    fs::remove_file(&api).unwrap();
+    fs::rename(&outside, &api).unwrap();
+    assert_eq!(
+        read(),
+        ["Other.use", "Mine.use", "Pretty.draw", "Pretty.draw"]
+    );
+    fs::write(config, "{}").unwrap();
+    assert!(read().is_empty());
+}
+
+#[test]
+fn dart_collection_callbacks_and_nullable_loop_values_keep_their_types() {
+    let files = [(
+        "main.dart",
+        r#"
+class Item { void use() {} }
+void visit(Map<String, void Function(Item it)> actions) {}
+void main(Set<Item>? input) {
+  for (final item in input ?? const <Item>{}) { item.use(); }
+  visit({'first': (it) { it.use(); }});
+}
+"#,
+    )];
+    assert_eq!(links(&files, "main"), ["Item.use", "visit", "Item.use"]);
+}
+
+#[test]
+fn dart_defaults_and_mixin_fields_supply_the_receiver() {
+    let files = [(
+        "main.dart",
+        r#"
+class Item { void use() {} }
+mixin HasItem { final item = Item(); }
+class Box<T extends Item> with HasItem { T get value => throw UnimplementedError(); }
+void main(Box box) { box.value.use(); box.item.use(); }
+"#,
+    )];
+    assert_eq!(links(&files, "main"), ["Item.use", "Item.use"]);
+}

@@ -10,6 +10,8 @@
 - Follow Dart re-exports, cascades, primary and redirecting constructors, and constructor
   references. Trace calls through imported types, mixins, generic results, extensions and callable
   objects.
+- Infer Dart callback parameters from local dependency sources. Follow typed collections and resolve
+  project extensions on Flutter types in Syntax mode.
 
 ## 0.11.0 — 2026-12-25
 

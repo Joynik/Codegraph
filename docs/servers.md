@@ -234,9 +234,18 @@ participate in the graph.
 Syntax follows assignments, generic method results, awaited results and inherited fields. It looks
 up members in the class, applied mixins and base classes. Visible extensions can resolve a method
 when the receiver type is known. It can infer enum values, typed callback parameters and Riverpod
-state or notifier types from explicit provider declarations. Conditional imports, ambiguous types
-and callbacks inferred from external packages can leave calls unresolved. Use Indexed or Dynamic
-when a call requires the Dart SDK's type information.
+state or notifier types from explicit provider declarations. It also follows typed collection
+lookups, loops and chains such as `items.where(...).toList().first`.
+
+If `.dart_tool/package_config.json` exists, Syntax can read Dart source under the `lib` directories
+of direct dependencies and Flutter's UI library. These directories can be outside the project. The
+package name must match its manifest. Codegraph neither runs Pub nor launches a Dart process for
+this step. It uses the signatures to infer positional callback parameters and to distinguish
+external class members from project extensions. Only project definitions become graph targets.
+
+Run `flutter pub get` or `dart pub get` in a trusted project to refresh package mappings. Syntax
+still works without them. Conditional imports, ambiguous types, complex aliases and implicit type
+arguments can leave calls unresolved. Use Indexed or Dynamic for Dart SDK type information.
 
 Indexed mode asks the server for definitions at candidate call sites. Saved references cover
 resolved calls and callbacks and report partial coverage. Use dynamic mode for live symbol
