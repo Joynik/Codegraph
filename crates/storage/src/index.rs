@@ -172,9 +172,12 @@ impl Snapshot {
         }
         // Native provider selection is scoped to the calling thread.
         let (files, mut configs) = stamps;
-        for (path, stamp) in &mut configs {
-            *stamp = G::manifest_stamp(root, path, *stamp);
-            *stamp = native::manifest_stamp(root, &root.join(path), *stamp);
+        // Isolated snapshots must never follow package paths outside the input budget.
+        if configured {
+            for (path, stamp) in &mut configs {
+                *stamp = G::manifest_stamp(root, path, *stamp);
+                *stamp = native::manifest_stamp(root, &root.join(path), *stamp);
+            }
         }
         Ok((files, configs, apps))
     }
@@ -918,7 +921,11 @@ impl<G: Backend> Index<G> {
             G::bridge_config(root, file, &info, &mut facts);
             graph.configs.insert(file.clone(), info);
         }
-        let derived = G::dependencies(root, &mut graph, &snapshot.configs, replaced);
+        let derived = if isolated {
+            BTreeSet::new()
+        } else {
+            G::dependencies(root, &mut graph, &snapshot.configs, replaced)
+        };
         let current = if isolated {
             Snapshot::isolated::<G>(root)?
         } else {
@@ -970,7 +977,17 @@ impl<G: Backend> Index<G> {
         verbose: bool,
         force: bool,
     ) -> Result<(Option<usize>, usize)> {
-        match Self::refresh_selected(root, verbose, force) {
+        Self::refresh_tracking(root, verbose, force, None)
+    }
+    /// Compare the snapshots already under the writer lock. A second scan
+    /// could observe edits from the next generation.
+    pub fn refresh_tracking(
+        root: &Path,
+        verbose: bool,
+        force: bool,
+        mut activity: Option<&mut BTreeSet<String>>,
+    ) -> Result<(Option<usize>, usize)> {
+        match Self::refresh_selected(root, verbose, force, activity.as_deref_mut()) {
             Err(e) if native::enabled(root) && e.is::<native::Failure>() => {
                 if e.is::<native::Interrupted>() {
                     return Err(e);
@@ -980,12 +997,17 @@ impl<G: Backend> Index<G> {
                     "{e:#}. Using syntax. Run codegraph doctor --check on a trusted project."
                 );
                 native::fallback();
-                Self::refresh_selected(root, verbose, false)
+                Self::refresh_selected(root, verbose, false, activity)
             }
             result => result,
         }
     }
-    fn refresh_selected(root: &Path, verbose: bool, force: bool) -> Result<(Option<usize>, usize)> {
+    fn refresh_selected(
+        root: &Path,
+        verbose: bool,
+        force: bool,
+        activity: Option<&mut BTreeSet<String>>,
+    ) -> Result<(Option<usize>, usize)> {
         let dir = graph_dir(root)?;
         let lock = fs::File::open(&dir)?;
         lock.lock()?;
@@ -1020,6 +1042,22 @@ impl<G: Backend> Index<G> {
         } else {
             None
         };
+        if let (Some(activity), Some(old)) = (activity, &old) {
+            let before = &old.snapshot.files;
+            let after = &header.snapshot.files;
+            for path in after
+                .iter()
+                .filter(|(path, stamp)| before.get(*path) != Some(*stamp))
+                .map(|(path, _)| path)
+                .chain(before.keys().filter(|path| !after.contains_key(*path)))
+            {
+                if let Some(lang) = language(path)
+                    && !activity.contains(lang)
+                {
+                    activity.insert(lang.to_owned());
+                }
+            }
+        }
         drop(old);
         let snapshot = &header.snapshot;
         let bytes = if let Some(bytes) = delta_bytes {
