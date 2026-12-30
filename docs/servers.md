@@ -209,6 +209,7 @@ the following values in your settings, then run `codegraph index --lang dart`. U
 ```toml
 [dart]
 mode = "native"
+idle_timeout = 300
 
 [dart-native]
 timeout = 90
@@ -224,12 +225,17 @@ structural information such as GoRouter routes. Local calls come from the analyz
 external packages and implicit framework calls are outside the graph. Analyzer errors can leave
 files partially resolved. If the worker fails, Codegraph falls back to Syntax.
 
-Run `codegraph watch --lang dart` for repeated edits. The watcher starts an analyzer on the first
-required build and keeps it in memory until the session ends or its configuration changes. An
-unchanged index reuses the saved graph, so the first edit after opening an existing index may still
-pay the startup cost. Later edits refresh affected Dart libraries and their parts. A change to the
-selected files rebuilds the analysis contexts. A widely imported file can affect most of the
-project.
+Run `codegraph watch --lang dart` for repeated edits. The watcher starts the analyzer when a build
+needs it. It reuses a saved index until a file changes. The first edit can therefore include startup
+time. Later edits refresh affected libraries and their parts. The worker sends the changed records
+and Codegraph saves small updates separately from the main index. Changing the selection or editing
+a widely imported file can require a full rebuild.
+
+The analyzer releases its analysis contexts after 60 seconds of inactivity or half of
+`idle_timeout`, whichever comes first. The next edit rebuilds them. After `idle_timeout` seconds
+(300 by default), the watcher stops the worker. The saved graph remains available. The next edit
+starts a new worker. This setting is independent of the project session's `--idle` option. Set
+`idle_timeout` only once for Dart, even if you also configure the language server.
 
 Use `codegraph stop` to disconnect. The last client releases the worker and its memory. Standalone
 `codegraph index` runs and on-demand queries do not retain an analyzer between commands. For

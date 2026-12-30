@@ -4,8 +4,8 @@
 
 ### Added
 
-- Keep the Dart Native analyzer running during `codegraph watch` and refresh affected libraries
-  after edits. The last client releases the analyzer when the session ends.
+- Reuse the Dart Native analyzer during `codegraph watch`. Send affected libraries after edits, save
+  small graph updates separately and release the analyzer when idle.
 - Index Dart and Flutter projects with the official Dart analyzer in Native mode. Use
   `[dart-dynamic]` with `backend = "native"` for on-demand refresh without a language server.
 - Trace Dart calls from field and top-level initializers, including deferred provider factories.
