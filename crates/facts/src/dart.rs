@@ -13,7 +13,34 @@ pub struct Import {
 pub struct Scope {
     pub mixins: BTreeMap<String, Vec<String>>,
     pub interfaces: BTreeMap<String, Vec<String>>,
+    /// Public signatures, keyed by import URI and symbol. Never store host paths.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub external: BTreeMap<String, BTreeMap<String, External>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bounds: BTreeMap<String, Vec<String>>,
     /// File IDs are rebuilt after part validation, including on incremental edits.
     #[serde(skip)]
     pub symbols: std::collections::HashMap<String, Vec<usize>>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum External {
+    Class {
+        library: String,
+        /// Named constructors and members returning this class.
+        members: Vec<String>,
+    },
+    Function {
+        library: String,
+        /// Positional argument, closure parameter, then its type.
+        callbacks: BTreeMap<usize, Vec<Parameter>>,
+    },
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Parameter {
+    #[default]
+    Unknown,
+    Generic(usize),
+    Declared { library: String, name: String },
 }
