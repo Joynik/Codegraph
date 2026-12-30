@@ -27,8 +27,8 @@ pub struct Scope {
 pub enum External {
     Class {
         library: String,
-        /// Named constructors and members returning this class.
-        members: Vec<String>,
+        /// Member names and declared result types, including named constructors.
+        members: BTreeMap<String, String>,
     },
     Function {
         library: String,
