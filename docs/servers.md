@@ -132,7 +132,7 @@ checks the version during normal parsing. It skips the merge for a current file.
 project settings update independently, including projects reopened after a long break. Use
 `codegraph init --index-only --no-skill` to create missing files.
 
-Codegraph 0.12.0 ships [template version 13](../config.toml). The CLI manages the number. Analyzer
+Codegraph 0.12.1 ships [template version 13](../config.toml). The CLI manages the number. Analyzer
 settings live in each language section. Commands, timeouts and server options belong in
 `[rust-lsp]`, `[swift-lsp]`, `[python-lsp]`, `[javascript-lsp]`, `[dart-lsp]`, `[html-lsp]` or
 `[css-lsp]`. JavaScript and TypeScript share `[javascript]` and `[javascript-lsp]`. Older
@@ -237,6 +237,10 @@ When all clients watch only Dart in Native mode, Codegraph groups saves for 25 m
 use 100 ms. These intervals exclude filesystem notification and analysis time. Codegraph can reuse
 validated calls when the file records and target definitions match. Changes to the source still
 require a fresh check of call names.
+
+If a full analysis leaves the Dart worker above 384 MiB of resident memory, it releases linked
+library models before publishing the result. This reduces memory during editing. The initial
+analysis can still peak above this threshold, and the first edit can take longer.
 
 After five seconds without requests, the worker can release library models while keeping the file
 dependency graph. It prepares the library from the last edit and asks the Dart VM to reclaim memory

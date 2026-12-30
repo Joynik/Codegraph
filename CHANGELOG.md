@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.12.1 — 2026-12-30
+
+### Changed
+
+- Reduce Dart Native memory use during consecutive edits after a large initial analysis. The first
+  edit can take longer while the analyzer reloads libraries.
+- Reuse validated Dart package listings and check large dependency sets in parallel. Dart Native now
+  uses analyzer 14.8.0.
+
 ## 0.12.0 — 2026-12-30
 
 ### Added
